@@ -151,3 +151,18 @@ make fmt vet test race build portability vuln
 The workflow under `.github/workflows` is for this module as a standalone checkout.
 If the enclosing Aluna directory becomes the repository root, its root workflow
 must invoke these checks with `minerva` as the working directory.
+
+## Evaluation
+
+`cmd/minerva-eval` runs versioned synthetic suites through the public Go API only,
+each case in a fresh temporary store; gold answers are never imported. The M0a
+suite covers ChatGPT branches, exact UTF-8 spans, delete/restore lifecycle,
+instance isolation and the B0 literal-search baseline:
+
+```sh
+go run ./cmd/minerva-eval --help
+go run ./cmd/minerva-eval --suite testdata/eval/m0a/manifest.json --output /tmp/minerva-m0a-run
+```
+
+The destination must not exist. See `testdata/eval/m0a/README.md` for the fixture
+format, limits and what the report does and does not measure.
