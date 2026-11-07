@@ -44,3 +44,47 @@ func TestUpgradeVersionOnePreservesCanonicalRows(t *testing.T) {
 		t.Fatalf("lost canonical row: %q %v", title, err)
 	}
 }
+
+func TestUpgradeVersionTwoAddsContextsAndKeepsData(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(root, "minerva.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations.Ordered[:2] {
+		if _, err := db.ExecContext(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO conversations(id,space_id,provider,origin,external_id,title,parent_id) VALUES('conv','private','fixture','local','original','retained','')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for round := 0; round < 2; round++ {
+		blobs, err := blobfs.New(filepath.Join(root, "blobs"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := Open(ctx, root, blobs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var version, roots, convs int
+		var title, leaf string
+		if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 3 {
+			t.Fatalf("version=%d err=%v", version, err)
+		}
+		if err := s.db.QueryRowContext(ctx, `SELECT title,active_leaf_event_id,(SELECT count(*) FROM contexts WHERE kind='root'),(SELECT count(*) FROM contexts WHERE kind='conversation') FROM conversations`).Scan(&title, &leaf, &roots, &convs); err != nil {
+			t.Fatal(err)
+		}
+		if title != "retained" || leaf != "" || roots != 1 || convs != 1 {
+			t.Fatalf("round %d: title=%q leaf=%q roots=%d convs=%d", round, title, leaf, roots, convs)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

@@ -117,6 +117,36 @@ func (s *Service) ImportSnapshot(ctx context.Context, auth model.Auth, provider,
 func (s *Service) OpenSource(ctx context.Context, auth model.Auth, ref model.SourceRef) (model.Event, error) {
 	return s.core.Repo.OpenEvent(ctx, auth, ref)
 }
+
+// OpenSpan returns the exact text of a SpanRef from its own revision, subject
+// to the current access and deletion state.
+func (s *Service) OpenSpan(ctx context.Context, auth model.Auth, ref model.SpanRef) (model.SpanQuote, error) {
+	return s.core.OpenSpan(ctx, auth, ref)
+}
+
+// LookupCurrent maps provider keys to an event and its current revision.
+func (s *Service) LookupCurrent(ctx context.Context, auth model.Auth, k model.LookupKey) (model.EventRef, error) {
+	return s.core.LookupCurrent(ctx, auth, k)
+}
+
+// LookupOccurrence maps an artifact content digest and locator to the revision
+// recorded for that occurrence. It never falls back to the current revision.
+func (s *Service) LookupOccurrence(ctx context.Context, auth model.Auth, sel model.OccurrenceSelector) (model.SourceRef, error) {
+	return s.core.LookupOccurrence(ctx, auth, sel)
+}
+
+func (s *Service) ContextForConversation(ctx context.Context, auth model.Auth, conversationID string) (model.Context, error) {
+	return s.core.ContextForConversation(ctx, auth, conversationID)
+}
+
+// OpenConversation returns stored conversation metadata (no transcript content).
+func (s *Service) OpenConversation(ctx context.Context, auth model.Auth, conversationID string) (model.Conversation, error) {
+	return s.core.OpenConversation(ctx, auth, conversationID)
+}
+
+func (s *Service) RootContext(ctx context.Context, auth model.Auth) (model.Context, error) {
+	return s.core.RootContext(ctx, auth)
+}
 func (s *Service) SearchSources(ctx context.Context, auth model.Auth, q model.SearchQuery) (model.SearchPage, error) {
 	return s.core.Search.Search(ctx, auth, q)
 }

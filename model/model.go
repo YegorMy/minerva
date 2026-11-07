@@ -2,9 +2,13 @@
 package model
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
+	"unicode/utf8"
 )
 
 var (
@@ -13,6 +17,8 @@ var (
 	ErrConflict = errors.New("revision conflict")
 	ErrDeleted  = errors.New("content deleted")
 	ErrInvalid  = errors.New("invalid input")
+	// ErrAmbiguous means a selector matched more than one distinct source version.
+	ErrAmbiguous = errors.New("ambiguous reference")
 )
 
 // Auth is constructed by trusted application bootstrapping, never imported data.
@@ -32,6 +38,9 @@ type Conversation struct {
 	ExternalID string `json:"external_id"`
 	Title      string `json:"title"`
 	ParentID   string `json:"parent_id,omitempty"`
+	// ActiveLeafEventID is the provider-selected leaf event of a branching
+	// conversation, mapped to Minerva's event identity; empty when unknown.
+	ActiveLeafEventID string `json:"active_leaf_event_id,omitempty"`
 }
 
 type Part struct {
@@ -123,4 +132,119 @@ type ImportReceipt struct {
 	Revised   int    `json:"revised"`
 	Unchanged int    `json:"unchanged"`
 	Warnings  int    `json:"warnings"`
+}
+
+// SpanRef addresses an exact quote: a half-open UTF-8 byte range of one
+// immutable Part.Text of one event revision. It is not a chunk and never
+// addresses the joined search string.
+type SpanRef struct {
+	EventID   string `json:"event_id"`
+	Revision  int64  `json:"revision"`
+	PartIndex int    `json:"part_index"`
+	Start     int    `json:"utf8_start"`
+	End       int    `json:"utf8_end"`
+	// PartSHA256 is the optional hex SHA-256 of the whole Part.Text, for diagnostics.
+	PartSHA256 string `json:"part_sha256,omitempty"`
+}
+
+// ValidateShape checks what can be known without the stored event.
+func (r SpanRef) ValidateShape() error {
+	if r.EventID == "" || r.Revision <= 0 || r.PartIndex < 0 || r.Start < 0 || r.End <= r.Start {
+		return fmt.Errorf("malformed span: %w", ErrInvalid)
+	}
+	return nil
+}
+
+// Extract validates the range against the parts of the referenced revision and
+// returns the exact substring. Offsets are bytes of Part.Text on rune boundaries.
+func (r SpanRef) Extract(parts []Part) (string, error) {
+	if err := r.ValidateShape(); err != nil {
+		return "", err
+	}
+	if r.PartIndex >= len(parts) {
+		return "", fmt.Errorf("span part does not exist: %w", ErrInvalid)
+	}
+	text := parts[r.PartIndex].Text
+	if r.End > len(text) {
+		return "", fmt.Errorf("span exceeds part text: %w", ErrInvalid)
+	}
+	if !utf8.RuneStart(text[r.Start]) || (r.End < len(text) && !utf8.RuneStart(text[r.End])) {
+		return "", fmt.Errorf("span is not on rune boundaries: %w", ErrInvalid)
+	}
+	if r.PartSHA256 != "" {
+		sum := sha256.Sum256([]byte(text))
+		if hex.EncodeToString(sum[:]) != r.PartSHA256 {
+			return "", fmt.Errorf("part digest mismatch: %w", ErrInvalid)
+		}
+	}
+	return text[r.Start:r.End], nil
+}
+
+// EvidenceRef is a discriminated union: exactly one of Event (a mention of the
+// whole event, never promoted to a span by guessing) or Span (an exact quote).
+type EvidenceRef struct {
+	Event *SourceRef `json:"event,omitempty"`
+	Span  *SpanRef   `json:"span,omitempty"`
+}
+
+func (e EvidenceRef) Validate() error {
+	if (e.Event == nil) == (e.Span == nil) {
+		return fmt.Errorf("evidence needs exactly one of event or span: %w", ErrInvalid)
+	}
+	if e.Event != nil && (e.Event.EventID == "" || e.Event.Revision < 0) {
+		return fmt.Errorf("malformed event reference: %w", ErrInvalid)
+	}
+	if e.Span != nil {
+		return e.Span.ValidateShape()
+	}
+	return nil
+}
+
+// EventRef is an event with its current revision and part count.
+type EventRef struct {
+	EventID  string `json:"event_id"`
+	Revision int64  `json:"revision"`
+	Parts    int    `json:"parts"`
+}
+
+// LookupKey names an imported event by provider keys, as the importer saw them.
+type LookupKey struct {
+	Provider               string `json:"provider"`
+	Origin                 string `json:"origin"`
+	Space                  string `json:"space"`
+	ConversationExternalID string `json:"conversation_external_id"`
+	EventExternalID        string `json:"event_external_id"`
+}
+
+// OccurrenceSelector picks one archived occurrence of an event: the artifact by
+// its content digest (lowercase hex SHA-256, as stored) and the exact locator
+// "<snapshot file>#<adapter locator>". Import-run selection is not supported.
+type OccurrenceSelector struct {
+	ArtifactSHA256 string `json:"artifact_sha256"`
+	Locator        string `json:"locator"`
+}
+
+// SpanQuote is an opened span with enough context to cite it.
+type SpanQuote struct {
+	Ref            SpanRef    `json:"ref"`
+	Text           string     `json:"text"`
+	Role           string     `json:"role"`
+	OccurredAt     *time.Time `json:"occurred_at,omitempty"`
+	ConversationID string     `json:"conversation_id"`
+	ContextID      string     `json:"context_id,omitempty"`
+}
+
+const (
+	ContextRoot         = "root"
+	ContextConversation = "conversation"
+)
+
+// Context is a minimal place evidence belongs to: the store root or an
+// imported conversation.
+type Context struct {
+	ID               string `json:"id"`
+	Kind             string `json:"kind"`
+	Label            string `json:"label"`
+	ExternalProvider string `json:"external_provider,omitempty"`
+	ExternalKey      string `json:"external_key,omitempty"`
 }

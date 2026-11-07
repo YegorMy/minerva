@@ -187,9 +187,13 @@ func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin,
 			}
 			parent := ""
 			if c.ParentKey != "" {
-				parent = Identity("conv", space, provider, origin, c.ParentKey)
+				parent = ConversationID(space, provider, origin, c.ParentKey)
 			}
-			batch.Conversations = append(batch.Conversations, model.Conversation{ID: Identity("conv", space, provider, origin, c.Key), SpaceID: space, Provider: provider, Origin: origin, ExternalID: c.Key, Title: c.Title, ParentID: parent})
+			leaf := ""
+			if c.ActiveLeafKey != "" {
+				leaf = EventID(space, provider, origin, c.Key, c.ActiveLeafKey)
+			}
+			batch.Conversations = append(batch.Conversations, model.Conversation{ID: ConversationID(space, provider, origin, c.Key), SpaceID: space, Provider: provider, Origin: origin, ExternalID: c.Key, Title: c.Title, ParentID: parent, ActiveLeafEventID: leaf})
 		} else {
 			e := r.Event
 			artifact, ok := byFile[r.File]
@@ -210,9 +214,9 @@ func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin,
 			}
 			parent := ""
 			if e.ParentKey != "" {
-				parent = Identity("evt", space, provider, origin, e.ConversationKey, e.ParentKey)
+				parent = EventID(space, provider, origin, e.ConversationKey, e.ParentKey)
 			}
-			batch.Events = append(batch.Events, model.Event{ID: Identity("evt", space, provider, origin, e.ConversationKey, e.Key), ConversationID: Identity("conv", space, provider, origin, e.ConversationKey), ExternalID: e.Key, ParentID: parent, Ordinal: e.Ordinal, Role: e.Role, Kind: e.Kind, OccurredAt: e.OccurredAt, Parts: e.Parts, Raw: e.Raw, ArtifactID: artifact, Locator: r.File + "#" + r.Locator})
+			batch.Events = append(batch.Events, model.Event{ID: EventID(space, provider, origin, e.ConversationKey, e.Key), ConversationID: ConversationID(space, provider, origin, e.ConversationKey), ExternalID: e.Key, ParentID: parent, Ordinal: e.Ordinal, Role: e.Role, Kind: e.Kind, OccurredAt: e.OccurredAt, Parts: e.Parts, Raw: e.Raw, ArtifactID: artifact, Locator: r.File + "#" + r.Locator})
 			batchBytes += size
 		}
 		if len(batch.Events)+len(batch.Conversations) >= 100 {
@@ -225,4 +229,36 @@ func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin,
 		return receipt, err
 	}
 	return receipt, nil
+}
+
+// OpenSpan returns the exact quoted bytes of one event revision part.
+func (s *Service) OpenSpan(ctx context.Context, auth model.Auth, ref model.SpanRef) (model.SpanQuote, error) {
+	return s.Repo.OpenSpan(ctx, auth, ref)
+}
+
+// LookupCurrent resolves provider keys to the event's current revision using
+// the same deterministic identities the importer assigns.
+func (s *Service) LookupCurrent(ctx context.Context, auth model.Auth, k model.LookupKey) (model.EventRef, error) {
+	if k.Provider == "" || k.Origin == "" || k.Space == "" || k.ConversationExternalID == "" || k.EventExternalID == "" {
+		return model.EventRef{}, model.ErrInvalid
+	}
+	return s.Repo.EventHead(ctx, auth, EventID(k.Space, k.Provider, k.Origin, k.ConversationExternalID, k.EventExternalID))
+}
+
+// LookupOccurrence resolves an artifact digest and locator to the exact
+// revision recorded for that occurrence, never to the current revision.
+func (s *Service) LookupOccurrence(ctx context.Context, auth model.Auth, sel model.OccurrenceSelector) (model.SourceRef, error) {
+	return s.Repo.LookupOccurrence(ctx, auth, sel)
+}
+
+func (s *Service) ContextForConversation(ctx context.Context, auth model.Auth, conversationID string) (model.Context, error) {
+	return s.Repo.ContextForConversation(ctx, auth, conversationID)
+}
+
+func (s *Service) RootContext(ctx context.Context, auth model.Auth) (model.Context, error) {
+	return s.Repo.RootContext(ctx, auth)
+}
+
+func (s *Service) OpenConversation(ctx context.Context, auth model.Auth, id string) (model.Conversation, error) {
+	return s.Repo.OpenConversation(ctx, auth, id)
 }

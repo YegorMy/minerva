@@ -94,7 +94,7 @@ func (s *Store) Export(ctx context.Context, auth model.Auth, space, destination 
 		return err
 	}
 
-	rows, err := s.db.QueryContext(ctx, `SELECT id,provider,origin,external_id,title,parent_id FROM conversations WHERE space_id=? AND deleted=0 ORDER BY id`, space)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,provider,origin,external_id,title,parent_id,active_leaf_event_id FROM conversations WHERE space_id=? AND deleted=0 ORDER BY id`, space)
 	if err != nil {
 		return err
 	}
@@ -104,7 +104,7 @@ func (s *Store) Export(ctx context.Context, auth model.Auth, space, destination 
 			return err
 		}
 		c := model.Conversation{SpaceID: space}
-		if err = rows.Scan(&c.ID, &c.Provider, &c.Origin, &c.ExternalID, &c.Title, &c.ParentID); err != nil {
+		if err = rows.Scan(&c.ID, &c.Provider, &c.Origin, &c.ExternalID, &c.Title, &c.ParentID, &c.ActiveLeafEventID); err != nil {
 			rows.Close()
 			return err
 		}
