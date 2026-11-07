@@ -58,6 +58,9 @@ type Conversation struct {
 	Key       string
 	Title     string
 	ParentKey string
+	// ActiveLeafKey is the provider's selected leaf event key of a branching
+	// conversation (ChatGPT current_node); "" when unknown or not branching.
+	ActiveLeafKey string
 }
 
 type Event struct {
