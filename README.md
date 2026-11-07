@@ -102,9 +102,27 @@ Global `--data PATH` must appear before the command. Default storage is `$XDG_DA
 
 Portable JSONL export is space-scoped and private. It includes canonical records and exact raw event JSON, but not original artifact blob files; canonical export cannot yet be reimported. Use backup/restore for full database and blob recovery. Backup journal/latestness remains the caller's responsibility. Search uses literal AND matching, returns up to 100 results and scans at most 5000 candidates; pagination cursors are not available. Capture limit is 20 GiB and JSONL line limit 16 MiB. `open --raw` emits original event JSON bytes when available; raw event data and raw artifacts are distinct.
 
+## Import a ChatGPT export
+
+Use the official ChatGPT data export (unzip it first). Only `conversations.json`
+(and split `conversations-<digits>.json` files) are captured; `chat.html`,
+`user.json`, images and other files are ignored.
+
+```sh
+go run ./cmd/minerva inspect --provider chatgpt --path <export dir>
+go run ./cmd/minerva --data ./data import --provider chatgpt --path <export dir> --origin chatgpt-web --space personal
+```
+
+Branches and regenerated answers are kept as sibling events that share a parent;
+nothing is flattened or dropped. The branch ChatGPT had selected (`current_node`)
+is recorded as the conversation's active leaf; if it is absent or unresolvable,
+the leaf is left unset and an `active_leaf_unknown` warning is reported. Content
+shapes the importer does not understand are kept as raw parts with an
+`unsupported_content` warning. The export format is unversioned and may change.
+
 ## Current scope and security
 
-- Supported sources: OpenCode V2 SQLite snapshots (not exports), Codex rollout JSONL, and Claude Code JSONL. Codex metadata databases may be captured but are not interpreted; database-only transcript import is not supported.
+- Supported sources: OpenCode V2 SQLite snapshots (not exports), Codex rollout JSONL, Claude Code JSONL, and the official ChatGPT export (`conversations.json`). Codex metadata databases may be captured but are not interpreted; database-only transcript import is not supported.
 - Imports replay from the beginning and are idempotent. A changed capture is reconciled on replay; the adapters do not resume from arbitrary incremental offsets.
 - Search combines lexical matching with token matching. It does not provide vector search or cross-language semantic matching. No vector backend is currently included, though public storage interfaces allow alternate implementations.
 - The CLI is a trusted, single-owner local capability (`local-owner`) running in-process, with an injectable public policy gate (`minerva.WithPolicyGate`) for host integration. This is not a multi-user ACL system or a security sandbox against hostile code in the same process. There is no remote authentication or provider runtime dependency.

@@ -28,7 +28,7 @@ var maxCaptureBytes int64 = 20 << 30
 func Capture(ctx context.Context, path, provider string) (Snapshot, func(), error) {
 	var empty Snapshot
 	provider = strings.ToLower(strings.TrimSpace(provider))
-	if provider != "claude" && provider != "codex" && provider != "opencode" {
+	if provider != "claude" && provider != "codex" && provider != "opencode" && provider != "chatgpt" {
 		return empty, nil, errors.New("unsupported capture provider")
 	}
 	if strings.TrimSpace(path) == "" {
@@ -69,6 +69,9 @@ func Capture(ctx context.Context, path, provider string) (Snapshot, func(), erro
 		ext := strings.ToLower(filepath.Ext(rel))
 		sqlite := ext == ".db" || ext == ".sqlite" || ext == ".sqlite3"
 		allowed := ext == ".jsonl" || sqlite || (explicit && provider == "opencode" && ext == ".json")
+		if provider == "chatgpt" {
+			allowed = chatGPTConversationFile(filepath.Base(rel))
+		}
 		if !allowed {
 			return errors.New("unsupported capture file")
 		}
@@ -104,6 +107,14 @@ func Capture(ctx context.Context, path, provider string) (Snapshot, func(), erro
 				return nil
 			}
 			base := strings.ToLower(filepath.Base(p))
+			if provider == "chatgpt" {
+				// Official export folders hold unrelated files (chat.html, user.json,
+				// images); only conversation JSON is captured.
+				if !chatGPTConversationFile(base) {
+					return nil
+				}
+				return add(p, rel, false)
+			}
 			if strings.HasSuffix(base, "-wal") || strings.HasSuffix(base, "-shm") || strings.HasSuffix(base, ".wal") || strings.HasSuffix(base, ".shm") {
 				return nil
 			}
@@ -221,6 +232,28 @@ func Capture(ctx context.Context, path, provider string) (Snapshot, func(), erro
 		_, _ = fmt.Fprintf(h, "%s\x00%s\n", f.Path, f.SHA256)
 	}
 	return Snapshot{Root: root, Files: manifest, Fingerprint: hex.EncodeToString(h.Sum(nil)), Warnings: warnings}, cleanup, nil
+}
+
+// chatGPTConversationFile matches conversations.json and conversations-<digits>.json.
+func chatGPTConversationFile(name string) bool {
+	name = strings.ToLower(name)
+	if name == "conversations.json" {
+		return true
+	}
+	mid, ok := strings.CutPrefix(name, "conversations-")
+	if !ok {
+		return false
+	}
+	mid, ok = strings.CutSuffix(mid, ".json")
+	if !ok || mid == "" {
+		return false
+	}
+	for _, c := range mid {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func pathContains(parent, child string) bool {

@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"aluna/minerva"
+	"aluna/minerva/internal/adapters/chatgpt"
 	"aluna/minerva/internal/adapters/claude"
 	"aluna/minerva/internal/adapters/codex"
 	"aluna/minerva/internal/adapters/opencode"
@@ -46,7 +47,7 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 	f.SetOutput(io.Discard) // flag errors can contain user-provided secret values.
 	switch name {
 	case "inspect", "import":
-		f.StringVar(&o.provider, "provider", "", "source adapter: opencode, codex, claude (required)")
+		f.StringVar(&o.provider, "provider", "", "source adapter: opencode, codex, claude, chatgpt (required)")
 		f.StringVar(&o.path, "path", "", "explicit source file or directory (required)")
 		f.StringVar(&o.progress, "progress", "auto", "stderr progress: auto (spinner on terminals, periodic lines otherwise), always (force animation), never")
 		if name == "import" {
@@ -238,7 +239,7 @@ func validate(name string, o commandOptions) error {
 			return errors.New("--progress must be auto, always, or never")
 		}
 		if adapter(o.provider) == nil {
-			return errors.New("--provider must be opencode, codex, or claude")
+			return errors.New("--provider must be opencode, codex, claude, or chatgpt")
 		}
 		pairs = append(pairs, [2]string{o.path, "path"})
 		if name == "import" {
@@ -329,6 +330,8 @@ func readMemory(path string) (model.MemoryWrite, error) {
 
 func adapter(provider string) source.Adapter {
 	switch provider {
+	case "chatgpt":
+		return chatgpt.New()
 	case "claude":
 		return claude.New()
 	case "codex":

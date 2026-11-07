@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"aluna/minerva/internal/adapters/chatgpt"
 	"aluna/minerva/internal/adapters/claude"
 	"aluna/minerva/internal/adapters/codex"
 	"aluna/minerva/internal/adapters/opencode"
@@ -41,7 +42,7 @@ func WithPolicyGate(g policy.Gate) Option {
 	}
 }
 
-// Open uses the bundled SQLite/FTS5/blob implementation and all three adapters.
+// Open uses the bundled SQLite/FTS5/blob implementation and all bundled adapters.
 func Open(ctx context.Context, dataDir string, options ...Option) (*Service, error) {
 	c := config{}
 	for _, option := range options {
@@ -63,7 +64,7 @@ func Open(ctx context.Context, dataDir string, options ...Option) (*Service, err
 	if err != nil {
 		return nil, err
 	}
-	s, err := New(repo, repo, blobs, opencode.New(), codex.New(), claude.New())
+	s, err := New(repo, repo, blobs, opencode.New(), codex.New(), claude.New(), chatgpt.New())
 	if err != nil {
 		repo.Close()
 		return nil, err

@@ -264,3 +264,26 @@ func TestCaptureOpenCodeJSONOnlyExplicitFile(t *testing.T) {
 		t.Fatalf("files: %+v", s.Files)
 	}
 }
+
+func TestCaptureChatGPTSelectsOnlyConversationFiles(t *testing.T) {
+	dir := t.TempDir()
+	for name, data := range map[string]string{
+		"conversations.json": "[]", "conversations-002.json": "[]", "conversations-x.json": "[]",
+		"user.json": "{}", "chat.html": "<html>", "config.json": "{}",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, cleanup, err := Capture(context.Background(), dir, "chatgpt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if len(s.Files) != 2 || s.Files[0].Path != "conversations-002.json" || s.Files[1].Path != "conversations.json" {
+		t.Fatalf("captured: %+v", s.Files)
+	}
+	if _, _, err := Capture(context.Background(), filepath.Join(dir, "user.json"), "chatgpt"); err == nil {
+		t.Fatal("captured unrelated explicit file")
+	}
+}
