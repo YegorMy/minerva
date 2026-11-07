@@ -1,0 +1,331 @@
+// Package codex imports Codex rollout JSONL from a frozen snapshot.
+// event_msg mirrors response_item prose; these remain opaque, unindexed events
+// rather than being promoted to duplicate user-facing transcript text.
+package codex
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"aluna/minerva/model"
+	"aluna/minerva/source"
+)
+
+type Adapter struct{}
+
+func New() source.Adapter   { return &Adapter{} }
+func (*Adapter) ID() string { return "codex" }
+func relevant(p string) bool {
+	return strings.HasSuffix(strings.ToLower(p), ".jsonl")
+}
+func (*Adapter) Inspect(ctx context.Context, s source.Snapshot) (source.Manifest, error) {
+	m := source.Manifest{Adapter: "codex", Version: "1", Warnings: []source.Diagnostic{}}
+	var selected []source.File
+	for _, f := range s.Files {
+		if relevant(f.Path) {
+			selected = append(selected, f)
+		}
+	}
+	progress := source.StartInspection(ctx, selected)
+	for _, f := range s.Files {
+		if e := ctx.Err(); e != nil {
+			return m, e
+		}
+		if !relevant(f.Path) {
+			continue
+		}
+		m.Files++
+		progress.StartFile(f)
+		p, err := s.Path(f)
+		if err != nil {
+			return m, err
+		}
+		file, err := os.Open(p)
+		if err != nil {
+			return m, err
+		}
+		rd := source.NewJSONLReader(file)
+		supported := false
+		for {
+			if err := ctx.Err(); err != nil {
+				file.Close()
+				return m, err
+			}
+			b, n, e := rd.NextContext(ctx)
+			if e == io.EOF {
+				break
+			}
+			if e != nil {
+				file.Close()
+				if ctx.Err() != nil {
+					return m, ctx.Err()
+				}
+				return m, fmt.Errorf("codex %s line %d: invalid or oversized JSONL record", f.Path, n)
+			}
+			if len(b) == 0 {
+				continue
+			}
+			var x map[string]json.RawMessage
+			if json.Unmarshal(b, &x) != nil {
+				file.Close()
+				return m, fmt.Errorf("codex %s line %d: malformed JSONL record", f.Path, n)
+			}
+			progress.Record(rd.BytesRead())
+			var typ string
+			_ = json.Unmarshal(x["type"], &typ)
+			switch typ {
+			case "session_meta", "response_item", "event_msg", "turn_context":
+				supported = true
+			}
+		}
+		file.Close()
+		progress.FinishFile(f)
+		if supported {
+			m.Warnings = append(m.Warnings, source.Diagnostic{Code: "schema_supported", File: f.Path, Message: "Codex rollout JSONL schema detected."})
+		}
+	}
+	m.Warnings = append(m.Warnings, source.Diagnostic{Code: "metadata_optional", Message: "Codex SQLite metadata is not imported; rollout JSONL is the transcript evidence."})
+	if len(m.Warnings) == 1 {
+		return m, fmt.Errorf("no supported Codex rollout JSONL records found in snapshot")
+	}
+	return m, nil
+}
+func (a *Adapter) Open(ctx context.Context, s source.Snapshot, cp source.Checkpoint) (source.Stream, error) {
+	if cp.Position != 0 {
+		return nil, fmt.Errorf("codex adapter only supports replay from position zero")
+	}
+	if cp.Snapshot != "" && cp.Snapshot != s.Fingerprint {
+		return nil, fmt.Errorf("checkpoint snapshot mismatch")
+	}
+	var fs []source.File
+	for _, f := range s.Files {
+		if relevant(f.Path) {
+			fs = append(fs, f)
+		}
+	}
+	if len(fs) == 0 {
+		return nil, fmt.Errorf("no Codex JSONL files in snapshot")
+	}
+	return &stream{ctx: ctx, s: s, files: fs, fp: s.Fingerprint, seen: map[string]bool{}}, nil
+}
+
+type stream struct {
+	ctx         context.Context
+	s           source.Snapshot
+	files       []source.File
+	i           int
+	f           *os.File
+	r           *source.JSONLReader
+	fp          string
+	closed      bool
+	seen        map[string]bool
+	conv        string
+	seq         int64
+	pending     []byte
+	pendingFile string
+	pendingLine int
+}
+
+func (t *stream) Next(ctx context.Context) (source.Record, error) {
+	for {
+		if e := ctx.Err(); e != nil {
+			return source.Record{}, e
+		}
+		if t.closed {
+			return source.Record{}, io.EOF
+		}
+		if t.r == nil {
+			if t.i >= len(t.files) {
+				return source.Record{}, io.EOF
+			}
+			p, e := t.s.Path(t.files[t.i])
+			if e != nil {
+				return source.Record{}, e
+			}
+			t.f, e = os.Open(p)
+			if e != nil {
+				return source.Record{}, e
+			}
+			t.r = source.NewJSONLReader(t.f)
+			t.conv = ""
+			t.seq = 0
+		}
+		var b []byte
+		var n int
+		var e error
+		file := t.files[t.i].Path
+		if t.pending != nil {
+			b, n, file = t.pending, t.pendingLine, t.pendingFile
+			t.pending = nil
+		} else {
+			b, n, e = t.r.NextContext(ctx)
+		}
+		loc := fmt.Sprintf("line:%d", n)
+		if e == io.EOF {
+			t.f.Close()
+			t.f = nil
+			t.r = nil
+			t.i++
+			continue
+		}
+		if e != nil {
+			if ctx.Err() != nil {
+				return source.Record{}, ctx.Err()
+			}
+			return source.Record{}, fmt.Errorf("codex %s line %d: invalid or oversized JSONL record", file, n)
+		}
+		if len(b) == 0 {
+			continue
+		}
+		var x map[string]json.RawMessage
+		if json.Unmarshal(b, &x) != nil || x == nil {
+			return source.Record{}, fmt.Errorf("codex %s line %d: malformed JSONL record", file, n)
+		}
+		var typ string
+		_ = json.Unmarshal(x["type"], &typ)
+		var payload map[string]json.RawMessage
+		_ = json.Unmarshal(x["payload"], &payload)
+		if typ == "session_meta" {
+			var id, cwd string
+			_ = json.Unmarshal(payload["id"], &id)
+			_ = json.Unmarshal(payload["cwd"], &cwd)
+			if id == "" {
+				id = fmt.Sprintf("%s:%d", file, n)
+			}
+			t.conv = "codex:session:" + id
+			if !t.seen[t.conv] {
+				t.seen[t.conv] = true
+				t.pending = append([]byte(nil), b...)
+				t.pendingFile, t.pendingLine = file, n
+				title := filepath.Base(file)
+				if cwd != "" {
+					title = filepath.Base(cwd)
+				}
+				var parent string
+				_ = json.Unmarshal(payload["forked_from_id"], &parent)
+				parentKey := ""
+				if parent != "" {
+					parentKey = "codex:session:" + parent
+				}
+				return source.Record{Conversation: &source.Conversation{Key: t.conv, Title: title, ParentKey: parentKey}, File: file, Locator: loc}, nil
+			}
+		}
+		if t.conv == "" {
+			t.conv = "codex:session:" + strings.TrimSuffix(filepath.Base(file), ".jsonl")
+		}
+		if !t.seen[t.conv] {
+			t.seen[t.conv] = true
+			t.pending = append([]byte(nil), b...)
+			t.pendingFile, t.pendingLine = file, n
+			title := filepath.Base(file)
+			parent := ""
+			if typ == "session_meta" {
+				_ = json.Unmarshal(payload["cwd"], &title)
+				var fork string
+				_ = json.Unmarshal(payload["forked_from_id"], &fork)
+				if fork != "" {
+					parent = "codex:session:" + fork
+				}
+			}
+			return source.Record{Conversation: &source.Conversation{Key: t.conv, Title: title, ParentKey: parent}, File: file, Locator: loc}, nil
+		}
+		kind := typ
+		if kind == "" {
+			kind = "unknown"
+		}
+		role := ""
+		parts := []model.Part{}
+		// response_item records carry the authoritative user/assistant/tool content.
+		if typ == "response_item" {
+			var itype string
+			_ = json.Unmarshal(payload["type"], &itype)
+			switch itype {
+			case "message":
+				_ = json.Unmarshal(payload["role"], &role)
+				var text string
+				if json.Unmarshal(payload["content"], &text) == nil {
+					if text != "" {
+						parts = append(parts, model.Part{Kind: "text", Text: text})
+					}
+				} else {
+					var blocks []json.RawMessage
+					if json.Unmarshal(payload["content"], &blocks) == nil {
+						for _, raw := range blocks {
+							var block map[string]json.RawMessage
+							_ = json.Unmarshal(raw, &block)
+							var bt string
+							_ = json.Unmarshal(block["type"], &bt)
+							var v string
+							_ = json.Unmarshal(block["text"], &v)
+							if (bt == "input_text" || bt == "output_text") && v != "" {
+								parts = append(parts, model.Part{Kind: "text", Text: v})
+							} else {
+								parts = append(parts, model.Part{Kind: "opaque", Raw: append(json.RawMessage(nil), raw...)})
+							}
+						}
+					} else {
+						parts = append(parts, model.Part{Kind: "opaque", Raw: append(json.RawMessage(nil), payload["content"]...)})
+					}
+				}
+			case "function_call":
+				var name, cid string
+				_ = json.Unmarshal(payload["name"], &name)
+				_ = json.Unmarshal(payload["call_id"], &cid)
+				role = "assistant"
+				parts = append(parts, model.Part{Kind: "tool_use", Name: name, CallID: cid, Raw: append(json.RawMessage(nil), payload["arguments"]...)})
+			case "function_call_output":
+				var cid string
+				_ = json.Unmarshal(payload["call_id"], &cid)
+				role = "tool"
+				var out string
+				_ = json.Unmarshal(payload["output"], &out)
+				parts = append(parts, model.Part{Kind: "tool_result", CallID: cid, Text: out, Raw: append(json.RawMessage(nil), payload["output"]...)})
+			default:
+				parts = append(parts, model.Part{Kind: "opaque", Raw: append(json.RawMessage(nil), b...)})
+			}
+		} else {
+			parts = append(parts, model.Part{Kind: "opaque", Raw: append(json.RawMessage(nil), b...)})
+		}
+		var id string
+		_ = json.Unmarshal(payload["id"], &id)
+		if id == "" {
+			_ = json.Unmarshal(x["id"], &id)
+		}
+		if id == "" {
+			id = fmt.Sprintf("%s:%d", file, n)
+		}
+		var parent string
+		for _, k := range []string{"parent_id", "previous_item_id", "parentId"} {
+			if json.Unmarshal(x[k], &parent) == nil && parent != "" {
+				break
+			}
+		}
+		t.seq++
+		var at *time.Time
+		var stamp string
+		_ = json.Unmarshal(x["timestamp"], &stamp)
+		if p, e := time.Parse(time.RFC3339Nano, stamp); e == nil {
+			at = &p
+		}
+		return source.Record{Event: &source.Event{Key: "codex:event:" + id, ConversationKey: t.conv, ParentKey: func() string {
+			if parent != "" {
+				return "codex:event:" + parent
+			}
+			return ""
+		}(), Ordinal: t.seq, Role: role, Kind: kind, OccurredAt: at, Parts: parts, Raw: append(json.RawMessage(nil), b...)}, File: file, Locator: loc}, nil
+	}
+}
+func (t *stream) Checkpoint() source.Checkpoint { return source.Checkpoint{Snapshot: t.fp} }
+func (t *stream) Close() error {
+	t.closed = true
+	if t.f != nil {
+		return t.f.Close()
+	}
+	return nil
+}

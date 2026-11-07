@@ -1,0 +1,188 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"aluna/minerva/model"
+	"aluna/minerva/policy"
+)
+
+func searchable(e model.Event) string {
+	var b strings.Builder
+	for _, p := range e.Parts {
+		if p.Kind == "text" || p.Kind == "tool_result" {
+			b.WriteString(p.Text)
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
+}
+
+func indexEvent(ctx context.Context, tx *sql.Tx, space string, e model.Event) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM event_fts WHERE event_id=?", e.ID); err != nil {
+		return err
+	}
+	text := searchable(e)
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO event_fts(event_id,space_id,text) VALUES(?,?,?)", e.ID, space, text)
+	return err
+}
+
+func literalQuery(s string) (string, error) {
+	if len(s) > 4096 {
+		return "", fmt.Errorf("query exceeds 4096 bytes: %w", model.ErrInvalid)
+	}
+	words := strings.Fields(s)
+	if len(words) == 0 || len(words) > 32 {
+		return "", model.ErrInvalid
+	}
+	for i, w := range words {
+		words[i] = "\"" + strings.ReplaceAll(w, "\"", "\"\"") + "\""
+	}
+	return strings.Join(words, " AND "), nil
+}
+
+func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery) (model.SearchPage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	page := model.SearchPage{Route: "fts5_literal", Results: []model.Hit{}}
+	if err := s.ready(); err != nil {
+		return page, err
+	}
+	if err := s.authorize(ctx, auth, q.SpaceID, policy.SourceSearch, ""); err != nil {
+		return page, err
+	}
+	if q.Limit == 0 {
+		q.Limit = 20
+	}
+	if q.Limit < 1 || q.Limit > 100 {
+		return page, model.ErrInvalid
+	}
+	match, err := literalQuery(q.Text)
+	if err != nil {
+		return page, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.current_revision,e.conversation_id,c.title,
+ json_extract(r.body,'$.role'),r.body,r.raw,r.part_raw,r.artifact_id,bm25(event_fts)
+ FROM event_fts JOIN events e ON e.id=event_fts.event_id
+ JOIN conversations c ON c.id=e.conversation_id
+ JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
+ WHERE event_fts MATCH ? AND c.space_id=? AND event_fts.space_id=? AND e.deleted=0 AND c.deleted=0
+ AND (?='' OR c.provider=?) AND (?='' OR json_extract(r.body,'$.role')=?)
+ ORDER BY bm25(event_fts),e.id LIMIT 5001`, match, q.SpaceID, q.SpaceID, q.Provider, q.Provider, q.Role, q.Role)
+	if err != nil {
+		return page, err
+	}
+	defer rows.Close()
+	scanned := 0
+	for rows.Next() {
+		scanned++
+		if scanned > 5000 {
+			page.Truncated = true
+			break
+		}
+		var h model.Hit
+		var body, raw, partRaw []byte
+		var artifact string
+		if err := rows.Scan(&h.Ref.EventID, &h.Ref.Revision, &h.ConversationID, &h.Title, &h.Role, &body, &raw, &partRaw, &artifact, &h.Score); err != nil {
+			return page, err
+		}
+		if err := s.authorize(ctx, auth, q.SpaceID, policy.SourceRead, h.Ref.EventID); err != nil {
+			if ctx.Err() != nil {
+				return page, ctx.Err()
+			}
+			continue
+		}
+		if len(page.Results) == q.Limit {
+			page.Truncated = true
+			break
+		}
+		e, err := decodeEvent(body, raw, partRaw, h.Ref.Revision, artifact, "")
+		if err != nil {
+			return page, err
+		}
+		text := searchable(e)
+		if len(text) > 1200 {
+			text = text[:1200]
+			for !utf8.ValidString(text) {
+				text = text[:len(text)-1]
+			}
+		}
+		h.Excerpt = text
+		h.Representation = "canonical_text"
+		page.Results = append(page.Results, h)
+	}
+	if err := rows.Err(); err != nil {
+		return page, err
+	}
+	page.Status = "matches"
+	if len(page.Results) == 0 {
+		page.Status = "no_matches_in_searched_scope"
+	}
+	if page.Truncated {
+		page.Status = "partial_matches"
+		if len(page.Results) == 0 {
+			page.Status = "query_limit_reached"
+		}
+	}
+	return page, nil
+}
+
+func (s *Store) Rebuild(ctx context.Context, auth model.Auth) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ready(); err != nil {
+		return err
+	}
+	if err := s.authorize(ctx, auth, "", policy.IndexRebuild, ""); err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "DELETE FROM event_fts"); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT r.body,r.raw,r.part_raw,e.current_revision,r.artifact_id,c.space_id
+ FROM events e JOIN conversations c ON c.id=e.conversation_id
+ JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
+ WHERE e.deleted=0 AND c.deleted=0`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var body, raw, partRaw []byte
+		var rev int64
+		var artifact, space string
+		if err := rows.Scan(&body, &raw, &partRaw, &rev, &artifact, &space); err != nil {
+			rows.Close()
+			return err
+		}
+		e, err := decodeEvent(body, raw, partRaw, rev, artifact, "")
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		if err := indexEvent(ctx, tx, space, e); err != nil {
+			rows.Close()
+			return err
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	if err := audit(ctx, tx, auth.Principal, "index.rebuild", ""); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

@@ -1,0 +1,130 @@
+// Package source is the public contract implemented by history adapters.
+// Adapters read immutable snapshots and emit records; they never own persistence.
+package source
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"path/filepath"
+	"time"
+
+	"aluna/minerva/model"
+)
+
+const MaxRecordBytes = 16 << 20
+
+type File struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+}
+
+type Snapshot struct {
+	Root        string       `json:"-"`
+	Files       []File       `json:"files"`
+	Fingerprint string       `json:"fingerprint"`
+	Warnings    []Diagnostic `json:"warnings,omitempty"`
+}
+
+func (s Snapshot) Path(f File) (string, error) {
+	if !filepath.IsLocal(f.Path) {
+		return "", fmt.Errorf("unsafe snapshot path: %q", f.Path)
+	}
+	return filepath.Join(s.Root, f.Path), nil
+}
+
+type Diagnostic struct {
+	Code    string `json:"code"`
+	File    string `json:"file,omitempty"`
+	Line    int    `json:"line,omitempty"`
+	Message string `json:"message"` // Never include transcript content or secrets.
+}
+
+type Manifest struct {
+	Adapter  string       `json:"adapter"`
+	Version  string       `json:"version"`
+	Files    int          `json:"files"`
+	Warnings []Diagnostic `json:"warnings,omitempty"`
+}
+
+type Checkpoint struct {
+	Snapshot string `json:"snapshot"`
+	Position int64  `json:"position"`
+}
+
+type Conversation struct {
+	Key       string
+	Title     string
+	ParentKey string
+}
+
+type Event struct {
+	Key             string
+	ConversationKey string
+	ParentKey       string
+	Ordinal         int64
+	Role            string
+	Kind            string
+	OccurredAt      *time.Time
+	Parts           []model.Part
+	Raw             json.RawMessage
+}
+
+// Exactly one of Conversation, Event, or Warning must be set.
+// File is a relative snapshot path; Locator identifies a line or provider row.
+type Record struct {
+	Conversation *Conversation
+	Event        *Event
+	Warning      *Diagnostic
+	File         string
+	Locator      string
+}
+
+type Adapter interface {
+	ID() string
+	Inspect(context.Context, Snapshot) (Manifest, error)
+	Open(context.Context, Snapshot, Checkpoint) (Stream, error)
+}
+
+// Inspect retains capture-level coverage warnings independently of the adapter.
+func Inspect(ctx context.Context, adapter Adapter, snapshot Snapshot) (Manifest, error) {
+	if adapter == nil {
+		return Manifest{}, fmt.Errorf("source adapter is required")
+	}
+	ReportProgress(ctx, Progress{Phase: Inspecting})
+	manifest, err := adapter.Inspect(ctx, snapshot)
+	warnings := make([]Diagnostic, 0, len(snapshot.Warnings)+len(manifest.Warnings))
+	warnings = append(warnings, snapshot.Warnings...)
+	manifest.Warnings = append(warnings, manifest.Warnings...)
+	return manifest, err
+}
+
+type Stream interface {
+	Next(context.Context) (Record, error) // io.EOF signals completion.
+	Checkpoint() Checkpoint
+	Close() error
+}
+
+type SliceStream struct {
+	Records     []Record
+	Position    int
+	Fingerprint string
+}
+
+func (s *SliceStream) Next(ctx context.Context) (Record, error) {
+	if err := ctx.Err(); err != nil {
+		return Record{}, err
+	}
+	if s.Position >= len(s.Records) {
+		return Record{}, io.EOF
+	}
+	r := s.Records[s.Position]
+	s.Position++
+	return r, nil
+}
+func (s *SliceStream) Checkpoint() Checkpoint {
+	return Checkpoint{Snapshot: s.Fingerprint, Position: int64(s.Position)}
+}
+func (s *SliceStream) Close() error { return nil }

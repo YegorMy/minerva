@@ -1,0 +1,342 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"aluna/minerva"
+	"aluna/minerva/internal/adapters/claude"
+	"aluna/minerva/internal/adapters/codex"
+	"aluna/minerva/internal/adapters/opencode"
+	"aluna/minerva/model"
+	"aluna/minerva/source"
+)
+
+const maxMemoryFile = 1 << 20
+
+func main() {
+	if err := execute(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "minerva:", err)
+		os.Exit(1)
+	}
+}
+
+type commandOptions struct {
+	provider, path, origin, space, query, role                  string
+	event, memory, file, destination, backup, journal, artifact string
+	limit                                                       int
+	revision                                                    int64
+	raw, confirm                                                bool
+	progress                                                    string
+}
+
+// commandFlags is shared by parsing and help generation. Flags are defined once.
+func commandFlags(name string, o *commandOptions) *flag.FlagSet {
+	f := flag.NewFlagSet(name, flag.ContinueOnError)
+	f.SetOutput(io.Discard) // flag errors can contain user-provided secret values.
+	switch name {
+	case "inspect", "import":
+		f.StringVar(&o.provider, "provider", "", "source adapter: opencode, codex, claude (required)")
+		f.StringVar(&o.path, "path", "", "explicit source file or directory (required)")
+		f.StringVar(&o.progress, "progress", "auto", "stderr progress: auto (spinner on terminals, periodic lines otherwise), always (force animation), never")
+		if name == "import" {
+			f.StringVar(&o.origin, "origin", "", "stable installation/account label; reuse on reimport (required)")
+			f.StringVar(&o.space, "space", "", "private destination namespace (required)")
+		}
+	case "search":
+		f.StringVar(&o.space, "space", "", "namespace to search (required)")
+		f.StringVar(&o.query, "query", "", "literal AND-matched words, at most 4096 bytes/32 words (required)")
+		f.StringVar(&o.provider, "provider", "", "optional source adapter filter")
+		f.StringVar(&o.role, "role", "", "optional reported speaker role filter")
+		f.IntVar(&o.limit, "limit", 20, "maximum returned results, from 1 to 100")
+	case "open":
+		f.StringVar(&o.event, "event", "", "canonical event ID returned by search (required)")
+		f.Int64Var(&o.revision, "revision", 0, "exact revision; 0 selects current")
+		f.BoolVar(&o.raw, "raw", false, "write exact original event JSON instead of the canonical JSON envelope")
+	case "memory write":
+		f.StringVar(&o.file, "file", "", "knowledge-write JSON file, at most 1 MiB (required)")
+	case "memory history":
+		f.StringVar(&o.memory, "id", "", "canonical knowledge-item ID (required)")
+	case "delete":
+		f.StringVar(&o.artifact, "artifact", "", "whole captured artifact ID from source opening (required)")
+		f.BoolVar(&o.confirm, "confirm", false, "explicitly authorize irreversible managed-content deletion (required)")
+	case "backup":
+		f.StringVar(&o.destination, "to", "", "new backup directory; existing destinations refused (required)")
+	case "restore":
+		f.StringVar(&o.backup, "from", "", "verified backup directory (required)")
+		f.StringVar(&o.journal, "journal", "", "trusted CURRENT deletion journal, not a stale backup copy (required)")
+	case "export":
+		f.StringVar(&o.space, "space", "", "one namespace to export (required)")
+		f.StringVar(&o.destination, "to", "", "new portable JSONL file; existing files refused (required)")
+	}
+	return f
+}
+
+func execute(args []string, out, errOut io.Writer) (err error) {
+	global := flag.NewFlagSet("minerva", flag.ContinueOnError)
+	global.SetOutput(io.Discard)
+	data := global.String("data", "", "Minerva data directory; must precede command")
+	if parseErr := global.Parse(args); errors.Is(parseErr, flag.ErrHelp) {
+		return writeHelp(out, "root")
+	} else if parseErr != nil {
+		return errors.New("invalid global flags; run minerva --help")
+	}
+	args = global.Args()
+	if len(args) == 0 {
+		return writeHelp(out, "root")
+	}
+	name, rest := args[0], args[1:]
+	if (name == "memory" || name == "index") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+		name += " " + rest[0]
+		rest = rest[1:]
+	}
+	if _, ok := commandHelp[name]; !ok {
+		return errors.New("unknown command; run minerva --help")
+	}
+	o := commandOptions{}
+	fs := commandFlags(name, &o)
+	if parseErr := fs.Parse(rest); errors.Is(parseErr, flag.ErrHelp) {
+		return writeHelp(out, name)
+	} else if parseErr != nil || fs.NArg() != 0 {
+		return errors.New("invalid command arguments; run command --help")
+	}
+	if name == "memory" || name == "index" {
+		return writeHelp(out, name)
+	}
+	if err := validate(name, o); err != nil {
+		return err
+	}
+	if name == "restore" && *data == "" {
+		return errors.New("restore requires an explicit --data NEW_DIRECTORY before the command")
+	}
+	if *data == "" {
+		*data, err = defaultData()
+		if err != nil {
+			return err
+		}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if name == "inspect" || name == "import" {
+		var finish func(error)
+		ctx, finish = startProgress(ctx, errOut, name, o.progress)
+		defer func() { finish(err) }()
+	}
+	auth := model.Auth{Principal: "local-owner", Owner: true, Writable: true}
+	if name == "inspect" {
+		snapshot, cleanup, err := source.Capture(ctx, o.path, o.provider)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		manifest, err := source.Inspect(ctx, adapter(o.provider), snapshot)
+		if err != nil {
+			return err
+		}
+		return encode(out, manifest)
+	}
+	if name == "restore" {
+		if err := minerva.Restore(ctx, o.backup, *data, o.journal); err != nil {
+			return err
+		}
+		return encode(out, map[string]string{"status": "restored"})
+	}
+	var write model.MemoryWrite
+	if name == "memory write" {
+		write, err = readMemory(o.file)
+		if err != nil {
+			return err
+		}
+	}
+	svc, err := minerva.Open(ctx, *data)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := svc.Close(); err == nil {
+			err = closeErr
+		}
+	}()
+	switch name {
+	case "import":
+		r, err := svc.ImportPath(ctx, auth, o.provider, o.origin, o.space, o.path)
+		if err != nil {
+			return err
+		}
+		return encode(out, r)
+	case "search":
+		p, err := svc.SearchSources(ctx, auth, model.SearchQuery{Text: o.query, SpaceID: o.space, Provider: o.provider, Role: o.role, Limit: o.limit})
+		if err != nil {
+			return err
+		}
+		return encode(out, p)
+	case "open":
+		e, err := svc.OpenSource(ctx, auth, model.SourceRef{EventID: o.event, Revision: o.revision})
+		if err != nil {
+			return err
+		}
+		if o.raw {
+			if len(e.Raw) == 0 {
+				return errors.New("original event JSON unavailable")
+			}
+			_, err = out.Write(e.Raw)
+			return err
+		}
+		return encode(out, e)
+	case "memory write":
+		m, err := svc.WriteMemory(ctx, auth, write)
+		if err != nil {
+			return err
+		}
+		return encode(out, m)
+	case "memory history":
+		h, err := svc.MemoryHistory(ctx, auth, o.memory)
+		if err != nil {
+			return err
+		}
+		return encode(out, h)
+	case "delete":
+		r, err := svc.DeleteArtifact(ctx, auth, o.artifact)
+		if err != nil {
+			return err
+		}
+		return encode(out, r)
+	case "index rebuild":
+		err = svc.RebuildIndex(ctx, auth)
+	case "backup":
+		err = svc.Backup(ctx, auth, o.destination)
+	case "export":
+		err = svc.Export(ctx, auth, o.space, o.destination)
+	}
+	if err != nil {
+		return err
+	}
+	return encode(out, map[string]string{"status": "completed", "operation": name})
+}
+
+func validate(name string, o commandOptions) error {
+	required := func(value, flagName string) error {
+		if strings.TrimSpace(value) == "" {
+			return fmt.Errorf("required option --%s is missing; run command --help", flagName)
+		}
+		return nil
+	}
+	var pairs [][2]string
+	switch name {
+	case "inspect", "import":
+		if o.progress != "auto" && o.progress != "always" && o.progress != "never" {
+			return errors.New("--progress must be auto, always, or never")
+		}
+		if adapter(o.provider) == nil {
+			return errors.New("--provider must be opencode, codex, or claude")
+		}
+		pairs = append(pairs, [2]string{o.path, "path"})
+		if name == "import" {
+			pairs = append(pairs, [2]string{o.origin, "origin"}, [2]string{o.space, "space"})
+		}
+	case "search":
+		pairs = append(pairs, [2]string{o.space, "space"}, [2]string{o.query, "query"})
+		if o.limit < 1 || o.limit > 100 {
+			return errors.New("--limit must be between 1 and 100")
+		}
+		if len(o.query) > 4096 || len(strings.Fields(o.query)) > 32 {
+			return errors.New("query exceeds 4096 bytes or 32 words")
+		}
+		if o.provider != "" && adapter(o.provider) == nil {
+			return errors.New("unsupported --provider filter")
+		}
+	case "open":
+		pairs = append(pairs, [2]string{o.event, "event"})
+		if o.revision < 0 {
+			return errors.New("--revision must not be negative")
+		}
+	case "memory write":
+		pairs = append(pairs, [2]string{o.file, "file"})
+	case "memory history":
+		pairs = append(pairs, [2]string{o.memory, "id"})
+	case "delete":
+		pairs = append(pairs, [2]string{o.artifact, "artifact"})
+		if !o.confirm {
+			return errors.New("deletion requires explicit --confirm; run minerva delete --help")
+		}
+	case "backup":
+		pairs = append(pairs, [2]string{o.destination, "to"})
+	case "restore":
+		pairs = append(pairs, [2]string{o.backup, "from"}, [2]string{o.journal, "journal"})
+	case "export":
+		pairs = append(pairs, [2]string{o.space, "space"}, [2]string{o.destination, "to"})
+	}
+	for _, p := range pairs {
+		if err := required(p[0], p[1]); err != nil {
+			return err
+		}
+	}
+	if len(o.origin) > 256 || len(o.space) > 256 {
+		return errors.New("origin/space exceeds 256 bytes")
+	}
+	return nil
+}
+
+func defaultData() (string, error) {
+	if xdg := os.Getenv("XDG_DATA_HOME"); xdg != "" {
+		return filepath.Join(xdg, "minerva"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", errors.New("cannot determine home directory")
+	}
+	return filepath.Join(home, ".local", "share", "minerva"), nil
+}
+
+func readMemory(path string) (model.MemoryWrite, error) {
+	var w model.MemoryWrite
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return w, errors.New("knowledge input must be a readable regular JSON file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return w, errors.New("cannot open knowledge input")
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxMemoryFile+1))
+	if err != nil {
+		return w, errors.New("cannot read knowledge input")
+	}
+	if len(b) > maxMemoryFile {
+		return w, errors.New("knowledge input exceeds 1 MiB")
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&w); err != nil {
+		return w, errors.New("invalid knowledge-write JSON; see memory write --help")
+	}
+	if err := d.Decode(new(any)); err != io.EOF {
+		return w, errors.New("unexpected trailing knowledge JSON")
+	}
+	return w, nil
+}
+
+func adapter(provider string) source.Adapter {
+	switch provider {
+	case "claude":
+		return claude.New()
+	case "codex":
+		return codex.New()
+	case "opencode":
+		return opencode.New()
+	}
+	return nil
+}
+
+func encode(w io.Writer, v any) error { return json.NewEncoder(w).Encode(v) }

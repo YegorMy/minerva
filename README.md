@@ -1,0 +1,135 @@
+# Minerva
+
+Minerva is a local, model-independent store for conversation evidence and curated knowledge. It provides a Go API and a small local CLI; it does not run a server or make network calls.
+
+## Quick start
+
+Requires Go 1.26 or newer. The demo transcript is synthetic and contains no private data.
+
+From the Aluna workspace root, enter the standalone module first:
+
+```sh
+cd minerva
+go run ./cmd/minerva --help
+go run ./cmd/minerva inspect --provider claude --path testdata/demo
+go run ./cmd/minerva --data ./data import --provider claude --path testdata/demo --origin demo-project --space demo
+go run ./cmd/minerva --data ./data search --space demo --query "local project note"
+```
+
+Use the event ID returned by search to explicitly view transcript content (search results and open are intentionally content-revealing operations):
+
+```sh
+go run ./cmd/minerva --data ./data open --event EVENT_ID
+```
+
+## Import your OpenCode and Claude Code history
+
+Run these from the `minerva` module directory. Start with a single Claude JSONL
+file if you want a small trial; a whole directory imports all selected transcripts.
+Pause active Claude Code sessions first: changing files are rejected during capture.
+The original files are not edited. Capture/import retains private local copies.
+Nested symbolic links are skipped without following their targets. `inspect`
+reports each as a `skipped_symlink` warning, and import includes the warning count.
+An explicitly selected symlink root is still rejected; select its real path instead.
+
+`inspect` and `import` show live progress on **stderr**: discovery, capture, record
+inspection, and (for import) artifact storage and event processing. A terminal gets
+an animated spinner; redirected stderr gets periodic plain updates. File/byte and
+record counts are measured, and elapsed time keeps updating during slow files.
+SQLite backup byte totals are left unknown because committed WAL data can change
+the final snapshot size. JSON output stays on stdout and remains pipe-friendly.
+
+Use `--progress never` for silence or `--progress always` to force animation.
+Progress displays source filenames but never transcript bodies. Ctrl-C cancels
+inspection and cleans up the temporary capture.
+Go embedders can observe the same updates with `source.WithProgress(ctx, observer)`;
+the library itself never prints progress.
+
+```sh
+go run ./cmd/minerva inspect --provider claude --path "$HOME/.claude/projects" --progress auto
+go run ./cmd/minerva inspect --provider claude --path "$HOME/.claude/projects" --progress never > inspection.json
+```
+
+```sh
+OPENCODE_DB="$(opencode debug paths db)"
+go run ./cmd/minerva inspect --provider opencode --path "$OPENCODE_DB"
+go run ./cmd/minerva --data ./data import --provider opencode --path "$OPENCODE_DB" --origin my-mac --space personal
+
+go run ./cmd/minerva inspect --provider claude --path "$HOME/.claude/projects"
+go run ./cmd/minerva --data ./data import --provider claude --path "$HOME/.claude/projects" --origin my-mac --space personal
+
+go run ./cmd/minerva --data ./data search --space personal --query "Minerva"
+go run ./cmd/minerva --data ./data open --event EVENT_ID
+```
+
+Replace `EVENT_ID` with a search result's `ref.event_id`. Keep `--origin` and
+`--space` unchanged when reimporting the same installation. Search is literal
+token matching: try distinctive words from the original conversation, not a
+natural-language question. Separate provider/role filters are optional.
+
+```sh
+mkdir -p exports
+go run ./cmd/minerva --data ./data export --space personal --to ./exports/personal.jsonl
+go run ./cmd/minerva --data ./data backup --to ./backups/first
+go run ./cmd/minerva --data ./recovered restore --from ./backups/first --journal ./data/deletions.jsonl
+```
+
+Exported JSONL is portable inspection data, not yet a reimportable Minerva format.
+Backup/restore provides full recovery. Destinations must be new; the restore journal
+must be the trusted current copy. Exports, backups, and imported artifacts contain
+private plaintext—use an encrypted volume. Run any command with `--help` or `-h`
+for its complete options and safety notes.
+
+Write memory from a JSON file (maximum 1 MiB), for example:
+
+```json
+{
+  "space_id": "demo",
+  "kind": "decision",
+  "status": "active",
+  "statement": "Keep project notes in the documented local notes file.",
+  "source_refs": [],
+  "request_id": "demo-note-1"
+}
+```
+
+```sh
+go run ./cmd/minerva --data ./data memory write --file memory.json
+go run ./cmd/minerva --data ./data memory history --id MEMORY_ID
+```
+
+Global `--data PATH` must appear before the command. Default storage is `$XDG_DATA_HOME/minerva`, or `~/.local/share/minerva` when XDG_DATA_HOME is unset. Every command and nested group supports `--help` and `-h`; help is side-effect-free. `delete --artifact ID --confirm` deletes/quarantines the entire captured artifact, not an individual message.
+
+Portable JSONL export is space-scoped and private. It includes canonical records and exact raw event JSON, but not original artifact blob files; canonical export cannot yet be reimported. Use backup/restore for full database and blob recovery. Backup journal/latestness remains the caller's responsibility. Search uses literal AND matching, returns up to 100 results and scans at most 5000 candidates; pagination cursors are not available. Capture limit is 20 GiB and JSONL line limit 16 MiB. `open --raw` emits original event JSON bytes when available; raw event data and raw artifacts are distinct.
+
+## Current scope and security
+
+- Supported sources: OpenCode V2 SQLite snapshots (not exports), Codex rollout JSONL, and Claude Code JSONL. Codex metadata databases may be captured but are not interpreted; database-only transcript import is not supported.
+- Imports replay from the beginning and are idempotent. A changed capture is reconciled on replay; the adapters do not resume from arbitrary incremental offsets.
+- Search combines lexical matching with token matching. It does not provide vector search or cross-language semantic matching. No vector backend is currently included, though public storage interfaces allow alternate implementations.
+- The CLI is a trusted, single-owner local capability (`local-owner`) running in-process, with an injectable public policy gate (`minerva.WithPolicyGate`) for host integration. This is not a multi-user ACL system or a security sandbox against hostile code in the same process. There is no remote authentication or provider runtime dependency.
+- Captured raw artifacts are retained as plaintext. Protect Minerva data with an encrypted volume and suitable filesystem permissions; do not import sources you are not willing to retain locally.
+- Scope uses provider-native IDs plus the explicitly supplied stable origin. Do not rely on automatic private-data discovery: source paths are always explicit.
+
+## Go API
+
+```go
+ctx := context.Background()
+svc, err := minerva.Open(ctx, dataDir)
+if err != nil { return err }
+defer svc.Close()
+auth := model.Auth{Principal: "local-owner", Owner: true, Writable: true}
+receipt, err := svc.ImportPath(ctx, auth, "claude", "project-origin", "project-space", sourcePath)
+```
+
+The public `source.Adapter`, `storage.Repository`, `storage.SearchBackend`, and `storage.BlobStore` contracts permit custom adapters and persistence implementations. The bundled service uses SQLite/FTS5 and a local blob store.
+
+## Development
+
+```sh
+make fmt vet test race build portability vuln
+```
+
+The workflow under `.github/workflows` is for this module as a standalone checkout.
+If the enclosing Aluna directory becomes the repository root, its root workflow
+must invoke these checks with `minerva` as the working directory.

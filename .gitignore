@@ -1,0 +1,12 @@
+/bin/
+/data/
+/minerva-data/
+/backups/
+/exports/
+/private/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+coverage.out
+.DS_Store

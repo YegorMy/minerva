@@ -1,0 +1,2 @@
+{"type":"user","uuid":"demo-user-1","sessionId":"demo-session","timestamp":"2026-01-01T12:00:00Z","message":{"role":"user","content":"How do I keep a local project note?"}}
+{"type":"assistant","uuid":"demo-assistant-1","parentUuid":"demo-user-1","sessionId":"demo-session","timestamp":"2026-01-01T12:00:02Z","message":{"role":"assistant","content":"Store the note in the project's documented local notes file."}}

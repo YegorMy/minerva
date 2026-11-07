@@ -1,0 +1,134 @@
+// Package minerva provides local, model-independent evidence and knowledge storage.
+// Auth values are trusted capabilities: this library is not a sandbox for hostile
+// code in the same process. Remote authentication is intentionally not provided.
+package minerva
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"aluna/minerva/internal/adapters/claude"
+	"aluna/minerva/internal/adapters/codex"
+	"aluna/minerva/internal/adapters/opencode"
+	"aluna/minerva/internal/app"
+	"aluna/minerva/internal/storage/blobfs"
+	"aluna/minerva/internal/storage/sqlite"
+	"aluna/minerva/model"
+	"aluna/minerva/policy"
+	"aluna/minerva/source"
+	"aluna/minerva/storage"
+)
+
+type Service struct {
+	core *app.Service
+	gate policy.Gate
+}
+
+type config struct{ gate policy.Gate }
+type Option func(*config) error
+
+// WithPolicyGate adds a host safety gate after the local capability ceiling.
+// The gate must not call back into the same Service (authorization is synchronous).
+func WithPolicyGate(g policy.Gate) Option {
+	return func(c *config) error {
+		if g == nil {
+			return fmt.Errorf("policy gate must not be nil")
+		}
+		c.gate = g
+		return nil
+	}
+}
+
+// Open uses the bundled SQLite/FTS5/blob implementation and all three adapters.
+func Open(ctx context.Context, dataDir string, options ...Option) (*Service, error) {
+	c := config{}
+	for _, option := range options {
+		if option == nil {
+			return nil, fmt.Errorf("nil option")
+		}
+		if err := option(&c); err != nil {
+			return nil, err
+		}
+	}
+	if info, err := os.Lstat(dataDir); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("data directory must not be a symlink")
+	}
+	blobs, err := blobfs.New(filepath.Join(dataDir, "blobs"))
+	if err != nil {
+		return nil, err
+	}
+	repo, err := sqlite.Open(ctx, dataDir, blobs, c.gate)
+	if err != nil {
+		return nil, err
+	}
+	s, err := New(repo, repo, blobs, opencode.New(), codex.New(), claude.New())
+	if err != nil {
+		repo.Close()
+		return nil, err
+	}
+	s.gate = c.gate
+	return s, nil
+}
+
+// New permits explicit substitution of persistence, search, and source adapters.
+func New(repo storage.Repository, search storage.SearchBackend, blobs storage.BlobStore, adapters ...source.Adapter) (*Service, error) {
+	core, err := app.New(repo, search, blobs, adapters...)
+	if err != nil {
+		return nil, err
+	}
+	return &Service{core: core}, nil
+}
+
+func (s *Service) Close() error { return s.core.Repo.Close() }
+
+func (s *Service) InspectPath(ctx context.Context, provider, path string) (source.Manifest, error) {
+	a, err := s.core.Adapter(provider)
+	if err != nil {
+		return source.Manifest{}, err
+	}
+	snapshot, cleanup, err := source.Capture(ctx, path, provider)
+	if err != nil {
+		return source.Manifest{}, err
+	}
+	defer cleanup()
+	return source.Inspect(ctx, a, snapshot)
+}
+
+func (s *Service) ImportPath(ctx context.Context, auth model.Auth, provider, origin, space, path string) (model.ImportReceipt, error) {
+	if err := policy.Authorize(ctx, s.gate, policy.Request{Auth: auth, SpaceID: space, Operation: policy.SourceIngest}); err != nil {
+		return model.ImportReceipt{}, err
+	}
+	if _, err := s.core.Adapter(provider); err != nil {
+		return model.ImportReceipt{}, err
+	}
+	snapshot, cleanup, err := source.Capture(ctx, path, provider)
+	if err != nil {
+		return model.ImportReceipt{}, err
+	}
+	defer cleanup()
+	return s.core.Import(ctx, auth, provider, origin, space, snapshot)
+}
+
+func (s *Service) ImportSnapshot(ctx context.Context, auth model.Auth, provider, origin, space string, snapshot source.Snapshot) (model.ImportReceipt, error) {
+	return s.core.Import(ctx, auth, provider, origin, space, snapshot)
+}
+func (s *Service) OpenSource(ctx context.Context, auth model.Auth, ref model.SourceRef) (model.Event, error) {
+	return s.core.Repo.OpenEvent(ctx, auth, ref)
+}
+func (s *Service) SearchSources(ctx context.Context, auth model.Auth, q model.SearchQuery) (model.SearchPage, error) {
+	return s.core.Search.Search(ctx, auth, q)
+}
+func (s *Service) WriteMemory(ctx context.Context, auth model.Auth, w model.MemoryWrite) (model.Memory, error) {
+	return s.core.Write(ctx, auth, w)
+}
+func (s *Service) MemoryHistory(ctx context.Context, auth model.Auth, id string) ([]model.Memory, error) {
+	return s.core.Repo.MemoryHistory(ctx, auth, id)
+}
+func (s *Service) DeleteArtifact(ctx context.Context, auth model.Auth, id string) (storage.DeleteReceipt, error) {
+	return s.core.Delete(ctx, auth, id)
+}
+func (s *Service) RebuildIndex(ctx context.Context, auth model.Auth) error {
+	return s.core.Search.Rebuild(ctx, auth)
+}

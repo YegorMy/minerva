@@ -1,0 +1,207 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"aluna/minerva/internal/app"
+	"aluna/minerva/model"
+	"aluna/minerva/policy"
+)
+
+type deletionEntry struct {
+	ArtifactID string   `json:"artifact_id"`
+	Artifacts  []string `json:"artifacts"`
+	SpaceID    string   `json:"space_id"`
+	Events     []string `json:"events"`
+	Memories   []string `json:"memories"`
+	Principal  string   `json:"principal"`
+}
+
+func (s *Store) DeleteArtifact(ctx context.Context, auth model.Auth, id string) (app.DeleteReceipt, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := app.DeleteReceipt{ArtifactID: id, ExternalCopies: "not_managed", PhysicalPurge: "pending"}
+	if err := s.ready(); err != nil {
+		return r, err
+	}
+	// Destructive control-plane authority is not implied by ordinary scoped writes.
+	if !auth.Owner || auth.Principal == "" {
+		return r, model.ErrDenied
+	}
+	var space string
+	err := s.db.QueryRowContext(ctx, "SELECT space_id FROM artifacts WHERE id=?", id).Scan(&space)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, model.ErrNotFound
+	}
+	if err != nil {
+		return r, err
+	}
+	if err := s.authorize(ctx, auth, space, policy.ArtifactDelete, id); err != nil {
+		return r, err
+	}
+	entry := deletionEntry{ArtifactID: id, SpaceID: space, Principal: auth.Principal}
+	rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT event_id FROM occurrences WHERE artifact_id=? LIMIT 100001", id)
+	if err != nil {
+		return r, err
+	}
+	for rows.Next() {
+		var event string
+		if err := rows.Scan(&event); err != nil {
+			rows.Close()
+			return r, err
+		}
+		entry.Events = append(entry.Events, event)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return r, err
+	}
+	if len(entry.Events) > 100000 {
+		return r, fmt.Errorf("deletion exceeds prototype event budget")
+	}
+	rows, err = s.db.QueryContext(ctx, `SELECT DISTINCT artifact_id FROM occurrences WHERE event_id IN
+ (SELECT event_id FROM occurrences WHERE artifact_id=?) ORDER BY artifact_id`, id)
+	if err != nil {
+		return r, err
+	}
+	for rows.Next() {
+		var artifact string
+		if err := rows.Scan(&artifact); err != nil {
+			rows.Close()
+			return r, err
+		}
+		entry.Artifacts = append(entry.Artifacts, artifact)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return r, err
+	}
+	if len(entry.Artifacts) == 0 {
+		entry.Artifacts = []string{id}
+	}
+	// The entire dependency history is protected, not just currently cited refs.
+	rows, err = s.db.QueryContext(ctx, `SELECT DISTINCT m.item_id FROM memory_refs m JOIN occurrences o ON o.event_id=m.event_id WHERE o.artifact_id=?`, id)
+	if err != nil {
+		return r, err
+	}
+	for rows.Next() {
+		var mem string
+		if err := rows.Scan(&mem); err != nil {
+			rows.Close()
+			return r, err
+		}
+		entry.Memories = append(entry.Memories, mem)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return r, err
+	}
+	// Journal first: replay after process failure must never revive denied content.
+	if err := json.NewEncoder(s.journal).Encode(entry); err != nil {
+		s.quarantined = true
+		return r, err
+	}
+	if err := s.journal.Sync(); err != nil {
+		s.quarantined = true
+		return r, err
+	}
+	if err := s.applyDeletion(ctx, entry); err != nil {
+		s.quarantined = true
+		return r, err
+	}
+	r.Events = len(entry.Events)
+	r.Memories = len(entry.Memories)
+	r.ServingDenied = true
+	if err := s.purgeDeleted(ctx); err == nil {
+		r.PhysicalPurge = "managed_blob_files_removed; filesystem_remnants_not_guaranteed"
+	}
+	return r, nil
+}
+
+func (s *Store) applyDeletion(ctx context.Context, e deletionEntry) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	artifacts := e.Artifacts
+	if len(artifacts) == 0 {
+		artifacts = []string{e.ArtifactID}
+	}
+	for _, id := range artifacts {
+		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO tombstones(kind,id,space_id) VALUES('artifact',?,?)", id, e.SpaceID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE artifacts SET deleted=1 WHERE id=?", id); err != nil {
+			return err
+		}
+	}
+	// Other archived occurrences also contain the same denied event. Deny their
+	// raw artifacts conservatively rather than leave a recoverable secret copy.
+	for _, id := range e.Events {
+		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO tombstones(kind,id,space_id) VALUES('event',?,?)", id, e.SpaceID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE events SET deleted=1 WHERE id=?", id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM event_fts WHERE event_id=?", id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM occurrences WHERE event_id=?", id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM event_revisions WHERE event_id=?", id); err != nil {
+			return err
+		}
+	}
+	for _, id := range e.Memories {
+		if _, err := tx.ExecContext(ctx, "UPDATE memory_items SET quarantined=1 WHERE id=?", id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE memory_revisions SET body='{}' WHERE item_id=?", id); err != nil {
+			return err
+		}
+	}
+	if err := audit(ctx, tx, e.Principal, "artifact.delete", e.ArtifactID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) purgeDeleted(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, "SELECT blob FROM artifacts WHERE deleted=1")
+	if err != nil {
+		return err
+	}
+	var refs []string
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			rows.Close()
+			return err
+		}
+		refs = append(refs, ref)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	if s.blobs != nil {
+		for _, ref := range refs {
+			if err := s.blobs.Remove(ref); err != nil {
+				return err
+			}
+		}
+	}
+	_, err = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	return err
+}
