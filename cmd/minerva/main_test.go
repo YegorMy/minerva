@@ -37,6 +37,25 @@ func TestDeleteRequiresConfirm(t *testing.T) {
 	}
 }
 
+func TestHelpListsChatGPTProvider(t *testing.T) {
+	for _, path := range [][]string{{}, {"inspect"}, {"import"}} {
+		var out, stderr bytes.Buffer
+		if e := execute(append(append([]string{"--data", filepath.Join(t.TempDir(), "none")}, path...), "--help"), &out, &stderr); e != nil {
+			t.Fatal(e)
+		}
+		if !strings.Contains(strings.ToLower(out.String()), "chatgpt") {
+			t.Fatalf("help %v omits chatgpt provider", path)
+		}
+	}
+	var out, stderr bytes.Buffer
+	if e := execute([]string{}, &out, &stderr); e == nil {
+		_ = e
+	}
+	if e := execute([]string{"inspect", "--provider", "nope", "--path", "x"}, &out, &stderr); e == nil || !strings.Contains(e.Error(), "chatgpt") {
+		t.Fatalf("provider validation message: %v", e)
+	}
+}
+
 func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 	paths := [][]string{{}, {"inspect"}, {"import"}, {"search"}, {"open"}, {"memory"}, {"memory", "write"}, {"memory", "history"}, {"index"}, {"index", "rebuild"}, {"delete"}, {"backup"}, {"restore"}, {"export"}}
 	for _, path := range paths {
