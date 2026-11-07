@@ -177,41 +177,42 @@ func ensureConversationContext(ctx context.Context, tx *sql.Tx, c model.Conversa
 	return err
 }
 
-// ensureContexts creates the root context and, after an upgrade from a
-// pre-context schema, the contexts of already imported conversations.
-func (s *Store) ensureContexts(ctx context.Context, backfill bool) error {
+// ensureContexts runs on every Open and is idempotent: it creates the root
+// context and the context of every conversation that lacks one (anti-join on the
+// unique key), so an interrupted upgrade or lost row heals itself.
+func (s *Store) ensureContexts(ctx context.Context) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO contexts(id,kind,label,external_provider,external_key,created_at) VALUES(?,?,?,?,?,?)`,
-		app.RootContextID(), model.ContextRoot, "root", "", "", time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		app.RootContextID(), model.ContextRoot, "root", "", "", now); err != nil {
 		return err
 	}
-	if backfill {
-		rows, err := tx.QueryContext(ctx, "SELECT id,provider,title FROM conversations")
-		if err != nil {
+	rows, err := tx.QueryContext(ctx, `SELECT c.id,c.provider,c.title FROM conversations c
+ WHERE NOT EXISTS(SELECT 1 FROM contexts x WHERE x.kind=? AND x.external_provider=c.provider AND x.external_key=c.id)`, model.ContextConversation)
+	if err != nil {
+		return err
+	}
+	var missing []model.Conversation
+	for rows.Next() {
+		var c model.Conversation
+		if err := rows.Scan(&c.ID, &c.Provider, &c.Title); err != nil {
+			rows.Close()
 			return err
 		}
-		var convs []model.Conversation
-		for rows.Next() {
-			var c model.Conversation
-			if err := rows.Scan(&c.ID, &c.Provider, &c.Title); err != nil {
-				rows.Close()
-				return err
-			}
-			convs = append(convs, c)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
+		missing = append(missing, c)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, c := range missing {
+		if err := ensureConversationContext(ctx, tx, c); err != nil {
 			return err
-		}
-		for _, c := range convs {
-			if err := ensureConversationContext(ctx, tx, c); err != nil {
-				return err
-			}
 		}
 	}
 	return tx.Commit()

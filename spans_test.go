@@ -346,10 +346,16 @@ func TestContextsAndActiveLeaf(t *testing.T) {
 	if want := app.EventID("personal", "spanfix", "origin", "c1", "b"); leaf != want {
 		t.Fatalf("active leaf %q want %q", leaf, want)
 	}
-	// An import without leaf information must not erase a known leaf.
-	e.importSpans("", spanEvent{"a", []string{"x"}})
-	if err := db.QueryRow(`SELECT active_leaf_event_id FROM conversations WHERE id=?`, convID).Scan(&leaf); err != nil || leaf == "" {
-		t.Fatalf("leaf erased: %q %v", leaf, err)
+	// The column mirrors the provider's current selection: an import without a
+	// leaf clears it, and a later import with a leaf restores it.
+	known := leaf
+	e.importSpans("", spanEvent{"a", []string{"x"}}, spanEvent{"b", []string{"y"}})
+	if err := db.QueryRow(`SELECT active_leaf_event_id FROM conversations WHERE id=?`, convID).Scan(&leaf); err != nil || leaf != "" {
+		t.Fatalf("leaf not cleared: %q %v", leaf, err)
+	}
+	e.importSpans("b", spanEvent{"a", []string{"x"}}, spanEvent{"b", []string{"y"}})
+	if err := db.QueryRow(`SELECT active_leaf_event_id FROM conversations WHERE id=?`, convID).Scan(&leaf); err != nil || leaf != known {
+		t.Fatalf("leaf not restored: %q %v", leaf, err)
 	}
 	// A leaf event can be resolved through the lookup identity.
 	if h, err := e.s.LookupCurrent(ctx, owner, lookupKey("b")); err != nil || h.EventID != leaf {
@@ -388,5 +394,49 @@ func TestOpenConversationActiveLeaf(t *testing.T) {
 	}
 	if _, err := e.s.OpenConversation(ctx, model.Auth{Principal: "scoped", Spaces: []string{"other"}}, convID); !errors.Is(err, model.ErrDenied) {
 		t.Fatalf("scope: %v", err)
+	}
+}
+
+func TestContextRepairOnOpen(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	blobs, err := blobfs.New(filepath.Join(root, "blobs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := sqlite.Open(ctx, root, blobs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := minerva.New(repo, repo, blobs, spanAdapter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &spanEnv{t: t, s: s, root: root}
+	e.importSpans("", spanEvent{"a", []string{"x"}})
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate v3 committed without the backfill.
+	db := openRaw(t, e)
+	if _, err := db.Exec(`DELETE FROM contexts`); err != nil {
+		t.Fatal(err)
+	}
+	counts := func() (n int) {
+		if err := db.QueryRow(`SELECT count(*) FROM contexts`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	for round := 0; round < 2; round++ {
+		blobs, _ := blobfs.New(filepath.Join(root, "blobs"))
+		repo, err := sqlite.Open(ctx, root, blobs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := counts(); n != 2 {
+			t.Fatalf("round %d: contexts=%d want root+conversation", round, n)
+		}
+		repo.Close()
 	}
 }

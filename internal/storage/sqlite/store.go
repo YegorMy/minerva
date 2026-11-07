@@ -92,7 +92,6 @@ func Open(ctx context.Context, root string, blobs app.BlobStore, gates ...policy
 	if version < 0 || version > migrations.Version {
 		return nil, fmt.Errorf("unsupported schema version %d", version)
 	}
-	upgraded := version
 	for version < migrations.Version {
 		var tx *sql.Tx
 		tx, err = s.db.BeginTx(ctx, nil)
@@ -108,7 +107,7 @@ func Open(ctx context.Context, root string, blobs app.BlobStore, gates ...policy
 		}
 		version++
 	}
-	if err = s.ensureContexts(ctx, upgraded < 3); err != nil {
+	if err = s.ensureContexts(ctx); err != nil {
 		return nil, err
 	}
 	journalPath := filepath.Join(root, "deletions.jsonl")

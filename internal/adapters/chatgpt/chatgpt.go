@@ -135,6 +135,13 @@ func (e *elements) next(ctx context.Context) (json.RawMessage, int, error) {
 		if _, err := e.dec.Token(); err != nil {
 			return nil, 0, e.fail(ctx, "unterminated array")
 		}
+		// Only whitespace may follow the array: reject a second document or garbage.
+		if _, err := e.dec.Token(); err != io.EOF {
+			if ctx.Err() != nil {
+				return nil, 0, ctx.Err()
+			}
+			return nil, 0, fmt.Errorf("chatgpt %s: unexpected data after the top-level array", e.path)
+		}
 		return nil, 0, io.EOF
 	}
 	var raw json.RawMessage

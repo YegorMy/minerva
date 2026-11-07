@@ -308,3 +308,25 @@ func TestDeterminism(t *testing.T) {
 		}
 	}
 }
+
+func TestTrailingDataRejected(t *testing.T) {
+	good := branching(`"n3"`)
+	for name, data := range map[string]string{"garbage": "[" + good + "] SECRETTEXT", "second document": "[" + good + "]\n[" + good + "]"} {
+		s := snap(t, map[string]string{"conversations.json": data})
+		if _, err := New().Inspect(context.Background(), s); err == nil || !strings.Contains(err.Error(), "conversations.json") || strings.Contains(err.Error(), "SECRETTEXT") {
+			t.Fatalf("%s inspect: %v", name, err)
+		}
+		st, _ := New().Open(context.Background(), s, source.Checkpoint{})
+		var err error
+		for err == nil {
+			_, err = st.Next(context.Background())
+		}
+		if err == io.EOF || !strings.Contains(err.Error(), "conversations.json") || strings.Contains(err.Error(), "SECRETTEXT") {
+			t.Fatalf("%s open: %v", name, err)
+		}
+	}
+	s := snap(t, map[string]string{"conversations.json": "[" + good + "]\n  \n"})
+	if _, err := New().Inspect(context.Background(), s); err != nil {
+		t.Fatalf("trailing whitespace rejected: %v", err)
+	}
+}

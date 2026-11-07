@@ -164,9 +164,11 @@ func (s *Store) CommitBatch(ctx context.Context, auth model.Auth, run, space str
 		if c.SpaceID != space || c.ID == "" {
 			return r, model.ErrInvalid
 		}
+		// active_leaf_event_id mirrors the provider's currently selected leaf: an
+		// import that does not know it clears the column rather than keeping a stale value.
 		if _, err := tx.ExecContext(ctx, `INSERT INTO conversations(id,space_id,provider,origin,external_id,title,parent_id,active_leaf_event_id) VALUES(?,?,?,?,?,?,?,?)
  ON CONFLICT(id) DO UPDATE SET title=excluded.title,parent_id=excluded.parent_id,
- active_leaf_event_id=CASE WHEN excluded.active_leaf_event_id<>'' THEN excluded.active_leaf_event_id ELSE conversations.active_leaf_event_id END`, c.ID, c.SpaceID, c.Provider, c.Origin, c.ExternalID, c.Title, c.ParentID, c.ActiveLeafEventID); err != nil {
+ active_leaf_event_id=excluded.active_leaf_event_id`, c.ID, c.SpaceID, c.Provider, c.Origin, c.ExternalID, c.Title, c.ParentID, c.ActiveLeafEventID); err != nil {
 			return r, err
 		}
 		if err := ensureConversationContext(ctx, tx, c); err != nil {
