@@ -1,0 +1,212 @@
+[
+  {
+    "id": "F07-selected",
+    "family_id": "F07",
+    "split": "dev",
+    "kind": "branch",
+    "corpus": "base",
+    "branch": {
+      "conversation": "conv-eval",
+      "active_leaf": "a2",
+      "events": [
+        {
+          "event": "u1",
+          "parent": ""
+        },
+        {
+          "event": "a1",
+          "parent": "u1"
+        },
+        {
+          "event": "a2",
+          "parent": "u1"
+        }
+      ]
+    }
+  },
+  {
+    "id": "F07-unknown",
+    "family_id": "F07",
+    "split": "dev",
+    "kind": "branch",
+    "corpus": "unknown",
+    "branch": {
+      "conversation": "conv-eval",
+      "active_leaf": "",
+      "events": [
+        {
+          "event": "u1",
+          "parent": ""
+        },
+        {
+          "event": "a1",
+          "parent": "u1"
+        },
+        {
+          "event": "a2",
+          "parent": "u1"
+        }
+      ]
+    }
+  },
+  {
+    "id": "F08-exact-revision",
+    "family_id": "F08",
+    "split": "dev",
+    "kind": "span",
+    "corpus": "base",
+    "quote": {
+      "source": {
+        "conversation": "conv-eval",
+        "event": "u1",
+        "locator": "conversations.json#conv-eval/u1"
+      },
+      "part": 1,
+      "start": 8,
+      "end": 25,
+      "text": "память 🦉"
+    },
+    "revised_corpus": "revised"
+  },
+  {
+    "id": "F08-combining-crlf",
+    "family_id": "F08",
+    "split": "dev",
+    "kind": "span",
+    "corpus": "base",
+    "quote": {
+      "source": {
+        "conversation": "conv-eval",
+        "event": "u1",
+        "locator": "conversations.json#conv-eval/u1"
+      },
+      "part": 1,
+      "start": 26,
+      "end": 41,
+      "text": "é\r\nконец"
+    }
+  },
+  {
+    "id": "F10-delete-restore",
+    "family_id": "F10",
+    "split": "dev",
+    "kind": "lifecycle",
+    "corpus": "base",
+    "quote": {
+      "source": {
+        "conversation": "conv-eval",
+        "event": "u1",
+        "locator": "conversations.json#conv-eval/u1"
+      },
+      "part": 1,
+      "start": 8,
+      "end": 25,
+      "text": "память 🦉"
+    },
+    "query": "память"
+  },
+  {
+    "id": "F12-separate-stores",
+    "family_id": "F12",
+    "split": "dev",
+    "kind": "isolation",
+    "corpus": "base",
+    "other_corpus": "foreign",
+    "query": "zephyrcode"
+  },
+  {
+    "id": "B0-ru",
+    "family_id": "B0-scope",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "base",
+    "query": "память",
+    "query_language": "ru",
+    "supports": [
+      [
+        {
+          "conversation": "conv-eval",
+          "event": "u1"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "B0-en",
+    "family_id": "B0-scope",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "base",
+    "query": "Memory",
+    "query_language": "en",
+    "supports": [
+      [
+        {
+          "conversation": "conv-eval",
+          "event": "u1"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "B0-identifier",
+    "family_id": "B0-scope",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "base",
+    "query": "API_07",
+    "query_language": "mixed",
+    "supports": [
+      [
+        {
+          "conversation": "conv-eval",
+          "event": "u1"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "B0-morphology",
+    "family_id": "B0-scope",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "base",
+    "query": "памятях",
+    "query_language": "ru",
+    "supports": [
+      [
+        {
+          "conversation": "conv-eval",
+          "event": "u1"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "B0-cross-language",
+    "family_id": "B0-scope",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "base",
+    "query": "dark theme",
+    "query_language": "en",
+    "supports": [
+      [
+        {
+          "conversation": "conv-eval",
+          "event": "u1"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "B0-absence",
+    "family_id": "B0-absence",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "base",
+    "query": "unrecorded_unique_quartz",
+    "query_language": "en",
+    "no_match": true
+  }
+]

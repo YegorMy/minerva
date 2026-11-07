@@ -1,0 +1,75 @@
+[
+  {
+    "id": "conv-eval",
+    "title": "Synthetic Atlas conversation",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "u1"
+        ],
+        "message": null
+      },
+      "u1": {
+        "id": "u1",
+        "parent": "root",
+        "children": [
+          "a1",
+          "a2"
+        ],
+        "message": {
+          "id": "u1",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1793491200,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "В приложении Atlas нужна тёмная тема. Memory belongs to Atlas, not every app. Поговорим о памяти. API_07 remains exact.",
+              "Эхо: память 🦉 é\r\nконец"
+            ]
+          }
+        }
+      },
+      "a1": {
+        "id": "a1",
+        "parent": "u1",
+        "children": [],
+        "message": {
+          "id": "a1",
+          "author": {
+            "role": "assistant"
+          },
+          "create_time": 1793491200,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Unselected branch: propose cobalt."
+            ]
+          }
+        }
+      },
+      "a2": {
+        "id": "a2",
+        "parent": "u1",
+        "children": [],
+        "message": {
+          "id": "a2",
+          "author": {
+            "role": "assistant"
+          },
+          "create_time": 1793491200,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Selected branch: remember Atlas only."
+            ]
+          }
+        }
+      }
+    },
+    "current_node": "a2"
+  }
+]

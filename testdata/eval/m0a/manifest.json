@@ -1,0 +1,41 @@
+{
+  "schema": "minerva-eval-suite-v1",
+  "id": "m0a-synthetic",
+  "synthetic": true,
+  "corpora": [
+    {
+      "id": "base",
+      "provider": "chatgpt",
+      "origin": "eval-synthetic",
+      "space": "personal",
+      "path": "base.json",
+      "sha256": "ef063e8705350c7c7807944600bcfce48229af2ab84210ee85a79f66a5b5b8b8"
+    },
+    {
+      "id": "revised",
+      "provider": "chatgpt",
+      "origin": "eval-synthetic",
+      "space": "personal",
+      "path": "revised.json",
+      "sha256": "a4b6de8808aa17347ca60db7d22b98dcd2c5a555ddc791008d238e4d1abdae4a"
+    },
+    {
+      "id": "unknown",
+      "provider": "chatgpt",
+      "origin": "eval-synthetic",
+      "space": "personal",
+      "path": "unknown.json",
+      "sha256": "1a8a80e60ce0ffb19901ab1c1bd87168f1b7790468cfcc622a6c7e23e96c3141"
+    },
+    {
+      "id": "foreign",
+      "provider": "chatgpt",
+      "origin": "eval-synthetic",
+      "space": "personal",
+      "path": "foreign.json",
+      "sha256": "6f04cb935ce58d449a3f62537844c2d4677ef565fcd8389b3b176e585589bc17"
+    }
+  ],
+  "cases": "cases.json",
+  "limit": 20
+}
