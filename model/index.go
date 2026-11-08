@@ -229,6 +229,34 @@ type QueryPage struct {
 	Examined  int      `json:"examined"`
 }
 
+// SearchStrategy selects how SearchEvidence combines retrieval routes.
+type SearchStrategy string
+
+const (
+	// StrategyHybridRRFV1 fuses exact, lexical and vector routes with reciprocal-rank fusion v1 (k=60). It is the default.
+	StrategyHybridRRFV1 SearchStrategy = "hybrid-rrf-v1"
+	// StrategyDenseOnlyV1 ranks by the vector route alone; exact and lexical routes are not run.
+	StrategyDenseOnlyV1 SearchStrategy = "dense-only-v1"
+)
+
+// RouteDetailNotSelected marks a route the selected strategy does not run.
+const RouteDetailNotSelected = "not_selected_by_strategy"
+
+// RouteStatusDisabled is RouteStatus.Status for a route the strategy does not run.
+const RouteStatusDisabled = "disabled"
+
+// EffectiveStrategy returns the strategy a request runs: empty selects StrategyHybridRRFV1.
+// Unknown values return an error wrapping ErrInvalid; callers must check before any route or provider call.
+func EffectiveStrategy(s SearchStrategy) (SearchStrategy, error) {
+	switch s {
+	case "":
+		return StrategyHybridRRFV1, nil
+	case StrategyHybridRRFV1, StrategyDenseOnlyV1:
+		return s, nil
+	}
+	return "", fmt.Errorf("unknown search strategy: %w", ErrInvalid)
+}
+
 // SearchEvidenceRequest searches one space. Empty generation IDs mean the active ones.
 type SearchEvidenceRequest struct {
 	SpaceID           string `json:"space_id"`
@@ -240,9 +268,11 @@ type SearchEvidenceRequest struct {
 	MaxItems          int    `json:"max_items"`
 	MaxTokens         int    `json:"max_tokens"`
 	Continuation      string `json:"continuation,omitempty"`
+	// Strategy selects the retrieval strategy; empty means StrategyHybridRRFV1 (see EffectiveStrategy).
+	Strategy SearchStrategy `json:"strategy,omitempty"`
 }
 
-// RouteStatus is the state of one retrieval route; Status is ok|failed|unavailable|partial|lagging.
+// RouteStatus is the state of one retrieval route; Status is ok|failed|unavailable|partial|lagging|disabled.
 type RouteStatus struct {
 	Name             string `json:"name"`
 	Status           string `json:"status"`
@@ -270,8 +300,12 @@ type LayerCoverage struct {
 	Limitations []string `json:"limitations,omitempty"`
 }
 
+// SearchCoverage reports what a search covered and why it stopped.
 type SearchCoverage struct {
-	Snapshot         string          `json:"snapshot"`
+	Snapshot string `json:"snapshot"`
+	// Strategy is the effective strategy the search ran. The engine always sets it, and it
+	// participates in the snapshot.
+	Strategy         SearchStrategy  `json:"strategy"`
 	Routes           []RouteStatus   `json:"routes"`
 	Layers           []LayerCoverage `json:"layers"`
 	Truncated        bool            `json:"truncated"`
