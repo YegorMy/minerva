@@ -472,3 +472,15 @@ func TestConcurrentUse(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestTokenSumOverflowIsUnknown(t *testing.T) {
+	s, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"data":[{"index":0,"embedding":[1,2,3]}],"usage":{"total_tokens":9223372036854775807}}`)
+	})
+	c := cfg(s.URL)
+	c.MaxBatchInputs = 1
+	vecs, u, err := must(t, c).Embed(context.Background(), embed.KindQuery, []string{"a", "b"})
+	if err != nil || len(vecs) != 2 || u.InputTokens != nil || *u.Calls != 2 {
+		t.Fatalf("%v %+v", err, u)
+	}
+}

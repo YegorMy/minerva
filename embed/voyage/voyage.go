@@ -28,7 +28,8 @@
 //     only the variable.
 //
 // Usage: Calls counts successful HTTP requests. InputTokens sums
-// usage.total_tokens; if any batch does not report tokens, InputTokens is nil.
+// usage.total_tokens; if any batch does not report tokens, or the sum would
+// overflow int64, InputTokens is nil (unknown).
 // When Embed fails, the usage returned carries the successful call count and a
 // nil InputTokens.
 //
@@ -240,6 +241,7 @@ func (e *Embedder) Embed(ctx context.Context, kind string, texts []string) ([][]
 	out := make([][]float32, 0, len(texts))
 	var tokens int64
 	tokensKnown := true
+	overflow := false
 	for start := 0; start < len(texts); {
 		end, size := start, 0
 		for end < len(texts) && end-start < e.maxInputs && (end == start || size+len(texts[end]) <= e.maxBytes) {
@@ -257,12 +259,16 @@ func (e *Embedder) Embed(ctx context.Context, kind string, texts []string) ([][]
 		if tok == nil {
 			tokensKnown = false
 		} else {
-			tokens += *tok
+			if *tok > math.MaxInt64-tokens {
+				overflow = true
+			} else {
+				tokens += *tok
+			}
 		}
 		out = append(out, vecs...)
 		start = end
 	}
-	if !tokensKnown {
+	if !tokensKnown || overflow {
 		return out, usage(nil), nil
 	}
 	return out, usage(&tokens), nil
