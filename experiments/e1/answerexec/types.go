@@ -145,7 +145,26 @@ type Result struct {
 	AnswerSHA256    string
 	Usage           runner.Usage // of the accepted attempt, else of the last terminal attempt
 	Cost            artifact.CostRecord
+	// ProtocolErrors counts protocol_error attempts over the Key's whole attempt history,
+	// including tasks later recovered as accepted; ProtocolErrorsByClass splits them by class
+	// (ClassInvalidAnswer, ClassDuplicateCitation).
+	ProtocolErrors        int
+	ProtocolErrorsByClass map[string]int
 }
+
+// ErrNotImplemented marks checkpoint stubs.
+var ErrNotImplemented = errors.New("answerexec: not implemented")
+
+// VerifiedResults is the read-only, fully bound reader for blind packets. It constructs no
+// backend, looks up no environment or credential, dispatches nothing and mutates no ledger.
+// It rebuilds the run descriptor and plan from o (freeze sha, runner settings bytes,
+// ExpectedProfile, price table and key, ledger policy, attempt policy, Tasks) and requires
+// them to equal ANSWER-RUN.json and ANSWER-PLAN.json (ErrPlanMismatch otherwise). For every
+// accepted attempt it re-runs harness PreparedAnswer.Validate against the stored runner
+// result (status ok, task and attempt ids, started-row fingerprint and the stored payload
+// bytes) and the task's Current snapshot, so an answer that no longer validates (a changed
+// snapshot, a tampered file) is an error. Results(runDir) remains the integrity-only reader.
+func VerifiedResults(o Options) ([]Result, error) { return nil, ErrNotImplemented }
 
 // ResultsLimits are per-file byte limits for Results.
 type ResultsLimits struct {
