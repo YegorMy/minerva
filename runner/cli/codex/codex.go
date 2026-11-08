@@ -15,7 +15,7 @@ import (
 	"strings"
 
 	"aluna/minerva/runner"
-	"aluna/minerva/runner/cli/internal/common"
+	"aluna/minerva/runner/internal/common"
 	"aluna/minerva/runner/proc"
 )
 
@@ -55,7 +55,7 @@ func New(ctx context.Context, cfg Config) (*Backend, error) {
 	}
 	return &Backend{cfg: cfg, profile: common.BuildProfile(cfg.Config, common.Identity{
 		Kind: Kind, Short: "codex", AdapterName: AdapterName, AdapterRev: AdapterRevision,
-		Client: ClientVersion, Isolation: IsolationProfile, SchemaMode: runner.SchemaModeNative,
+		Client: ClientVersion, Isolation: IsolationProfile, SchemaMode: cfg.Mode(),
 	})}, nil
 }
 
@@ -64,8 +64,9 @@ func (b *Backend) Profile() runner.Profile { return b.profile }
 
 // Argv returns the exact argument vector for a working directory that holds the schema file.
 // The prompt is read from stdin ("-").
-func Argv(model, workDir string) []string {
-	return []string{
+// native adds --output-schema; prompt mode omits it.
+func Argv(model, workDir string, native bool) []string {
+	a := []string{
 		"exec",
 		"--ignore-user-config",
 		"--ignore-rules",
@@ -74,11 +75,11 @@ func Argv(model, workDir string) []string {
 		"--sandbox", "read-only",
 		"--color", "never",
 		"--json",
-		"--output-schema", filepath.Join(workDir, schemaFile),
-		"--model", model,
-		"-c", `web_search="disabled"`,
-		"-",
 	}
+	if native {
+		a = append(a, "--output-schema", filepath.Join(workDir, schemaFile))
+	}
+	return append(a, "--model", model, "-c", `web_search="disabled"`, "-")
 }
 
 // Prompt joins instructions and input: "codex exec" has no separate system-prompt flag, so the
@@ -136,8 +137,11 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 		return *c
 	}
 	spec := b.cfg.Spec(nil, Prompt(req.Instructions, req.Input))
-	spec.Files = map[string][]byte{schemaFile: req.Schema}
-	spec.ArgsFunc = func(dir string) []string { return Argv(b.cfg.Model, dir) }
+	native := b.cfg.Native()
+	if native {
+		spec.Files = map[string][]byte{schemaFile: req.Schema}
+	}
+	spec.ArgsFunc = func(dir string) []string { return Argv(b.cfg.Model, dir, native) }
 	res := proc.Run(ctx, spec)
 	if c, handled := common.Abnormal(res); handled {
 		return c

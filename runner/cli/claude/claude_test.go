@@ -11,8 +11,8 @@ import (
 
 	"aluna/minerva/runner"
 	"aluna/minerva/runner/cli/claude"
-	"aluna/minerva/runner/cli/internal/common"
 	"aluna/minerva/runner/internal/clitest"
+	"aluna/minerva/runner/internal/common"
 )
 
 const schema = `{"type":"object","properties":{"a":{"type":"integer"}},"required":["a"],"additionalProperties":false}`
@@ -56,7 +56,7 @@ func TestSuccessAndGoldenArgv(t *testing.T) {
 		t.Fatalf("stdin %q", f.Stdin(t))
 	}
 	u := res.Usage
-	if *u.InputTokens != 130 || *u.OutputTokens != 5 || *u.CacheReadTokens != 100 || u.ProviderRequests != nil || u.Cost.Source != runner.CostUnknown {
+	if *u.InputTokens != 130 || *u.OutputTokens != 5 || *u.CacheReadTokens != 100 || *u.CacheWriteTokens != 20 || u.ProviderRequests != nil || u.Cost.Source != runner.CostUnknown {
 		t.Fatalf("%+v", u)
 	}
 	if !strings.Contains(res.Diagnostics.Detail, "cli_reported_usd_equivalent=0.0123") || res.Backend.ActualModel != "claude-sonnet-x" {
@@ -215,5 +215,22 @@ func TestEnvAllowlist(t *testing.T) {
 	raw, _ = os.ReadFile(envfile)
 	if !strings.Contains(string(raw), "ANTHROPIC_API_KEY=sk-ant-leak") {
 		t.Fatal("PassEnv not honoured")
+	}
+}
+
+func TestPromptMode(t *testing.T) {
+	body := echo(`{"type":"result","subtype":"success","is_error":false,"result":"{\"a\":1}","usage":{"input_tokens":1,"output_tokens":1}}`)
+	b, f := newB(t, body, func(c *claude.Config) { c.SchemaMode = runner.SchemaModePrompt })
+	res, _ := runner.Run(context.Background(), b, req())
+	if res.Status != runner.StatusOK || string(res.Payload) != `{"a":1}` {
+		t.Fatalf("%+v", res)
+	}
+	for _, a := range f.Argv(t) {
+		if a == "--json-schema" {
+			t.Fatal("prompt mode must not pass --json-schema")
+		}
+	}
+	if !strings.Contains(strings.Join(f.Argv(t), "\n"), `JSON Schema`) || b.Profile().JSONSchemaMode != runner.SchemaModePrompt {
+		t.Fatalf("%q", f.Argv(t))
 	}
 }

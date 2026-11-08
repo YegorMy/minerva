@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"aluna/minerva/runner"
-	"aluna/minerva/runner/cli/internal/common"
+	"aluna/minerva/runner/internal/common"
 	"aluna/minerva/runner/proc"
 )
 
@@ -48,7 +48,7 @@ func New(ctx context.Context, cfg Config) (*Backend, error) {
 	}
 	return &Backend{cfg: cfg, profile: common.BuildProfile(cfg.Config, common.Identity{
 		Kind: Kind, Short: "claude", AdapterName: AdapterName, AdapterRev: AdapterRevision,
-		Client: ClientVersion, Isolation: IsolationProfile, SchemaMode: runner.SchemaModeNative,
+		Client: ClientVersion, Isolation: IsolationProfile, SchemaMode: cfg.Mode(),
 	})}, nil
 }
 
@@ -56,11 +56,12 @@ func New(ctx context.Context, cfg Config) (*Backend, error) {
 func (b *Backend) Profile() runner.Profile { return b.profile }
 
 // Argv returns the exact argument vector (without the binary) for a request.
+// schema is empty in prompt mode, which omits --json-schema.
 func Argv(model, instructions, schema string) []string {
 	if strings.TrimSpace(instructions) == "" {
 		instructions = defaultSystem
 	}
-	return []string{
+	a := []string{
 		"-p",
 		"--safe-mode",
 		"--output-format", "json",
@@ -73,8 +74,11 @@ func Argv(model, instructions, schema string) []string {
 		"--permission-prompts", "none",
 		"--no-session-persistence",
 		"--no-chrome",
-		"--json-schema", schema,
 	}
+	if schema != "" {
+		a = append(a, "--json-schema", schema)
+	}
+	return a
 }
 
 type resultObj struct {
@@ -82,6 +86,7 @@ type resultObj struct {
 	Subtype           string                     `json:"subtype"`
 	IsError           bool                       `json:"is_error"`
 	StopReason        string                     `json:"stop_reason"`
+	Result            string                     `json:"result"`
 	StructuredOutput  json.RawMessage            `json:"structured_output"`
 	TotalCostUSD      json.Number                `json:"total_cost_usd"`
 	PermissionDenials []json.RawMessage          `json:"permission_denials"`
@@ -109,13 +114,13 @@ func count(raw json.RawMessage) *int64 {
 }
 
 // usageOf maps the Anthropic usage block. InputTokens counts all prompt tokens (fresh plus
-// cache read plus cache creation) so it is comparable with OpenAI-style prompt_tokens; it is
-// nil if any component that is present is malformed or the base is missing.
+// cache read plus cache creation), so cache read and write tokens are subsets of InputTokens
+// and pricing code must never add them on top; it is nil when the base count is missing.
 func (r *resultObj) usageOf() runner.Usage {
 	u := runner.Usage{Cost: runner.Cost{Source: runner.CostUnknown}}
 	in, out := count(r.Usage.Input), count(r.Usage.Output)
 	cr, cc := count(r.Usage.CacheRead), count(r.Usage.CacheCreate)
-	u.OutputTokens, u.CacheReadTokens = out, cr
+	u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens = out, cr, cc
 	if in != nil {
 		total := *in
 		for _, p := range []*int64{cr, cc} {
@@ -141,11 +146,15 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 	if c := common.CheckLimits(req); c != nil {
 		return *c
 	}
-	res := proc.Run(ctx, b.cfg.Spec(Argv(b.cfg.Model, req.Instructions, string(req.Schema)), []byte(req.Input)))
+	schema := ""
+	if b.cfg.Native() {
+		schema = string(req.Schema)
+	}
+	res := proc.Run(ctx, b.cfg.Spec(Argv(b.cfg.Model, req.Instructions, schema), []byte(req.Input)))
 	if c, handled := common.Abnormal(res); handled {
 		return c
 	}
-	return parse(res)
+	return parse(res, b.cfg.Native())
 }
 
 func decode(stdout []byte) (*resultObj, bool) {
@@ -181,7 +190,7 @@ func decode(stdout []byte) (*resultObj, bool) {
 	return &r, true
 }
 
-func parse(res proc.Result) runner.Completion {
+func parse(res proc.Result, native bool) runner.Completion {
 	r, ok := decode(res.Stdout)
 	if !ok {
 		if res.ExitCode != 0 {
@@ -232,11 +241,18 @@ func parse(res proc.Result) runner.Completion {
 		return fail(runner.CodeRefusal, "stop_reason=refusal")
 	case r.StopReason == "max_tokens":
 		return fail(runner.CodeTruncated, "stop_reason=max_tokens")
-	case len(bytes.TrimSpace(r.StructuredOutput)) == 0 || string(bytes.TrimSpace(r.StructuredOutput)) == "null":
-		return fail(runner.CodeMalformedResponse, "success without structured_output")
+	}
+	content := []byte(r.Result)
+	if native {
+		content = r.StructuredOutput
+		if t := string(bytes.TrimSpace(content)); t == "" || t == "null" {
+			return fail(runner.CodeMalformedResponse, "success without structured_output")
+		}
+	} else if strings.TrimSpace(r.Result) == "" {
+		return fail(runner.CodeMalformedResponse, "success without result text")
 	}
 	return runner.Completion{
-		Status: runner.StatusOK, Content: r.StructuredOutput, Usage: u, ActualModel: actual,
+		Status: runner.StatusOK, Content: content, Usage: u, ActualModel: actual,
 		ServerVersion: ClientVersion, Diagnostics: runner.Diagnostics{Detail: detail},
 	}
 }

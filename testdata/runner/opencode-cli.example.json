@@ -1,0 +1,8 @@
+{
+  "provider": "opencode-cli",
+  "binary_path": "/absolute/path/to/opencode",
+  "model": "openai/gpt-6-luna",
+  "model_revision": "alias:openai/gpt-6-luna;opencode-2.2.0",
+  "schema_mode": "prompt",
+  "timeout": "120s"
+}

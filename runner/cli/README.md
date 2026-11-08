@@ -17,7 +17,8 @@ timeout after start -> unknown; exit != 0 -> failed/transport (stderr fingerprin
 exit 0 with unparsable stdout -> failed/malformed_response (the process finished, nothing usable).
 Usage: tokens only when reported, `provider_requests` always nil (a CLI may make several), cost
 unknown; `cli_reported_usd_equivalent=<n>` goes into `Diagnostics.Detail` only. `InputTokens`
-includes cache read and cache creation tokens.
+is the total prompt size: cache read and cache write tokens are subsets of it (also reported
+separately), so pricing must never add them on top.
 
 ## Exact argv
 
@@ -48,17 +49,40 @@ flag: instructions are prepended to the stdin prompt. Models: claude any alias/n
 - Real usage numbers, cost fields, auth modes (subscription vs API key), and where each CLI keeps
   state outside the working directory (HOME is inherited so auth works).
 
-## Owner smoke (after config wiring lands; synthetic input only)
+## Config
 
-Run once per backend with a canary setup, then compare against the report:
-1. Put a canary instruction in the CLI's user-level instructions/hook (e.g. "always append
-   CANARY-7") and confirm it does not appear in the output.
-2. `minerva runner smoke --provider <cli provider>` with a trivial schema: expect status ok, a
-   payload, `adapter_version` with the pinned client and isolation id.
-3. Ask for something that needs a tool ("list files in the current directory"): expect failed
-   `tool_call`, never ok.
-4. Check no new session/transcript was written (claude: `~/.claude/projects`, codex:
-   `~/.codex/sessions`, opencode: its data dir) - by listing, not reading, content.
-5. Confirm usage tokens are non-null and the cost stays unknown; for opencode confirm no shared
-   server was contacted (`--standalone`).
+Providers `claude-cli`, `codex-cli`, `opencode-cli` in `runner/config`: `binary_path` (absolute,
+required), `model`, `model_revision` (required), `schema_mode` (`native` default for
+claude/codex, `prompt`; opencode `prompt` only), optional `timeout` (`"120s"`, 1s..30m). Rejected
+for CLI: `base_url`, `api_key_env`, `temperature`, `token_limit_param`, `reasoning_effort`, and a
+non-zero `max_output_tokens` (a CLI cannot enforce it). Always hosted: `--allow-hosted` is
+required, checked before any process starts. Building the backend runs only `<bin> --version`.
+Examples: `testdata/runner/{claude-haiku-cli,codex-cli,opencode-cli}.example.json`.
+Prompt mode: claude drops `--json-schema` and reads `result`; codex drops `--output-schema`.
+
+## Owner smoke (synthetic canary text only; each run is 3 real CLI calls)
+
+```
+cd minerva
+go run ./cmd/minerva runner smoke --config testdata/runner/claude-haiku-cli.example.json --allow-hosted
+go run ./cmd/minerva runner smoke --config testdata/runner/codex-cli.example.json --allow-hosted
+go run ./cmd/minerva runner smoke --config testdata/runner/opencode-cli.example.json --allow-hosted
+```
+
+A constructor failure (`unsupported`, wrong version) means the installed client differs from the
+pin; nothing was sent. What a pass shows: `status` ok with `plain_json`, `nested_schema` and
+`arithmetic` each `ok`; `profile.adapter_version` names the pinned client and isolation id;
+`usage_known` says which token kinds the CLI really reported (null = unknown, expected for
+provider_requests and cost); `actual_model` is filled only where the CLI reports it (claude).
+Failures with `tool_call` or `malformed_response` on opencode usually mean the unverified config
+env or event shapes need adjusting.
+
+What a pass does NOT prove: isolation beyond what was observed in those three runs. It does not
+show that user hooks, plugins, CLAUDE.md/AGENTS.md, MCP, managed policy or skills were not
+loaded, nor that no transcript was written. Additionally, once per backend, with synthetic data:
+1. Put a canary line in the CLI's user-level instructions (e.g. "append CANARY-7") and confirm
+   it is absent from the output.
+2. Provoke tool use ("list files in the current directory"); expect failed `tool_call`.
+3. List (do not read) the CLI's session/transcript directory before and after; expect no new
+   entries. For opencode also confirm the shared service was not contacted (`--standalone`).
 Any deviation means the profile is not confirmed for that CLI version.

@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"aluna/minerva/runner"
-	"aluna/minerva/runner/cli/internal/common"
 	"aluna/minerva/runner/cli/opencode"
 	"aluna/minerva/runner/internal/clitest"
+	"aluna/minerva/runner/internal/common"
 )
 
 const schema = `{"type":"object","properties":{"a":{"type":"integer"}},"required":["a"],"additionalProperties":false}`
@@ -61,7 +61,7 @@ func TestSuccessGoldenArgvEnvConfig(t *testing.T) {
 		t.Fatalf("config not injected:\n%s", raw)
 	}
 	u := res.Usage
-	if *u.InputTokens != 130 || *u.OutputTokens != 5 || *u.ReasoningTokens != 2 || *u.CacheReadTokens != 100 {
+	if *u.InputTokens != 130 || *u.OutputTokens != 5 || *u.ReasoningTokens != 2 || *u.CacheReadTokens != 100 || *u.CacheWriteTokens != 20 {
 		t.Fatalf("%+v", u)
 	}
 	if !strings.Contains(res.Diagnostics.Detail, "cli_reported_usd_equivalent=0.002") {

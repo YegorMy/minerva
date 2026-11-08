@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"aluna/minerva/runner"
 	"aluna/minerva/runner/proc"
@@ -22,6 +23,11 @@ type Config struct {
 	// PassEnv names extra environment variables inherited from the parent (for example an
 	// API key variable chosen by the owner). Nothing else is inherited besides the base list.
 	PassEnv []string
+	// SchemaMode is "native" (the CLI enforces the schema; default when empty) or "prompt"
+	// (runner.Run appends the schema to the instructions). Backends may reject "native".
+	SchemaMode string
+	// Timeout is an extra process bound on top of the context; zero means context only.
+	Timeout time.Duration
 	// MaxStdoutBytes bounds the process output; zero selects proc.DefaultStdoutCap.
 	MaxStdoutBytes int
 }
@@ -36,6 +42,12 @@ func (c Config) Validate() error {
 	}
 	if strings.TrimSpace(c.Model) == "" || len(c.Model) > 128 || strings.ContainsAny(c.Model, " \t\r\n\x00") {
 		return fmt.Errorf("runner: model is empty or malformed: %w", runner.ErrUnsupported)
+	}
+	if c.SchemaMode != "" && c.SchemaMode != runner.SchemaModeNative && c.SchemaMode != runner.SchemaModePrompt {
+		return fmt.Errorf("runner: schema mode must be native or prompt: %w", runner.ErrUnsupported)
+	}
+	if c.Timeout < 0 {
+		return fmt.Errorf("runner: negative timeout: %w", runner.ErrUnsupported)
 	}
 	if len(c.ModelRevision) > 128 {
 		return fmt.Errorf("runner: model revision too long: %w", runner.ErrUnsupported)
@@ -56,6 +68,17 @@ func PinVersion(ctx context.Context, c Config, pinned string) error {
 	return nil
 }
 
+// Native reports whether the CLI enforces the schema itself (the default).
+func (c Config) Native() bool { return c.SchemaMode != runner.SchemaModePrompt }
+
+// Mode returns the profile schema mode.
+func (c Config) Mode() string {
+	if c.Native() {
+		return runner.SchemaModeNative
+	}
+	return runner.SchemaModePrompt
+}
+
 // Identity names a backend's pinned client and isolation profile.
 type Identity struct {
 	Kind, Short, AdapterName, AdapterRev, Client, Isolation, SchemaMode string
@@ -72,7 +95,7 @@ func BuildProfile(c Config, id Identity) runner.Profile {
 		JSONSchemaMode: id.SchemaMode,
 		AdapterVersion: fmt.Sprintf("%s/%s;client=%s;isolation=%s", id.AdapterName, id.AdapterRev, id.Client, id.Isolation),
 	}
-	// TODO(rebase r2a): Temperature nil (CLI cannot control it); the field is still float64 here.
+	// Temperature stays nil: CLI clients cannot control it. MaxOutputTokens stays 0 for the same reason.
 	if id.SchemaMode == runner.SchemaModePrompt {
 		p.SchemaFraming = runner.SchemaFramingVersion
 	}
@@ -131,5 +154,5 @@ func ExitFailure(r proc.Result) runner.Completion {
 
 // Spec returns the proc.Spec fields shared by all backends.
 func (c Config) Spec(args []string, stdin []byte) proc.Spec {
-	return proc.Spec{Bin: c.Bin, Args: args, Stdin: stdin, PassEnv: c.PassEnv, StdoutCap: c.MaxStdoutBytes}
+	return proc.Spec{Bin: c.Bin, Args: args, Stdin: stdin, PassEnv: c.PassEnv, StdoutCap: c.MaxStdoutBytes, Timeout: c.Timeout}
 }

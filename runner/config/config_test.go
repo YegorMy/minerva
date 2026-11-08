@@ -50,9 +50,9 @@ func TestParse(t *testing.T) {
 		{"no revision", strings.Replace(good, `"model_revision":"r"`, `"model_revision":""`, 1), runner.ErrInvalid},
 		{"creds in url", strings.Replace(good, `127.0.0.1`, `u:p@127.0.0.1`, 1), runner.ErrInvalid},
 		{"key not a name", strings.Replace(good, `"api_key_env":""`, `"api_key_env":"sk-abc def"`, 1), runner.ErrInvalid},
-		{"claude cli", strings.Replace(good, `openai-compatible`, `claude`, 1), runner.ErrUnsupported},
-		{"codex cli", strings.Replace(good, `openai-compatible`, `codex`, 1), runner.ErrUnsupported},
-		{"opencode cli", strings.Replace(good, `openai-compatible`, `opencode`, 1), runner.ErrUnsupported},
+		{"claude cli", strings.Replace(good, `openai-compatible`, `claude`, 1), runner.ErrInvalid},
+		{"codex cli", strings.Replace(good, `openai-compatible`, `codex`, 1), runner.ErrInvalid},
+		{"opencode cli", strings.Replace(good, `openai-compatible`, `opencode`, 1), runner.ErrInvalid},
 		{"other provider", strings.Replace(good, `openai-compatible`, `voyage`, 1), runner.ErrInvalid},
 	}
 	for _, tc := range tests {

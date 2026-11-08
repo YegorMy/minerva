@@ -1,0 +1,8 @@
+{
+  "provider": "claude-cli",
+  "binary_path": "/absolute/path/to/claude",
+  "model": "claude-haiku-5-5",
+  "model_revision": "alias:claude-haiku-5-5;claude-cli-2.1.319;subscription",
+  "schema_mode": "native",
+  "timeout": "120s"
+}

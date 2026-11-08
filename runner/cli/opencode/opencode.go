@@ -15,7 +15,7 @@ import (
 	"strings"
 
 	"aluna/minerva/runner"
-	"aluna/minerva/runner/cli/internal/common"
+	"aluna/minerva/runner/internal/common"
 	"aluna/minerva/runner/proc"
 )
 
@@ -51,6 +51,10 @@ func New(ctx context.Context, cfg Config) (*Backend, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
+	if cfg.SchemaMode == runner.SchemaModeNative {
+		return nil, fmt.Errorf("runner: opencode backend has no native schema mode: %w", runner.ErrUnsupported)
+	}
+	cfg.SchemaMode = runner.SchemaModePrompt
 	if !modelRE.MatchString(cfg.Model) {
 		return nil, fmt.Errorf("runner: opencode backend accepts only openai/* and anthropic/* model ids: %w", runner.ErrUnsupported)
 	}
@@ -210,7 +214,7 @@ func parse(res proc.Result) runner.Completion {
 	if sc.Err() != nil {
 		bad = true
 	}
-	u := runner.Usage{Cost: runner.Cost{Source: runner.CostUnknown}, OutputTokens: out.ptr(), ReasoningTokens: reason.ptr(), CacheReadTokens: cr.ptr()}
+	u := runner.Usage{Cost: runner.Cost{Source: runner.CostUnknown}, OutputTokens: out.ptr(), ReasoningTokens: reason.ptr(), CacheReadTokens: cr.ptr(), CacheWriteTokens: cw.ptr()}
 	if p := in.ptr(); p != nil {
 		total := *p
 		for _, a := range []acc{cr, cw} {

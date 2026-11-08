@@ -11,8 +11,8 @@ import (
 
 	"aluna/minerva/runner"
 	"aluna/minerva/runner/cli/codex"
-	"aluna/minerva/runner/cli/internal/common"
 	"aluna/minerva/runner/internal/clitest"
+	"aluna/minerva/runner/internal/common"
 )
 
 const schema = `{"type":"object","properties":{"a":{"type":"integer"}},"required":["a"],"additionalProperties":false}`
@@ -189,5 +189,18 @@ func TestEnvAllowlist(t *testing.T) {
 	raw, _ := os.ReadFile(envfile)
 	if strings.Contains(string(raw), "leak") {
 		t.Fatalf("env leaked:\n%s", raw)
+	}
+}
+
+func TestPromptModeOmitsSchema(t *testing.T) {
+	b, f := newB(t, echo(okStream), func(c *codex.Config) { c.SchemaMode = runner.SchemaModePrompt })
+	res, _ := runner.Run(context.Background(), b, req())
+	if res.Status != runner.StatusOK {
+		t.Fatalf("%+v", res)
+	}
+	for _, a := range f.Argv(t) {
+		if a == "--output-schema" {
+			t.Fatal("prompt mode must not pass --output-schema")
+		}
 	}
 }
