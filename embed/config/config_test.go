@@ -1,7 +1,6 @@
 package config
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -143,7 +142,6 @@ func TestNewHostedGuardBeforeEnvAndNoHTTP(t *testing.T) {
 	if _, err := New(Settings{}, Options{AllowHosted: true}); !errors.Is(err, model.ErrInvalid) {
 		t.Fatal(err)
 	}
-	_ = context.Background()
 }
 
 // The pinned IDs were computed from the CLI before this package existed. A change here
