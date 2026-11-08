@@ -62,7 +62,7 @@ Counts only, no content, written before anything else; includes: questions, uniq
 
 Executed after the audit, before any model run, on the private side only:
 
-- Strata: six `question_type` values among answerable questions plus `abstention` (the `_abs` ones). Population counts come from the pinned file.
+- (Implemented in `sample.go`; spec text `SelectionSpec`, seed `lme-pilot/1:20261109`; input is only id/type/abstention.) Strata: six `question_type` values among answerable questions plus `abstention` (the `_abs` ones). Population counts come from the pinned file.
 - Pilot50 = 44 answerable + 6 abstention. For the 44: minimum 3 per type (18), remainder 26 allocated proportionally to actual counts by largest remainder (ties by type name); abstention 6 drawn from all abstention questions. Minimum and rule are in the spec text hashed into `method_sha256`.
 - Within each stratum, order candidates by `sha256(seed || "\x00" || original_question_id)` and take the first k. Dev3 = next 3 candidates by the same order from answerable strata (one from each of three largest strata), disjoint from pilot by construction.
 - `pilot_sha256`/`dev_sha256` = sha256 of the sorted id lists; plan is committed (private) before any model call; seed is a recorded literal. Strata never reach model-visible artifacts. Report denominators per stratum; macro and population-weighted estimates separately (later stage).
@@ -85,3 +85,11 @@ This commit: synthetic 2-question fixture (`testdata/synthetic.json`, typed nume
 ## 9. Case binding (review T0022.M290)
 
 `CaseBinding` links `case_id` -> `namespace_id` (= Minerva space id) -> `sources_path`+sha256 -> `export_path`+export manifest sha256 -> ordered `ContextBinding{session_id, session_ordinal, context_id}`. Minerva identity inputs are constants (`Provider` chatgpt, `Origin` lme, snapshot id `lme-snapshot/1:<case_id>`), conversation key = opaque session id, message key = `m%04d` of the turn ordinal; none depends on the secret, a temp path or the output path. The private side keeps `PrivateSession.ContextID` and per-turn `TurnRef{ordinal, event_id, revision, part_index, has_answer}` so recall needs neither the secret nor re-derivation. Export context ids are `conv_...` (`app.ConversationID`), not the store's `ctx_...` conversation contexts.
+
+## 10. Step 2 implementation notes
+
+- CLI `minerva/cmd/minerva-lme`: `audit`, `select`, `import` (no model calls). Layout under the root: `public/` (`cases/<case>/{sources.json,export/}`, `questions.jsonl`, `manifest.json`, `audit.json`) and `private/` (`id-secret.hex`, `private-map.jsonl`, `sample-plan.json`, `audit-private.json`). The dataset sha256 is verified against the pin before any output is trusted.
+- Import stages everything in `<root>/.staging-import` and moves entries into place only after every case passed the round trip; any failure removes the staging dir.
+- Per-case stores are throw-away temp dirs; the public export is the reusable product (retrieval stage rebuilds indexes from it).
+- Real-data findings that changed the plan: sessions of a question are NOT always date-sorted (the stable time sort is exercised); the dataset has a few turns with empty content. Empty turns are a hard error by default. Policy `omit-recorded` (flag `--allow-empty-turns`) keeps them in `sources.json` and the private map (`omitted_empty`) but omits them from the store/export, because Minerva does not index empty parts; it is counted in each `CaseBinding` and in `Params.empty_turn_policy`. Choosing the policy is an architect decision.
+- A U+FFFD already present in dataset text is valid UTF-8 and is carried unchanged (audit counts it).

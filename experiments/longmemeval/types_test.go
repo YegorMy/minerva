@@ -25,7 +25,7 @@ func TestSyntheticRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if string(items[0].Answer) != `"blue"` || string(items[1].Answer) != `42` {
+	if string(items[0].Answer) != `"cerulean-hue"` || string(items[1].Answer) != `42` {
 		t.Fatalf("answers not kept typed: %s %s", items[0].Answer, items[1].Answer)
 	}
 	if items[0].IsAbstention() || !items[1].IsAbstention() {

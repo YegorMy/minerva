@@ -116,7 +116,16 @@ type TurnRef struct {
 	Revision  int64  `json:"revision"`
 	PartIndex int    `json:"part_index"`
 	HasAnswer bool   `json:"has_answer"`
+	// OmittedEmpty marks a source turn with empty content: kept in sources.json, absent from the
+	// store and the export (EventID empty, Revision 0).
+	OmittedEmpty bool `json:"omitted_empty,omitempty"`
 }
+
+// Empty-turn policies (Params.EmptyTurnPolicy).
+const (
+	EmptyTurnError = "error"
+	EmptyTurnOmit  = "omit-recorded" // sources keep the turn; store/export omit it; counted in the binding
+)
 
 // ---- manifest ----
 
@@ -130,9 +139,10 @@ type DatasetPin struct {
 
 // Params are the importer parameters that influence output bytes.
 type Params struct {
-	SegmentBytes   int    `json:"segment_bytes"`
-	OversizePolicy string `json:"oversize_policy"` // "error" or "segmentation/1"
-	OpaqueIDLen    int    `json:"opaque_id_hex_len"`
+	SegmentBytes    int    `json:"segment_bytes"`
+	OversizePolicy  string `json:"oversize_policy"` // "error" or "segmentation/1"
+	OpaqueIDLen     int    `json:"opaque_id_hex_len"`
+	EmptyTurnPolicy string `json:"empty_turn_policy"`
 }
 
 // ArtifactHash lists one output file of the import with its digest.
@@ -167,35 +177,42 @@ type Manifest struct {
 // Audit is the no-model audit report. Counts only, no content. TypeCounts, AbstentionCount and
 // AnswerTypes are evaluator-side and are written only to the private audit file.
 type Audit struct {
-	Schema                string         `json:"schema"` // AuditSchema
-	DatasetSHA256         string         `json:"dataset_sha256"`
-	Questions             int            `json:"questions"`
-	UniqueQuestionIDs     int            `json:"unique_question_ids"`
-	LengthMismatches      int            `json:"haystack_length_mismatches"`
-	Roles                 map[string]int `json:"roles"`
-	UnparsedDates         int            `json:"unparsed_dates"`
-	WeekdayMismatches     int            `json:"weekday_mismatches"`
-	UnorderedHaystacks    int            `json:"haystacks_not_sorted_by_date"`
-	SessionsAfterQuestion int            `json:"sessions_after_question_date"`
-	Sessions              int            `json:"sessions"`
-	Turns                 int            `json:"turns"`
-	UTF8Bytes             int64          `json:"utf8_bytes"`
-	MaxSessionBytes       int64          `json:"max_session_bytes"`
-	MaxTurnBytes          int64          `json:"max_turn_bytes"`
-	MinSessionsPerQ       int            `json:"min_sessions_per_question"`
-	MaxSessionsPerQ       int            `json:"max_sessions_per_question"`
-	EmptySessions         int            `json:"empty_sessions"`
-	EmptyTurns            int            `json:"empty_turns"`
-	InvalidUTF8Turns      int            `json:"invalid_utf8_turns"`
-	OversizedTurns        int            `json:"turns_over_segment_limit"`
-	DuplicateIDsInQ       int            `json:"duplicate_session_ids_within_question"`
-	SessionOccurrences    int            `json:"session_id_occurrences"`
-	UniqueSessionIDs      int            `json:"unique_session_ids"`
-	UniqueSessionContents int            `json:"unique_session_contents"`     // exact input bytes; reuse potential only
-	TypeCounts            map[string]int `json:"type_counts,omitempty"`       // private audit only
-	AbstentionCount       int            `json:"abstention_count,omitempty"`  // private audit only
-	AnswerTypes           map[string]int `json:"answer_json_types,omitempty"` // private audit only
-	Errors                []string       `json:"errors,omitempty"`            // non-empty means no export
+	Schema                   string         `json:"schema"` // AuditSchema
+	DatasetSHA256            string         `json:"dataset_sha256"`
+	Questions                int            `json:"questions"`
+	UniqueQuestionIDs        int            `json:"unique_question_ids"`
+	LengthMismatches         int            `json:"haystack_length_mismatches"`
+	Roles                    map[string]int `json:"roles"`
+	UnparsedDates            int            `json:"unparsed_dates"`
+	WeekdayMismatches        int            `json:"weekday_mismatches"`
+	UnorderedHaystacks       int            `json:"haystacks_not_sorted_by_date"`
+	SessionsMoved            int            `json:"sessions_moved_by_time_sort"` // sessions whose position changes under the stable time sort
+	AnswerSessionsMissing    int            `json:"answer_session_ids_not_in_haystack"`
+	HasAnswerTurns           int            `json:"has_answer_turns"`
+	ReplacementChars         int            `json:"turns_with_u_fffd"`
+	ErrorCount               int            `json:"error_count"`
+	SessionsAfterQuestion    int            `json:"sessions_after_question_date"`
+	Sessions                 int            `json:"sessions"`
+	Turns                    int            `json:"turns"`
+	UTF8Bytes                int64          `json:"utf8_bytes"`
+	MaxSessionBytes          int64          `json:"max_session_bytes"`
+	MaxTurnBytes             int64          `json:"max_turn_bytes"`
+	MinSessionsPerQ          int            `json:"min_sessions_per_question"`
+	MaxSessionsPerQ          int            `json:"max_sessions_per_question"`
+	EmptySessions            int            `json:"empty_sessions"`
+	EmptyTurns               int            `json:"empty_turns"`
+	InvalidUTF8Turns         int            `json:"invalid_utf8_turns"`
+	OversizedTurns           int            `json:"turns_over_segment_limit"`
+	DuplicateIDsInQ          int            `json:"duplicate_session_ids_within_question"`
+	SessionOccurrences       int            `json:"session_id_occurrences"`
+	UniqueSessionIDs         int            `json:"unique_session_ids"`
+	UniqueSessionBodies      int            `json:"unique_session_bodies"`       // roles+content only
+	UniqueSessionDatedBodies int            `json:"unique_session_dated_bodies"` // date+roles+content, no id
+	UniqueSessionContents    int            `json:"unique_session_contents"`     // exact input bytes; reuse potential only
+	TypeCounts               map[string]int `json:"type_counts,omitempty"`       // private audit only
+	AbstentionCount          int            `json:"abstention_count,omitempty"`  // private audit only
+	AnswerTypes              map[string]int `json:"answer_json_types,omitempty"` // private audit only
+	Errors                   []string       `json:"errors,omitempty"`            // non-empty means no export
 }
 
 // ---- sample plan ----
@@ -253,6 +270,7 @@ type CaseBinding struct {
 	ExportManifestSHA256 string           `json:"export_manifest_sha256"`
 	SourceSnapshotSHA256 string           `json:"source_snapshot_sha256"`
 	Segments             int              `json:"segments"`
+	OmittedEmptyTurns    int              `json:"omitted_empty_turns"`
 	Contexts             []ContextBinding `json:"contexts"`
 }
 
