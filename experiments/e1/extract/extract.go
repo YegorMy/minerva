@@ -548,6 +548,9 @@ func (e *engine) attempt(ctx context.Context, t task, wire []byte, n int) (outco
 		return outcome{}, err
 	}
 	maxOut := fz.Limits.MaxOutputTokens
+	if e.sub {
+		maxOut = 0 // CLI backends cannot enforce an output-token limit; subscription calls reserve no USD
+	}
 	req := runner.Request{
 		TaskID: t.id, AttemptID: attemptID, Instructions: fz.Instructions(e.o.Arm), Input: string(wire), Schema: fz.Schema,
 		Labels: map[string]string{"stage": fz.Stage, "arm": e.o.Arm},

@@ -849,3 +849,59 @@ func TestResumeCooldownFromJournal(t *testing.T) {
 		t.Fatalf("%v", d)
 	}
 }
+
+// TestClaudeCLIThroughRunnerConfig drives extract with a claude-cli settings file purely
+// through runner/config, using a fake executable: subscription ledger path, price key
+// anthropic/claude-haiku-5-5, no USD reservation.
+func TestClaudeCLIThroughRunnerConfig(t *testing.T) {
+	envelope := func(payload []byte) string {
+		return `{"type":"result","subtype":"success","is_error":false,"result":"","structured_output":` + string(payload) +
+			`,"stop_reason":"end_turn","total_cost_usd":0.0123,"num_turns":2,"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":100,"cache_creation_input_tokens":20},"modelUsage":{"claude-haiku-5-5":{"inputTokens":10}},"permission_denials":[]}`
+	}
+	c02 := smart(0, `"conv-02"`).Content
+	c11 := smart(0, `"conv-11"`).Content
+	script := "#!/bin/sh\n" +
+		`if [ "$1" = "--version" ]; then echo '2.1.319 (Claude Code)'; exit 0; fi` + "\n" +
+		"in=$(cat)\n" +
+		`case "$in" in *'"conv-11"'*) cat <<'EOF'` + "\n" + envelope(c11) + "\nEOF\n;;\n*) cat <<'EOF'\n" + envelope(c02) + "\nEOF\n;;\nesac\n"
+	bin := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e := setup(t, func(f *Freeze) {
+		f.PriceKey = "anthropic/claude-haiku-5-5"
+		f.Limits.MaxOutputTokens = 0 + 1000
+	})
+	settings := `{"provider":"claude-cli","binary_path":"` + bin + `","model":"claude-haiku-5-5","model_revision":"alias:claude-haiku-5-5;claude-cli-2.1.319;subscription","schema_mode":"native","timeout":"30s"}`
+	os.WriteFile(filepath.Join(e.dir, "settings.json"), []byte(settings), 0o600)
+	e.fz.RunnerSettings = fileRef(t, e.dir, "settings.json")
+	e.writeFreeze(t)
+	o := e.opts(nil) // production config path
+	o.AllowHosted = true
+	o.Concurrency = 1
+	rep, err := Run(context.Background(), o)
+	if err != nil || rep.OK != 2 {
+		st, _ := artifact.ReadJournal(e.runDir)
+		for _, id := range st.Order {
+			for _, f := range st.Tasks[id].Finished {
+				t.Logf("%s %s http=%v detail=%q", f.Status, f.ErrorCode, f.HTTPStatus, f.DiagnosticDetail)
+			}
+		}
+		t.Fatalf("%+v %v", rep, err)
+	}
+	tot, _ := e.ledger().Totals()
+	if tot.Subscription.Calls != 2 || tot.Settled != 0 || tot.OpenCount != 0 || tot.Subscription.InputTokens != 260 ||
+		tot.Subscription.CLIEquivalentKnown.String() != "0.0246" {
+		t.Fatalf("%+v", tot)
+	}
+	s, _ := Summarize(e.runDir)
+	if s.Admitted != 5 || s.Providers["anthropic"].SubscriptionCalls != 2 || s.TotalUnknownCostAtt != 0 || s.BundleErrors != 0 {
+		t.Fatalf("%+v", s)
+	}
+	// without --allow-hosted a CLI backend is refused (it sends text off the machine)
+	o2 := e.opts(nil)
+	o2.RunDir = filepath.Join(e.dir, "run2")
+	if _, err := Run(context.Background(), o2); !errors.Is(err, runner.ErrHosted) {
+		t.Fatalf("%v", err)
+	}
+}

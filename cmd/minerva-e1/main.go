@@ -74,7 +74,7 @@ Flags:
 Budget: every metered call reserves its worst-case cost in the shared ledger before it is
 dispatched and is refused when settled + open reservations + new would exceed the ceiling;
 unknown outcomes keep their reservation. Backends whose kind ends in "-cli" use subscription
-billing: no USD reservation, calls are counted. A ledger write failure stops the run after
+billing: no USD reservation, calls are counted, and limits.max_output_tokens is not sent (CLIs cannot enforce it). A ledger write failure stops the run after
 the model result was recorded. Retries after 408/409/429/5xx, transport or unknown outcomes
 back off 10s, 30s, 90s (interruptible); other 4xx are not retried.
 
