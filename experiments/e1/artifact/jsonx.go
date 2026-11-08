@@ -167,10 +167,17 @@ func SafeRel(p string) error {
 	return nil
 }
 
-// ReadFileLimited reads a regular file of at most max bytes. The limit is enforced on the
-// opened descriptor, not on a prior stat.
+// ReadFileLimited reads a regular file of at most max bytes. A symlink as the final path
+// component is refused (lstat plus O_NOFOLLOW); the limit is enforced on the opened
+// descriptor, not on a prior stat. For files inside a run or export directory use ReadInside,
+// which also refuses symlinked parent components.
 func ReadFileLimited(path string, max int64) ([]byte, error) {
-	f, err := os.Open(path)
+	if st, err := os.Lstat(path); err != nil {
+		return nil, err
+	} else if st.Mode()&os.ModeSymlink != 0 {
+		return nil, formatErr("symlinked file")
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +241,7 @@ func WriteFileSync(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), DirMode); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, FileMode)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, FileMode)
 	if err != nil {
 		return err
 	}

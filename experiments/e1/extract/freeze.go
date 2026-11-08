@@ -112,6 +112,15 @@ func (l *LoadedFreeze) Instructions(arm string) string {
 	return string(l.Common) + "\n\n" + string(l.Prompt(arm))
 }
 
+// readPinned reads a pinned file. A relative path without ".." is read inside the freeze
+// directory, refusing symlinks in any component; any other path may not be a symlink itself.
+func (l *LoadedFreeze) readPinned(p string) ([]byte, error) {
+	if !filepath.IsAbs(p) && artifact.SafeRel(p) == nil {
+		return artifact.ReadInside(l.Dir, p, 64<<20)
+	}
+	return artifact.ReadFileLimited(l.abs(p), 64<<20)
+}
+
 func (l *LoadedFreeze) abs(p string) string {
 	if filepath.IsAbs(p) {
 		return p
@@ -164,7 +173,7 @@ func LoadFreeze(path string) (*LoadedFreeze, error) {
 		if !artifact.IsSHA256(ref.SHA256) || (want != "" && ref.SHA256 != want) {
 			return nil, fmt.Errorf("%w: freeze pins an unexpected hash for %s", artifact.ErrFormat, ref.Path)
 		}
-		b, err := artifact.ReadFileLimited(l.abs(ref.Path), 64<<20)
+		b, err := l.readPinned(ref.Path)
 		if err != nil {
 			return nil, err
 		}

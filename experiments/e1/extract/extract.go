@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"aluna/minerva/experiments/e1/artifact"
@@ -171,7 +172,7 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 			return nil, err
 		}
 	} else {
-		if _, err := os.Stat(filepath.Join(o.RunDir, artifact.JournalName)); err == nil {
+		if _, err := os.Lstat(filepath.Join(o.RunDir, artifact.JournalName)); err == nil {
 			return nil, errors.New("extract: run directory has a journal but no RUN.json")
 		}
 		if err := artifact.WriteRun(o.RunDir, want); err != nil {
@@ -479,7 +480,7 @@ func (e *engine) diag(fields map[string]any) {
 	}
 	e.diagMu.Lock()
 	defer e.diagMu.Unlock()
-	f, err := os.OpenFile(filepath.Join(e.o.RunDir, artifact.DiagName), os.O_WRONLY|os.O_APPEND|os.O_CREATE, artifact.FileMode)
+	f, err := os.OpenFile(filepath.Join(e.o.RunDir, artifact.DiagName), os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, artifact.FileMode)
 	if err != nil {
 		return
 	}

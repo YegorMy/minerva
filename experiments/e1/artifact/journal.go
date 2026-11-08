@@ -149,7 +149,7 @@ func OpenJournal(runDir string) (*Journal, error) {
 	if err := os.MkdirAll(runDir, DirMode); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(runDir, JournalName), os.O_RDWR|os.O_APPEND|os.O_CREATE, FileMode)
+	f, err := os.OpenFile(filepath.Join(runDir, JournalName), os.O_RDWR|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, FileMode)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +184,7 @@ func (j *Journal) repair(runDir string, offset int64, torn []byte) error {
 	if err != nil {
 		return err
 	}
-	df, err := os.OpenFile(filepath.Join(runDir, DiagName), os.O_WRONLY|os.O_APPEND|os.O_CREATE, FileMode)
+	df, err := os.OpenFile(filepath.Join(runDir, DiagName), os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, FileMode)
 	if err != nil {
 		return err
 	}
@@ -285,7 +285,7 @@ func (s *JournalState) Dangling() []AttemptStarted {
 // attempt id was already used.
 func ReadJournal(runDir string) (*JournalState, error) {
 	st := &JournalState{Tasks: map[string]*TaskState{}, Attempts: map[string]AttemptStarted{}}
-	raw, err := ReadFileLimited(filepath.Join(runDir, JournalName), maxJournal)
+	raw, err := ReadInside(runDir, JournalName, maxJournal)
 	if errors.Is(err, os.ErrNotExist) {
 		return st, nil
 	}

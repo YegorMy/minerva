@@ -2,7 +2,6 @@ package extract
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"strconv"
 
 	"aluna/minerva/experiments/e1/artifact"
@@ -59,7 +58,7 @@ func Summarize(runDir string) (*Summary, error) {
 	for _, e := range run.Schedule {
 		s.ScheduledTasks += len(e.ReplicateIDs)
 	}
-	if raw, err := artifact.ReadFileLimited(filepath.Join(runDir, artifact.DiagName), 256<<20); err == nil {
+	if raw, err := artifact.ReadInside(runDir, artifact.DiagName, 256<<20); err == nil {
 		lines, _, _ := artifact.SplitLines(raw)
 		for _, l := range lines {
 			var h struct {
