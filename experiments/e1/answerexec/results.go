@@ -2,6 +2,7 @@ package answerexec
 
 import (
 	"fmt"
+	"reflect"
 	"strconv"
 
 	"aluna/minerva/experiments/e1/artifact"
@@ -46,39 +47,51 @@ func Results(runDir string) ([]Result, error) { return ResultsWithLimits(runDir,
 
 // ResultsWithLimits is Results with explicit per-file limits, enforced before any parsing.
 func ResultsWithLimits(runDir string, lim ResultsLimits) ([]Result, error) {
+	rs, _, _, err := collect(runDir, lim, nil)
+	return rs, err
+}
+
+// collect builds the Results of a run directory; verify, when set, is called for every
+// accepted task and may replace or reject its answer.
+func collect(runDir string, lim ResultsLimits, verify func(pt PlanTask, tid string, ts *taskState, r *Result) error) ([]Result, RunFile, Plan, error) {
 	if lim.JournalBytes <= 0 || lim.PlanBytes <= 0 || lim.AnswerBytes <= 0 {
-		return nil, fmt.Errorf("%w: limits must be positive", artifact.ErrFormat)
+		return nil, RunFile{}, Plan{}, fmt.Errorf("%w: limits must be positive", artifact.ErrFormat)
 	}
 	run, plan, st, err := load(runDir, lim)
 	if err != nil {
-		return nil, err
+		return nil, run, plan, err
 	}
 	if st.torn != nil {
-		return nil, fmt.Errorf("%w: journal has a torn tail; resume the run to repair it", artifact.ErrFormat)
+		return nil, run, plan, fmt.Errorf("%w: journal has a torn tail; resume the run to repair it", artifact.ErrFormat)
 	}
 	out := make([]Result, 0, len(plan.Tasks))
 	seen := map[string]bool{}
 	for _, pt := range plan.Tasks {
 		tid, err := taskID(run.RunID, run.PlanSHA256, pt)
 		if err != nil {
-			return nil, err
+			return nil, run, plan, err
 		}
 		seen[tid] = true
-		r := Result{Key: pt.key(), Status: StatusUnrun}
+		r := Result{Key: pt.key(), Status: StatusUnrun, ProtocolErrorsByClass: map[string]int{}}
 		if ts := st.tasks[tid]; ts != nil {
 			r.Attempts = len(ts.started)
 			if err := fillResult(runDir, lim, &r, ts); err != nil {
-				return nil, err
+				return nil, run, plan, err
+			}
+			if verify != nil && ts.accepted != "" {
+				if err := verify(pt, tid, ts, &r); err != nil {
+					return nil, run, plan, err
+				}
 			}
 		}
 		out = append(out, r)
 	}
 	for tid := range st.tasks {
 		if !seen[tid] {
-			return nil, fmt.Errorf("%w: journal task is not in the plan", artifact.ErrFormat)
+			return nil, run, plan, fmt.Errorf("%w: journal task is not in the plan", artifact.ErrFormat)
 		}
 	}
-	return out, nil
+	return out, run, plan, nil
 }
 
 func load(runDir string, lim ResultsLimits) (RunFile, Plan, *journalState, error) {
@@ -95,6 +108,15 @@ func load(runDir string, lim ResultsLimits) (RunFile, Plan, *journalState, error
 }
 
 func fillResult(runDir string, lim ResultsLimits, r *Result, ts *taskState) error {
+	if r.ProtocolErrorsByClass == nil {
+		r.ProtocolErrorsByClass = map[string]int{}
+	}
+	for _, a := range ts.started {
+		if f, ok := ts.finished[a.AttemptID]; ok && f.Status == stProtocolError {
+			r.ProtocolErrors++
+			r.ProtocolErrorsByClass[f.ErrorClass]++
+		}
+	}
 	if ts.accepted != "" {
 		f := ts.finished[ts.accepted]
 		b, err := artifact.ReadInside(runDir, f.OutputRef, lim.AnswerBytes)
@@ -202,4 +224,72 @@ func addSub(t *runner.Subtotal, v *int64) {
 		return
 	}
 	t.Known += *v
+}
+
+// revalidate re-runs harness PreparedAnswer.Validate for the accepted attempt of a task
+// against the stored runner result: status ok, task and attempt ids, the fingerprint of the
+// started row and the stored payload bytes, and the task's current snapshot.
+func revalidate(runDir string, lim ResultsLimits, profile runner.Profile, task Task, tid string, ts *taskState) (harness.Answer, error) {
+	var zero harness.Answer
+	f := ts.finished[ts.accepted]
+	var start Started
+	for _, a := range ts.started {
+		if a.AttemptID == ts.accepted {
+			start = a
+		}
+	}
+	payload, err := artifact.ReadInside(runDir, f.OutputRef, lim.AnswerBytes)
+	if err != nil {
+		return zero, err
+	}
+	prep, err := harness.PrepareAnswer(harness.AnswerOptions{TaskID: tid, AttemptID: ts.accepted, Question: task.Question, Packed: task.Packed,
+		Profile: profile, Current: task.Current, ContextIDs: task.ContextIDs})
+	if err != nil {
+		return zero, err
+	}
+	ans, err := prep.Validate(runner.Result{TaskID: tid, AttemptID: ts.accepted, Fingerprint: start.Fingerprint,
+		Status: runner.StatusOK, Payload: payload}, task.Current)
+	if err != nil {
+		return zero, fmt.Errorf("%w: stored accepted answer no longer validates: %v", artifact.ErrFormat, err)
+	}
+	return ans, nil
+}
+
+// VerifiedResults: see the declaration in types.go.
+func VerifiedResults(o Options) ([]Result, error) {
+	applyDefaults(&o)
+	if err := checkOptions(o); err != nil {
+		return nil, err
+	}
+	id, err := deriveIdentity(o, o.ExpectedProfile)
+	if err != nil {
+		return nil, err
+	}
+	have, err := readRun(o.RunDir, defaultLimits)
+	if err != nil {
+		return nil, err
+	}
+	if !reflect.DeepEqual(have, id.run) {
+		return nil, fmt.Errorf("%w: %w", ErrPlanMismatch, artifact.ErrFormat)
+	}
+	stored, err := artifact.ReadInside(o.RunDir, PlanName, defaultLimits.PlanBytes)
+	if err != nil {
+		return nil, err
+	}
+	if artifact.SHA256Hex(stored) != artifact.SHA256Hex(id.planBytes) {
+		return nil, fmt.Errorf("%w: plan file differs: %w", ErrPlanMismatch, artifact.ErrFormat)
+	}
+	byKey := map[string]Task{}
+	for _, t := range o.Tasks {
+		byKey[keyStr(t.Key)] = t
+	}
+	rs, _, _, err := collect(o.RunDir, defaultLimits, func(pt PlanTask, tid string, ts *taskState, r *Result) error {
+		ans, err := revalidate(o.RunDir, defaultLimits, o.ExpectedProfile, byKey[keyStr(pt.key())], tid, ts)
+		if err != nil {
+			return err
+		}
+		r.Answer = &ans
+		return nil
+	})
+	return rs, err
 }

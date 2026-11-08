@@ -83,11 +83,10 @@ type env struct {
 	opts   Options
 }
 
-func setup(t *testing.T) *env {
+func makeSnapshot(t *testing.T, dir, snapID string) (*harness.Snapshot, harness.Unit, harness.Packed) {
 	t.Helper()
-	d := t.TempDir()
-	exp := filepath.Join(d, "export")
-	b := artifact.ExportBuild{Suite: artifact.SuiteSynth, SnapshotID: "s1",
+	exp := filepath.Join(dir, "export-"+snapID)
+	b := artifact.ExportBuild{Suite: artifact.SuiteSynth, SnapshotID: snapID,
 		InputFormat: artifact.InputFormat{ID: "e1-opus-input-format/1", SHA256: extract.FrozenInputFormatSHA256}}
 	text := "The red bridge opens in May."
 	h := artifact.SHA256Hex([]byte(text))
@@ -111,11 +110,18 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return snap, us[0], packed
+}
+
+func setup(t *testing.T) *env {
+	t.Helper()
+	d := t.TempDir()
+	snap, unit, packed := makeSnapshot(t, d, "s1")
 	table, err := os.ReadFile("testdata/price-table.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, dir: d, runDir: filepath.Join(d, "run"), snap: snap, unit: us[0], packed: packed}
+	e := &env{t: t, dir: d, runDir: filepath.Join(d, "run"), snap: snap, unit: unit, packed: packed}
 	task := func(id, arm, rep, q string) Task {
 		return Task{Key: harness.CaseKey{CaseID: id, Arm: arm, ReplicateID: rep}, Question: q, Packed: packed, ContextIDs: []string{"c1"}, Current: snap}
 	}
@@ -214,6 +220,10 @@ func TestProtocolErrorsAreRecordedAndRetried(t *testing.T) {
 	if err != nil || rep.ProtocolErrors != 2 || rep.Accepted != 1 || be.Calls() != 3 {
 		t.Fatalf("%+v %v", rep, err)
 	}
+	rs, _ := Results(e.runDir)
+	if rs[0].Status != StatusAccepted || rs[0].ProtocolErrors != 2 || rs[0].ProtocolErrorsByClass[ClassInvalidAnswer] != 1 || rs[0].ProtocolErrorsByClass[ClassDuplicateCitation] != 1 || rs[0].Attempts != 3 {
+		t.Fatalf("history of a recovered key must keep its protocol errors: %+v", rs[0])
+	}
 	st, _ := readJournal(e.runDir, 1<<20)
 	var classes []string
 	for _, ts := range st.tasks {
@@ -235,7 +245,7 @@ func TestProtocolErrorsAreRecordedAndRetried(t *testing.T) {
 	if err != nil || rep.ProtocolErrors != 3 || rep.Exhausted != 1 {
 		t.Fatalf("%+v %v", rep, err)
 	}
-	rs, _ := Results(e2.runDir)
+	rs, _ = Results(e2.runDir)
 	if rs[0].Status != StatusProtocolError || rs[0].ErrorClass != ClassInvalidAnswer || rs[0].Answer != nil || rs[0].Attempts != 3 {
 		t.Fatalf("%+v", rs[0])
 	}
@@ -666,5 +676,97 @@ func TestNoBestOfAcceptedStaysFirst(t *testing.T) {
 	rs, _ := Results(e.runDir)
 	if rs[0].Status != StatusAccepted || !rs[0].Answer.Abstained || be.Calls() != 0 {
 		t.Fatalf("%+v calls=%d", rs[0], be.Calls())
+	}
+}
+
+func dirState(t *testing.T, root string) map[string]string {
+	t.Helper()
+	m := map[string]string{}
+	filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			b, _ := os.ReadFile(p)
+			m[p] = artifact.SHA256Hex(b)
+		}
+		return nil
+	})
+	return m
+}
+
+func TestVerifiedResultsBindsAndRevalidates(t *testing.T) {
+	e := setup(t)
+	if _, err := e.run(&fakeBackend{fn: e.good()}); err != nil {
+		t.Fatal(err)
+	}
+	before := dirState(t, e.dir)
+	rs, err := VerifiedResults(e.opts) // no Backend: nothing is constructed or dispatched
+	if err != nil || len(rs) != 3 {
+		t.Fatalf("%v", err)
+	}
+	for _, r := range rs {
+		if r.Status != StatusAccepted || r.Answer == nil || r.Answer.Answer != "In May." {
+			t.Fatalf("%+v", r)
+		}
+	}
+	after := dirState(t, e.dir)
+	if len(before) != len(after) {
+		t.Fatal("VerifiedResults created files")
+	}
+	for p, h := range before {
+		if after[p] != h {
+			t.Fatalf("VerifiedResults modified %s", p)
+		}
+	}
+	// binding: any difference from the run is a plan mismatch
+	for name, mut := range map[string]func(o *Options){
+		"freeze": func(o *Options) { o.FreezeSHA256 = strings.Repeat("e", 64) },
+		"settings": func(o *Options) {
+			o.RunnerSettings = []byte(strings.Replace(openaiSettings, `"model_revision":"r"`, `"model_revision":"q"`, 1))
+		},
+		"profile":  func(o *Options) { o.ExpectedProfile.ModelRevision = "z" },
+		"tasks":    func(o *Options) { o.Tasks = o.Tasks[:2] },
+		"question": func(o *Options) { o.Tasks = append([]Task{}, o.Tasks...); o.Tasks[1].Question = "Other?" },
+	} {
+		o := e.opts
+		mut(&o)
+		if _, err := VerifiedResults(o); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// integrity-only Results accepts a journal-consistent but no-longer-valid stored answer;
+	// VerifiedResults and resume reject it
+	first := rs[0].AcceptedAttempt
+	out := filepath.Join(e.runDir, "attempts", first, "output.json")
+	old, _ := os.ReadFile(out)
+	bad := []byte(`{"answer":"In May.","abstained":false,"citations":[]}`)
+	os.WriteFile(out, bad, 0o600)
+	jp := filepath.Join(e.runDir, JournalName)
+	j, _ := os.ReadFile(jp)
+	os.WriteFile(jp, []byte(strings.Replace(string(j), artifact.SHA256Hex(old), artifact.SHA256Hex(bad), 1)), 0o600)
+	if _, err := Results(e.runDir); err == nil {
+		// Results decodes the envelope only; an uncited answer is still a well-formed envelope
+		t.Log("Results is integrity-only")
+	}
+	if _, err := VerifiedResults(e.opts); err == nil {
+		t.Fatal("answer failing Validate was verified")
+	}
+	be := &fakeBackend{fn: e.good()}
+	if _, err := e.run(be); err == nil || be.Calls() != 0 {
+		t.Fatalf("resume trusted an answer that fails Validate: %v", err)
+	}
+}
+
+func TestVerifiedResultsDetectsChangedSnapshot(t *testing.T) {
+	e := setup(t)
+	e.opts.Tasks = e.opts.Tasks[:1]
+	if _, err := e.run(&fakeBackend{fn: e.good()}); err != nil {
+		t.Fatal(err)
+	}
+	// same text and payload under another snapshot id: the plan identity changes
+	snap2, _, _ := makeSnapshot(t, t.TempDir(), "s2")
+	o := e.opts
+	o.Tasks = append([]Task{}, o.Tasks...)
+	o.Tasks[0].Current = snap2
+	if _, err := VerifiedResults(o); err == nil {
+		t.Fatal("different snapshot accepted")
 	}
 }

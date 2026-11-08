@@ -73,29 +73,17 @@ func bindPriceKey(key string, s runnerconfig.Settings) error {
 // tasks with bounded concurrency. Ledger errors are fatal only after the model result is
 // durable. It returns the Report even when it returns an error.
 func Run(ctx context.Context, o Options) (*Report, error) {
-	if o.MaxAttempts == 0 {
-		o.MaxAttempts = DefaultMaxAttempts
-	}
-	if o.Timeout == 0 {
-		o.Timeout = DefaultTimeout
-	}
-	if o.Concurrency < 1 {
-		o.Concurrency = DefaultConcurrency
-	}
-	if o.MaxAttempts < 1 || o.MaxAttempts > 10 || o.Timeout < 0 || o.RunDir == "" || o.Stage == "" || o.LedgerPath == "" ||
-		!artifact.IsSHA256(o.FreezeSHA256) || len(o.Tasks) == 0 || o.SubscriptionMaxCalls < 0 {
-		return nil, errors.New("answerexec: invalid options")
+	applyDefaults(&o)
+	if err := checkOptions(o); err != nil {
+		return nil, err
 	}
 	ceiling, err := artifact.ParseMoney(o.CeilingUSD)
 	if err != nil {
 		return nil, errors.New("answerexec: bad ceiling_usd")
 	}
-	table, tableSHA, err := artifact.ReadPriceTable(o.PriceTable)
+	table, _, err := artifact.ReadPriceTable(o.PriceTable)
 	if err != nil {
 		return nil, err
-	}
-	if _, ok := table.Models[o.PriceKey]; !ok {
-		return nil, fmt.Errorf("answerexec: price_key %q is not in the price table", o.PriceKey)
 	}
 	// Settings: the exact hashed bytes.
 	var settings runnerconfig.Settings
@@ -131,28 +119,12 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 	e.ledger = artifact.OpenLedger(o.LedgerPath)
 	e.provider, e.model, _ = strings.Cut(o.PriceKey, "/")
 
-	if e.plan, err = buildPlan(o.Tasks, e.profile); err != nil {
-		return nil, err
-	}
-	planBytes, err := artifact.Marshal(e.plan)
+	id, err := deriveIdentity(o, e.profile)
 	if err != nil {
 		return nil, err
 	}
-	instr, schema := harness.AnswerProtocol()
-	pSHA, err := profileSHA(e.profile)
-	if err != nil {
-		return nil, err
-	}
-	e.run = RunFile{Schema: RunSchema, FreezeSHA256: o.FreezeSHA256, Stage: o.Stage, PlanSHA256: artifact.SHA256Hex(planBytes),
-		SettingsSHA256: artifact.SHA256Hex(o.RunnerSettings), ProfileSHA256: pSHA, PriceTableSHA256: tableSHA, PriceKey: o.PriceKey,
-		InstructionsSHA256: artifact.SHA256Hex([]byte(instr)), SchemaSHA256: artifact.SHA256Hex(schema), LedgerPath: o.LedgerPath,
-		CeilingUSD: ceiling.String(), SubscriptionMaxCalls: o.SubscriptionMaxCalls, MaxAttempts: o.MaxAttempts, TimeoutMS: o.Timeout.Milliseconds()}
-	id, _ := artifact.HashArray("e1-answer-run-id/1", e.run.FreezeSHA256, e.run.PlanSHA256, e.run.SettingsSHA256, e.run.ProfileSHA256,
-		e.run.PriceTableSHA256, e.run.PriceKey, e.run.Stage)
-	e.run.RunID = id[:32]
-	if err := e.run.validate(); err != nil {
-		return nil, err
-	}
+	e.run, e.plan = id.run, id.plan
+	planBytes := id.planBytes
 	if err := writeOrCheckRun(o.RunDir, e.run, planBytes); err != nil {
 		return nil, err
 	}
@@ -177,12 +149,17 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 	if st, err = readJournal(o.RunDir, defaultLimits.JournalBytes); err != nil {
 		return nil, err
 	}
-	// An accepted answer must still be intact; damage is an error, never a new sample.
+	// An accepted answer must still be intact and still validate; damage is an error, never a
+	// new sample.
 	for _, pt := range e.plan.Tasks {
 		tid, _ := taskID(e.run.RunID, e.run.PlanSHA256, pt)
 		if ts := st.tasks[tid]; ts != nil && ts.accepted != "" {
 			var r Result
-			if err := fillResult(o.RunDir, defaultLimits, &r, ts); err != nil {
+			err := fillResult(o.RunDir, defaultLimits, &r, ts)
+			if err == nil {
+				_, err = revalidate(o.RunDir, defaultLimits, e.profile, e.byKey[keyStr(pt.key())], tid, ts)
+			}
+			if err != nil {
 				rep := e.rep
 				return &rep, fmt.Errorf("answerexec: accepted answer of %s/%s/%s is not intact: %w", pt.CaseID, pt.Arm, pt.ReplicateID, err)
 			}
@@ -570,3 +547,73 @@ func newStrictDecoder(b []byte) *json.Decoder {
 }
 
 func profilesEqual(a, b runner.Profile) bool { return reflect.DeepEqual(a, b) }
+
+func applyDefaults(o *Options) {
+	if o.MaxAttempts == 0 {
+		o.MaxAttempts = DefaultMaxAttempts
+	}
+	if o.Timeout == 0 {
+		o.Timeout = DefaultTimeout
+	}
+	if o.Concurrency < 1 {
+		o.Concurrency = DefaultConcurrency
+	}
+}
+
+func checkOptions(o Options) error {
+	if o.MaxAttempts < 1 || o.MaxAttempts > 10 || o.Timeout < 0 || o.RunDir == "" || o.Stage == "" || o.LedgerPath == "" ||
+		!artifact.IsSHA256(o.FreezeSHA256) || len(o.Tasks) == 0 || o.SubscriptionMaxCalls < 0 {
+		return errors.New("answerexec: invalid options")
+	}
+	return nil
+}
+
+type identity struct {
+	run       RunFile
+	plan      Plan
+	planBytes []byte
+}
+
+// deriveIdentity builds the run descriptor and plan from options and a profile, without any
+// backend, environment or file access beyond parsing the supplied bytes. The price key must
+// be in the table and bind to the configured route and model.
+func deriveIdentity(o Options, profile runner.Profile) (identity, error) {
+	var id identity
+	ceiling, err := artifact.ParseMoney(o.CeilingUSD)
+	if err != nil {
+		return id, errors.New("answerexec: bad ceiling_usd")
+	}
+	table, tableSHA, err := artifact.ReadPriceTable(o.PriceTable)
+	if err != nil {
+		return id, err
+	}
+	if _, ok := table.Models[o.PriceKey]; !ok {
+		return id, fmt.Errorf("answerexec: price_key %q is not in the price table", o.PriceKey)
+	}
+	settings, err := lenientSettings(o.RunnerSettings)
+	if err != nil {
+		return id, err
+	}
+	if err := bindPriceKey(o.PriceKey, settings); err != nil {
+		return id, err
+	}
+	if id.plan, err = buildPlan(o.Tasks, profile); err != nil {
+		return id, err
+	}
+	if id.planBytes, err = artifact.Marshal(id.plan); err != nil {
+		return id, err
+	}
+	instr, schema := harness.AnswerProtocol()
+	pSHA, err := profileSHA(profile)
+	if err != nil {
+		return id, err
+	}
+	id.run = RunFile{Schema: RunSchema, FreezeSHA256: o.FreezeSHA256, Stage: o.Stage, PlanSHA256: artifact.SHA256Hex(id.planBytes),
+		SettingsSHA256: artifact.SHA256Hex(o.RunnerSettings), ProfileSHA256: pSHA, PriceTableSHA256: tableSHA, PriceKey: o.PriceKey,
+		InstructionsSHA256: artifact.SHA256Hex([]byte(instr)), SchemaSHA256: artifact.SHA256Hex(schema), LedgerPath: o.LedgerPath,
+		CeilingUSD: ceiling.String(), SubscriptionMaxCalls: o.SubscriptionMaxCalls, MaxAttempts: o.MaxAttempts, TimeoutMS: o.Timeout.Milliseconds()}
+	h, _ := artifact.HashArray("e1-answer-run-id/1", id.run.FreezeSHA256, id.run.PlanSHA256, id.run.SettingsSHA256, id.run.ProfileSHA256,
+		id.run.PriceTableSHA256, id.run.PriceKey, id.run.Stage)
+	id.run.RunID = h[:32]
+	return id, id.run.validate()
+}

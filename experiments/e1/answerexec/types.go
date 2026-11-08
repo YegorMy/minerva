@@ -152,9 +152,6 @@ type Result struct {
 	ProtocolErrorsByClass map[string]int
 }
 
-// ErrNotImplemented marks checkpoint stubs.
-var ErrNotImplemented = errors.New("answerexec: not implemented")
-
 // VerifiedResults is the read-only, fully bound reader for blind packets. It constructs no
 // backend, looks up no environment or credential, dispatches nothing and mutates no ledger.
 // It rebuilds the run descriptor and plan from o (freeze sha, runner settings bytes,
@@ -164,7 +161,6 @@ var ErrNotImplemented = errors.New("answerexec: not implemented")
 // result (status ok, task and attempt ids, started-row fingerprint and the stored payload
 // bytes) and the task's Current snapshot, so an answer that no longer validates (a changed
 // snapshot, a tampered file) is an error. Results(runDir) remains the integrity-only reader.
-func VerifiedResults(o Options) ([]Result, error) { return nil, ErrNotImplemented }
 
 // ResultsLimits are per-file byte limits for Results.
 type ResultsLimits struct {
