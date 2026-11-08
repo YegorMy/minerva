@@ -457,6 +457,26 @@ func TestNewValidation(t *testing.T) {
 	}
 }
 
+func TestProfileIsDeepCopy(t *testing.T) {
+	var got map[string]any
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		io.WriteString(w, chat(`{"n":1}`, "stop", "", ""))
+	}))
+	defer s.Close()
+	b := newBackend(t, s.URL, nil)
+	fp1, _ := runner.Fingerprint(req(), b.Profile())
+	*b.Profile().Temperature = 1.75
+	p := b.Profile()
+	*p.Temperature = 1.75
+	if res := run(t, b, req()); res.Status != runner.StatusOK || res.Fingerprint != fp1 {
+		t.Fatalf("%+v", res)
+	}
+	if got["temperature"] != 0.25 {
+		t.Fatalf("wire temperature changed: %v", got["temperature"])
+	}
+}
+
 func f64(f float64) *float64 { return &f }
 
 func TestWireDialects(t *testing.T) {

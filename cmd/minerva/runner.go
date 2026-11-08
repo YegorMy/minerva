@@ -17,7 +17,10 @@ import (
 	runnerconfig "aluna/minerva/runner/config"
 )
 
-const maxRunnerRequestFile = 1 << 20
+const (
+	maxRunnerRequestFile = 1 << 20
+	maxRunnerTimeoutMS   = 24 * 60 * 60 * 1000
+)
 
 // runnerEnv lets tests inject environment lookup and an HTTP client. Production leaves both nil.
 var runnerEnv struct {
@@ -62,6 +65,9 @@ func readRunnerRequest(path string) (runnerRequestFile, error) {
 	if t := bytes.TrimSpace(b); len(t) == 0 || t[0] != '{' {
 		return r, errors.New("runner request must be one JSON object")
 	}
+	if runner.ValidateStrictJSON(b, 64) != nil {
+		return r, errors.New("runner request is not strict JSON (duplicate member, invalid UTF-8 or surrogate, or trailing data)")
+	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&r); err != nil {
@@ -70,8 +76,8 @@ func readRunnerRequest(path string) (runnerRequestFile, error) {
 	if err := d.Decode(new(any)); err != io.EOF {
 		return r, errors.New("unexpected trailing runner request JSON")
 	}
-	if r.Limits.MaxOutputTokens < 0 || r.Limits.TimeoutMS < 0 {
-		return r, errors.New("runner request limits must not be negative")
+	if r.Limits.MaxOutputTokens < 0 || r.Limits.TimeoutMS < 0 || r.Limits.TimeoutMS > maxRunnerTimeoutMS {
+		return r, errors.New("runner request limits must be non-negative and timeout_ms at most 24h")
 	}
 	return r, nil
 }
