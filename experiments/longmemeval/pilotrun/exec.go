@@ -59,6 +59,7 @@ type jrec struct {
 	ElapsedMS   int64           `json:"elapsed_ms,omitempty"`
 	InTokens    *int64          `json:"input_tokens,omitempty"`
 	OutTokens   *int64          `json:"output_tokens,omitempty"`
+	CostPico    *int64          `json:"cost_pico_usd,omitempty"` // known metered cost of the attempt
 	Reason      string          `json:"reason,omitempty"`
 	At          string          `json:"at,omitempty"`
 }
@@ -74,6 +75,7 @@ type AttemptView struct {
 	Accepted  bool
 	ElapsedMS int64
 	In, Out   *int64
+	CostPico  *int64
 }
 
 // TaskView is the replayed state of one task.
@@ -177,7 +179,7 @@ func (j *Journal) apply(r jrec) {
 			if t.Attempts[i].N == r.Attempt {
 				a := &t.Attempts[i]
 				a.Finished, a.Status, a.ErrorCode, a.Payload, a.Accepted = true, runner.Status(r.Status), r.ErrorCode, r.Payload, r.Accepted
-				a.ElapsedMS, a.In, a.Out = r.ElapsedMS, r.InTokens, r.OutTokens
+				a.ElapsedMS, a.In, a.Out, a.CostPico = r.ElapsedMS, r.InTokens, r.OutTokens, r.CostPico
 				if r.Accepted {
 					t.Accepted = true
 				}
@@ -496,7 +498,10 @@ func (e *Exec) attempt(ctx context.Context, j *Journal, t CallTask, n int) (call
 		fin.Payload = append(json.RawMessage(nil), result.Payload...)
 		fin.Accepted = t.Accept(result)
 	}
-	settleErr := e.settle(rid, result)
+	cost, settleErr := e.settle(rid, result)
+	if cost != nil {
+		fin.CostPico = cost
+	}
 	if err := j.append(fin); err != nil {
 		return false, false, false, "", err
 	}
@@ -508,19 +513,21 @@ func (e *Exec) attempt(ctx context.Context, j *Journal, t CallTask, n int) (call
 
 // settle closes the ledger entry: subscription usage is recorded; metered unknown cost keeps
 // its reservation; a confirmed zero provider requests releases it.
-func (e *Exec) settle(rid string, r runner.Result) error {
+func (e *Exec) settle(rid string, r runner.Result) (*int64, error) {
 	u := r.Usage
 	if e.sub() {
-		return e.Ledger.FinishSubscriptionCall(rid, artifact.SubscriptionUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens})
+		return nil, e.Ledger.FinishSubscriptionCall(rid, artifact.SubscriptionUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens})
 	}
 	if u.ProviderRequests != nil && *u.ProviderRequests == 0 {
-		return e.Ledger.Release(rid)
+		z := int64(0)
+		return &z, e.Ledger.Release(rid)
 	}
 	c := artifact.DeriveCost(e.Price, e.PriceSHA, e.PriceKey, u)
 	if m, ok := c.Known(); ok {
-		return e.Ledger.Settle(rid, m)
+		v := int64(m)
+		return &v, e.Ledger.Settle(rid, m)
 	}
-	return nil
+	return nil, nil
 }
 
 // ReadTasks replays a stage journal read-only (no lock, no repair; a torn tail is ignored).

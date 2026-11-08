@@ -26,6 +26,7 @@ Usage:
   minerva-lme audit  --dataset FILE --root DIR
   minerva-lme select --dataset FILE --root DIR [--seed SEED]
   minerva-lme import --dataset FILE --root DIR [--secret-file PATH] [--allow-empty-turns] [--recover]
+  minerva-lme pilot-manifest | pilot-validate | dev-check | pilot-run | pilot-report   (pilot; see "minerva-lme pilot-run --help")
   minerva-lme help | -h | --help
 
 Run "minerva-lme <command> --help" for one command. No command calls a model, reads credentials
@@ -87,6 +88,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if isHelp(args[0]) {
 		_, err := io.WriteString(out, usageRoot)
 		return err
+	}
+	if isPilotCommand(args[0]) {
+		return runPilotCommand(ctx, args, out)
 	}
 	helps := map[string]string{"audit": usageAudit, "select": usageSelect, "import": usageImport}
 	h, known := helps[args[0]]
