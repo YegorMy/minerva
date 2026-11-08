@@ -2,17 +2,16 @@ package model
 
 import (
 	"fmt"
-	"sort"
 )
 
 // ChunkManifestSchema identifies the canonical encoding of ChunkManifest.
-const ChunkManifestSchema = "minerva-chunk-manifest-v1"
+const ChunkManifestSchema = "minerva.chunk-manifest/v1"
 
 // ChunkManifest pins the exact set of index chunks a build produced or must produce for one
 // space and projection at one corpus/control state. It never carries source text: chunks are
 // identified by their content-addressed document ID, exact source spans and hashes.
-// Canonical chunk order is ascending DocumentID (byte-wise string comparison); the hash sorts
-// a copy, so input order does not matter.
+// Canonical chunk order is ascending DocumentID (byte-wise string comparison); the order of
+// Chunks participates in the hash, and Validate requires it.
 type ChunkManifest struct {
 	Schema           string            `json:"schema"`
 	SpaceID          string            `json:"space_id"`
@@ -48,7 +47,7 @@ func ValidSHA256Hex(s string) bool {
 
 // ChunkManifestSHA256 returns the hex SHA-256 content hash of m, ignoring m.SHA256. The
 // canonical form is encoding/json of the typed struct in declared field order with SHA256 "",
-// Chunks sorted ascending by DocumentID on a copy (m is never mutated), and a nil Chunks,
+// Chunks in the order given (never sorted here; m is not mutated), and a nil Chunks,
 // nil descriptor SourceSpans and nil Projection.Stemmers each encoded as an empty list.
 func ChunkManifestSHA256(m ChunkManifest) string {
 	m.SHA256 = ""
@@ -62,13 +61,12 @@ func ChunkManifestSHA256(m ChunkManifest) string {
 		}
 		chunks[i] = c
 	}
-	sort.SliceStable(chunks, func(i, j int) bool { return chunks[i].DocumentID < chunks[j].DocumentID })
 	m.Chunks = chunks
 	return hashJSON(m)
 }
 
 // Validate checks m against the v1 contract: schema, non-empty space, a valid
-// content-addressed projection, non-negative watermarks, unique DocumentIDs (any input order),
+// content-addressed projection, non-negative watermarks, Chunks strictly ascending by DocumentID (rejecting duplicates),
 // descriptors with exactly one well-shaped span, lowercase 64-hex hashes and a DocumentID equal
 // to IndexDocumentID of the chunk, and, when m.SHA256 is non-empty, a matching hash. An empty
 // chunk list and an empty SHA256 are valid. Errors wrap ErrInvalid and never include span contents.
@@ -88,7 +86,6 @@ func (m ChunkManifest) Validate() error {
 	if m.CorpusWatermark < 0 || m.ControlWatermark < 0 {
 		return fmt.Errorf("chunk manifest: negative watermark: %w", ErrInvalid)
 	}
-	seen := make(map[string]struct{}, len(m.Chunks))
 	for i, c := range m.Chunks {
 		if len(c.SourceSpans) != 1 {
 			return fmt.Errorf("chunk %d: need exactly one source span: %w", i, ErrInvalid)
@@ -108,10 +105,9 @@ func (m ChunkManifest) Validate() error {
 		if c.DocumentID != want {
 			return fmt.Errorf("chunk %d: document id mismatch: %w", i, ErrInvalid)
 		}
-		if _, dup := seen[c.DocumentID]; dup {
-			return fmt.Errorf("chunk %d: duplicate: %w", i, ErrInvalid)
+		if i > 0 && m.Chunks[i-1].DocumentID >= c.DocumentID {
+			return fmt.Errorf("chunk %d: not sorted: %w", i, ErrInvalid)
 		}
-		seen[c.DocumentID] = struct{}{}
 	}
 	if m.SHA256 != "" && m.SHA256 != ChunkManifestSHA256(m) {
 		return fmt.Errorf("chunk manifest: sha256 mismatch: %w", ErrInvalid)

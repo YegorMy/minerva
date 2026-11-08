@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -33,12 +34,13 @@ func testManifest() ChunkManifest {
 			testDescriptor(p, "e2", 5, 20, hx("c"), hx("d")),
 		},
 	}
+	sort.Slice(m.Chunks, func(i, j int) bool { return m.Chunks[i].DocumentID < m.Chunks[j].DocumentID })
 	m.SHA256 = ChunkManifestSHA256(m)
 	return m
 }
 
 func TestChunkManifestHashGolden(t *testing.T) {
-	const want = "bb13e927cc246d978785722a4b3409ade25bdba2ec84ac9617c9e3f0c5edfe0d"
+	const want = "f99daa06cb0d98265d28788dab334f37fec1735a872ea5e75d9089b8ce98b4f7"
 	if got := ChunkManifestSHA256(testManifest()); got != want {
 		t.Fatalf("golden hash changed: got %s", got)
 	}
@@ -56,12 +58,8 @@ func TestChunkManifestHashProperties(t *testing.T) {
 
 	m = testManifest()
 	m.Chunks[0], m.Chunks[1] = m.Chunks[1], m.Chunks[0]
-	first := m.Chunks[0].DocumentID
-	if ChunkManifestSHA256(m) != h {
-		t.Fatal("input order must not change the hash")
-	}
-	if m.Chunks[0].DocumentID != first {
-		t.Fatal("input mutated")
+	if ChunkManifestSHA256(m) == h {
+		t.Fatal("chunk order must change the hash")
 	}
 
 	empty := ChunkManifest{Schema: ChunkManifestSchema, SpaceID: "s"}
@@ -113,9 +111,8 @@ func TestChunkManifestValidate(t *testing.T) {
 	}
 	u := testManifest()
 	u.SHA256 = ""
-	u.Chunks[0], u.Chunks[1] = u.Chunks[1], u.Chunks[0]
 	if err := u.Validate(); err != nil {
-		t.Fatalf("unsorted, unsealed manifest: %v", err)
+		t.Fatalf("unsealed manifest: %v", err)
 	}
 	e := testManifest()
 	e.Chunks = nil
@@ -141,6 +138,7 @@ func TestChunkManifestValidate(t *testing.T) {
 		"source hash": func(m *ChunkManifest) { m.Chunks[0].SourceSHA256 = hx("A") },
 		"lex hash":    func(m *ChunkManifest) { m.Chunks[1].LexicalSHA256 = "short" },
 		"doc id":      func(m *ChunkManifest) { m.Chunks[0].DocumentID = hx("f") },
+		"unsorted":    func(m *ChunkManifest) { m.Chunks[0], m.Chunks[1] = m.Chunks[1], m.Chunks[0] },
 		"duplicate":   func(m *ChunkManifest) { m.Chunks[1] = m.Chunks[0] },
 		"sha":         func(m *ChunkManifest) { m.SHA256 = "bad" },
 	}
