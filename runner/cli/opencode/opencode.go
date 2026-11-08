@@ -148,7 +148,8 @@ func parse(res proc.Result) runner.Completion {
 		costOK                   = true
 		sawCost, toolSeen, errEv bool
 		bad                      bool
-		finishes                 int
+		finishes, starts         int
+		trailing                 bool
 		reasons                  []string
 	)
 	sc := bufio.NewScanner(bytes.NewReader(res.Stdout))
@@ -168,6 +169,9 @@ func parse(res proc.Result) runner.Completion {
 			continue
 		}
 		t := strings.ToLower(ev.Type)
+		if finishes > 0 && t != "step_finish" && t != "step-finish" {
+			trailing = true
+		}
 		switch {
 		case t == "text":
 			if ev.Part != nil {
@@ -201,7 +205,9 @@ func parse(res proc.Result) runner.Completion {
 					costOK = false
 				}
 			}
-		case t == "step_start" || t == "step-start" || t == "reasoning":
+		case t == "step_start" || t == "step-start":
+			starts++
+		case t == "reasoning":
 		default:
 			if actionShaped(t) {
 				toolSeen = true
@@ -250,6 +256,9 @@ func parse(res proc.Result) runner.Completion {
 		}
 	}
 	switch {
+	case starts > 1 || trailing:
+		u.InputTokens, u.OutputTokens, u.ReasoningTokens, u.CacheReadTokens, u.CacheWriteTokens = nil, nil, nil, nil, nil
+		return finish(runner.CodeMalformedResponse, "events after the terminal step or a second step")
 	case finishes != 1:
 		return finish(runner.CodeMalformedResponse, "expected exactly one terminal step_finish")
 	case strings.TrimSpace(text.String()) == "":

@@ -25,15 +25,15 @@ func TestSolReviewUnknownActionItemIsNotSuccess(t *testing.T) {
 }
 
 func TestTwoTurnsAggregate(t *testing.T) {
-	b, _ := newB(t, echo(okStream+"\n"+`{"type":"turn.completed","usage":{"input_tokens":5,"cached_input_tokens":0,"output_tokens":1,"reasoning_output_tokens":0}}`), nil)
+	b, _ := newB(t, echo(okStream+"\n"+okStream), nil)
 	r, _ := runner.Run(context.Background(), b, req())
-	if r.Status != runner.StatusOK || *r.Usage.InputTokens != 125 || *r.Usage.OutputTokens != 8 {
+	if r.Status != runner.StatusOK || *r.Usage.InputTokens != 240 || *r.Usage.OutputTokens != 14 {
 		t.Fatalf("%+v", r)
 	}
 }
 
 func TestTurnWithoutUsageMakesTotalUnknown(t *testing.T) {
-	b, _ := newB(t, echo(okStream+"\n"+`{"type":"turn.completed"}`), nil)
+	b, _ := newB(t, echo(okStream+"\n"+`{"type":"turn.started"}`+"\n"+`{"type":"turn.completed"}`), nil)
 	r, _ := runner.Run(context.Background(), b, req())
 	if r.Usage.InputTokens != nil || r.Usage.OutputTokens != nil {
 		t.Fatalf("%+v", r.Usage)

@@ -156,12 +156,15 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 
 func parse(res proc.Result) runner.Completion {
 	var (
-		last     *string
-		turns    int
-		usageSum [4]common.Sum // input, cached, output, reasoning
-		failedEv bool
-		toolSeen bool
-		bad      bool
+		last      *string
+		started   int
+		turns     int
+		pending   *string       // last agent message since the previous completed turn
+		afterTerm bool          // an item or new turn followed the last turn.completed
+		usageSum  [4]common.Sum // input, cached, output, reasoning
+		failedEv  bool
+		toolSeen  bool
+		bad       bool
 	)
 	sc := bufio.NewScanner(bytes.NewReader(res.Stdout))
 	sc.Buffer(make([]byte, 64<<10), len(res.Stdout)+1)
@@ -192,10 +195,18 @@ func parse(res proc.Result) runner.Completion {
 				}
 			case ev.Item.Type == "agent_message" && ev.Type == "item.completed":
 				t := ev.Item.Text
-				last = &t
+				pending = &t
 			}
+			afterTerm = true
+		case ev.Type == "turn.started":
+			started++
+			afterTerm = true
 		case ev.Type == "turn.completed":
 			turns++
+			afterTerm = false
+			if pending != nil {
+				last, pending = pending, nil
+			}
 			var f [4]*int64
 			if ev.Usage != nil {
 				f = [4]*int64{count(ev.Usage.Input), count(ev.Usage.Cached), count(ev.Usage.Output), count(ev.Usage.Reasoning)}
@@ -216,6 +227,13 @@ func parse(res proc.Result) runner.Completion {
 	usage := runner.Usage{Cost: runner.Cost{Source: runner.CostUnknown},
 		InputTokens: usageSum[0].Ptr(), CacheReadTokens: usageSum[1].Ptr(), OutputTokens: usageSum[2].Ptr(), ReasoningTokens: usageSum[3].Ptr()}
 	completed := turns > 0
+	if started != turns || afterTerm || pending != nil {
+		// An unfinished turn or trailing activity: never report usage as complete.
+		usage.InputTokens, usage.CacheReadTokens, usage.OutputTokens, usage.ReasoningTokens = nil, nil, nil, nil
+		if !toolSeen && !failedEv && res.ExitCode == 0 {
+			return common.Fail(runner.CodeMalformedResponse, "stream ends with an unfinished turn or trailing events", usage)
+		}
+	}
 	switch {
 	case toolSeen:
 		return common.Fail(runner.CodeToolCall, "codex reported a tool, command, file or web item", usage)
