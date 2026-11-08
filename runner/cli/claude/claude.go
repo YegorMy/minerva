@@ -1,0 +1,242 @@
+// Package claude is a runner backend that drives the Claude Code CLI in print mode. It is
+// pinned to one client version and one isolation profile; any other client version is
+// refused at construction. See runner/cli/README.md for what is and is not proven.
+package claude
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"aluna/minerva/runner"
+	"aluna/minerva/runner/cli/internal/common"
+	"aluna/minerva/runner/proc"
+)
+
+// Pins.
+const (
+	ClientVersion    = "2.1.319"
+	IsolationProfile = "claude-2.1.319-safe/1"
+	AdapterName      = "runner-claude-cli"
+	AdapterRevision  = "1"
+	Kind             = "claude-cli"
+
+	// defaultSystem replaces the Claude Code default prompt when the request has none.
+	defaultSystem = "You are a careful assistant. Follow the task instructions exactly and return only the requested structured output."
+)
+
+// Config is the Claude CLI backend setting.
+type Config struct{ common.Config }
+
+// Backend implements runner.Backend.
+type Backend struct {
+	cfg     Config
+	profile runner.Profile
+}
+
+// New validates cfg, requires the pinned client version and returns the backend. It runs
+// "<bin> --version" once.
+func New(ctx context.Context, cfg Config) (*Backend, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	if err := common.PinVersion(ctx, cfg.Config, ClientVersion); err != nil {
+		return nil, err
+	}
+	return &Backend{cfg: cfg, profile: common.BuildProfile(cfg.Config, common.Identity{
+		Kind: Kind, Short: "claude", AdapterName: AdapterName, AdapterRev: AdapterRevision,
+		Client: ClientVersion, Isolation: IsolationProfile, SchemaMode: runner.SchemaModeNative,
+	})}, nil
+}
+
+// Profile implements runner.Backend.
+func (b *Backend) Profile() runner.Profile { return b.profile }
+
+// Argv returns the exact argument vector (without the binary) for a request.
+func Argv(model, instructions, schema string) []string {
+	if strings.TrimSpace(instructions) == "" {
+		instructions = defaultSystem
+	}
+	return []string{
+		"-p",
+		"--safe-mode",
+		"--output-format", "json",
+		"--model", model,
+		"--system-prompt", instructions,
+		"--tools", "",
+		"--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`,
+		"--disable-slash-commands",
+		"--permission-mode", "dontAsk",
+		"--permission-prompts", "none",
+		"--no-session-persistence",
+		"--no-chrome",
+		"--json-schema", schema,
+	}
+}
+
+type resultObj struct {
+	Type              string                     `json:"type"`
+	Subtype           string                     `json:"subtype"`
+	IsError           bool                       `json:"is_error"`
+	StopReason        string                     `json:"stop_reason"`
+	StructuredOutput  json.RawMessage            `json:"structured_output"`
+	TotalCostUSD      json.Number                `json:"total_cost_usd"`
+	PermissionDenials []json.RawMessage          `json:"permission_denials"`
+	ModelUsage        map[string]json.RawMessage `json:"modelUsage"`
+	Usage             struct {
+		Input       json.RawMessage `json:"input_tokens"`
+		Output      json.RawMessage `json:"output_tokens"`
+		CacheRead   json.RawMessage `json:"cache_read_input_tokens"`
+		CacheCreate json.RawMessage `json:"cache_creation_input_tokens"`
+	} `json:"usage"`
+}
+
+var (
+	uintRE = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})$`)
+	costRE = regexp.MustCompile(`^[0-9]{1,6}(\.[0-9]{1,12})?$`)
+)
+
+func count(raw json.RawMessage) *int64 {
+	s := strings.TrimSpace(string(raw))
+	if !uintRE.MatchString(s) {
+		return nil
+	}
+	n, _ := strconv.ParseInt(s, 10, 64)
+	return &n
+}
+
+// usageOf maps the Anthropic usage block. InputTokens counts all prompt tokens (fresh plus
+// cache read plus cache creation) so it is comparable with OpenAI-style prompt_tokens; it is
+// nil if any component that is present is malformed or the base is missing.
+func (r *resultObj) usageOf() runner.Usage {
+	u := runner.Usage{Cost: runner.Cost{Source: runner.CostUnknown}}
+	in, out := count(r.Usage.Input), count(r.Usage.Output)
+	cr, cc := count(r.Usage.CacheRead), count(r.Usage.CacheCreate)
+	u.OutputTokens, u.CacheReadTokens = out, cr
+	if in != nil {
+		total := *in
+		for _, p := range []*int64{cr, cc} {
+			if p != nil {
+				total += *p
+			}
+		}
+		u.InputTokens = &total
+	}
+	return u
+}
+
+func (r *resultObj) costDetail() string {
+	s := r.TotalCostUSD.String()
+	if costRE.MatchString(s) {
+		return "cli_reported_usd_equivalent=" + s
+	}
+	return ""
+}
+
+// Generate implements runner.Backend.
+func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Completion {
+	if c := common.CheckLimits(req); c != nil {
+		return *c
+	}
+	res := proc.Run(ctx, b.cfg.Spec(Argv(b.cfg.Model, req.Instructions, string(req.Schema)), []byte(req.Input)))
+	if c, handled := common.Abnormal(res); handled {
+		return c
+	}
+	return parse(res)
+}
+
+func decode(stdout []byte) (*resultObj, bool) {
+	dec := json.NewDecoder(bytes.NewReader(stdout))
+	dec.UseNumber()
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil || dec.More() {
+		return nil, false
+	}
+	raw = bytes.TrimSpace(raw)
+	if len(raw) > 0 && raw[0] == '[' { // tolerate an event array: use the last result element
+		var arr []json.RawMessage
+		if json.Unmarshal(raw, &arr) != nil {
+			return nil, false
+		}
+		raw = nil
+		for _, e := range arr {
+			var t struct{ Type string }
+			if json.Unmarshal(e, &t) == nil && t.Type == "result" {
+				raw = e
+			}
+		}
+		if raw == nil {
+			return nil, false
+		}
+	}
+	var r resultObj
+	d2 := json.NewDecoder(bytes.NewReader(raw))
+	d2.UseNumber()
+	if err := d2.Decode(&r); err != nil || r.Type != "result" {
+		return nil, false
+	}
+	return &r, true
+}
+
+func parse(res proc.Result) runner.Completion {
+	r, ok := decode(res.Stdout)
+	if !ok {
+		if res.ExitCode != 0 {
+			return common.ExitFailure(res)
+		}
+		return common.Fail(runner.CodeMalformedResponse, "stdout is not a claude result object", runner.Usage{})
+	}
+	u := r.usageOf()
+	detail := r.costDetail()
+	fail := func(code runner.ErrorCode, d string) runner.Completion {
+		if detail != "" {
+			d += " " + detail
+		}
+		c := common.Fail(code, d, u)
+		return c
+	}
+	var actual string
+	if len(r.ModelUsage) == 1 {
+		for k := range r.ModelUsage {
+			actual = k
+		}
+	}
+	switch {
+	case len(r.PermissionDenials) > 0:
+		c := fail(runner.CodeToolCall, "tool use or permission request denied")
+		c.ActualModel = actual
+		return c
+	case r.IsError || r.Subtype != "success" || res.ExitCode != 0:
+		code := runner.CodeTransport
+		switch {
+		case r.Subtype == "error_max_turns":
+			code = runner.CodeToolCall // a turn loop implies tool/structured retries
+		case r.Subtype == "error_max_structured_output_retries":
+			code = runner.CodeSchemaViolation
+		case r.StopReason == "max_tokens":
+			code = runner.CodeTruncated
+		case r.StopReason == "refusal":
+			code = runner.CodeRefusal
+		}
+		sub := r.Subtype
+		if len(sub) > 48 || !regexp.MustCompile(`^[a-z_]+$`).MatchString(sub) {
+			sub = "?"
+		}
+		c := fail(code, "claude result subtype="+sub)
+		c.ActualModel = actual
+		return c
+	case r.StopReason == "refusal":
+		return fail(runner.CodeRefusal, "stop_reason=refusal")
+	case r.StopReason == "max_tokens":
+		return fail(runner.CodeTruncated, "stop_reason=max_tokens")
+	case len(bytes.TrimSpace(r.StructuredOutput)) == 0 || string(bytes.TrimSpace(r.StructuredOutput)) == "null":
+		return fail(runner.CodeMalformedResponse, "success without structured_output")
+	}
+	return runner.Completion{
+		Status: runner.StatusOK, Content: r.StructuredOutput, Usage: u, ActualModel: actual,
+		ServerVersion: ClientVersion, Diagnostics: runner.Diagnostics{Detail: detail},
+	}
+}

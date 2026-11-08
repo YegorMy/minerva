@@ -1,0 +1,135 @@
+// Package common holds the pieces shared by the CLI runner backends: construction checks,
+// the profile builder and the mapping of non-parsable process outcomes to Completions.
+package common
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"aluna/minerva/runner"
+	"aluna/minerva/runner/proc"
+)
+
+// Config is the part of every CLI backend's settings that is common.
+type Config struct {
+	Bin           string // absolute path to the pinned CLI
+	Model         string
+	ModelRevision string
+	// AllowHosted must be true: every CLI backend sends data to a hosted provider.
+	AllowHosted bool
+	// PassEnv names extra environment variables inherited from the parent (for example an
+	// API key variable chosen by the owner). Nothing else is inherited besides the base list.
+	PassEnv []string
+	// MaxStdoutBytes bounds the process output; zero selects proc.DefaultStdoutCap.
+	MaxStdoutBytes int
+}
+
+// Validate checks the common settings. Errors wrap runner.ErrHosted or runner.ErrUnsupported.
+func (c Config) Validate() error {
+	if !c.AllowHosted {
+		return fmt.Errorf("runner: CLI backends send data to a hosted provider; AllowHosted is required: %w", runner.ErrHosted)
+	}
+	if !filepath.IsAbs(c.Bin) {
+		return fmt.Errorf("runner: CLI binary path must be absolute: %w", runner.ErrUnsupported)
+	}
+	if strings.TrimSpace(c.Model) == "" || len(c.Model) > 128 || strings.ContainsAny(c.Model, " \t\r\n\x00") {
+		return fmt.Errorf("runner: model is empty or malformed: %w", runner.ErrUnsupported)
+	}
+	if len(c.ModelRevision) > 128 {
+		return fmt.Errorf("runner: model revision too long: %w", runner.ErrUnsupported)
+	}
+	for _, n := range c.PassEnv {
+		if !proc.ValidEnvName(n) {
+			return fmt.Errorf("runner: invalid environment variable name in PassEnv: %w", runner.ErrUnsupported)
+		}
+	}
+	return nil
+}
+
+// PinVersion runs the version probe and maps a mismatch to runner.ErrUnsupported.
+func PinVersion(ctx context.Context, c Config, pinned string) error {
+	if err := proc.CheckVersion(ctx, c.Bin, pinned, c.PassEnv); err != nil {
+		return fmt.Errorf("runner: unsupported CLI version (pinned %s): %s: %w", pinned, err.Error(), runner.ErrUnsupported)
+	}
+	return nil
+}
+
+// Identity names a backend's pinned client and isolation profile.
+type Identity struct {
+	Kind, Short, AdapterName, AdapterRev, Client, Isolation, SchemaMode string
+}
+
+// BuildProfile is the single place where the CLI profile is assembled. CLI clients cannot
+// control temperature or output token limits, so those are left at their "not set" value.
+func BuildProfile(c Config, id Identity) runner.Profile {
+	p := runner.Profile{
+		Kind:           id.Kind,
+		BaseURL:        "cli:" + id.Short,
+		Model:          c.Model,
+		ModelRevision:  c.ModelRevision,
+		JSONSchemaMode: id.SchemaMode,
+		AdapterVersion: fmt.Sprintf("%s/%s;client=%s;isolation=%s", id.AdapterName, id.AdapterRev, id.Client, id.Isolation),
+	}
+	// TODO(rebase r2a): Temperature nil (CLI cannot control it); the field is still float64 here.
+	if id.SchemaMode == runner.SchemaModePrompt {
+		p.SchemaFraming = runner.SchemaFramingVersion
+	}
+	return p
+}
+
+func ptr(n int64) *int64 { return &n }
+
+// Ptr returns a pointer to n.
+func Ptr(n int64) *int64 { return ptr(n) }
+
+// Fail builds a failed Completion.
+func Fail(code runner.ErrorCode, detail string, u runner.Usage) runner.Completion {
+	return runner.Completion{Status: runner.StatusFailed, ErrorCode: code, Usage: u, Diagnostics: runner.Diagnostics{Detail: detail}}
+}
+
+// Unsupported is returned by Generate for requests a CLI cannot honour; no process is started.
+func Unsupported(detail string) runner.Completion {
+	zero := ptr(0)
+	return Fail(runner.CodeUnsupported, detail, runner.Usage{ProviderRequests: zero})
+}
+
+// CheckLimits rejects limits a CLI cannot enforce (it cannot cap output tokens).
+func CheckLimits(req runner.Request) *runner.Completion {
+	if req.Limits.MaxOutputTokens != 0 {
+		c := Unsupported("CLI backends cannot enforce max_output_tokens")
+		return &c
+	}
+	return nil
+}
+
+// Abnormal maps a process outcome that has no parsable result to a Completion. handled is
+// false for a clean exit (code 0), which the backend must parse itself.
+func Abnormal(r proc.Result) (c runner.Completion, handled bool) {
+	switch r.Outcome {
+	case proc.NotStarted:
+		return Fail(runner.CodeTransport, "process not started: "+r.Reason, runner.Usage{ProviderRequests: ptr(0)}), true
+	case proc.Cancelled:
+		return runner.Completion{Status: runner.StatusCancelled, ErrorCode: runner.CodeCancelled}, true
+	case proc.TimedOut:
+		// The provider may have processed the request.
+		return runner.Completion{Status: runner.StatusUnknown, ErrorCode: runner.CodeUnknownOutcome,
+			Diagnostics: runner.Diagnostics{Detail: "timeout after start"}}, true
+	case proc.OutputTooLarge:
+		return Fail(runner.CodeOutputTooLarge, "process output exceeded the cap", runner.Usage{}), true
+	}
+	return runner.Completion{}, false
+}
+
+// ExitFailure describes a non-zero exit without echoing stderr.
+func ExitFailure(r proc.Result) runner.Completion {
+	return Fail(runner.CodeTransport,
+		fmt.Sprintf("exit=%d signaled=%v stderr_bytes=%d stderr_sha256=%.16s stderr_class=%s",
+			r.ExitCode, r.Signaled, r.Stderr.Bytes, r.Stderr.SHA256, r.Stderr.Class), runner.Usage{})
+}
+
+// Spec returns the proc.Spec fields shared by all backends.
+func (c Config) Spec(args []string, stdin []byte) proc.Spec {
+	return proc.Spec{Bin: c.Bin, Args: args, Stdin: stdin, PassEnv: c.PassEnv, StdoutCap: c.MaxStdoutBytes}
+}
