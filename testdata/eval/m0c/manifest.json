@@ -1,0 +1,17 @@
+{
+  "schema": "minerva-eval-suite-v1",
+  "id": "m0c-ru-en-dev-v1",
+  "synthetic": true,
+  "corpora": [
+    {
+      "id": "bilingual",
+      "provider": "chatgpt",
+      "origin": "m0c-synthetic",
+      "space": "personal",
+      "path": "corpus.json",
+      "sha256": "7b7a7f78a744cf40cf47fdf80f92667d1e5f1b40167e0357fdd03e2691bef5cc"
+    }
+  ],
+  "cases": "cases.json",
+  "limit": 5
+}

@@ -1,0 +1,1586 @@
+[
+  {
+    "id": "m0c-display-0",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Для редактора Aster дизайнер Лада выбрала тёмную тему с янтарными акцентами. Это решение относится только к редактору, а не к календарю Aster."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-display-1",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Календарь Aster сохраняет светлую тему с синими акцентами. За календарь отвечает Борис."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-display-2",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Редактор Birch получил светлую тему с янтарными акцентами; его дизайнер — Марк."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-display-3",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "В редакторе Cedar Лада изменила шрифт, но не обсуждала цвета интерфейса."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-display-4",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Документация Aster печатается чёрным текстом на белом фоне."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-display-5",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Календарь Birch показывает выходные зелёным цветом."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-retention-0",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "For the Lumen test environment, Mina keeps diagnostic logs for seven days. Production logs for Lumen are retained for thirty days; neither rule covers payment receipts."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-retention-1",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "The Lumen billing team keeps payment receipts for five years."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-retention-2",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "For the Cobalt test environment, diagnostic logs expire after three days."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-retention-3",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Mina keeps photographs from the Lumen launch indefinitely."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-retention-4",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Production logs for the Birch service are retained for seven days."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-retention-5",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Lumen test backups are refreshed every twelve hours."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-routes-0",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Маршрут ROUTE_17 направляет ночные посылки со склада Sova на северный терминал. ROUTE_71 обслуживает южный терминал; переставлять цифры в кодах нельзя."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-routes-1",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Маршрут ROUTE_19 привозит дневные посылки со склада Sova на западный терминал."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-routes-2",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Со склада Oriole ночные посылки по ROUTE_17 едут в центральный терминал."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-routes-3",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Для склада Sova код ROUTER_17 обозначает сетевое устройство, а не доставку."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-routes-4",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Южный терминал Sova принимает продукты утром по маршруту FOOD_03."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-routes-5",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "На северном терминале Oriole ремонтируют упаковочную линию."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-meals-0",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "At the Elm workshop, Ravi needs a lunch without peanuts, but dairy is allowed. Nia needs a dairy-free lunch and is not avoiding peanuts."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-meals-1",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "At the Ash workshop, Ravi requested a vegetarian lunch and did not mention peanuts."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-meals-2",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "At Elm, Jo avoids both peanuts and dairy."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-meals-3",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Nia ordered a dairy-free breakfast at the Fir meetup, where lunch is not served."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-meals-4",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "The Elm workshop serves lunch at noon in room Birch."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-meals-5",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Ravi can drink coffee at the Elm workshop; the coffee station is near the door."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-secrets-0",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "В проекте Delta токен TEST_TOKEN_42 — вымышленный идентификатор тестового секрета, а не его значение. Проверку ротации назначили на вторник; TEST_TOKEN_24 принадлежит другому стенду."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-secrets-1",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "В проекте Echo ротацию TEST_TOKEN_42 проверяют в пятницу."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-secrets-2",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Для проекта Delta идентификатор TEST_TOKEN_24 относится к резервному стенду, где проверка идёт в четверг."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-secrets-3",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Проект Delta публикует отчёт о доступности по средам."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-secrets-4",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "TEST_TOKEN_420 в проекте Foxtrot обозначает старый тестовый объект."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-secrets-5",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Во вторник команда Echo обсуждает документацию, а не ротацию секретов."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-offline-0",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "The Wren field notebook must allow existing notes to be read without an internet connection. Creating a new shared notebook still requires a connection; offline editing was not approved."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-offline-1",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "The Finch notebook permits offline editing but cannot create shared notebooks offline."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-offline-2",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Wren photo uploads pause when the connection drops and resume later."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-offline-3",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "The Wren calendar stores the next seven days locally."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-offline-4",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "A shared notebook in Heron can be created offline and synchronized later."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-offline-5",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "The Wren team approved editing the printed training manual."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-rooms-0",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Для семинара Nacre координатор Илья забронировал комнату «Ирис» на среду с 14:00 до 16:00. Во вторник эта комната занята другой группой; средняя вместимость зала здесь не обсуждалась."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-rooms-1",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Семинар Opal проходит в комнате «Ирис» во вторник с 14:00 до 16:00."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-rooms-2",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Для семинара Nacre в комнате «Лотос» назначили подготовку на среду с 10:00 до 11:00."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-rooms-3",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Илья забронировал комнату «Кедр» для встречи Amber в четверг."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-rooms-4",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Комната «Ирис» находится на втором этаже здания Willow."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-rooms-5",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Nacre использует проектор из комнаты «Лотос»; его проверяют утром."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-shipping-0",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "The Juniper release ships the CSV exporter on Monday. The PDF exporter is deferred until Thursday because the signed template is not ready; the JSON exporter is outside this release."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-shipping-1",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "The Willow release ships its PDF exporter on Monday and CSV support on Friday."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-shipping-2",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Juniper publishes a JSON schema for existing APIs on Tuesday; this is not a JSON exporter."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-shipping-3",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "The Juniper desktop installer is signed on Wednesday."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-shipping-4",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "The Alder CSV exporter is delayed until Thursday due to a failed load test."
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "m0c-shipping-5",
+    "title": "Synthetic workspace note",
+    "current_node": "note",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "parent": null,
+        "children": [
+          "note"
+        ],
+        "message": null
+      },
+      "note": {
+        "id": "note",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "note",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1794096000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "The signed template for the Willow PDF exporter was approved last week."
+            ]
+          }
+        }
+      }
+    }
+  }
+]

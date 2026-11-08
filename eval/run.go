@@ -34,7 +34,7 @@ func Run(ctx context.Context, suite *Suite, opts Options) Report {
 	report := newReport(suite, opts.CodeRevision)
 	report.setProfile(profile)
 	for _, c := range suite.Cases {
-		r := Result{CaseID: c.ID, FamilyID: c.Family, Split: c.Split, Kind: c.Kind, Language: c.Language,
+		r := Result{CaseID: c.ID, FamilyID: c.Family, Split: c.Split, Kind: c.Kind, Language: c.Language, SourceLanguage: c.SourceLanguage, Category: c.Category,
 			Outcome: "passed", Checks: []Check{}, Limitations: []string{}}
 		start := time.Now()
 		if ctx.Err() != nil {

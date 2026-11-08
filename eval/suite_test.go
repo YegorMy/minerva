@@ -138,3 +138,42 @@ func TestLoadHonorsCancellation(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestM0cDevSuiteLoadsWithRetrievalCategories(t *testing.T) {
+	s, err := Load(context.Background(), "../testdata/eval/m0c/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Cases) < 40 {
+		t.Fatal("incomplete dev matrix")
+	}
+	categories, directions, families := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	absent := 0
+	for _, c := range s.Cases {
+		if c.Kind != "search" || c.Split != "dev" || c.Category == "" || c.SourceLanguage == "" {
+			t.Fatalf("unclassified case %s", c.ID)
+		}
+		categories[c.Category], directions[c.Language+"->"+c.SourceLanguage], families[c.Family] = true, true, true
+		if c.NoMatch {
+			absent++
+		}
+	}
+	for _, category := range []string{"cross-language", "morphology", "paraphrase", "negation", "identifiers", "absence"} {
+		if !categories[category] {
+			t.Fatalf("missing category %s", category)
+		}
+	}
+	if !directions["ru->en"] || !directions["en->ru"] || absent == 0 || len(families) < 2 {
+		t.Fatal("incomplete language/family matrix")
+	}
+	c := s.Cases[0]
+	c.Category = "unknown"
+	if validateCase(c, s.Corpora) == nil {
+		t.Fatal("unknown category accepted")
+	}
+	c = s.Cases[0]
+	c.SourceLanguage = "unknown"
+	if validateCase(c, s.Corpora) == nil {
+		t.Fatal("unknown source language accepted")
+	}
+}

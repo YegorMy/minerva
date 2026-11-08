@@ -66,19 +66,21 @@ type Branch struct {
 }
 
 type Case struct {
-	ID            string        `json:"id"`
-	Family        string        `json:"family_id"`
-	Split         string        `json:"split"`
-	Kind          string        `json:"kind"`
-	Corpus        string        `json:"corpus"`
-	OtherCorpus   string        `json:"other_corpus,omitempty"`
-	Query         string        `json:"query,omitempty"`
-	Language      string        `json:"query_language,omitempty"`
-	Supports      [][]SourceKey `json:"supports,omitempty"`
-	NoMatch       bool          `json:"no_match,omitempty"`
-	Quote         *Quote        `json:"quote,omitempty"`
-	Branch        *Branch       `json:"branch,omitempty"`
-	RevisedCorpus string        `json:"revised_corpus,omitempty"`
+	ID             string        `json:"id"`
+	Family         string        `json:"family_id"`
+	Split          string        `json:"split"`
+	Kind           string        `json:"kind"`
+	Corpus         string        `json:"corpus"`
+	OtherCorpus    string        `json:"other_corpus,omitempty"`
+	Query          string        `json:"query,omitempty"`
+	Language       string        `json:"query_language,omitempty"`
+	SourceLanguage string        `json:"source_language,omitempty"`
+	Category       string        `json:"category,omitempty"`
+	Supports       [][]SourceKey `json:"supports,omitempty"`
+	NoMatch        bool          `json:"no_match,omitempty"`
+	Quote          *Quote        `json:"quote,omitempty"`
+	Branch         *Branch       `json:"branch,omitempty"`
+	RevisedCorpus  string        `json:"revised_corpus,omitempty"`
 }
 
 type Corpus struct {
@@ -224,6 +226,16 @@ func validateCase(c Case, corpora map[string]Corpus) error {
 			if _, ok := corpora[id]; !ok {
 				return fmt.Errorf("unknown secondary corpus")
 			}
+		}
+	}
+	if c.SourceLanguage != "" && c.SourceLanguage != "ru" && c.SourceLanguage != "en" {
+		return fmt.Errorf("invalid source language")
+	}
+	if c.Category != "" {
+		switch c.Category {
+		case "literal", "cross-language", "morphology", "paraphrase", "negation", "identifiers", "absence":
+		default:
+			return fmt.Errorf("invalid retrieval category")
 		}
 	}
 	switch c.Kind {

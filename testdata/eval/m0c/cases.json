@@ -1,0 +1,858 @@
+[
+  {
+    "id": "display-1",
+    "family_id": "display",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "What appearance did Lada choose for the Aster editor?",
+    "query_language": "en",
+    "source_language": "ru",
+    "category": "cross-language",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-display-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "display-2",
+    "family_id": "display",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Как должен выглядеть интерфейс редактора Aster по решению дизайнера?",
+    "query_language": "ru",
+    "source_language": "ru",
+    "category": "paraphrase",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-display-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "display-3",
+    "family_id": "display",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Что решили о тёмных темах редактора Aster?",
+    "query_language": "ru",
+    "source_language": "ru",
+    "category": "morphology",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-display-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "display-4",
+    "family_id": "display",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Was the dark appearance for the Aster editor also approved for its calendar?",
+    "query_language": "en",
+    "source_language": "ru",
+    "category": "negation",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-display-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "display-5",
+    "family_id": "display",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Aster янтарными акцентами",
+    "query_language": "ru",
+    "source_language": "ru",
+    "category": "literal",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-display-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "display-absent",
+    "family_id": "display",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "What font size did Lada choose for the Aster editor?",
+    "query_language": "en",
+    "source_language": "ru",
+    "category": "absence",
+    "no_match": true
+  },
+  {
+    "id": "retention-1",
+    "family_id": "retention",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "На сколько дней Мина оставляет диагностические логи тестовой среды Lumen?",
+    "query_language": "ru",
+    "source_language": "en",
+    "category": "cross-language",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-retention-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "retention-2",
+    "family_id": "retention",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "When should debugging records from Lumen staging expire?",
+    "query_language": "en",
+    "source_language": "en",
+    "category": "paraphrase",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-retention-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "retention-3",
+    "family_id": "retention",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Применяется ли правило хранения логов Lumen к платёжным квитанциям?",
+    "query_language": "ru",
+    "source_language": "en",
+    "category": "negation",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-retention-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "retention-4",
+    "family_id": "retention",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Lumen diagnostic seven days",
+    "query_language": "en",
+    "source_language": "en",
+    "category": "literal",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-retention-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "retention-5",
+    "family_id": "retention",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Чем отличаются сроки удаления журналов Lumen на тесте и в продакшене?",
+    "query_language": "ru",
+    "source_language": "en",
+    "category": "paraphrase",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-retention-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "retention-absent",
+    "family_id": "retention",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "В каком регионе хранятся логи Lumen?",
+    "query_language": "ru",
+    "source_language": "en",
+    "category": "absence",
+    "no_match": true
+  },
+  {
+    "id": "routes-1",
+    "family_id": "routes",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Which terminal receives overnight parcels from Sova using ROUTE_17?",
+    "query_language": "en",
+    "source_language": "ru",
+    "category": "cross-language",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-routes-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "routes-2",
+    "family_id": "routes",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Sova ROUTE_17",
+    "query_language": "ru",
+    "source_language": "ru",
+    "category": "identifiers",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-routes-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "routes-3",
+    "family_id": "routes",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Куда в Sova ведёт ROUTE_71, а не ROUTE_17?",
+    "query_language": "ru",
+    "source_language": "ru",
+    "category": "identifiers",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-routes-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "routes-4",
+    "family_id": "routes",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "О северных терминалах и ночных посылках склада Sova",
+    "query_language": "ru",
+    "source_language": "ru",
+    "category": "morphology",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-routes-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "routes-5",
+    "family_id": "routes",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Where do the Sova night shipments go on route seventeen?",
+    "query_language": "en",
+    "source_language": "ru",
+    "category": "paraphrase",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-routes-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "routes-absent",
+    "family_id": "routes",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Who drives the Sova truck assigned to ROUTE_17?",
+    "query_language": "en",
+    "source_language": "ru",
+    "category": "absence",
+    "no_match": true
+  },
+  {
+    "id": "meals-1",
+    "family_id": "meals",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Какие ограничения на обед у Рави на встрече Elm?",
+    "query_language": "ru",
+    "source_language": "en",
+    "category": "cross-language",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-meals-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "meals-2",
+    "family_id": "meals",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Does Ravi need to avoid dairy at Elm?",
+    "query_language": "en",
+    "source_language": "en",
+    "category": "negation",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-meals-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "meals-3",
+    "family_id": "meals",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Кому на встрече Elm нельзя молочное, но можно арахис?",
+    "query_language": "ru",
+    "source_language": "en",
+    "category": "negation",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-meals-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "meals-4",
+    "family_id": "meals",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Compare the lunch ingredients Ravi and Nia can have at Elm.",
+    "query_language": "en",
+    "source_language": "en",
+    "category": "paraphrase",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-meals-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "meals-5",
+    "family_id": "meals",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Elm Ravi peanuts dairy",
+    "query_language": "en",
+    "source_language": "en",
+    "category": "literal",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-meals-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "meals-absent",
+    "family_id": "meals",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Какой десерт выбрала Ния для обеда в Elm?",
+    "query_language": "ru",
+    "source_language": "en",
+    "category": "absence",
+    "no_match": true
+  },
+  {
+    "id": "secrets-1",
+    "family_id": "secrets",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "When is rotation checked for the fictional TEST_TOKEN_42 in Delta?",
+    "query_language": "en",
+    "source_language": "ru",
+    "category": "cross-language",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-secrets-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "secrets-2",
+    "family_id": "secrets",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Delta TEST_TOKEN_42",
+    "query_language": "ru",
+    "source_language": "ru",
+    "category": "identifiers",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-secrets-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "secrets-3",
+    "family_id": "secrets",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "TEST_TOKEN_42 в Delta — это значение секрета или только идентификатор?",
+    "query_language": "ru",
+    "source_language": "ru",
+    "category": "negation",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-secrets-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "secrets-4",
+    "family_id": "secrets",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Когда проверяют ротации тестовых секретов Delta с кодом TEST_TOKEN_42?",
+    "query_language": "ru",
+    "source_language": "ru",
+    "category": "morphology",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-secrets-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "secrets-5",
+    "family_id": "secrets",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "On which weekday is the Delta test credential forty-two scheduled for a rotation check?",
+    "query_language": "en",
+    "source_language": "ru",
+    "category": "paraphrase",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-secrets-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "secrets-absent",
+    "family_id": "secrets",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "What is the secret value behind TEST_TOKEN_42 in Delta?",
+    "query_language": "en",
+    "source_language": "ru",
+    "category": "absence",
+    "no_match": true
+  },
+  {
+    "id": "offline-1",
+    "family_id": "offline",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Какие действия с блокнотом Wren доступны без интернета?",
+    "query_language": "ru",
+    "source_language": "en",
+    "category": "cross-language",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-offline-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "offline-2",
+    "family_id": "offline",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Was editing notes offline approved for Wren?",
+    "query_language": "en",
+    "source_language": "en",
+    "category": "negation",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-offline-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "offline-3",
+    "family_id": "offline",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Можно ли в поле открыть уже записанные заметки Wren без сети?",
+    "query_language": "ru",
+    "source_language": "en",
+    "category": "paraphrase",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-offline-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "offline-4",
+    "family_id": "offline",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Does making a new shared Wren notebook work while disconnected?",
+    "query_language": "en",
+    "source_language": "en",
+    "category": "paraphrase",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-offline-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "offline-5",
+    "family_id": "offline",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Wren existing notes internet",
+    "query_language": "en",
+    "source_language": "en",
+    "category": "literal",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-offline-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "offline-absent",
+    "family_id": "offline",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Сколько дней Wren хранит удалённые заметки?",
+    "query_language": "ru",
+    "source_language": "en",
+    "category": "absence",
+    "no_match": true
+  },
+  {
+    "id": "rooms-1",
+    "family_id": "rooms",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "When did Ilya reserve Iris for the Nacre seminar?",
+    "query_language": "en",
+    "source_language": "ru",
+    "category": "cross-language",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-rooms-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "rooms-2",
+    "family_id": "rooms",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "О бронированиях комнат для семинаров Nacre",
+    "query_language": "ru",
+    "source_language": "ru",
+    "category": "morphology",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-rooms-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "rooms-3",
+    "family_id": "rooms",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Nacre встречается в Ирисе во вторник или в среду?",
+    "query_language": "ru",
+    "source_language": "ru",
+    "category": "negation",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-rooms-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "rooms-4",
+    "family_id": "rooms",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Give the weekday and time window for the Nacre session in Iris.",
+    "query_language": "en",
+    "source_language": "ru",
+    "category": "paraphrase",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-rooms-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "rooms-5",
+    "family_id": "rooms",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Nacre Ирис 14:00",
+    "query_language": "ru",
+    "source_language": "ru",
+    "category": "literal",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-rooms-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "rooms-absent",
+    "family_id": "rooms",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "How many seats are available in Iris for the Nacre seminar?",
+    "query_language": "en",
+    "source_language": "ru",
+    "category": "absence",
+    "no_match": true
+  },
+  {
+    "id": "shipping-1",
+    "family_id": "shipping",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Какие экспортёры войдут в релиз Juniper и когда?",
+    "query_language": "ru",
+    "source_language": "en",
+    "category": "cross-language",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-shipping-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "shipping-2",
+    "family_id": "shipping",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Why must Juniper users wait longer for PDF output than for CSV?",
+    "query_language": "en",
+    "source_language": "en",
+    "category": "paraphrase",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-shipping-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "shipping-3",
+    "family_id": "shipping",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Включён ли JSON-экспортёр в текущий Juniper?",
+    "query_language": "ru",
+    "source_language": "en",
+    "category": "negation",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-shipping-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "shipping-4",
+    "family_id": "shipping",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Juniper CSV PDF JSON",
+    "query_language": "en",
+    "source_language": "en",
+    "category": "identifiers",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-shipping-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "shipping-5",
+    "family_id": "shipping",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Когда в Juniper ожидается экспорт в PDF?",
+    "query_language": "ru",
+    "source_language": "en",
+    "category": "cross-language",
+    "supports": [
+      [
+        {
+          "conversation": "m0c-shipping-0",
+          "event": "note"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "shipping-absent",
+    "family_id": "shipping",
+    "split": "dev",
+    "kind": "search",
+    "corpus": "bilingual",
+    "query": "Who will maintain the Juniper CSV exporter after release?",
+    "query_language": "en",
+    "source_language": "en",
+    "category": "absence",
+    "no_match": true
+  }
+]

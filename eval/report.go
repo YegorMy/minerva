@@ -34,23 +34,25 @@ type IndexBuild struct {
 }
 
 type Result struct {
-	Builds       []IndexBuild                `json:"builds,omitempty"`
-	Evidence     *model.SearchEvidenceResult `json:"evidence,omitempty"`
-	CaseID       string                      `json:"case_id"`
-	FamilyID     string                      `json:"family_id"`
-	Split        string                      `json:"split"`
-	Kind         string                      `json:"kind"`
-	Language     string                      `json:"query_language,omitempty"`
-	Outcome      string                      `json:"outcome"` // passed|failed|measured|not_run|error
-	ErrorCode    string                      `json:"error_code,omitempty"`
-	Checks       []Check                     `json:"checks"`
-	SearchStatus string                      `json:"search_status,omitempty"`
-	Route        string                      `json:"route,omitempty"`
-	Truncated    bool                        `json:"truncated"`
-	Returned     []ReturnedSource            `json:"returned,omitempty"`
-	Metrics      Metrics                     `json:"metrics"`
-	ElapsedMS    float64                     `json:"elapsed_ms"`
-	Limitations  []string                    `json:"limitations"`
+	Builds         []IndexBuild                `json:"builds,omitempty"`
+	Evidence       *model.SearchEvidenceResult `json:"evidence,omitempty"`
+	CaseID         string                      `json:"case_id"`
+	FamilyID       string                      `json:"family_id"`
+	Split          string                      `json:"split"`
+	Kind           string                      `json:"kind"`
+	Language       string                      `json:"query_language,omitempty"`
+	SourceLanguage string                      `json:"source_language,omitempty"`
+	Category       string                      `json:"category,omitempty"`
+	Outcome        string                      `json:"outcome"` // passed|failed|measured|not_run|error
+	ErrorCode      string                      `json:"error_code,omitempty"`
+	Checks         []Check                     `json:"checks"`
+	SearchStatus   string                      `json:"search_status,omitempty"`
+	Route          string                      `json:"route,omitempty"`
+	Truncated      bool                        `json:"truncated"`
+	Returned       []ReturnedSource            `json:"returned,omitempty"`
+	Metrics        Metrics                     `json:"metrics"`
+	ElapsedMS      float64                     `json:"elapsed_ms"`
+	Limitations    []string                    `json:"limitations"`
 }
 
 type RunManifest struct {
