@@ -152,7 +152,12 @@ res, err := svc.SearchEvidence(ctx, auth, model.SearchEvidenceRequest{SpaceID: "
 quote, err := svc.OpenSpan(ctx, auth, res.Hits[0].Spans[0]) // hits carry refs, not text
 ```
 
-An empty `Projection` selects the pinned default. Exact, lexical and vector routes are fused; an unavailable or failed route is reported in `Coverage.Routes` and does not hide other routes' hits. Without `WithEmbedder` (and with `minerva.New`, which has no embedder) vector builds fail and the vector route is unavailable. M0b limits: no `Provider`/`Role` filters, no continuation, output budget counts UTF-8 bytes (`utf8-bytes@1`). See `internal/retrieval/README.md`.
+An empty `Projection` selects the pinned default. `SearchEvidenceRequest.Strategy` picks the ranking; empty means `auto-v1`, which the engine resolves per request to a concrete strategy:
+
+- `dense-only-v1` when the space has an active vector generation or the request pins `VectorGeneration`. It ranks by the vector route alone.
+- `hybrid-rrf-v1` only when there is confirmed to be no active vector generation and nothing is pinned. It fuses the exact, lexical and vector routes with RRF (k=60).
+
+A missing pinned generation, an incompatible embedder or a provider failure never silently switches to lexical. `Coverage.Strategy` always reports the concrete strategy and is part of the snapshot. Explicit strategies are `hybrid-rrf-v1`, `dense-only-v1` and `dense-identifier-priority-v1`. The last one is opt-in: it lets at most one span containing all of the query's identifier tokens precede the dense order. That choice rests on the synthetic RU/EN evaluations in `testdata/eval/m0c/README.md`, where dense-only beat hybrid on cross-language queries. An unavailable or failed route is reported in `Coverage.Routes`. Under hybrid it does not hide other routes' hits. Without `WithEmbedder` (and with `minerva.New`, which has no embedder) vector builds fail and the vector route is unavailable. M0b limits: no `Provider`/`Role` filters, no continuation, output budget counts UTF-8 bytes (`utf8-bytes@1`). See `internal/retrieval/README.md`.
 
 ### Embedding adapters
 
