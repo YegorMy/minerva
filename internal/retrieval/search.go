@@ -195,6 +195,11 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
+	strategy, err := model.EffectiveStrategy(req.Strategy)
+	if err != nil {
+		return out, err
+	}
+	out.Coverage.Strategy = strategy
 	if err := policy.Check(auth, req.SpaceID, false); err != nil {
 		return out, err
 	}
@@ -220,9 +225,12 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 		return out, model.ErrInvalid
 	}
 	out.Limits = model.AppliedLimits{MaxItems: req.MaxItems, MaxTokens: req.MaxTokens, Tokenizer: "utf8-bytes@1"}
-	lex, err := e.resolve(ctx, auth, req.SpaceID, model.GenerationLexical, req.LexicalGeneration)
-	if err != nil {
-		return out, err
+	lex := route{status: model.RouteStatus{Name: "lexical", Status: model.RouteStatusDisabled, Detail: model.RouteDetailNotSelected}}
+	if strategy == model.StrategyHybridRRFV1 {
+		lex, err = e.resolve(ctx, auth, req.SpaceID, model.GenerationLexical, req.LexicalGeneration)
+		if err != nil {
+			return out, err
+		}
 	}
 	vec, err := e.resolve(ctx, auth, req.SpaceID, model.GenerationVector, req.VectorGeneration)
 	if err != nil {
@@ -242,26 +250,29 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 		}
 		cutReasons = append(cutReasons, reason)
 	}
-	exactStatus := model.RouteStatus{Name: "exact", Status: "ok", ProfileID: "fts5-literal@1", CorpusWatermark: beforeCorpus, ControlWatermark: beforeControl}
-	exactHits, exactCut, exactErr := e.exact(ctx, auth, req)
-	if exactErr == nil {
-		exactErr = addCandidates(pool, exactHits, "exact")
-	}
-	if ctx.Err() != nil {
-		return out, ctx.Err()
-	}
-	if errors.Is(exactErr, model.ErrDenied) {
-		return out, model.ErrDenied
-	}
-	if exactErr != nil {
-		exactStatus.Status = "failed"
-		exactStatus.Detail = "exact_route_failed"
-	}
-	if exactCut {
-		cut("exact_candidates")
+	exactStatus := model.RouteStatus{Name: "exact", Status: model.RouteStatusDisabled, Detail: model.RouteDetailNotSelected}
+	if strategy == model.StrategyHybridRRFV1 {
+		exactStatus = model.RouteStatus{Name: "exact", Status: "ok", ProfileID: "fts5-literal@1", CorpusWatermark: beforeCorpus, ControlWatermark: beforeControl}
+		exactHits, exactCut, exactErr := e.exact(ctx, auth, req)
 		if exactErr == nil {
-			exactStatus.Status = "partial"
-			exactStatus.Detail = "candidate_or_source_limit"
+			exactErr = addCandidates(pool, exactHits, "exact")
+		}
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+		if errors.Is(exactErr, model.ErrDenied) {
+			return out, model.ErrDenied
+		}
+		if exactErr != nil {
+			exactStatus.Status = "failed"
+			exactStatus.Detail = "exact_route_failed"
+		}
+		if exactCut {
+			cut("exact_candidates")
+			if exactErr == nil {
+				exactStatus.Status = "partial"
+				exactStatus.Detail = "candidate_or_source_limit"
+			}
 		}
 	}
 	for _, r := range []*route{&lex, &vec} {
@@ -363,11 +374,17 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 	}
 	if beforeCorpus != afterCorpus || beforeControl != afterControl {
 		lag = true
-		exactStatus.Status = "partial"
-		exactStatus.Detail = "source_changed_during_search"
+		if strategy == model.StrategyHybridRRFV1 {
+			exactStatus.Status = "partial"
+			exactStatus.Detail = "source_changed_during_search"
+		}
 	}
 	out.Coverage.Routes = []model.RouteStatus{exactStatus, lex.status, vec.status}
-	layer := model.LayerCoverage{Layer: "evidence", Status: "current", Unit: "eligible_text_parts", Limitations: []string{"Token budget counts UTF-8 bytes of serialized hit objects, excluding the envelope.", "Exact route addresses whole text parts; indexed routes address chunks.", "No continuation in M0b; candidate work is bounded.", "RRF fusion policy version 1 (k=60)."}}
+	ranking := "RRF fusion policy version 1 (k=60)."
+	if strategy == model.StrategyDenseOnlyV1 {
+		ranking = "Dense-only v1 preserves vector rank; exact and lexical routes are disabled, with no fallback."
+	}
+	layer := model.LayerCoverage{Layer: "evidence", Status: "current", Unit: "eligible_text_parts", Limitations: []string{"Token budget counts UTF-8 bytes of serialized hit objects, excluding the envelope.", "Exact route addresses whole text parts; indexed routes address chunks.", "No continuation in M0b; candidate work is bounded.", ranking}}
 	if lag {
 		layer.Status = "lagging"
 	} // no invented pending count
@@ -375,7 +392,8 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 	snapshot, _ := json.Marshal(struct {
 		Space, Lexical, Vector string
 		Corpus, Control        int64
-	}{req.SpaceID, lex.status.GenerationID, vec.status.GenerationID, beforeCorpus, beforeControl})
+		Strategy               model.SearchStrategy
+	}{req.SpaceID, lex.status.GenerationID, vec.status.GenerationID, beforeCorpus, beforeControl, strategy})
 	out.Coverage.Snapshot = hashText(string(snapshot))
 	out.Limits.ItemsEmitted = len(out.Hits)
 	if len(cutReasons) > 0 {
@@ -390,6 +408,8 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 		out.Status = "matches"
 	case failed:
 		out.Status = "route_failed"
+	case strategy == model.StrategyDenseOnlyV1 && vec.status.Status == "unavailable":
+		out.Status = "route_unavailable"
 	case len(cutReasons) > 0:
 		out.Status = "budget_exhausted"
 	case lag:

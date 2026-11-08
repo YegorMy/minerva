@@ -21,6 +21,11 @@ func TestHelpAndInvalidInvocationWithoutSideEffects(t *testing.T) {
 		{"real-short-help", []string{"--retrieval", "--profile", "B3-bge", "-h"}, 0},
 		{"real-missing-config", []string{"--retrieval", "--profile", "B3-voyage"}, 2},
 		{"config-without-retrieval", []string{"--embedding-config", "absent"}, 2},
+		{"strategy-without-retrieval", []string{"--profile", "B3-contract", "--strategy", "dense-only-v1"}, 2},
+		{"strategy-with-B1", []string{"--retrieval", "--profile", "B1", "--strategy", "dense-only-v1"}, 2},
+		{"unknown-strategy", []string{"--retrieval", "--profile", "B3-contract", "--strategy", "private-secret-value"}, 2},
+		{"strategy-help", []string{"--strategy", "dense-only-v1", "--help"}, 0},
+		{"strategy-short-help", []string{"--strategy", "dense-only-v1", "-h"}, 0},
 		{"unknown", []string{"--private-secret-value"}, 2}, {"missing", nil, 2},
 		{"profile", []string{"--profile", "private-secret-value"}, 2},
 		{"empty-profile", []string{"--profile", ""}, 2},
@@ -42,7 +47,7 @@ func TestHelpAndInvalidInvocationWithoutSideEffects(t *testing.T) {
 			if err != nil || len(entries) != 0 {
 				t.Fatal("help or invalid invocation mutated files")
 			}
-			if tc.code == 0 && (!strings.Contains(out.String(), "16 MiB") || !strings.Contains(out.String(), "--silent") || !strings.Contains(out.String(), "B3-contract") || !strings.Contains(out.String(), "--chunks") || !strings.Contains(out.String(), "--embedding-config")) {
+			if tc.code == 0 && (!strings.Contains(out.String(), "16 MiB") || !strings.Contains(out.String(), "--silent") || !strings.Contains(out.String(), "B3-contract") || !strings.Contains(out.String(), "--chunks") || !strings.Contains(out.String(), "--embedding-config") || !strings.Contains(out.String(), "--strategy") || !strings.Contains(out.String(), "no lexical fallback")) {
 				t.Fatal("incomplete help")
 			}
 			if strings.Contains(stderr.String(), "private-secret-value") {

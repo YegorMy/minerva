@@ -12,6 +12,7 @@ import (
 	"runtime/debug"
 
 	"aluna/minerva/eval"
+	"aluna/minerva/model"
 )
 
 const help = `Usage: minerva-eval --suite MANIFEST --output NEW_DIRECTORY [--profile B0|B1|B3-contract] [--revision SHA] [--silent]
@@ -32,6 +33,9 @@ Flags:
                     B3-contract: lexical + deterministic fake vectors, no quality score.
   --retrieval       Search-only mode: build each corpus once, then query pinned
                     generations. Requires exact gold spans; default: false.
+  --strategy VALUE  Only with --retrieval: hybrid-rrf-v1 (default) or dense-only-v1.
+                    Dense-only requires B3, queries only vector candidates and
+                    has no lexical fallback. Selected-route failures fail the run.
   --embedding-config PATH
                     Required for real B3-bge/B3-voyage; strict JSON, max 64 KiB.
                     Contains public model metadata and api_key_env NAME, no key.
@@ -44,6 +48,7 @@ Flags:
 
 Example (from the minerva module):
   go run ./cmd/minerva-eval --suite testdata/eval/m0a/manifest.json --output /tmp/minerva-m0a-run
+  go run ./cmd/minerva-eval --retrieval --profile B3-contract --strategy dense-only-v1 --suite testdata/eval/m0c/manifest.json --output /tmp/minerva-dense-contract
 
 Outputs: manifest.json, cases.jsonl, report.md in the new private directory;
 one JSON summary on stdout, progress/errors on stderr. A write failure may leave
@@ -114,6 +119,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	shared := fs.Bool("retrieval", false, "")
 	embeddingConfig := fs.String("embedding-config", "", "")
 	chunksPath := fs.String("chunks", "", "")
+	strategyFlag := fs.String("strategy", "", "")
 	var showHelp bool
 	fs.BoolVar(&showHelp, "help", false, "")
 	fs.BoolVar(&showHelp, "h", false, "")
@@ -136,6 +142,11 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	}
 	if !valid || (!*shared && (*embeddingConfig != "" || *chunksPath != "")) || (real && (!*shared || *embeddingConfig == "" || *chunksPath == "")) || (!real && *embeddingConfig != "") {
 		fmt.Fprintln(errOut, "unsupported profile or missing retrieval configuration; use --help")
+		return 2
+	}
+	strategy, err := model.EffectiveStrategy(model.SearchStrategy(*strategyFlag))
+	if err != nil || (!*shared && *strategyFlag != "") || (*profile == eval.ProfileB1 && strategy == model.StrategyDenseOnlyV1) {
+		fmt.Fprintln(errOut, "unsupported strategy for selected mode/profile; use --help")
 		return 2
 	}
 	if _, err := os.Lstat(*output); !os.IsNotExist(err) {
@@ -164,7 +175,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			fmt.Fprintln(errOut, "output parent is not writable")
 			return 2
 		}
-		ro := eval.RetrievalOptions{Profile: *profile, CodeRevision: *revision, Observe: opts.Observe}
+		ro := eval.RetrievalOptions{Profile: *profile, Strategy: strategy, CodeRevision: *revision, Observe: opts.Observe}
 		if *chunksPath != "" {
 			ro.ExpectedManifests, err = expectedManifests(*chunksPath)
 			if err != nil {

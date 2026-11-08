@@ -30,6 +30,7 @@ type EmbeddingRunDetails struct {
 type RetrievalOptions struct {
 	ProviderDetails   *EmbeddingRunDetails
 	Profile           string
+	Strategy          model.SearchStrategy
 	CodeRevision      string
 	Embedder          embed.Embedder
 	ExpectedManifests map[string]string
@@ -141,6 +142,15 @@ func RunRetrieval(ctx context.Context, suite *Suite, opts RetrievalOptions) Repo
 	if !ValidRetrievalProfile(opts.Profile) {
 		return failAll("unsupported_retrieval_profile")
 	}
+	strategy, err := model.EffectiveStrategy(opts.Strategy)
+	if err != nil {
+		return failAll("invalid_search_strategy")
+	}
+	r.Manifest.Strategy = strategy
+	if strategy == model.StrategyDenseOnlyV1 && opts.Profile == ProfileB1 {
+		return failAll("dense_strategy_requires_vector_profile")
+	}
+	r.Manifest.Limitations = append(r.Manifest.Limitations, "Query strategy is selected independently from embedding/index profiles. B3 runs build both indexes for comparable build accounting; dense-only disables lexical and exact queries.")
 	for _, c := range suite.Cases {
 		if c.Kind != "search" {
 			return failAll("retrieval_requires_search_cases")
@@ -216,6 +226,7 @@ func RunRetrieval(ctx context.Context, suite *Suite, opts RetrievalOptions) Repo
 			continue
 		}
 		e.sharedRetrieval = true
+		e.strategy = strategy
 		corpus := suite.Corpora[spec.ID]
 		var index CorpusIndex
 		if err = e.importCorpus(ctx, corpus); err == nil {

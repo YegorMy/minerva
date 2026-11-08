@@ -75,3 +75,26 @@ unknown token consumption stays null. No price/cost or peak-RSS estimate is
 invented. The budget is ref-object JSON bytes, not LLM context tokens or quotes.
 Gold text never appears in report artifacts. Full-span support and partial
 coverage are separate, and failed/unrun cases remain in the positive denominator.
+
+## Matched dense-only diagnostic
+
+Shared retrieval accepts `--strategy hybrid-rrf-v1` (the default) or
+`--strategy dense-only-v1`. For example, from the module, with a new output path:
+
+```sh
+go run ./cmd/minerva-eval --retrieval --profile B3-bge --strategy dense-only-v1 --suite testdata/eval/m0c/manifest.json --embedding-config testdata/eval/m0c/bge.omlx.example.json --chunks /tmp/minerva-m0c-b1/indexes.json --output /tmp/minerva-m0c-bge-dense
+```
+
+The same option applies to B3-voyage and the unscored B3-contract. B1 refuses
+dense-only because it has no vector profile. Query strategy is separate from
+the embedding/index profiles and full chunk digest. B3 still builds both indexes
+for comparable build accounting, but dense-only does not query or resolve exact
+and lexical routes. Results retain vector ranks, current-source filtering and
+the identical ref-object-byte budget. A vector failure/unavailable route fails
+the quality case without a lexical fallback or a measured quality miss.
+
+The effective strategy appears in the manifest, Markdown, per-query coverage and
+snapshot identity. Compare runs at the same code revision and manifest digests;
+an external event-level probe with a different chunker is not this measurement.
+Use a fresh output directory for every run; do not overwrite the frozen hybrid
+results or tune a new policy on an already inspected holdout.

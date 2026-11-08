@@ -2,10 +2,13 @@ package eval
 
 import (
 	"context"
+	"errors"
 	"math"
 	"strings"
 	"testing"
 
+	"aluna/minerva/embed"
+	"aluna/minerva/embed/fake"
 	"aluna/minerva/model"
 )
 
@@ -37,6 +40,58 @@ func TestSharedRetrievalPinsCompleteChunkSetAndKeepsFakeUnscored(t *testing.T) {
 		}
 		if r.AbsentSupport && r.EmptyResponse == nil {
 			t.Fatal("absence probe not recorded")
+		}
+	}
+}
+
+type failingQueryEmbedder struct{ embed.Embedder }
+
+func (e failingQueryEmbedder) Profile() model.EmbeddingProfile {
+	p := e.Embedder.Profile()
+	p.Provider = "synthetic-query-failure-test"
+	p.ID = model.EmbeddingProfileID(p)
+	return p
+}
+
+func (e failingQueryEmbedder) Embed(ctx context.Context, kind string, texts []string) ([][]float32, model.Usage, error) {
+	if kind == embed.KindQuery {
+		calls := int64(1)
+		return nil, model.Usage{Calls: &calls}, errors.New("PRIVATE_PROVIDER_INPUT")
+	}
+	return e.Embedder.Embed(ctx, kind, texts)
+}
+
+func TestDenseRetrievalIsExplicitUnscoredWithFakeAndIncompleteOnFailure(t *testing.T) {
+	s, err := Load(context.Background(), "../testdata/eval/m0c/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Cases = s.Cases[:2]
+	for _, opts := range []RetrievalOptions{
+		{Profile: ProfileB1, Strategy: model.StrategyDenseOnlyV1},
+		{Profile: ProfileB3Contract, Strategy: "unknown"},
+	} {
+		r := RunRetrieval(context.Background(), s, opts)
+		if !r.Failed() || len(r.Indexes) != 0 {
+			t.Fatal("invalid strategy built an index", r)
+		}
+	}
+	r := RunRetrieval(context.Background(), s, RetrievalOptions{Profile: ProfileB3Contract, Strategy: model.StrategyDenseOnlyV1})
+	if r.Failed() || r.Manifest.Strategy != model.StrategyDenseOnlyV1 || len(r.Indexes[0].Generations) != 2 {
+		t.Fatal("dense strategy lost pinned indexes", r.Markdown())
+	}
+	for _, c := range r.Cases {
+		if c.Metrics.Hit != nil || c.Metrics.PartialSupport != nil || c.Metrics.CompleteSupport != nil || c.Metrics.CorrectAbsence != nil || c.Route != "evidence-dense-only-v1" {
+			t.Fatal("fake dense scored or strategy mislabeled", c)
+		}
+	}
+	r = RunRetrieval(context.Background(), s, RetrievalOptions{Profile: ProfileB3BGE, Strategy: model.StrategyDenseOnlyV1, Embedder: failingQueryEmbedder{fake.New()}, ExpectedManifests: r.Manifest.ChunkManifests})
+	if !r.Failed() || len(r.Cases) != 2 {
+		t.Fatal("query failure omitted", r)
+	}
+	for _, c := range r.Cases {
+		if c.Outcome != "error" || c.ErrorCode != "selected_vector_incomplete" || c.Metrics.Hit != nil || c.Metrics.CorrectAbsence != nil || len(c.Evidence.Hits) != 0 {
+			t.Fatal("failed vector scored or silently fell back", c)
 		}
 	}
 }

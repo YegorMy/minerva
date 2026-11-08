@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"aluna/minerva/eval"
+	"aluna/minerva/model"
 )
 
 func TestSharedCLIAndExpectedManifestRoundTrip(t *testing.T) {
@@ -44,6 +45,17 @@ func TestSharedCLIAndExpectedManifestRoundTrip(t *testing.T) {
 	var summary map[string]any
 	if json.Unmarshal(out.Bytes(), &summary) != nil {
 		t.Fatal("stdout not one JSON result")
+	}
+	dense := filepath.Join(t.TempDir(), "dense")
+	args = []string{"--retrieval", "--profile", "B3-contract", "--strategy", "dense-only-v1", "--suite", "../../testdata/eval/m0c/manifest.json", "--chunks", filepath.Join(base, "indexes.json"), "--output", dense, "--silent"}
+	out.Reset()
+	stderr.Reset()
+	if code := run(context.Background(), args, &out, &stderr); code != 0 {
+		t.Fatalf("%d: %s", code, stderr.String())
+	}
+	b, err = os.ReadFile(filepath.Join(dense, "manifest.json"))
+	if err != nil || json.Unmarshal(b, &manifest) != nil || manifest.Strategy != model.StrategyDenseOnlyV1 || manifest.ChunkManifests["bilingual"] != digests["bilingual"] {
+		t.Fatal("dense CLI strategy or chunk identity missing", err)
 	}
 }
 

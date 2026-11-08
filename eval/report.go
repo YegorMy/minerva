@@ -60,6 +60,7 @@ type Result struct {
 }
 
 type RunManifest struct {
+	Strategy        model.SearchStrategy    `json:"strategy,omitempty"`
 	ProviderDetails *EmbeddingRunDetails    `json:"provider_details,omitempty"`
 	Mode            string                  `json:"mode,omitempty"`
 	Embedding       *model.EmbeddingProfile `json:"embedding_profile,omitempty"`
@@ -111,6 +112,9 @@ func (r Report) Failed() bool {
 func (r Report) Markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Minerva synthetic evaluation\n\nSuite: `%s`. Profile: `%s`.\n\n", r.Manifest.SuiteID, r.Manifest.Profile)
+	if r.Manifest.Strategy != "" {
+		fmt.Fprintf(&b, "Query strategy: `%s`.\n\n", r.Manifest.Strategy)
+	}
 	status := "Completed"
 	if r.Failed() {
 		status = "Contract failures or incomplete checks"

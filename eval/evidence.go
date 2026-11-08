@@ -28,6 +28,7 @@ func (r *Report) setProfile(p string) {
 		return
 	}
 	r.Manifest.Profile = p
+	r.Manifest.Strategy = model.StrategyHybridRRFV1
 	budget := evidenceBudget
 	r.Manifest.MaxTokens = &budget
 	r.Manifest.Limitations = []string{
@@ -89,7 +90,7 @@ func search(ctx context.Context, e *environment, c Corpus, query string, limit i
 		page, err := e.service.SearchSources(ctx, owner, model.SearchQuery{Text: query, SpaceID: c.Spec.Space, Provider: c.Spec.Provider, Limit: limit})
 		return searchPage{SearchPage: page}, err
 	}
-	req := model.SearchEvidenceRequest{SpaceID: c.Spec.Space, Query: query, MaxItems: limit, MaxTokens: evidenceBudget}
+	req := model.SearchEvidenceRequest{SpaceID: c.Spec.Space, Query: query, MaxItems: limit, MaxTokens: evidenceBudget, Strategy: e.strategy}
 	if e.sharedRetrieval {
 		req.LexicalGeneration = e.active[model.GenerationLexical]
 		req.VectorGeneration = e.active[model.GenerationVector]
@@ -99,6 +100,9 @@ func search(ctx context.Context, e *environment, c Corpus, query string, limit i
 		return searchPage{}, err
 	}
 	page := searchPage{SearchPage: model.SearchPage{Status: evidence.Status, Route: "evidence-rrf-v1", Truncated: evidence.Coverage.Truncated}, Evidence: &evidence}
+	if evidence.Coverage.Strategy == model.StrategyDenseOnlyV1 {
+		page.Route = "evidence-dense-only-v1"
+	}
 	for _, hit := range evidence.Hits {
 		for _, span := range hit.Spans {
 			// Public source reads verify immutable byte locations, current revision,
@@ -157,6 +161,11 @@ func literalResults(page searchPage) []model.Hit {
 
 func checkEvidenceSearch(ctx context.Context, e *environment, c Corpus, query string, limit int, page searchPage, r *Result) error {
 	p := page.Evidence
+	strategy, err := model.EffectiveStrategy(e.strategy)
+	if err != nil {
+		return errors.New("invalid_search_strategy")
+	}
+	r.check("effective_strategy", p.Coverage.Strategy == strategy)
 	r.check("evidence_snapshot", p.Coverage.Snapshot != "")
 	r.check("budget_identity", p.Limits.Tokenizer == "utf8-bytes@1" && p.Limits.MaxTokens == evidenceBudget && p.Limits.MaxItems == limit)
 	bytes := 0
@@ -167,6 +176,9 @@ func checkEvidenceSearch(ctx context.Context, e *environment, c Corpus, query st
 		}
 		bytes += len(b)
 		r.check("rank_and_provenance", h.Rank == i+1 && len(h.Routes) > 0 && len(h.Spans) == 1)
+		if strategy == model.StrategyDenseOnlyV1 {
+			r.check("dense_only_provenance", slices.Equal(h.Routes, []string{"vector"}))
+		}
 	}
 	r.check("emitted_counts", p.Limits.ItemsEmitted == len(p.Hits) && p.Limits.TokensEmitted == bytes && bytes <= evidenceBudget && len(p.Hits) <= limit)
 	if p.Coverage.Truncated {
@@ -179,16 +191,24 @@ func checkEvidenceSearch(ctx context.Context, e *environment, c Corpus, query st
 				continue
 			}
 			found = true
-			if kind == "vector" && e.profile == ProfileB1 {
+			if strategy == model.StrategyDenseOnlyV1 && kind != "vector" {
+				r.check("route_disabled_"+kind, route.Status == model.RouteStatusDisabled && route.Detail == model.RouteDetailNotSelected && route.GenerationID == "" && route.ProfileID == "")
+			} else if kind == "vector" && e.profile == ProfileB1 {
 				r.check("vector_unavailable", route.Status == "unavailable")
 			} else {
 				r.check("route_ready_"+kind, route.Status == "ok" && route.ProfileID != "")
 				if kind != "exact" {
 					r.check("generation_pinned_"+kind, route.GenerationID == e.active[model.GenerationKind(kind)])
 				}
+				if strategy == model.StrategyDenseOnlyV1 && route.Status != "ok" {
+					return errors.New("selected_vector_incomplete")
+				}
 			}
 		}
 		r.check("reported_route_"+kind, found)
+		if strategy == model.StrategyDenseOnlyV1 && kind == "vector" && !found {
+			return errors.New("selected_vector_missing")
+		}
 	}
 	if len(p.Hits) > 0 && !e.sharedRetrieval {
 		small, err := e.service.SearchEvidence(ctx, owner, model.SearchEvidenceRequest{SpaceID: c.Spec.Space, Query: query, MaxItems: limit, MaxTokens: 1})

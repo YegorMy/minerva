@@ -55,6 +55,16 @@ candidates; they are not independent factual support. Fusion retains at most
 limits. Storage's vec0 boundary ties may select different equally distant
 candidates; this version does not promise deterministic tie membership at K.
 
+`SearchEvidenceRequest.Strategy` defaults to `hybrid-rrf-v1`. The explicit
+`dense-only-v1` strategy runs only the vector route, preserving its rank order
+and using the same current-source filter and output limits. Exact and lexical
+are reported as `disabled` / `not_selected_by_strategy`; even their generation
+IDs are not resolved. Vector failure or unavailability has no lexical fallback,
+and an empty unavailable route reports `route_unavailable`, not a successful
+absence search. Unknown strategies fail before route/provider calls. The
+effective strategy is recorded in coverage and included in snapshot identity.
+Dense-only is a matched diagnostic mode, not a replacement hybrid default.
+
 Defaults: 20 emitted hits and 8192 budget units; maxima: 100 hits and 65536 units;
 query at most 4096 UTF-8 bytes. `Tokenizer=utf8-bytes@1` means one byte in the JSON
 encoding of each emitted EvidenceHit object per unit. The response envelope and

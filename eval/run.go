@@ -75,6 +75,7 @@ type environment struct {
 	active          map[model.GenerationKind]string
 	embedder        embed.Embedder
 	sharedRetrieval bool
+	strategy        model.SearchStrategy
 }
 
 func newEnvironment(ctx context.Context, profile string) (*environment, error) {
