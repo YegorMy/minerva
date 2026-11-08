@@ -212,7 +212,12 @@ func TestIdentityAndJudge(t *testing.T) {
 func TestJudgeRecordsAndTally(t *testing.T) {
 	k := func(c string) CellKey { return CellKey{Case: c, Representation: Raw} }
 	rec := func(c string, st RowState, att int, earlier []string, raw string, v Verdict) JudgeRecord {
-		return JudgeRecord{Key: k(c), State: st, BlindID: "b" + c, PromptID: PromptDefault, Attempts: att, EarlierResponses: earlier, RawResponse: raw, Verdict: v}
+		refs := make([]string, att)
+		for i := range refs {
+			refs[i] = fmt.Sprintf("j/%s/%d", c, i+1)
+		}
+		return JudgeRecord{Key: k(c), State: st, BlindID: "b" + c, PromptID: PromptDefault, AttemptLimit: 3, Attempts: att, AttemptRefs: refs,
+			EarlierResponses: earlier, FinalReceived: raw != "", RawResponse: raw, Verdict: v}
 	}
 	bad := map[string]JudgeRecord{
 		"arbitrary verdict":  rec("a", StateOk, 1, nil, "Yes", Verdict("banana")),
@@ -221,7 +226,7 @@ func TestJudgeRecordsAndTally(t *testing.T) {
 		"retried parsed":     rec("a", StateOk, 2, []string{"No"}, "Yes", VerdictYes),
 		"early unparsed":     rec("a", StateUnparsed, 2, []string{"?"}, "?", VerdictUnparsed),
 		"verdict on failure": rec("a", StateFailed, 1, nil, "", VerdictYes),
-		"no ids":             {Key: k("a"), State: StateOk, Attempts: 1, RawResponse: "Yes", Verdict: VerdictYes},
+		"no ids":             {Key: k("a"), State: StateOk, AttemptLimit: 3, Attempts: 1, AttemptRefs: []string{"r"}, FinalReceived: true, RawResponse: "Yes", Verdict: VerdictYes},
 	}
 	for n, r := range bad {
 		if r.Validate() == nil {

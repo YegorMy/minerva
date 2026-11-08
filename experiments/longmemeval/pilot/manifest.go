@@ -485,9 +485,14 @@ type DevCheckMeasurement struct {
 	InputTokens   int64    `json:"input_tokens"`
 	OutputTokens  int64    `json:"output_tokens"`
 	Reasoning     int64    `json:"reasoning_tokens"`
-	CostNano      NanoUSD  `json:"cost_nano_usd"`
+	CostNano      NanoUSD  `json:"cost_nano_usd"` // always 0 for the subscription judge: no USD is invented
 	LatencyMillis int64    `json:"latency_ms"`
 	State         RowState `json:"state"`
+	// Judge telemetry (StageJudge only; one measurement per call). Outcome is the protocol
+	// outcome of the call (parsed | unparsed | failed | stopped); Calls the number of
+	// subscription calls it stands for. Neither carries a verdict or answer text.
+	Outcome string `json:"protocol_outcome,omitempty"`
+	Calls   int    `json:"subscription_calls,omitempty"`
 }
 
 // Validate checks the trivial invariants.
@@ -495,8 +500,23 @@ func (d DevCheckMeasurement) Validate() error {
 	if err := d.Key.Validate(); err != nil {
 		return err
 	}
-	if d.Stage != StageExtract && d.Stage != StageAnswer {
+	if d.Stage != StageExtract && d.Stage != StageAnswer && d.Stage != StageJudge {
 		return errors.New("dev measurement: bad stage")
+	}
+	if d.Stage == StageJudge {
+		if d.CostNano != 0 {
+			return errors.New("dev measurement: the subscription judge has no USD cost")
+		}
+		switch d.Outcome {
+		case "", "parsed", "unparsed", "failed", "stopped":
+		default:
+			return fmt.Errorf("dev measurement: unknown protocol outcome %q", d.Outcome)
+		}
+		if d.Calls < 0 || d.Calls > JudgeMaxAttempts {
+			return errors.New("dev measurement: subscription call count out of range")
+		}
+	} else if d.Outcome != "" || d.Calls != 0 {
+		return errors.New("dev measurement: protocol outcome and call count are judge telemetry")
 	}
 	if (d.Stage == StageExtract) != (d.Segment != "") || d.Attempt < 1 || d.RequestSHA256 == "" {
 		return errors.New("dev measurement: segment (extraction only), attempt and request identity are required")

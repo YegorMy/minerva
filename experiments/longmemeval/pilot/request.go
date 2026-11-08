@@ -29,6 +29,7 @@ type Stage string
 const (
 	StageExtract Stage = "extract"
 	StageAnswer  Stage = "answer"
+	StageJudge   Stage = "judge" // Haiku subscription; dev telemetry only (no identity hash)
 )
 
 // ExtractIdentity is the identity of an extraction request. By construction it has no

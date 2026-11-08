@@ -135,25 +135,55 @@ func ParseVerdict(raw string) Verdict {
 	return VerdictUnparsed
 }
 
+// Terminal stop reasons of a judge task that did not run to a parsed verdict or to the pinned
+// attempt limit. A stop never invents a call and never discards a response already received.
+const (
+	StopCallCap   = "call_cap"        // the stage call cap (JudgeSpec.MaxCalls) denied the next attempt
+	StopBudget    = "budget_stop"     // a stage stop fired before the next attempt
+	StopTransport = "transport"       // the last attempt produced no response (see Error)
+	StopUnknown   = "unknown_outcome" // the last attempt's outcome is unknown (e.g. crash mid-call)
+)
+
 // JudgeRecord is the durable judgment of one answer row. The verdict is DERIVED: it must equal
 // ParseVerdict of the retained final response, so the score can always be recomputed from the
-// stored text. Policy: up to JudgeMaxAttempts total protocol attempts; an unparsable response is
-// retried, a parsed yes/no never is; after the last attempt the row is StateUnparsed (present,
-// counts 0 in correct/all-scheduled, never turned into "no"). Failed, unknown, unrun and
-// budget_stopped rows carry no verdict.
+// stored text.
+//
+// Policy. AttemptLimit is the effective pinned limit (JudgeSpec.MaxAttempts, 1..JudgeMaxAttempts).
+// Only an unparsable response is retried; a parsed yes/no never is. Attempts is the number of
+// calls actually made. Every attempt before the last is a received, unparsable response
+// (EarlierResponses); the last attempt either has a received response (FinalReceived, text in
+// RawResponse; an empty received response differs from no response) or none (transport
+// failure / unknown outcome). AttemptRefs holds one durable journal reference per attempt made.
+//
+//   - ok: a parsed final response, no stop reason.
+//   - unparsed: unparsable final response and either Attempts == AttemptLimit with no stop
+//     reason, or Attempts < AttemptLimit with a recorded StopReason (cap/budget stop). Present,
+//     counts 0 in correct/all-scheduled, never turned into "no".
+//   - budget_stopped: the next attempt was denied (StopCallCap or StopBudget) with Attempts <
+//     AttemptLimit; all received responses are kept (Attempts may be 0).
+//   - failed / unknown: the last attempt has no received response; earlier responses are kept.
+//   - unrun: no attempt.
 type JudgeRecord struct {
 	Key              CellKey  `json:"key"`
 	State            RowState `json:"state"`
 	BlindID          string   `json:"blind_id"`
 	PromptID         string   `json:"prompt_id"`
-	Attempts         int      `json:"attempts"`                    // protocol attempts made (calls incl. retries)
+	AttemptLimit     int      `json:"attempt_limit"`               // pinned effective limit
+	Attempts         int      `json:"attempts"`                    // calls actually made
+	AttemptRefs      []string `json:"attempt_refs,omitempty"`      // journal ref per attempt, len == Attempts
 	EarlierResponses []string `json:"earlier_responses,omitempty"` // unparsable responses of attempts 1..n-1
-	RawResponse      string   `json:"raw_response,omitempty"`      // verbatim final response
+	FinalReceived    bool     `json:"final_received,omitempty"`    // attempt n returned a response
+	RawResponse      string   `json:"raw_response,omitempty"`      // verbatim response of attempt n
+	StopReason       string   `json:"stop_reason,omitempty"`
 	Verdict          Verdict  `json:"verdict,omitempty"`
 	Error            string   `json:"error,omitempty"`
 }
 
-// Validate checks identity, state and the verdict/response coupling.
+func validStop(s string) bool {
+	return s == StopCallCap || s == StopBudget || s == StopTransport || s == StopUnknown
+}
+
+// Validate checks identity, state, history retention and the verdict/response coupling.
 func (j JudgeRecord) Validate() error {
 	if err := j.Key.Validate(); err != nil {
 		return err
@@ -164,12 +194,29 @@ func (j JudgeRecord) Validate() error {
 	if err := (JudgeRequest{BlindID: j.BlindID, PromptID: j.PromptID, Question: "q", Gold: "g"}).Validate(); err != nil {
 		return fmt.Errorf("judge record %s: %w", j.Key, err)
 	}
-	if j.Attempts < 0 || j.Attempts > JudgeMaxAttempts {
+	if j.AttemptLimit < 1 || j.AttemptLimit > JudgeMaxAttempts {
+		return fmt.Errorf("judge record %s: attempt limit %d out of range", j.Key, j.AttemptLimit)
+	}
+	if j.Attempts < 0 || j.Attempts > j.AttemptLimit {
 		return fmt.Errorf("judge record %s: attempts %d out of range", j.Key, j.Attempts)
 	}
-	switch j.State {
-	case StateOk, StateUnparsed:
-		if j.Attempts < 1 || len(j.EarlierResponses) != j.Attempts-1 {
+	if j.StopReason != "" && !validStop(j.StopReason) {
+		return fmt.Errorf("judge record %s: unknown stop reason %q", j.Key, j.StopReason)
+	}
+	if len(j.AttemptRefs) != j.Attempts {
+		return fmt.Errorf("judge record %s: need one journal ref per attempt", j.Key)
+	}
+	for _, r := range j.AttemptRefs {
+		if r == "" {
+			return fmt.Errorf("judge record %s: empty journal ref", j.Key)
+		}
+	}
+	if j.Attempts == 0 {
+		if len(j.EarlierResponses) != 0 || j.FinalReceived || j.RawResponse != "" {
+			return fmt.Errorf("judge record %s: a response without an attempt", j.Key)
+		}
+	} else {
+		if len(j.EarlierResponses) != j.Attempts-1 {
 			return fmt.Errorf("judge record %s: earlier responses must match attempts", j.Key)
 		}
 		for _, r := range j.EarlierResponses {
@@ -177,19 +224,40 @@ func (j JudgeRecord) Validate() error {
 				return fmt.Errorf("judge record %s: a parsed response was retried", j.Key)
 			}
 		}
-		got := ParseVerdict(j.RawResponse)
-		if j.Verdict != got {
-			return fmt.Errorf("judge record %s: verdict %q does not match the raw response", j.Key, j.Verdict)
+		if !j.FinalReceived && j.RawResponse != "" {
+			return fmt.Errorf("judge record %s: response text without a received final attempt", j.Key)
 		}
-		if j.State == StateOk && got == VerdictUnparsed {
-			return fmt.Errorf("judge record %s: ok needs a parsed verdict", j.Key)
+	}
+	got := ParseVerdict(j.RawResponse)
+	if j.Verdict != "" && (!j.FinalReceived || j.Verdict != got) {
+		return fmt.Errorf("judge record %s: verdict %q does not match the raw response", j.Key, j.Verdict)
+	}
+	switch j.State {
+	case StateOk:
+		if !j.FinalReceived || got == VerdictUnparsed || j.Verdict != got || j.StopReason != "" {
+			return fmt.Errorf("judge record %s: ok needs a parsed final response and no stop", j.Key)
 		}
-		if j.State == StateUnparsed && (got != VerdictUnparsed || j.Attempts != JudgeMaxAttempts) {
-			return fmt.Errorf("judge record %s: unparsed only after %d unparsable attempts", j.Key, JudgeMaxAttempts)
+	case StateUnparsed:
+		if !j.FinalReceived || got != VerdictUnparsed || j.Verdict != VerdictUnparsed {
+			return fmt.Errorf("judge record %s: unparsed needs an unparsable final response", j.Key)
 		}
-	case StateFailed, StateUnknown, StateUnrun, StateBudgetStopped:
-		if j.Verdict != "" || j.RawResponse != "" || len(j.EarlierResponses) != 0 {
-			return fmt.Errorf("judge record %s: state %s carries no verdict or response", j.Key, j.State)
+		if exhausted := j.Attempts == j.AttemptLimit; exhausted == (j.StopReason != "") {
+			return fmt.Errorf("judge record %s: unparsed needs exactly the attempt limit %d, or a recorded stop reason", j.Key, j.AttemptLimit)
+		}
+	case StateBudgetStopped:
+		if j.StopReason != StopCallCap && j.StopReason != StopBudget {
+			return fmt.Errorf("judge record %s: budget_stopped needs a call_cap or budget_stop reason", j.Key)
+		}
+		if j.Attempts >= j.AttemptLimit || j.Verdict != "" || (j.Attempts > 0 && !j.FinalReceived) {
+			return fmt.Errorf("judge record %s: budget_stopped keeps received unparsable responses and stops before the limit", j.Key)
+		}
+	case StateFailed, StateUnknown:
+		if j.Attempts < 1 || j.FinalReceived || j.Verdict != "" {
+			return fmt.Errorf("judge record %s: %s needs a last attempt without a response and no verdict", j.Key, j.State)
+		}
+	case StateUnrun:
+		if j.Attempts != 0 || j.Verdict != "" {
+			return fmt.Errorf("judge record %s: unrun has no attempt", j.Key)
 		}
 	default:
 		return fmt.Errorf("judge record %s: invalid state %q", j.Key, j.State)
