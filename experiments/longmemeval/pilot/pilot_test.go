@@ -45,7 +45,7 @@ func synthManifest() Manifest {
 		Budget: BudgetSpec{LedgerPath: LedgerPath, LedgerSHA256: "ledger", PriceTable: pin("price"), LedgerCeiling: LedgerCeilingNano,
 			SpentBefore: 3_343_056_125 + 1_100_000_000, StopOnExceeded: true,
 			Stages: []StageBudget{{"extract:terra", ExtractCapTerra}, {"extract:luna", ExtractCapLuna}, {"answer", AnswerCapNano}}},
-		Concurrency: 4, Retry: RetryPolicy{MaxAttempts: 3, TimeoutSeconds: 300, BackoffMillis: 1000},
+		Concurrency: 4, ModelSlots: 8, Retry: RetryPolicy{MaxAttempts: 3, TimeoutSeconds: 300, BackoffMillis: 1000},
 		Order: RunOrder{RawFirst: true, Lanes: []Lane{{"luna", []Representation{A, B}}, {"terra", []Representation{A, B}}}},
 		Build: BuildPin{BinarySHA256: "bin", SourceRev: "rev"},
 	}
@@ -92,6 +92,8 @@ func TestManifestRejects(t *testing.T) {
 		"missing proj pin": func(m *Manifest) { m.Answer.ProjectionSHA = "" },
 		"caps over budget": func(m *Manifest) { m.Budget.Stages[0].Cap = 99_000_000_000 },
 		"dirty build":      func(m *Manifest) { m.Build.Dirty = true },
+		"slots over 8":     func(m *Manifest) { m.ModelSlots = 9 },
+		"slots below conc": func(m *Manifest) { m.ModelSlots = 2 },
 		"top-k changed":    func(m *Manifest) { m.Answer.TopK = 20 },
 		"lane order":       func(m *Manifest) { m.Order.Lanes[0].Order = []Representation{B, A} },
 	} {

@@ -29,6 +29,7 @@ const (
 	JudgeMaxCallsPilot = 300 // for 250 tasks
 	JudgeMaxCallsDev   = 15  // for 5 tasks
 	JudgeMaxAttempts   = 3   // total protocol attempts per task (not 1+3)
+	MaxModelSlots      = 8   // shared active metered calls per model
 	// LedgerPath is the single persistent LME ledger (cost-only dev, framed check, pilot).
 	LedgerPath = ".hive-workspace/lme-budget/ledger.jsonl"
 )
@@ -166,11 +167,15 @@ type Manifest struct {
 	Judge          JudgeSpec      `json:"judge"`
 
 	// Execution policy.
-	Budget      BudgetSpec  `json:"budget"`
-	Concurrency int         `json:"extract_concurrency_per_lane"`
-	Retry       RetryPolicy `json:"retry"`
-	Order       RunOrder    `json:"run_order"`
-	Build       BuildPin    `json:"build"`
+	Budget      BudgetSpec `json:"budget"`
+	Concurrency int        `json:"extract_concurrency_per_lane"`
+	// ModelSlots is the shared limit of active metered calls PER MODEL across all stages
+	// (extraction of both formats, answering, retries): at most MaxModelSlots; two models are
+	// therefore at most 2*MaxModelSlots. Haiku has its own Judge.Concurrency and call cap.
+	ModelSlots int         `json:"model_slots"`
+	Retry      RetryPolicy `json:"retry"`
+	Order      RunOrder    `json:"run_order"`
+	Build      BuildPin    `json:"build"`
 }
 
 // CanonicalCells returns the five pilot cells for the given extractor profile ids
@@ -218,6 +223,9 @@ func (m Manifest) Validate() error {
 	}
 	if m.Concurrency < 1 || m.Retry.MaxAttempts < 1 || m.Retry.TimeoutSeconds < 1 {
 		return errors.New("manifest: concurrency and retry must be positive")
+	}
+	if m.ModelSlots < 1 || m.ModelSlots > MaxModelSlots || m.Concurrency > m.ModelSlots {
+		return fmt.Errorf("manifest: model_slots must be 1..%d and not below the extraction concurrency", MaxModelSlots)
 	}
 	if err := m.validateOrder(); err != nil {
 		return err
