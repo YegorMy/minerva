@@ -120,11 +120,38 @@ the leaf is left unset and an `active_leaf_unknown` warning is reported. Content
 shapes the importer does not understand are kept as raw parts with an
 `unsupported_content` warning. The export format is unversioned and may change.
 
+### Search your ChatGPT export semantically
+
+After importing, build the evidence index and search it from the terminal. The
+embedding server (for example oMLX serving `bge-m3-mlx-fp16`) must already be
+running on loopback with the model loaded; Minerva downloads nothing.
+
+```sh
+go run ./cmd/minerva --data ./data evidence build --space personal --embedding-config testdata/embedding/bge-m3-omlx.example.json
+go run ./cmd/minerva --data ./data evidence search --space personal --query 'planning a trip to Japan' --embedding-config testdata/embedding/bge-m3-omlx.example.json --quotes
+```
+
+`evidence build` always builds the lexical index and, with `--embedding-config`,
+also the vector index; it prints a JSON receipt (generation ids, document and
+vector counts, provider usage) and phase progress on stderr. Search needs the
+same embedding config as the build, otherwise the vector route is reported
+unavailable in `coverage.routes` (there is no silent lexical retry). Without
+`--quotes` the output contains span references only; `--quotes` adds the exact
+text and reveals private content. Copy and edit the example config for another
+model: `model_revision` must identify the exact checkpoint, and `query_prep` /
+`document_prep` carry instruction prefixes for models that need them.
+
+Data stays local: loopback endpoints (`localhost`, `127.0.0.0/8`, `::1`) are
+allowed by default. The `voyage` provider or any other host sends your archive
+text (build) or query (search) to a remote service and is refused unless you
+pass `--allow-hosted`. As elsewhere, imported text and the index are stored as
+plaintext, so keep the data directory on an encrypted volume.
+
 ## Current scope and security
 
 - Supported sources: OpenCode V2 SQLite snapshots (not exports), Codex rollout JSONL, Claude Code JSONL, and the official ChatGPT export (`conversations.json`). Codex metadata databases may be captured but are not interpreted; database-only transcript import is not supported.
 - Imports replay from the beginning and are idempotent. A changed capture is reconciled on replay; the adapters do not resume from arbitrary incremental offsets.
-- Search combines lexical matching with token matching. It does not provide vector search or cross-language semantic matching. No vector backend is currently included, though public storage interfaces allow alternate implementations.
+- `search` combines lexical matching with token matching only. Semantic (vector) search is the separate `evidence build` / `evidence search` flow and needs an embedding endpoint you run or explicitly allow with `--allow-hosted`.
 - The CLI is a trusted, single-owner local capability (`local-owner`) running in-process, with an injectable public policy gate (`minerva.WithPolicyGate`) for host integration. This is not a multi-user ACL system or a security sandbox against hostile code in the same process. There is no remote authentication or provider runtime dependency.
 - Captured raw artifacts are retained as plaintext. Protect Minerva data with an encrypted volume and suitable filesystem permissions; do not import sources you are not willing to retain locally.
 - Scope uses provider-native IDs plus the explicitly supplied stable origin. Do not rely on automatic private-data discovery: source paths are always explicit.

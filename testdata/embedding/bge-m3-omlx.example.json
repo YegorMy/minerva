@@ -1,0 +1,15 @@
+{
+  "provider": "openai-compatible",
+  "base_url": "http://127.0.0.1:3999/v1",
+  "model": "bge-m3-mlx-fp16",
+  "model_revision": "hf:mlx-community/bge-m3-mlx-fp16@a37eddded9a6a1273a87fb8b0da0d1cdbd98aeec;omlx:0.7.2",
+  "dimensions": 1024,
+  "normalized": true,
+  "tokenizer": "xlm-roberta",
+  "max_tokens": 8192,
+  "max_input_runes": 4095,
+  "truncation_tokens": 8192,
+  "query_prep": "",
+  "document_prep": "",
+  "api_key_env": ""
+}

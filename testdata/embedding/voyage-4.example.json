@@ -1,0 +1,6 @@
+{
+  "provider": "voyage",
+  "model": "voyage-4",
+  "dimensions": 1024,
+  "api_key_env": "VOYAGEAI_API_KEY"
+}

@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"aluna/minerva"
+	"aluna/minerva/embed"
 	"aluna/minerva/internal/adapters/chatgpt"
 	"aluna/minerva/internal/adapters/claude"
 	"aluna/minerva/internal/adapters/codex"
@@ -39,6 +40,9 @@ type commandOptions struct {
 	revision                                                    int64
 	raw, confirm                                                bool
 	progress                                                    string
+	embeddingConfig, strategy                                   string
+	maxItems                                                    int
+	allowHosted, quotes                                         bool
 }
 
 // commandFlags is shared by parsing and help generation. Flags are defined once.
@@ -60,6 +64,18 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 		f.StringVar(&o.provider, "provider", "", "optional source adapter filter")
 		f.StringVar(&o.role, "role", "", "optional reported speaker role filter")
 		f.IntVar(&o.limit, "limit", 20, "maximum returned results, from 1 to 100")
+	case "evidence build", "evidence search":
+		f.StringVar(&o.space, "space", "", "namespace to index or search (required)")
+		f.StringVar(&o.embeddingConfig, "embedding-config", "", "embedding profile JSON, at most 64 KiB; build: also builds the vector index; search: embeds the query (must equal the build config)")
+		f.BoolVar(&o.allowHosted, "allow-hosted", false, "permit a non-loopback endpoint or the voyage provider; sends archive text (build) or the query (search) to a remote service")
+		if name == "evidence build" {
+			f.StringVar(&o.progress, "progress", "auto", "stderr progress: auto, always (same plain phase lines), never")
+		} else {
+			f.StringVar(&o.query, "query", "", "semantic query text, at most 4096 bytes (required)")
+			f.StringVar(&o.strategy, "strategy", "", "auto-v1 (default when empty), dense-only-v1, hybrid-rrf-v1, dense-identifier-priority-v1")
+			f.IntVar(&o.maxItems, "max-items", 10, "maximum hits, from 1 to 100")
+			f.BoolVar(&o.quotes, "quotes", false, "include the quoted span text for each hit (reveals private content)")
+		}
 	case "open":
 		f.StringVar(&o.event, "event", "", "canonical event ID returned by search (required)")
 		f.Int64Var(&o.revision, "revision", 0, "exact revision; 0 selects current")
@@ -97,7 +113,7 @@ func execute(args []string, out, errOut io.Writer) (err error) {
 		return writeHelp(out, "root")
 	}
 	name, rest := args[0], args[1:]
-	if (name == "memory" || name == "index") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+	if (name == "memory" || name == "index" || name == "evidence") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 		name += " " + rest[0]
 		rest = rest[1:]
 	}
@@ -111,7 +127,7 @@ func execute(args []string, out, errOut io.Writer) (err error) {
 	} else if parseErr != nil || fs.NArg() != 0 {
 		return errors.New("invalid command arguments; run command --help")
 	}
-	if name == "memory" || name == "index" {
+	if name == "memory" || name == "index" || name == "evidence" {
 		return writeHelp(out, name)
 	}
 	if err := validate(name, o); err != nil {
@@ -119,6 +135,16 @@ func execute(args []string, out, errOut io.Writer) (err error) {
 	}
 	if name == "restore" && *data == "" {
 		return errors.New("restore requires an explicit --data NEW_DIRECTORY before the command")
+	}
+	var emb embed.Embedder
+	if (name == "evidence build" || name == "evidence search") && o.embeddingConfig != "" {
+		purpose := "search"
+		if name == "evidence build" {
+			purpose = "build"
+		}
+		if emb, err = loadEmbedder(o.embeddingConfig, o.allowHosted, purpose); err != nil {
+			return err
+		}
 	}
 	if *data == "" {
 		*data, err = defaultData()
@@ -159,7 +185,13 @@ func execute(args []string, out, errOut io.Writer) (err error) {
 			return err
 		}
 	}
-	svc, err := minerva.Open(ctx, *data)
+	var openOpts []minerva.Option
+	var usage *usageEmbedder
+	if emb != nil {
+		usage = newUsageEmbedder(emb)
+		openOpts = append(openOpts, minerva.WithEmbedder(usage))
+	}
+	svc, err := minerva.Open(ctx, *data, openOpts...)
 	if err != nil {
 		return err
 	}
@@ -169,6 +201,18 @@ func execute(args []string, out, errOut io.Writer) (err error) {
 		}
 	}()
 	switch name {
+	case "evidence build":
+		r, err := runEvidenceBuild(ctx, svc, auth, o, usage, errOut)
+		if err != nil {
+			return err
+		}
+		return encode(out, r)
+	case "evidence search":
+		r, err := runEvidenceSearch(ctx, svc, auth, o)
+		if err != nil {
+			return err
+		}
+		return encode(out, r)
 	case "import":
 		r, err := svc.ImportPath(ctx, auth, o.provider, o.origin, o.space, o.path)
 		if err != nil {
@@ -255,6 +299,22 @@ func validate(name string, o commandOptions) error {
 		}
 		if o.provider != "" && adapter(o.provider) == nil {
 			return errors.New("unsupported --provider filter")
+		}
+	case "evidence build":
+		pairs = append(pairs, [2]string{o.space, "space"})
+		if o.progress != "auto" && o.progress != "always" && o.progress != "never" {
+			return errors.New("--progress must be auto, always, or never")
+		}
+	case "evidence search":
+		pairs = append(pairs, [2]string{o.space, "space"}, [2]string{o.query, "query"})
+		if o.maxItems < 1 || o.maxItems > 100 {
+			return errors.New("--max-items must be between 1 and 100")
+		}
+		if len(o.query) > 4096 {
+			return errors.New("query exceeds 4096 bytes")
+		}
+		if _, err := model.EffectiveStrategy(model.SearchStrategy(o.strategy)); err != nil {
+			return errors.New("--strategy must be auto-v1, dense-only-v1, hybrid-rrf-v1, or dense-identifier-priority-v1")
 		}
 	case "open":
 		pairs = append(pairs, [2]string{o.event, "event"})
