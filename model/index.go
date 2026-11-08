@@ -233,7 +233,13 @@ type QueryPage struct {
 type SearchStrategy string
 
 const (
-	// StrategyHybridRRFV1 fuses exact, lexical and vector routes with reciprocal-rank fusion v1 (k=60). It is the default.
+	// StrategyAutoV1 is the default for an empty request strategy. The engine resolves it per
+	// request to a concrete strategy: StrategyHybridRRFV1 when the space has no active vector
+	// generation and the request pins no VectorGeneration; otherwise StrategyDenseOnlyV1. It never
+	// falls back to lexical because of a missing pinned vector generation, an incompatible
+	// embedder or a provider failure. SearchCoverage.Strategy reports the concrete strategy, never auto.
+	StrategyAutoV1 SearchStrategy = "auto-v1"
+	// StrategyHybridRRFV1 fuses exact, lexical and vector routes with reciprocal-rank fusion v1 (k=60).
 	StrategyHybridRRFV1 SearchStrategy = "hybrid-rrf-v1"
 	// StrategyDenseOnlyV1 ranks by the vector route alone; exact and lexical routes are not run.
 	StrategyDenseOnlyV1 SearchStrategy = "dense-only-v1"
@@ -250,16 +256,29 @@ const RouteDetailNotSelected = "not_selected_by_strategy"
 // RouteStatusDisabled is RouteStatus.Status for a route the strategy does not run.
 const RouteStatusDisabled = "disabled"
 
-// EffectiveStrategy returns the strategy a request runs: empty selects StrategyHybridRRFV1.
-// Unknown values return an error wrapping ErrInvalid; callers must check before any route or provider call.
+// EffectiveStrategy validates s and resolves only the empty alias: empty returns StrategyAutoV1
+// and every known strategy (auto and concrete) returns itself. Unknown values return an error
+// wrapping ErrInvalid; callers must check before any route or provider call. Turning
+// StrategyAutoV1 into a concrete strategy is the engine's job.
 func EffectiveStrategy(s SearchStrategy) (SearchStrategy, error) {
 	switch s {
 	case "":
-		return StrategyHybridRRFV1, nil
-	case StrategyHybridRRFV1, StrategyDenseOnlyV1, StrategyDenseIdentifierPriorityV1:
+		return StrategyAutoV1, nil
+	case StrategyAutoV1, StrategyHybridRRFV1, StrategyDenseOnlyV1, StrategyDenseIdentifierPriorityV1:
 		return s, nil
 	}
 	return "", fmt.Errorf("unknown search strategy: %w", ErrInvalid)
+}
+
+// Concrete reports whether s is a strategy that runs as-is: StrategyHybridRRFV1, StrategyDenseOnlyV1
+// or StrategyDenseIdentifierPriorityV1. It is false for StrategyAutoV1 and unknown values.
+// SearchCoverage.Strategy must always be Concrete.
+func (s SearchStrategy) Concrete() bool {
+	switch s {
+	case StrategyHybridRRFV1, StrategyDenseOnlyV1, StrategyDenseIdentifierPriorityV1:
+		return true
+	}
+	return false
 }
 
 // SearchEvidenceRequest searches one space. Empty generation IDs mean the active ones.
@@ -273,7 +292,7 @@ type SearchEvidenceRequest struct {
 	MaxItems          int    `json:"max_items"`
 	MaxTokens         int    `json:"max_tokens"`
 	Continuation      string `json:"continuation,omitempty"`
-	// Strategy selects the retrieval strategy; empty means StrategyHybridRRFV1 (see EffectiveStrategy).
+	// Strategy selects the retrieval strategy; empty means StrategyAutoV1 (see EffectiveStrategy).
 	Strategy SearchStrategy `json:"strategy,omitempty"`
 }
 
