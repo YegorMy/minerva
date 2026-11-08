@@ -494,3 +494,17 @@ func (t Totals) OpenReservations() []string {
 
 // UsedID reports whether a reservation or subscription call id was ever recorded (open or closed).
 func (t Totals) UsedID(id string) bool { return t.ids[id] }
+
+// ReplayLedgerBytes replays complete ledger lines held in memory (a torn tail is ignored) and
+// returns their totals without touching any file. It lets a caller verify a historical prefix.
+func ReplayLedgerBytes(raw []byte) (Totals, error) {
+	lines, _, err := SplitLines(raw)
+	if err != nil {
+		return Totals{}, err
+	}
+	t, err := replayLedger(lines)
+	if err != nil {
+		return Totals{}, err
+	}
+	return *t, nil
+}

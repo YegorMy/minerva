@@ -243,19 +243,12 @@ func (e *Env) validateRun() error {
 			}
 		}
 	}
-	for _, p := range e.M.Profiles {
-		if e.Backends[p.ID] == nil {
-			return fmt.Errorf("profile %s has no backend", p.ID)
-		}
-		if sum := sha(e.Settings[p.ID]); sum != p.ProfileSHA256 {
-			return fmt.Errorf("profile %s settings differ from the manifest pin", p.ID)
-		}
-	}
 	if e.Ranker == nil || e.Ledger == nil || e.Price == nil || len(e.BlindSeed) < 16 {
 		return fmt.Errorf("environment is incomplete")
 	}
 	if e.M.Concurrency > e.M.ModelSlots {
 		return fmt.Errorf("extract concurrency exceeds the shared per-model slots")
 	}
-	return nil
+	// Every settings, backend, ledger and freeze check completes here, before the first call.
+	return e.admit()
 }

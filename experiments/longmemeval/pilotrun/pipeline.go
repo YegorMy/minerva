@@ -300,24 +300,6 @@ func (e *Env) ExtractCell(ctx context.Context, c pilot.Cell) (ExtractResult, err
 	return res, nil
 }
 
-// checkFreeze verifies the cell's freeze belongs to the stage, ledger and ceiling of this run.
-func (e *Env) checkFreeze(c pilot.Cell, stage string) error {
-	fz, err := extract.LoadFreeze(e.FreezePath[c])
-	if err != nil {
-		return err
-	}
-	if fz.Stage != stage {
-		return fmt.Errorf("freeze %s has stage %q, this run uses %q", e.FreezePath[c], fz.Stage, stage)
-	}
-	if fz.Ceiling != e.ceiling() {
-		return fmt.Errorf("freeze %s ceiling %s differs from the ledger ceiling %s", e.FreezePath[c], fz.Ceiling, e.ceiling())
-	}
-	if filepath.Clean(fz.Budget.LedgerPath) != filepath.Clean(e.Ledger.Path) && filepath.Base(fz.Budget.LedgerPath) != filepath.Base(e.Ledger.Path) {
-		return fmt.Errorf("freeze %s uses another ledger", e.FreezePath[c])
-	}
-	return nil
-}
-
 // ---- retrieval ----
 
 // RetrievalPinsOf derives the retrieval pins from the manifest's answer settings.

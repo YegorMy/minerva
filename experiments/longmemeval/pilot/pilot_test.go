@@ -24,7 +24,7 @@ func synthManifest() Manifest {
 		}
 	}
 	return Manifest{
-		Schema: ManifestSchema, BenchmarkManifest: pin("manifest.json"), SamplePlan: pin("sample-plan.json"),
+		Schema: ManifestSchema, BenchmarkManifest: pin("manifest.json"), SamplePlan: pin("sample-plan.json"), PrivateMap: pin("private-map.jsonl"),
 		PilotSHA256: "pilot-sha", PilotCases: cases, Replicates: MainReplicas,
 		WrapperID: RequestWrapperID, FramingID: "lme-framing/1", FramingSHA256: "framing-sha",
 		Cells: specs,

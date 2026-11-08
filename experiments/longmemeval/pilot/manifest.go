@@ -150,6 +150,7 @@ type Manifest struct {
 	// Inputs.
 	BenchmarkManifest Pin      `json:"benchmark_manifest"` // lme-benchmark/1 (binds dataset, ids, exports)
 	SamplePlan        Pin      `json:"sample_plan"`        // private plan file
+	PrivateMap        Pin      `json:"private_map"`        // evaluator-only private-map.jsonl (gold, types, evidence flags; never model-visible)
 	PilotSHA256       string   `json:"pilot_sha256"`       // equals SamplePlan.PilotSHA256
 	PilotCases        []string `json:"pilot_cases"`        // 50 opaque case ids, sorted
 	Replicates        int      `json:"replicates"`         // MainReplicas
