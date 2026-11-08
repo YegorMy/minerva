@@ -15,6 +15,7 @@ import (
 
 	"aluna/minerva/runner"
 	runnerconfig "aluna/minerva/runner/config"
+	"aluna/minerva/runner/proc"
 )
 
 const (
@@ -149,6 +150,9 @@ func runRunnerRun(ctx context.Context, out io.Writer, o commandOptions) error {
 		Labels: rf.Labels, Limits: runner.Limits{MaxOutputTokens: rf.Limits.MaxOutputTokens}}
 	ctx, cancel := context.WithTimeout(ctx, runnerTimeout(o.timeout, rf.Limits.TimeoutMS))
 	defer cancel()
+	if o.captureDir != "" {
+		ctx = proc.WithCapture(ctx, o.captureDir, "run")
+	}
 	start := time.Now()
 	res, runErr := runner.Run(ctx, b, req)
 	if runErr != nil {
@@ -238,6 +242,9 @@ func runRunnerSmoke(ctx context.Context, out io.Writer, o commandOptions) error 
 	allOK := true
 	for i, c := range smokeChecks {
 		cctx, cancel := context.WithTimeout(ctx, runnerTimeout(o.timeout, 0))
+		if o.captureDir != "" {
+			cctx = proc.WithCapture(cctx, o.captureDir, c.name)
+		}
 		start := time.Now()
 		res, runErr := runner.Run(cctx, b, runner.Request{TaskID: "smoke-" + c.name, AttemptID: fmt.Sprintf("smoke-%d", i+1),
 			Instructions: c.instructions, Input: c.input, Schema: []byte(c.schema)})

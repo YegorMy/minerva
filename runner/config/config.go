@@ -5,6 +5,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,14 +15,23 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
+	"time"
 
 	"aluna/minerva/runner"
+	"aluna/minerva/runner/cli/claude"
+	"aluna/minerva/runner/cli/codex"
+	"aluna/minerva/runner/cli/opencode"
+	"aluna/minerva/runner/internal/common"
 	"aluna/minerva/runner/openaicompat"
 )
 
 const (
 	ProviderOpenAICompatible = "openai-compatible"
+	ProviderClaudeCLI        = "claude-cli"
+	ProviderCodexCLI         = "codex-cli"
+	ProviderOpenCodeCLI      = "opencode-cli"
 	// MaxFileBytes bounds a settings file.
 	MaxFileBytes = 64 << 10
 )
@@ -46,6 +56,50 @@ type Settings struct {
 	TokenLimitParam string   `json:"token_limit_param"` // max_tokens (default) or max_completion_tokens
 	ReasoningEffort string   `json:"reasoning_effort"`  // optional, sent verbatim
 	APIKeyEnv       string   `json:"api_key_env"`
+	// CLI providers only: absolute path of the pinned client and an optional process timeout
+	// such as "90s" (1s..30m) on top of the call deadline.
+	BinaryPath string `json:"binary_path"`
+	Timeout    string `json:"timeout"`
+}
+
+func isCLI(p string) bool {
+	return p == ProviderClaudeCLI || p == ProviderCodexCLI || p == ProviderOpenCodeCLI
+}
+
+func (s Settings) cliTimeout() (time.Duration, bool) {
+	if s.Timeout == "" {
+		return 0, true
+	}
+	d, err := time.ParseDuration(s.Timeout)
+	return d, err == nil && d >= time.Second && d <= 30*time.Minute
+}
+
+func (s Settings) validateCLI() error {
+	if s.BaseURL != "" || s.APIKeyEnv != "" || s.Temperature != nil || s.TokenLimitParam != "" || s.ReasoningEffort != "" {
+		return invalid("base_url, api_key_env, temperature, token_limit_param and reasoning_effort do not apply to CLI providers")
+	}
+	if s.MaxOutputTokens != 0 {
+		return invalid("max_output_tokens cannot be enforced by CLI providers and must be 0 or absent")
+	}
+	if !filepath.IsAbs(s.BinaryPath) || len(s.BinaryPath) > 1024 {
+		return invalid("binary_path must be an absolute path")
+	}
+	if s.Model == "" || s.ModelRevision == "" {
+		return invalid("model and model_revision are required")
+	}
+	if _, ok := s.cliTimeout(); !ok {
+		return invalid("timeout must be a duration between 1s and 30m")
+	}
+	switch s.SchemaMode {
+	case "", runner.SchemaModeNative:
+		if s.Provider == ProviderOpenCodeCLI {
+			return invalid("opencode-cli supports schema_mode prompt only")
+		}
+	case runner.SchemaModePrompt:
+	default:
+		return invalid("schema_mode must be native or prompt for CLI providers")
+	}
+	return nil
 }
 
 func invalid(format string, a ...any) error {
@@ -131,10 +185,10 @@ func (s Settings) Validate() error {
 		if s.MaxOutputTokens <= 0 || s.MaxOutputTokens > runner.MaxOutputTokensCap {
 			return invalid("max_output_tokens must be positive and within the cap")
 		}
-	case "claude", "codex", "opencode":
-		return fmt.Errorf("runner config: CLI provider %q is not implemented yet: %w", s.Provider, runner.ErrUnsupported)
+	case ProviderClaudeCLI, ProviderCodexCLI, ProviderOpenCodeCLI:
+		return s.validateCLI()
 	default:
-		return invalid("provider must be openai-compatible")
+		return invalid("provider must be openai-compatible, claude-cli, codex-cli or opencode-cli")
 	}
 	return nil
 }
@@ -175,6 +229,9 @@ func New(s Settings, o Options) (runner.Backend, error) {
 	if s.Hosted() && !o.AllowHosted {
 		return nil, fmt.Errorf("%w; pass AllowHosted to send text there", ErrHosted)
 	}
+	if isCLI(s.Provider) {
+		return newCLI(s)
+	}
 	b, err := openaicompat.New(openaicompat.Config{
 		BaseURL: s.BaseURL, Model: s.Model, ModelRevision: s.ModelRevision, Temperature: s.Temperature,
 		TokenLimitParam: s.TokenLimitParam, ReasoningEffort: s.ReasoningEffort,
@@ -188,4 +245,21 @@ func New(s Settings, o Options) (runner.Backend, error) {
 		return nil, err
 	}
 	return b, nil
+}
+
+// newCLI builds a CLI backend. It runs the pinned "--version" probe (one short process) but
+// sends no text. The hosted guard has already passed.
+func newCLI(s Settings) (runner.Backend, error) {
+	timeout, _ := s.cliTimeout()
+	cc := common.Config{Bin: s.BinaryPath, Model: s.Model, ModelRevision: s.ModelRevision,
+		AllowHosted: true, SchemaMode: s.SchemaMode, Timeout: timeout}
+	ctx := context.Background()
+	switch s.Provider {
+	case ProviderClaudeCLI:
+		return claude.New(ctx, claude.Config{Config: cc})
+	case ProviderCodexCLI:
+		return codex.New(ctx, codex.Config{Config: cc})
+	default:
+		return opencode.New(ctx, opencode.Config{Config: cc})
+	}
 }

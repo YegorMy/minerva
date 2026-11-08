@@ -1,0 +1,2 @@
+{"type":"step_start","timestamp":1794151956506,"sessionID":"SESSION","part":{"id":"PRTID","sessionID":"SESSION","messageID":"MSG","type":"step-start"}}
+{"type":"text","timestamp":1794151956674,"sessionID":"SESSION","part":{"id":"PRTID","sessionID":"SESSION","messageID":"MSG","type":"text","text":"{\"result\":42}","time":{"start":1794151954570,"end":1794151956674}}}
