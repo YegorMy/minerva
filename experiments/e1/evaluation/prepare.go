@@ -2,6 +2,7 @@ package evaluation
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -65,7 +66,10 @@ func readJSON(root, rel string, v any) error {
 		return err
 	}
 	if err = artifact.DecodeStrict(b, v); err != nil {
-		return errors.Join(errJSONInvalid, err)
+		if !json.Valid(b) {
+			return errors.Join(errJSONInvalid, err)
+		}
+		return err
 	}
 	return nil
 }
@@ -169,6 +173,14 @@ func prepare(ctx context.Context, l *Loaded, dir string, corpora map[string]map[
 	if err != nil {
 		return nil, err
 	}
+	var completed Plan
+	if e := readJSON(dir, "RETRIEVAL-PLAN.json", &completed); e == nil {
+		if e = verifyReceipt(dir, &completed, ""); e != nil {
+			return nil, e
+		}
+	} else if !errors.Is(e, os.ErrNotExist) {
+		return nil, e
+	}
 	p := header
 	for i, key := range l.Manifest.Schedule {
 		if progress != nil {
@@ -258,17 +270,8 @@ func prepare(ctx context.Context, l *Loaded, dir string, corpora map[string]map[
 		}
 		p.Rows = append(p.Rows, row)
 	}
-	var persisted Plan
 	if progress != nil {
 		progress(len(l.Manifest.Schedule), len(l.Manifest.Schedule))
-	}
-	if err = readJSON(dir, "RETRIEVAL-PLAN.json", &persisted); errors.Is(err, os.ErrNotExist) {
-		err = writeJSON(filepath.Join(dir, "RETRIEVAL-PLAN.json"), p)
-	} else if err == nil && !sameJSON(p, persisted) {
-		err = invalid()
-	}
-	if err != nil {
-		return nil, err
 	}
 	if err = sealPlan(dir, &p); err != nil {
 		return nil, err
@@ -336,12 +339,15 @@ func validateRow(l *Loaded, row Row) error {
 
 // ReadPlan verifies complete schedule, freeze binding and source validity without
 // dispatch, creating files, or touching extraction/answer writers.
-func ReadPlan(l *Loaded, dir string) (*Plan, error) {
+func ReadPlan(l *Loaded, dir, expectedReceiptSHA256 string) (*Plan, error) {
+	if !artifact.IsSHA256(expectedReceiptSHA256) {
+		return nil, invalid()
+	}
 	var p, header Plan
 	if err := readJSON(dir, "RETRIEVAL-PLAN.json", &p); err != nil {
 		return nil, err
 	}
-	if err := verifyReceipt(dir, &p); err != nil {
+	if err := verifyReceipt(dir, &p, expectedReceiptSHA256); err != nil {
 		return nil, err
 	}
 	if err := readJSON(dir, "RETRIEVAL-RUN.json", &header); err != nil {

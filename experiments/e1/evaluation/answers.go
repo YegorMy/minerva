@@ -28,8 +28,8 @@ func AnswerOptions(l *Loaded, p *Plan, dir string) answerexec.Options {
 	return o
 }
 
-func RunAnswers(ctx context.Context, l *Loaded, dir string, allowHosted bool) (*answerexec.Report, error) {
-	p, err := ReadPlan(l, dir)
+func RunAnswers(ctx context.Context, l *Loaded, dir, expectedReceiptSHA256 string, allowHosted bool) (*answerexec.Report, error) {
+	p, err := ReadPlan(l, dir, expectedReceiptSHA256)
 	if err != nil {
 		return nil, err
 	}
@@ -43,8 +43,8 @@ func RunAnswers(ctx context.Context, l *Loaded, dir string, allowHosted bool) (*
 
 // ReviewResults joins validated answers back onto the full frozen denominator.
 // No result directory means genuinely unrun, not an empty successful answer.
-func ReviewResults(l *Loaded, dir string) ([]ReviewAnswer, error) {
-	p, err := ReadPlan(l, dir)
+func ReviewResults(l *Loaded, dir, expectedReceiptSHA256 string) ([]ReviewAnswer, error) {
+	p, err := ReadPlan(l, dir, expectedReceiptSHA256)
 	if err != nil {
 		return nil, err
 	}

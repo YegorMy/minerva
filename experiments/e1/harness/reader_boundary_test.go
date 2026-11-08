@@ -47,6 +47,12 @@ func TestSharedPartKeepsContextRangesSeparate(t *testing.T) {
 	if _, ok := s.span(ref, "c2"); ok {
 		t.Fatal("range from another context leaked")
 	}
+	if _, err := s.SourceContext(ref, []string{"c1"}); err == nil {
+		t.Fatal("citation window exposed bytes outside the selected context")
+	}
+	if q, err := s.SourceContext(ref, []string{"c1", "c2"}); err != nil || q != string(text) {
+		t.Fatal("full visible citation context unavailable", err)
+	}
 	if _, err := s.RawUnits(context.Background(), []string{"c1"}, retrieval.DefaultProjection()); err == nil {
 		t.Fatal("partial context exposed a whole part")
 	}

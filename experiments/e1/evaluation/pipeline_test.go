@@ -38,7 +38,7 @@ func TestAnswerBlindScorePipeline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := ReviewResults(l, o.RunDir)
+	rows, err := ReviewResults(l, o.RunDir, receipt(t, o.RunDir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestAnswerBlindScorePipeline(t *testing.T) {
 	if _, err = answerexec.Run(context.Background(), opts); err != nil {
 		t.Fatal(err)
 	}
-	rows, err = ReviewResults(l, o.RunDir)
+	rows, err = ReviewResults(l, o.RunDir, receipt(t, o.RunDir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestTornRetrievalDoesNotRedispatch(t *testing.T) {
 			if p.Rows[0].ErrorClass != "retrieval_interrupted" || e.n != calls {
 				t.Fatal("lost interrupted row or reran")
 			}
-			if _, err = ReadPlan(l, o.RunDir); err != nil {
+			if _, err = ReadPlan(l, o.RunDir, receipt(t, o.RunDir)); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -218,7 +218,7 @@ func TestReceiptCoversScoresAndVectors(t *testing.T) {
 				ir.Index.Vectors[0][0] += 1
 				pin(t, path, mustJSON(t, ir))
 			}
-			if _, err = ReadPlan(l, o.RunDir); err == nil {
+			if _, err = ReadPlan(l, o.RunDir, receipt(t, o.RunDir)); err == nil {
 				t.Fatal("changed output accepted against original receipt")
 			}
 		})

@@ -91,7 +91,7 @@ func fixture(t *testing.T) (string, PrepareOptions) {
 	search := model.SearchProfile{EmbeddingProfileID: em.Profile().ID, RerankerProfileID: rr.Profile().ID, CandidatePolicy: model.CandidatePolicyDenseRerankV1, DenseTopK: 50, MaxPairs: 50}
 	search.ID = model.SearchProfileID(search)
 	i, s := harness.AnswerProtocol()
-	m := Manifest{Schema: ManifestSchema, Execution: ExecutionPin{SourceCommit: strings.Repeat("a", 40), BinarySHA256: strings.Repeat("b", 64)}, OriginalSnapshot: "initial", Snapshots: []SnapshotPin{{ID: "initial", Dir: exdir, ManifestSHA256: ex.ManifestSHA256}}, Cases: pin(t, filepath.Join(root, "cases.json"), mustJSON(t, CasesFile{CasesSchema, []Case{{ID: "q", FamilyID: "f", SnapshotID: "initial", ContextIDs: []string{"c"}, Question: "What is ready?"}}})), GoldSHA256: strings.Repeat("c", 64), Rubric: pin(t, filepath.Join(root, "rubric.txt"), []byte("Judge semantic support and abstention independently.")), BlindSeed: strings.Repeat("d", 64), Schedule: []harness.CaseKey{{CaseID: "q", Arm: "A", ReplicateID: "r0"}, {CaseID: "q", Arm: "B", ReplicateID: "r0"}, {CaseID: "q", Arm: "C", ReplicateID: "r0"}}, ExtractionFreeze: fp, ExtractionProfile: profile, EmbeddingSettings: pin(t, filepath.Join(root, "embed.json"), eb), EmbeddingProfile: em.Profile(), RerankerSettings: pin(t, filepath.Join(root, "rerank.json"), rb), RerankerProfile: rr.Profile(), SearchProfile: search, Projection: retrieval.DefaultProjection(), DensePolicy: "cosine-fullscan-id-tie/1", EmbeddingBatchSize: 32, IndexTimeoutMS: 300000, RetrievalTimeoutMS: 300000, PackingVersion: harness.PayloadVersion, MemoryBytes: 8192, AnswerSettings: sp, AnswerProfile: profile, AnswerInstructionsSHA256: artifact.SHA256Hex([]byte(i)), AnswerSchemaSHA256: artifact.SHA256Hex(s), AnswerMaxAttempts: 3, AnswerTimeoutMS: 300000, AnswerConcurrency: 2, AnswerBackoffMS: []int{10000, 30000, 90000}, ProtocolErrorPolicy: "retry-within-max3-first-valid-count-all/1", PriceTable: FilePin{Path: price.Path, SHA256: price.SHA256}, PriceKey: freeze.PriceKey, LedgerPath: freeze.Budget.LedgerPath, CeilingUSD: "100"}
+	m := Manifest{Schema: ManifestSchema, Execution: ExecutionPin{SourceCommit: strings.Repeat("a", 40), BinarySHA256: strings.Repeat("b", 64)}, OriginalSnapshot: "initial", Snapshots: []SnapshotPin{{ID: "initial", Dir: exdir, ManifestSHA256: ex.ManifestSHA256}}, Cases: pin(t, filepath.Join(root, "cases.json"), mustJSON(t, CasesFile{CasesSchema, []Case{{ID: "q", FamilyID: "f", SnapshotID: "initial", ContextIDs: []string{"c"}, Question: "What is ready?"}}})), GoldSHA256: strings.Repeat("c", 64), Rubric: pin(t, filepath.Join(root, "rubric.txt"), []byte("Judge semantic support and abstention independently.")), BlindSeed: strings.Repeat("d", 64), BlindCitationPolicy: "current-part-context-no-sufficiency/1", Schedule: []harness.CaseKey{{CaseID: "q", Arm: "A", ReplicateID: "r0"}, {CaseID: "q", Arm: "B", ReplicateID: "r0"}, {CaseID: "q", Arm: "C", ReplicateID: "r0"}}, ExtractionFreeze: fp, ExtractionProfile: profile, EmbeddingSettings: pin(t, filepath.Join(root, "embed.json"), eb), EmbeddingProfile: em.Profile(), RerankerSettings: pin(t, filepath.Join(root, "rerank.json"), rb), RerankerProfile: rr.Profile(), SearchProfile: search, Projection: retrieval.DefaultProjection(), DensePolicy: "cosine-fullscan-id-tie/1", EmbeddingBatchSize: 32, IndexTimeoutMS: 300000, RetrievalTimeoutMS: 300000, PackingVersion: harness.PayloadVersion, MemoryBytes: 8192, AnswerSettings: sp, AnswerProfile: profile, AnswerInstructionsSHA256: artifact.SHA256Hex([]byte(i)), AnswerSchemaSHA256: artifact.SHA256Hex(s), AnswerMaxAttempts: 3, AnswerTimeoutMS: 300000, AnswerConcurrency: 2, AnswerBackoffMS: []int{10000, 30000, 90000}, ProtocolErrorPolicy: "retry-within-max3-first-valid-count-all/1", PriceTable: FilePin{Path: price.Path, SHA256: price.SHA256}, PriceKey: freeze.PriceKey, LedgerPath: freeze.Budget.LedgerPath, CeilingUSD: "100"}
 	path := filepath.Join(root, "manifest.json")
 	pin(t, path, mustJSON(t, m))
 	return path, PrepareOptions{RunDir: filepath.Join(root, "eval"), ExtractA: filepath.Join(root, "A"), ExtractB: filepath.Join(root, "B")}
@@ -172,7 +172,7 @@ func TestPrepareDurableResumeAndBoundPlan(t *testing.T) {
 	if _, err = Prepare(context.Background(), l, o); err != nil || e.n != calls {
 		t.Fatalf("resume called embedder: %v", err)
 	}
-	if _, err = ReadPlan(l, o.RunDir); err != nil {
+	if _, err = ReadPlan(l, o.RunDir, receipt(t, o.RunDir)); err != nil {
 		t.Fatal(err)
 	}
 	p.Rows[0].Retrieval.Packed.Payload = []byte(`{"memory":[]}`)
@@ -180,7 +180,7 @@ func TestPrepareDurableResumeAndBoundPlan(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(o.RunDir, "RETRIEVAL-PLAN.json"), mustJSON(t, p), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = ReadPlan(l, o.RunDir); err == nil {
+	if _, err = ReadPlan(l, o.RunDir, receipt(t, o.RunDir)); err == nil {
 		t.Fatal("changed retrieval payload accepted")
 	}
 }

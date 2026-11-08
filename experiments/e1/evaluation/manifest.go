@@ -66,6 +66,7 @@ type Manifest struct {
 	GoldSHA256               string                  `json:"gold_sha256"`
 	Rubric                   FilePin                 `json:"rubric"`
 	BlindSeed                string                  `json:"blind_seed_sha256"` // commitment only; secret seed stays outside reviewer packets
+	BlindCitationPolicy      string                  `json:"blind_citation_policy"`
 	Schedule                 []harness.CaseKey       `json:"schedule"`
 	ExtractionFreeze         FilePin                 `json:"extraction_freeze"`
 	ExtractionProfile        runner.Profile          `json:"extraction_profile"`
@@ -160,7 +161,7 @@ func Load(path string) (*Loaded, error) {
 	if err = artifact.DecodeStrict(b, m); err != nil {
 		return nil, err
 	}
-	if m.Schema != ManifestSchema || m.OriginalSnapshot == "" || len(m.Snapshots) == 0 || len(m.Schedule) == 0 || !artifact.IsSHA256(m.GoldSHA256) || !artifact.IsSHA256(m.BlindSeed) || !artifact.IsSHA256(m.Execution.BinarySHA256) {
+	if m.Schema != ManifestSchema || m.BlindCitationPolicy != "current-part-context-no-sufficiency/1" || m.OriginalSnapshot == "" || len(m.Snapshots) == 0 || len(m.Schedule) == 0 || !artifact.IsSHA256(m.GoldSHA256) || !artifact.IsSHA256(m.BlindSeed) || !artifact.IsSHA256(m.Execution.BinarySHA256) {
 		return nil, invalid()
 	}
 	commit, err := hex.DecodeString(m.Execution.SourceCommit)

@@ -31,6 +31,10 @@ func publishJSON(path string, b []byte) error {
 	if err = os.Link(tmp, path); err != nil {
 		return err
 	}
+	return syncDir(dir)
+}
+
+func syncDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
 		return err
@@ -64,13 +68,8 @@ type Receipt struct {
 	Indexes      map[string]string `json:"indexes"`
 }
 
-func expectedReceipt(dir string, p *Plan) (Receipt, error) {
-	r := Receipt{Schema: "e1-retrieval-receipt/1", FreezeSHA256: p.FreezeSHA256, Indexes: map[string]string{}}
-	b, err := artifact.ReadInside(dir, "RETRIEVAL-PLAN.json", maxResultBytes)
-	if err != nil {
-		return r, err
-	}
-	r.PlanSHA256 = artifact.SHA256Hex(b)
+func receiptForPlan(dir string, p *Plan, raw []byte) (Receipt, error) {
+	r := Receipt{Schema: "e1-retrieval-receipt/1", FreezeSHA256: p.FreezeSHA256, PlanSHA256: artifact.SHA256Hex(raw), Indexes: map[string]string{}}
 	for _, row := range p.Rows {
 		if row.Status != "ready" {
 			continue
@@ -89,32 +88,68 @@ func expectedReceipt(dir string, p *Plan) (Receipt, error) {
 	}
 	return r, nil
 }
+func expectedReceipt(dir string, p *Plan) (Receipt, error) {
+	b, err := artifact.ReadInside(dir, "RETRIEVAL-PLAN.json", maxResultBytes)
+	if err != nil {
+		return Receipt{}, err
+	}
+	var diskPlan Plan
+	if err = artifact.DecodeStrict(b, &diskPlan); err != nil {
+		return Receipt{}, err
+	}
+	if !sameJSON(diskPlan, p) {
+		return Receipt{}, invalid()
+	}
+	return receiptForPlan(dir, p, b)
+}
 
+// Publish the receipt before the plan. Once a plan exists a missing receipt is
+// corruption, never an invitation to re-seal mutable output files.
 func sealPlan(dir string, p *Plan) error {
-	r, err := expectedReceipt(dir, p)
+	var oldPlan Plan
+	if err := readJSON(dir, "RETRIEVAL-PLAN.json", &oldPlan); err == nil {
+		if !sameJSON(oldPlan, p) {
+			return invalid()
+		}
+		return verifyReceipt(dir, p, "")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	raw, err := artifact.Marshal(p)
+	if err != nil {
+		return err
+	}
+	r, err := receiptForPlan(dir, p, raw)
 	if err != nil {
 		return err
 	}
 	var old Receipt
 	if err = readJSON(dir, "RETRIEVAL-RECEIPT.json", &old); errors.Is(err, os.ErrNotExist) {
-		return writeJSON(filepath.Join(dir, "RETRIEVAL-RECEIPT.json"), r)
-	}
-	if err != nil {
+		if err = writeJSON(filepath.Join(dir, "RETRIEVAL-RECEIPT.json"), r); err != nil {
+			return err
+		}
+	} else if err != nil {
 		return err
-	}
-	if !sameJSON(old, r) {
+	} else if !sameJSON(old, r) {
 		return invalid()
 	}
-	return nil
+	return writeJSON(filepath.Join(dir, "RETRIEVAL-PLAN.json"), p)
 }
 
-func verifyReceipt(dir string, p *Plan) error {
+func verifyReceipt(dir string, p *Plan, expectedSHA256 string) error {
 	r, err := expectedReceipt(dir, p)
 	if err != nil {
 		return err
 	}
 	var stored Receipt
-	if err = readJSON(dir, "RETRIEVAL-RECEIPT.json", &stored); err != nil {
+	raw, err := artifact.ReadInside(dir, "RETRIEVAL-RECEIPT.json", 4<<20)
+	if err != nil {
+		return err
+	}
+	if expectedSHA256 != "" && artifact.SHA256Hex(raw) != expectedSHA256 {
+		return invalid()
+	}
+	if err = artifact.DecodeStrict(raw, &stored); err != nil {
 		return err
 	}
 	if !sameJSON(stored, r) {

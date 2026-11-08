@@ -18,18 +18,21 @@ const evalHelp = `minerva-e1 eval-* - frozen E1 retrieval, answers and blinded m
 Usage:
   minerva-e1 eval-inspect --manifest FILE
   minerva-e1 eval-prepare --manifest FILE --run DIR --extract-a DIR --extract-b DIR [--quiet]
-  minerva-e1 eval-answer --manifest FILE --run DIR [--allow-hosted] [--quiet]
-  minerva-e1 eval-blind --manifest FILE --run DIR --gold FILE --seed FILE --out NEW_DIR
+  minerva-e1 eval-answer --manifest FILE --run DIR --receipt-sha256 SHA256 [--allow-hosted] [--quiet]
+  minerva-e1 eval-blind --manifest FILE --run DIR --receipt-sha256 SHA256 --gold FILE --seed FILE --out NEW_DIR
   minerva-e1 eval-score --manifest FILE --blind DIR --gold FILE --ratings FILE --out NEW_FILE
 
 All commands accept --help and -h without IO. Paths are explicit; no default data directory.
 --manifest pins snapshots, questions, models/settings, executable, schedule and shared budget.
 --run is the durable retrieval directory; answers are stored in its answers/ subdirectory.
+--receipt-sha256 is the digest retained from eval-prepare; checked before answer or blind.
 --extract-a / --extract-b are completed extraction runs (terminal failures remain errors).
 --gold is the closed gold file with the manifest's SHA256; never used by retrieval or answer.
 --seed is a private 32-byte random file matching blind_seed_sha256; never give it to reviewers.
 --ratings is e1-blind-ratings/1 with opaque packet_id, scored|needs_review, correct (bool|null),
-  citations_sufficient/attribution_correct/stale_answer (bool|null), reviewer and rationale.
+  citations_sufficient (must be null), attribution_correct/stale_answer (bool|null), reviewer
+  and rationale. Citation contexts are whole source parts for every arm, not exact spans;
+  exact citation sufficiency needs a separate audit of the private original refs.
   The file also pins packets_sha256. Missing ratings remain needs_review, never false success.
 
 eval-inspect is offline and read-only: it verifies pins and profiles, not server readiness.
@@ -68,7 +71,7 @@ func runEvaluation(ctx context.Context, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	manifest := fs.String("manifest", "", "")
-	var dir, a, b, gold, seed, dest, blind, ratings *string
+	var dir, a, b, gold, seed, dest, blind, ratings, receipt *string
 	var quiet, hosted *bool
 	switch args[0] {
 	case "eval-prepare":
@@ -78,10 +81,12 @@ func runEvaluation(ctx context.Context, args []string, out io.Writer) error {
 		quiet = fs.Bool("quiet", false, "")
 	case "eval-answer":
 		dir = fs.String("run", "", "")
+		receipt = fs.String("receipt-sha256", "", "")
 		hosted = fs.Bool("allow-hosted", false, "")
 		quiet = fs.Bool("quiet", false, "")
 	case "eval-blind":
 		dir = fs.String("run", "", "")
+		receipt = fs.String("receipt-sha256", "", "")
 		gold = fs.String("gold", "", "")
 		seed = fs.String("seed", "", "")
 		dest = fs.String("out", "", "")
@@ -98,6 +103,9 @@ func runEvaluation(ctx context.Context, args []string, out io.Writer) error {
 		if p != nil && *p == "" {
 			return errors.New(usage)
 		}
+	}
+	if receipt != nil && !artifact.IsSHA256(*receipt) {
+		return errors.New(usage)
 	}
 	l, err := evaluation.Load(*manifest)
 	if err != nil {
@@ -132,7 +140,7 @@ func runEvaluation(ctx context.Context, args []string, out io.Writer) error {
 	case "eval-answer":
 		stop := answerProgress(!*quiet)
 		defer stop()
-		report, e := evaluation.RunAnswers(ctx, l, *dir, *hosted)
+		report, e := evaluation.RunAnswers(ctx, l, *dir, *receipt, *hosted)
 		if report != nil {
 			if err = encode(out, report); err != nil {
 				return err
@@ -143,7 +151,7 @@ func runEvaluation(ctx context.Context, args []string, out io.Writer) error {
 		}
 		return nil
 	case "eval-blind":
-		rows, e := evaluation.ReviewResults(l, *dir)
+		rows, e := evaluation.ReviewResults(l, *dir, *receipt)
 		if e != nil {
 			return errors.New("answer results could not be verified")
 		}
@@ -164,7 +172,7 @@ func runEvaluation(ctx context.Context, args []string, out io.Writer) error {
 		if e = artifact.WriteFileSync(*dest, raw); e != nil {
 			return e
 		}
-		return encode(out, map[string]any{"rows": len(r.Rows), "groups": r.Outcomes.Groups, "report_sha256": artifact.SHA256Hex(raw)})
+		return encode(out, map[string]any{"rows": len(r.Rows), "groups": r.Outcomes.Groups, "protocol_errors": r.ProtocolErrors, "report_sha256": artifact.SHA256Hex(raw)})
 	}
 	return errors.New(usage)
 }

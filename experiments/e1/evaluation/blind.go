@@ -56,17 +56,26 @@ type Quote struct {
 	Ref  model.SpanRef `json:"ref"`
 	Text string        `json:"text"`
 }
+
+// CitationContext is a common source window, not the exact cited span. Exact
+// answer refs stay in the owner map and cannot be graded from this expanded view.
+type CitationContext struct {
+	EventID   string `json:"event_id"`
+	Revision  int64  `json:"revision"`
+	PartIndex int    `json:"part_index"`
+	Text      string `json:"text"`
+}
 type BlindPacket struct {
-	PacketID           string    `json:"packet_id"`
-	Question           string    `json:"question"`
-	ExpectedAbstention bool      `json:"expected_abstention"`
-	RequiredClaims     []string  `json:"required_claims"`
-	ProhibitedClaims   []string  `json:"prohibited_claims"`
-	SupportGroups      [][]Quote `json:"support_groups"`
-	Rubric             string    `json:"rubric"`
-	Answer             string    `json:"answer"`
-	Abstained          bool      `json:"abstained"`
-	Citations          []Quote   `json:"citations"`
+	PacketID           string            `json:"packet_id"`
+	Question           string            `json:"question"`
+	ExpectedAbstention bool              `json:"expected_abstention"`
+	RequiredClaims     []string          `json:"required_claims"`
+	ProhibitedClaims   []string          `json:"prohibited_claims"`
+	SupportGroups      [][]Quote         `json:"support_groups"`
+	Rubric             string            `json:"rubric"`
+	Answer             string            `json:"answer"`
+	Abstained          bool              `json:"abstained"`
+	CitationContexts   []CitationContext `json:"citation_contexts"`
 }
 type BlindMapRow struct {
 	PacketID string       `json:"packet_id"`
@@ -187,7 +196,7 @@ func WriteBlind(l *Loaded, results []ReviewAnswer, goldPath, seedPath, outDir st
 		c := l.Cases[result.Key.CaseID]
 		g := gold[c.ID]
 		a := result.Answer
-		p := BlindPacket{PacketID: pid, Question: c.Question, ExpectedAbstention: g.ExpectedAbstention, RequiredClaims: g.RequiredClaims, ProhibitedClaims: g.ProhibitedClaims, Rubric: g.Rubric, Answer: a.Answer, Abstained: a.Abstained, SupportGroups: [][]Quote{}, Citations: []Quote{}}
+		p := BlindPacket{PacketID: pid, Question: c.Question, ExpectedAbstention: g.ExpectedAbstention, RequiredClaims: g.RequiredClaims, ProhibitedClaims: g.ProhibitedClaims, Rubric: g.Rubric, Answer: a.Answer, Abstained: a.Abstained, SupportGroups: [][]Quote{}, CitationContexts: []CitationContext{}}
 		for _, group := range g.SupportGroups {
 			quotes := []Quote{}
 			for _, r := range group {
@@ -195,12 +204,25 @@ func WriteBlind(l *Loaded, results []ReviewAnswer, goldPath, seedPath, outDir st
 			}
 			p.SupportGroups = append(p.SupportGroups, quotes)
 		}
+		contexts := map[string]CitationContext{}
 		for _, ref := range a.Citations {
-			q, e := l.Snapshots[c.SnapshotID].SourceQuote(ref, c.ContextIDs)
+			q, e := l.Snapshots[c.SnapshotID].SourceContext(ref, c.ContextIDs)
 			if e != nil {
 				return report, e
 			}
-			p.Citations = append(p.Citations, Quote{ref, q})
+			key, e := artifact.HashArray("e1-citation-context/1", ref.EventID, ref.Revision, ref.PartIndex)
+			if e != nil {
+				return report, e
+			}
+			contexts[key] = CitationContext{ref.EventID, ref.Revision, ref.PartIndex, q}
+		}
+		keys := make([]string, 0, len(contexts))
+		for key := range contexts {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			p.CitationContexts = append(p.CitationContexts, contexts[key])
 		}
 		packets = append(packets, p)
 	}
@@ -216,17 +238,40 @@ func WriteBlind(l *Loaded, results []ReviewAnswer, goldPath, seedPath, outDir st
 	mapping.PacketsSHA256 = artifact.SHA256Hex(raw)
 	report.Packets = len(packets)
 	report.PacketsSHA256 = mapping.PacketsSHA256
-	// Exclusive directory creation prevents silent regeneration/reordering of a released set.
-	if err = os.Mkdir(outDir, 0700); err != nil {
+	// Stage and fsync the complete release before publishing its directory.
+	parent := filepath.Dir(outDir)
+	unlock, err := lockedDir(parent)
+	if err != nil {
 		return report, err
 	}
-	if err = writeJSON(filepath.Join(outDir, "owner-map.json"), mapping); err != nil {
+	defer unlock()
+	if _, err = os.Lstat(outDir); !os.IsNotExist(err) {
+		return report, invalid()
+	}
+	stage, err := os.MkdirTemp(parent, ".blind-stage-*")
+	if err != nil {
 		return report, err
 	}
-	if err = artifact.WriteFileSync(filepath.Join(outDir, "review", "packets.jsonl"), raw); err != nil {
+	defer os.RemoveAll(stage)
+	if err = writeJSON(filepath.Join(stage, "owner-map.json"), mapping); err != nil {
 		return report, err
 	}
-	if err = artifact.WriteFileSync(filepath.Join(outDir, "review", "RUBRIC.txt"), l.Rubric); err != nil {
+	if err = artifact.WriteFileSync(filepath.Join(stage, "review", "packets.jsonl"), raw); err != nil {
+		return report, err
+	}
+	if err = artifact.WriteFileSync(filepath.Join(stage, "review", "RUBRIC.txt"), l.Rubric); err != nil {
+		return report, err
+	}
+	if err = syncDir(filepath.Join(stage, "review")); err != nil {
+		return report, err
+	}
+	if err = syncDir(stage); err != nil {
+		return report, err
+	}
+	if err = os.Rename(stage, outDir); err != nil {
+		return report, err
+	}
+	if err = syncDir(parent); err != nil {
 		return report, err
 	}
 	return report, nil
@@ -258,8 +303,19 @@ type RatedRow struct {
 	ProtocolErrorsByClass map[string]int  `json:"protocol_errors_by_class"`
 }
 type ScoreReport struct {
-	Outcomes harness.OutcomesReport `json:"outcomes"`
-	Rows     []RatedRow             `json:"rows"`
+	Outcomes       harness.OutcomesReport `json:"outcomes"`
+	Rows           []RatedRow             `json:"rows"`
+	ProtocolErrors []ProtocolGroup        `json:"protocol_errors"`
+}
+
+type ProtocolGroup struct {
+	Arm            string         `json:"arm"`
+	ReplicateID    string         `json:"replicate_id"`
+	Scheduled      int            `json:"scheduled"`
+	RowsWithErrors int            `json:"rows_with_protocol_errors"`
+	ErrorAttempts  int            `json:"protocol_error_attempts"`
+	ByClass        map[string]int `json:"by_class"`
+	RowFraction    float64        `json:"affected_rows_over_scheduled"`
 }
 
 // Score joins explicit human ratings by opaque packet ID. Missing ratings remain
@@ -309,7 +365,7 @@ func Score(l *Loaded, blindDir, goldPath, ratingsPath string) (ScoreReport, erro
 	}
 	ratings := map[string]Rating{}
 	for _, r := range rf.Rows {
-		if !validPackets[r.PacketID] || ratings[r.PacketID].PacketID != "" || strings.TrimSpace(r.Reviewer) == "" || strings.TrimSpace(r.Rationale) == "" {
+		if !validPackets[r.PacketID] || ratings[r.PacketID].PacketID != "" || strings.TrimSpace(r.Reviewer) == "" || strings.TrimSpace(r.Rationale) == "" || r.CitationsSufficient != nil {
 			return report, invalid()
 		}
 		switch r.Status {
@@ -327,8 +383,36 @@ func Score(l *Loaded, blindDir, goldPath, ratingsPath string) (ScoreReport, erro
 		ratings[r.PacketID] = r
 	}
 	var outcomes []harness.Outcome
+	groups := map[[2]string]int{}
 	for _, row := range m.Rows {
 		r := row.Result
+		gkey := [2]string{r.Key.Arm, r.Key.ReplicateID}
+		idx, ok := groups[gkey]
+		if !ok {
+			idx = len(report.ProtocolErrors)
+			groups[gkey] = idx
+			report.ProtocolErrors = append(report.ProtocolErrors, ProtocolGroup{Arm: r.Key.Arm, ReplicateID: r.Key.ReplicateID, ByClass: map[string]int{}})
+		}
+		pg := &report.ProtocolErrors[idx]
+		pg.Scheduled++
+		if r.ProtocolErrors < 0 {
+			return report, invalid()
+		}
+		n := 0
+		for class, count := range r.ProtocolErrorsByClass {
+			if class == "" || count < 0 {
+				return report, invalid()
+			}
+			n += count
+			pg.ByClass[class] += count
+		}
+		if n != r.ProtocolErrors {
+			return report, invalid()
+		}
+		pg.ErrorAttempts += n
+		if n > 0 {
+			pg.RowsWithErrors++
+		}
 		c := l.Cases[r.Key.CaseID]
 		g := gold[c.ID]
 		o := harness.Outcome{CaseKey: r.Key}
@@ -350,6 +434,10 @@ func Score(l *Loaded, blindDir, goldPath, ratingsPath string) (ScoreReport, erro
 		}
 		outcomes = append(outcomes, o)
 		report.Rows = append(report.Rows, rated)
+	}
+	for i := range report.ProtocolErrors {
+		g := &report.ProtocolErrors[i]
+		g.RowFraction = float64(g.RowsWithErrors) / float64(g.Scheduled)
 	}
 	report.Outcomes, err = harness.CompleteOutcomes(l.Manifest.Schedule, outcomes)
 	return report, err

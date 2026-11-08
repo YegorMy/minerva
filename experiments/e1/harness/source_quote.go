@@ -21,3 +21,15 @@ func (s *Snapshot) SourceQuote(ref model.SpanRef, contextIDs []string) (string, 
 	}
 	return string(b), nil
 }
+
+// SourceContext returns the complete current part containing a valid citation.
+// The window is independent of the cited offsets. It refuses to expand across
+// invisible bytes, including slices outside the supplied contexts.
+func (s *Snapshot) SourceContext(ref model.SpanRef, contextIDs []string) (string, error) {
+	if _, err := s.SourceQuote(ref, contextIDs); err != nil {
+		return "", err
+	}
+	p := s.parts[partKey{ref.EventID, ref.Revision, ref.PartIndex}]
+	ref.Start, ref.End = 0, len(p.text)
+	return s.SourceQuote(ref, contextIDs)
+}

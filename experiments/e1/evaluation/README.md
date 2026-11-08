@@ -13,13 +13,13 @@ clean VCS revision. Build the executable from that committed source without edit
 `eval-inspect` only checks data/profile pins offline; it does not check the binary
 or server readiness. `evaluation.ValidateGold` is a separate private offline check.
 
-Example (explicit paths; substitute the frozen files):
+Example (explicit paths; substitute the frozen files and the receipt digest printed by eval-prepare):
 
 ```sh
 minerva-e1 eval-inspect --manifest /private/e1/G2.json
 minerva-e1 eval-prepare --manifest /private/e1/G2.json --run /private/e1/retrieval --extract-a /private/e1/A --extract-b /private/e1/B
-minerva-e1 eval-answer --manifest /private/e1/G2.json --run /private/e1/retrieval --allow-hosted
-minerva-e1 eval-blind --manifest /private/e1/G2.json --run /private/e1/retrieval --gold /private/e1/gold.json --seed /private/e1/seed --out /private/e1/blind
+minerva-e1 eval-answer --manifest /private/e1/G2.json --run /private/e1/retrieval --receipt-sha256 RETAINED_SHA256 --allow-hosted
+minerva-e1 eval-blind --manifest /private/e1/G2.json --run /private/e1/retrieval --receipt-sha256 RETAINED_SHA256 --gold /private/e1/gold.json --seed /private/e1/seed --out /private/e1/blind
 minerva-e1 eval-score --manifest /private/e1/G2.json --blind /private/e1/blind --gold /private/e1/gold.json --ratings /private/e1/ratings.json --out /private/e1/scores.json
 ```
 
@@ -33,11 +33,15 @@ exist for every extraction segment in that scope. There is no query rewrite.
 
 Local embedding batches contain at most 32 texts. Index and retrieval operations
 each have a 300-second limit, no hidden retry. Durable STARTED markers precede
-calls; a missing or torn terminal becomes an explicit error on resume. Completed
+calls; a missing or syntactically torn terminal becomes an explicit error on resume.
+A decodable but schema-invalid result is corruption and fails without recovery. Completed
 JSON is atomically published. The retrieval receipt hashes the plan (including
 scores and payloads) and used index artifacts (including vectors); retain the
-printed receipt digest externally. This detects corruption relative to that
-receipt, not a writer who replaces every file and the external commitment.
+printed receipt digest externally and pass it with --receipt-sha256 to answer/blind.
+ReadPlan, RunAnswers and ReviewResults require the expected digest. The receipt is
+published before the complete plan; a missing receipt beside an existing plan
+fails instead of re-sealing mutable results. This detects corruption relative to
+the retained digest, not a writer who replaces every file and the external commitment.
 
 Answer execution shares extraction's ledger and uses three attempts, 300 seconds,
 concurrency two and the frozen backoff. The first valid protocol answer wins;
@@ -48,23 +52,38 @@ the immutable request, current scoped sources and citation allowlist on read.
 Only share `blind/review/` with a reviewer. `owner-map.json`, the manifest, seed,
 run directory and mapping must stay private. Packet IDs are HMACs with a private
 32-byte seed; sorted opaque IDs hide scheduled arm/replicate order. Packets expose
-the question, gold claims and exact source quotes, answer and cited quotes, without
-arm, replicate, unit metadata, profile or timing. Writing style may still reveal
-clues; this is not a claim of perfect statistical blinding.
+the question, gold claims and their exact source quotes, answer and common citation
+contexts. Each citation context is the complete visible source part, deduplicated
+and ordered independently of citation order; original citation offsets, lengths
+and multiplicity are absent. The same part is shown for a short A/B span and a C
+chunk. Expansion outside the frozen context scope is refused. Exact answer refs
+stay only in the owner map. A complete staged directory is fsynced then atomically
+published, so a failed write does not release a partial reviewer packet set.
+
+Packets omit arm, replicate, unit metadata, profile and timing. Answer style,
+which sources were cited, absent/error packets and repeat multiplicity can still
+provide clues; this does not promise perfect statistical blinding.
 
 Ratings are JSON `e1-blind-ratings/1`, with `packets_sha256` and `rows`. Each row has
 `packet_id`, `status` (`scored` or `needs_review`), `correct`,
 `citations_sufficient`, `attribution_correct`, `stale_answer`, `reviewer` and
-`rationale`. Boolean metrics may be null. `scored` requires a boolean `correct`;
+`rationale`. `citations_sufficient` must be null in this blind phase; the other
+boolean metrics may be null. `scored` requires a boolean `correct`;
 `needs_review` requires null. Missing ratings stay pending. Duplicate or foreign
 packet IDs fail. Source validity is checked mechanically; semantic correctness
-and citation sufficiency require review.
+requires review. Exact citation sufficiency requires a separate audit of the
+private original refs: expanded context can contain support outside the cited
+span, so this packet cannot justify that score. The blind scorer rejects a
+non-null citation-sufficiency rating; it never labels expanded context as exact
+evidence. That audit is not implemented as part of the blind score command.
 
 All frozen rows stay in the report, including errors and unrun cases. Main and
 repeat groups are separate. Accuracy is null while any row is unrun or awaiting
 review; completed execution errors count as unsuccessful. Reports retain paired
 case keys, family/language and expected abstention for later cluster-aware analysis.
-They do not infer extraction detail loss or unsupported-claim rates automatically.
+Protocol-error attempts, error classes and affected rows over all scheduled rows
+are reported separately for each arm/replicate, also in CLI output. These are not
+semantic error rates or errors per attempt. Reports do not infer extraction detail loss or unsupported-claim rates automatically.
 Provider usage/cost and timings remain in the durable retrieval and answer artifacts;
 unknown usage is never presented as zero. Twelve synthetic families do not establish
 general superiority. An LLM judge requires a separate protocol and calibration.
