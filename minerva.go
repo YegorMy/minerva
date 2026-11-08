@@ -121,6 +121,17 @@ func (s *Service) BuildEvidenceIndex(ctx context.Context, auth model.Auth, req m
 	return s.engine.Build(ctx, auth, req)
 }
 
+// ActiveEvidenceGeneration returns the active index generation of space and kind, or an
+// error wrapping model.ErrNotFound when none is active. Pass its ID as
+// BuildRequest.ExpectedActive to replace it; an empty ExpectedActive asserts that none
+// exists. Access control is enforced by the index store.
+func (s *Service) ActiveEvidenceGeneration(ctx context.Context, auth model.Auth, space string, kind model.GenerationKind) (model.GenerationManifest, error) {
+	if s.engine == nil {
+		return model.GenerationManifest{}, fmt.Errorf("evidence index unavailable: %w", model.ErrInvalid)
+	}
+	return s.engine.ActiveGeneration(ctx, auth, space, kind)
+}
+
 // PlanEvidenceIndex returns the complete canonical chunk manifest a build of space
 // under projection would produce, without embedding, registering profiles or
 // writing an index. An empty projection selects the pinned default, as in Build.

@@ -276,3 +276,89 @@ func TestShippedExampleConfigsParse(t *testing.T) {
 		}
 	}
 }
+
+func genIDs(t *testing.T, out string) map[string]string {
+	t.Helper()
+	var rec buildReceipt
+	if err := json.Unmarshal([]byte(out), &rec); err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]string{}
+	for _, g := range rec.Generations {
+		if g.State != "ready" {
+			t.Fatalf("not ready: %s", out)
+		}
+		m[string(g.Kind)] = g.GenerationID
+	}
+	return m
+}
+
+func TestEvidenceRebuildRepeatable(t *testing.T) {
+	e := newEvEnv(t)
+	var hits atomic.Int64
+	cfg := e.config(localCfg(embedServer(t, &hits).URL))
+	build := func(args ...string) map[string]string {
+		out, _, err := e.run(append([]string{"evidence", "build", "--space", "personal", "--progress", "never"}, args...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return genIDs(t, out)
+	}
+	a := build()
+	b := build()
+	if a["lexical"] == b["lexical"] {
+		t.Fatal("second build reused generation id")
+	}
+	c := build("--embedding-config", cfg) // lexical already active, vector new
+	d := build("--embedding-config", cfg)
+	if c["vector"] == d["vector"] || c["lexical"] == d["lexical"] || d["vector"] == "" {
+		t.Fatalf("ids %v %v", c, d)
+	}
+}
+
+func TestEvidenceRebuildAfterReimportAndFailedVector(t *testing.T) {
+	e := newEvEnv(t)
+	var hits atomic.Int64
+	srv := embedServer(t, &hits)
+	cfg := e.config(localCfg(srv.URL))
+	out, _, err := e.run("evidence", "build", "--space", "personal", "--embedding-config", cfg, "--progress", "never")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first buildReceipt
+	json.Unmarshal([]byte(out), &first)
+	// Extend the export and re-import.
+	ext := strings.Replace(evConv, `"children":[]}}}]`, `"children":["n3"]},
+"n3":{"id":"n3","message":{"id":"m3","author":{"role":"user"},"create_time":12,"content":{"content_type":"text","parts":["третий вопрос про выхухоль"]}},"parent":"n2","children":[]}}}]`, 1)
+	ext = strings.Replace(ext, `"current_node":"n2"`, `"current_node":"n3"`, 1)
+	export := filepath.Join(e.dir, "export2")
+	os.Mkdir(export, 0700)
+	os.WriteFile(filepath.Join(export, "conversations.json"), []byte(ext), 0600)
+	if _, _, err := e.run("import", "--provider", "chatgpt", "--path", export, "--origin", "web", "--space", "personal", "--progress", "never"); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err = e.run("evidence", "build", "--space", "personal", "--embedding-config", cfg, "--progress", "never")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var second buildReceipt
+	json.Unmarshal([]byte(out), &second)
+	if second.Manifest.Chunks <= first.Manifest.Chunks {
+		t.Fatalf("chunks %d -> %d", first.Manifest.Chunks, second.Manifest.Chunks)
+	}
+	// Failing embedder: previous vector generation must stay active and searchable.
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "boom", 500) }))
+	defer bad.Close()
+	badCfg := e.config(localCfg(bad.URL) + "\n")
+	if _, _, err := e.run("evidence", "build", "--space", "personal", "--embedding-config", badCfg, "--progress", "never"); err == nil {
+		t.Fatal("expected vector build failure")
+	}
+	out, _, err = e.run("evidence", "search", "--space", "personal", "--query", "выхухоль", "--embedding-config", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := decodeSearch(t, out)
+	if r.Coverage.Strategy != "dense-only-v1" || r.route("vector") != "ok" {
+		t.Fatalf("previous vector generation not searchable: %s", out)
+	}
+}

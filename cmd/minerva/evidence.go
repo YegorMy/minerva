@@ -299,7 +299,14 @@ func runEvidenceBuild(ctx context.Context, svc *minerva.Service, auth model.Auth
 	for _, kind := range kinds {
 		prog.set("building " + string(kind) + " index")
 		start := time.Now()
-		gen, err := svc.BuildEvidenceIndex(ctx, auth, model.BuildRequest{SpaceID: o.space, Kind: kind, ExpectedManifestSHA256: plan.SHA256})
+		expected := ""
+		switch active, aerr := svc.ActiveEvidenceGeneration(ctx, auth, o.space, kind); {
+		case aerr == nil:
+			expected = active.ID
+		case !errors.Is(aerr, model.ErrNotFound):
+			return rec, aerr
+		}
+		gen, err := svc.BuildEvidenceIndex(ctx, auth, model.BuildRequest{SpaceID: o.space, Kind: kind, ExpectedActive: expected, ExpectedManifestSHA256: plan.SHA256})
 		if err != nil {
 			return rec, err
 		}

@@ -170,3 +170,22 @@ func TestPlanEvidenceIndexPinsBuild(t *testing.T) {
 		t.Fatal("non-owner plan must fail")
 	}
 }
+
+func TestActiveEvidenceGenerationRoot(t *testing.T) {
+	ctx := context.Background()
+	s, auth := evidenceService(t)
+	if _, err := s.ActiveEvidenceGeneration(ctx, auth, "personal", model.GenerationLexical); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+	gen, err := s.BuildEvidenceIndex(ctx, auth, model.BuildRequest{SpaceID: "personal", Kind: model.GenerationLexical})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ActiveEvidenceGeneration(ctx, auth, "personal", model.GenerationLexical)
+	if err != nil || got.ID != gen.ID {
+		t.Fatalf("got %+v %v want %s", got, err, gen.ID)
+	}
+	if _, err := s.ActiveEvidenceGeneration(ctx, auth, "personal", model.GenerationVector); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("vector: %v", err)
+	}
+}

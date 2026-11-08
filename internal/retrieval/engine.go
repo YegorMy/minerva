@@ -33,6 +33,11 @@ func New(store storage.IndexStore, reader EvidenceReader, embedder embed.Embedde
 	return &Engine{store: store, reader: reader, embedder: embedder}
 }
 
+// ActiveGeneration returns the active generation of (space, kind), or ErrNotFound.
+func (e *Engine) ActiveGeneration(ctx context.Context, auth model.Auth, space string, kind model.GenerationKind) (model.GenerationManifest, error) {
+	return e.store.ActiveGeneration(ctx, auth, space, kind)
+}
+
 var errEmbedding = errors.New("embedding unavailable or failed")
 var errOversized = errors.New("oversized_source")
 
