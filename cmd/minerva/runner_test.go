@@ -175,3 +175,25 @@ func TestRunnerBadFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestRunnerRequestStrictJSONAndTimeoutBounds(t *testing.T) {
+	var hits atomic.Int64
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
+	defer s.Close()
+	for name, body := range map[string]string{
+		"duplicate key":    strings.Replace(goodRequest, `"task_id":"t",`, `"task_id":"t","task_id":"u",`, 1),
+		"invalid utf8":     strings.Replace(goodRequest, "SECRET-INPUT", "bad\xff", 1),
+		"lone surrogate":   strings.Replace(goodRequest, "SECRET-INPUT", `bad\ud800`, 1),
+		"timeout overflow": strings.Replace(goodRequest, `"timeout_ms":5000`, `"timeout_ms":9223372036854775807`, 1),
+		"timeout over 24h": strings.Replace(goodRequest, `"timeout_ms":5000`, `"timeout_ms":86400001`, 1),
+	} {
+		cfg, req := writeRunnerFiles(t, s.URL+"/v1", body)
+		var out, errb bytes.Buffer
+		if err := execute([]string{"runner", "run", "--config", cfg, "--request", req}, &out, &errb); err == nil || out.Len() != 0 {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("%d backend calls", hits.Load())
+	}
+}

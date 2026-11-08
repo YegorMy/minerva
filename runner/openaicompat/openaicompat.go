@@ -162,7 +162,14 @@ func New(cfg Config) (*Backend, error) {
 }
 
 // Profile returns the profile fixed at New.
-func (b *Backend) Profile() runner.Profile { return b.profile }
+func (b *Backend) Profile() runner.Profile {
+	p := b.profile
+	if p.Temperature != nil {
+		t := *p.Temperature
+		p.Temperature = &t // deep copy: callers cannot alter the wire value
+	}
+	return p
+}
 
 type message struct {
 	Role    string `json:"role"`
