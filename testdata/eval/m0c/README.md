@@ -136,8 +136,8 @@ Failed references remain incomplete cases; they are not dropped from totals.
 ## Evidence behind the API default
 
 The independently authored second synthetic RU/EN holdout was frozen before
-running the four strategies at `5416bd3`: 190 events, 202 canonical chunks,
-50 positive-support queries and 10 absent-support probes. All four runs used the
+running the concrete strategies at `5416bd3`: 190 events, 202 canonical chunks,
+50 positive-support queries and 10 absent-support probes. All runs used the
 same inputs, chunk manifest and output budgets. Complete span support was:
 
 | Strategy/profile | Positive support | Cross-language subset |
@@ -146,8 +146,11 @@ same inputs, chunk manifest and output budgets. Complete span support was:
 | BGE-M3 hybrid | 30/50 | 3/20 |
 | BGE-M3 dense-only | 45/50 | 18/20 |
 | BGE-M3 identifier-priority | 45/50 | 18/20 |
+| Voyage-4 hybrid | 32/50 | 4/20 |
+| Voyage-4 dense-only | 49/50 | 20/20 |
+| Voyage-4 identifier-priority | 49/50 | 20/20 |
 
-Dense gained 17 queries and lost two relative to hybrid (one identifier query
+BGE dense gained 17 queries and lost two relative to hybrid (one identifier query
 and one paraphrase). These results support selecting dense-only for the API when
 a vector generation exists; they do not establish that it wins every query.
 Identifier-priority was eligible on zero of the 60 queries, so this holdout did
@@ -158,6 +161,31 @@ as correct absence, and fake embeddings are never semantic-quality evidence.
 
 Raw run bundles live in the workspace notes under
 `minerva-m0c-holdout2-{b1,bge-hybrid-rrf-v1,bge-dense-only-v1,bge-dense-identifier-priority-v1}-5416bd3`;
-`RFC-012-holdout2-review-sol.md` records the paired review and input commitments.
-The exposed holdout is not a tuning set. Voyage has not been measured here, so
-these results select a retrieval policy, not a winning embedding provider.
+`RFC-012-holdout2-review-sol.md` records the BGE review and input commitments.
+Voyage bundles use `minerva-m0c-holdout2-voyage-{hybrid-rrf-v1,dense-only-v1,dense-identifier-priority-v1}-5416bd3`;
+`RFC-012-voyage-review-sol.md` records the independent paired-provider review.
+
+Voyage dense gained five queries and lost one versus BGE dense: +4/50, or eight
+percentage points. The case-level two-sided exact sign test is 0.21875 (5:1
+discordant cases); the small, topic-clustered set does not establish general
+provider superiority or equivalence. On the 40-positive open dev set both
+providers score 39/40 hybrid and 40/40 dense/idprio. Voyage dense gained 18 and
+lost one against its own hybrid on holdout-2.
+
+Holdout-2 dense query median/p95 were 29.411/37.682 ms for local BGE and
+290.849/721.558 ms for hosted Voyage (60 queries, p95 nearest rank, including
+source-byte checks, excluding builds). These are single-run observations, not
+controlled repeated latency benchmarks. Index plus query usage was 64 calls /
+13275 input tokens for BGE and 62 / 14126 for Voyage; different tokenizers and
+unmeasured local/hosted costs prevent treating this as a monetary comparison.
+
+Both providers had zero eligible identifier-priority queries on holdout-2.
+Voyage idprio matches its same-vector dense reference in all 60 cases, but the
+independently embedded dense and idprio runs differ at rank five on one absence
+probe, with no quality-score change. Identical scores do not imply identical
+results across separate provider calls.
+
+Voyage was measured on the same exposed frozen dataset after BGE, not on a new
+blind holdout. The exposed holdout is not a tuning set. Only synthetic text was
+sent to Voyage; private inputs require a separately selected scope. Dense-only
+remains the vector API default; these results do not declare a provider winner.
