@@ -61,24 +61,24 @@ func embeddingProfile(e embed.Embedder) (model.EmbeddingProfile, error) {
 // query backend. Bad shape or norm must not silently change the embedding space.
 func validateVectors(p model.EmbeddingProfile, vectors [][]float32, want int) error {
 	if len(vectors) != want {
-		return model.ErrInvalid
+		return errVectorCount
 	}
 	for _, v := range vectors {
 		if len(v) != p.Dimensions {
-			return model.ErrInvalid
+			return errVectorDimensions
 		}
 		var square float64
 		for _, x := range v {
 			if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
-				return model.ErrInvalid
+				return errVectorNonfinite
 			}
 			square += float64(x) * float64(x)
 		}
 		if p.Metric == "cosine" && square == 0 {
-			return model.ErrInvalid
+			return errVectorZero
 		}
 		if p.Normalized && math.Abs(math.Sqrt(square)-1) > 1e-3 {
-			return model.ErrInvalid
+			return errVectorNorm
 		}
 	}
 	return nil
@@ -105,7 +105,7 @@ func (e *Engine) embedded(ctx context.Context, p model.EmbeddingProfile, kind st
 		return nil, errEmbedding
 	} // never surface provider errors containing input text
 	if err := validateVectors(p, vectors, len(raw)); err != nil {
-		return nil, fmt.Errorf("invalid embedding result: %w", model.ErrInvalid)
+		return nil, fmt.Errorf("invalid embedding result: %w", err)
 	}
 	return vectors, nil
 }

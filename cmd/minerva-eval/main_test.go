@@ -78,6 +78,9 @@ func TestHelpAndInvalidInvocationWithoutSideEffects(t *testing.T) {
 			if tc.code == 0 && (!strings.Contains(out.String(), "--reranker-config") || !strings.Contains(out.String(), "B3-qwen") || !strings.Contains(out.String(), "canonical candidate text")) {
 				t.Fatal("help omitted reranker/Qwen policy")
 			}
+			if tc.code == 0 && (!strings.Contains(out.String(), "normalized=false") || !strings.Contains(out.String(), "error_reason")) {
+				t.Fatal("help omitted Qwen norm or setup diagnostics")
+			}
 		})
 	}
 }

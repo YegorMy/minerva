@@ -47,6 +47,7 @@ type RetrievalOptions struct {
 
 type CorpusIndex struct {
 	ErrorCode   string                     `json:"error_code,omitempty"`
+	ErrorReason string                     `json:"error_reason,omitempty"`
 	CorpusID    string                     `json:"corpus_id"`
 	Manifest    model.ChunkManifest        `json:"chunk_manifest"`
 	Generations []model.GenerationManifest `json:"generations"`
@@ -295,6 +296,7 @@ func RunRetrieval(ctx context.Context, suite *Suite, opts RetrievalOptions) Repo
 		if err != nil {
 			index.CorpusID = spec.ID
 			index.ErrorCode = "retrieval_setup"
+			index.ErrorReason = retrieval.BuildFailureReason(err)
 			setError("retrieval_setup")
 			if ctx.Err() != nil {
 				setError("cancelled")

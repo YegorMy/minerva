@@ -104,7 +104,9 @@ func configuredEmbedder(profile, path string) (embed.Embedder, *eval.EmbeddingRu
 				return nil, nil, errors.New("Qwen requires the audited Qwen3-Embedding-8B-4bit-DWQ checkpoint and weights")
 			}
 			rev := "hf:mlx-community/Qwen3-Embedding-8B-4bit-DWQ@" + qwenRevision + ";weights:" + qwenWeights + ";4bit-DWQ-group64;omlx:0.7.2;usage-guard:40960-v1;input-runes:8192"
-			e, err := openaicompat.New(openaicompat.Config{BaseURL: cfg.BaseURL, Provider: "omlx-openai-compat@1", Model: cfg.Model, ModelRevision: rev, Dimensions: 4096, Normalized: true, Tokenizer: "qwen3@" + qwenRevision, MaxTokens: 40960, MaxInputRunes: 8192, TruncationTokens: 40960, QueryPrep: qwenQueryPrep, APIKeyEnv: cfg.APIKeyEnv})
+			// Quantized oMLX output is not reliably unit length. Cosine consumes
+			// the original finite, nonzero vectors without a unit-norm promise.
+			e, err := openaicompat.New(openaicompat.Config{BaseURL: cfg.BaseURL, Provider: "omlx-openai-compat@1", Model: cfg.Model, ModelRevision: rev, Dimensions: 4096, Normalized: false, Tokenizer: "qwen3@" + qwenRevision, MaxTokens: 40960, MaxInputRunes: 8192, TruncationTokens: 40960, QueryPrep: qwenQueryPrep, APIKeyEnv: cfg.APIKeyEnv})
 			return e, &eval.EmbeddingRunDetails{Adapter: "openaicompat@1", OutputDType: "float32-from-4bit-DWQ", InputTypePolicy: "fixed-instruction-query-only;documents-unprefixed;lasttoken-EOS", TruncationPolicy: "post-truncation-usage-strictly-below-40960", ServerVersion: cfg.ServerVersion, MetadataSource: "caller-declared; checkpoint, weights and server version are not remotely attested"}, err
 		}
 		revision := "hf:" + cfg.ModelRevision + ";weights:" + cfg.WeightsSHA256 + ";fp16;omlx:" + cfg.ServerVersion + ";usage-guard:8192-v1"

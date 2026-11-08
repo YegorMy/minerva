@@ -81,10 +81,10 @@ func TestRerankContractCLIAndQwenProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := e.Profile()
-	if p.ID != "2afd74df745806cb952db777481bb1e5742a9352940ee392a4b637fc754f9810" {
+	if p.ID != "5de7d490a430f46bb45162513419997d7d77f738f3a3e9af13797767b9763037" {
 		t.Fatal("Qwen preregistered profile identity drift", p.ID)
 	}
-	if p.Validate() != nil || p.Dimensions != 4096 || p.MaxTokens != 40960 || p.QueryPrep != qwenQueryPrep || p.DocumentPrep != "" || !strings.Contains(p.ModelRevision, qwenWeights) || details.OutputDType != "float32-from-4bit-DWQ" {
+	if p.Validate() != nil || p.Normalized || p.Metric != "cosine" || p.Dimensions != 4096 || p.MaxTokens != 40960 || p.QueryPrep != qwenQueryPrep || p.DocumentPrep != "" || !strings.Contains(p.ModelRevision, qwenWeights) || details.OutputDType != "float32-from-4bit-DWQ" {
 		t.Fatalf("Qwen profile %+v %+v", p, details)
 	}
 	for _, bad := range []embeddingSettings{
@@ -103,6 +103,14 @@ func TestRerankContractCLIAndQwenProfile(t *testing.T) {
 	rr, err := configuredReranker("../../testdata/rerank/bge-reranker-omlx.example.json")
 	if err != nil || rr.Profile().ID != "9fb994eb1bedbffdc900f64f1c4284eb2b575d5e13edb7c444e6c9ffc1f1c068" {
 		t.Fatal("reranker freeze identity drift", err)
+	}
+	for strategy, want := range map[model.SearchStrategy]string{
+		model.StrategyRerankV1:      "48d05f50f7933f3759335d6313c262b326f0aab594407e240d45dd8be842c18f",
+		model.StrategyDenseRerankV1: "4edb756121479681a4c98e1693234bc1d986f9b14a732ef5b65559222782d00d",
+	} {
+		if got := eval.CandidateSearchProfile(p, rr.Profile(), strategy); got.ID != want {
+			t.Fatalf("Qwen search profile %s drift: %s", strategy, got.ID)
+		}
 	}
 }
 

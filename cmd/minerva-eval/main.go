@@ -95,12 +95,15 @@ fp16, no prefixes, 4095-rune resource cap, and the verified usage guard <8192.
 The checkpoint metadata is caller-supplied, not remotely attested.
 Qwen settings: same fields; only the audited Qwen3-Embedding-8B-4bit-DWQ checkpoint
 and weights from testdata/eval/m0c/qwen-omlx.example.json. Native 4096/cosine,
+normalized=false (quantized output is not reliably unit length; no rescaling),
 fixed conversation-retrieval instruction on queries, documents unprefixed,
 8192-rune resource cap (after preparation), verified usage guard <40960.
 Rerank settings: testdata/rerank/bge-reranker-omlx.example.json. Pair guard uses
 post-call usage with deterministic splitting: <=2N-1 RPCs, no partial success.
 Full adapter latency and usage (including discarded requests) are reported
 separately from embeddings; candidate support is measured before output budgets.
+indexes.json error_reason gives bounded vector/provider setup diagnostics;
+underlying provider errors and source text are never included.
 Fake profiles never report quality. No cross-model score calibration is implied.
 Voyage settings: model="voyage-4", optional api_key_env (default VOYAGE_API_KEY).
 The official HTTPS endpoint, 1024/float output, query/document input_type and
