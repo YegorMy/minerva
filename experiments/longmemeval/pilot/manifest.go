@@ -42,6 +42,9 @@ type Pin struct {
 
 func (p Pin) ok() bool { return p.Path != "" && p.SHA256 != "" }
 
+// OK reports whether the pin names a file and its hash.
+func (p Pin) OK() bool { return p.ok() }
+
 // ModelRole separates the model roles; the answerer and the extractors are distinct profiles.
 type ModelRole string
 
@@ -486,15 +489,19 @@ func (p DevCheckPlan) Validate() error {
 // text, no verdict). ID() is unique per (key, stage, segment, attempt), so the many extraction
 // requests of one cell and their retries stay distinct under aggregation.
 type DevCheckMeasurement struct {
-	Key           CellKey  `json:"key"`
-	Stage         Stage    `json:"stage"`
-	Segment       string   `json:"segment,omitempty"` // extraction segment id; empty for answers
-	Attempt       int      `json:"attempt"`           // 1-based
-	RequestSHA256 string   `json:"request_identity_sha256"`
-	InputTokens   int64    `json:"input_tokens"`
-	OutputTokens  int64    `json:"output_tokens"`
-	Reasoning     int64    `json:"reasoning_tokens"`
-	CostNano      NanoUSD  `json:"cost_nano_usd"` // always 0 for the subscription judge: no USD is invented
+	Key           CellKey `json:"key"`
+	Stage         Stage   `json:"stage"`
+	Segment       string  `json:"segment,omitempty"` // extraction segment id; empty for answers
+	Attempt       int     `json:"attempt"`           // 1-based
+	RequestSHA256 string  `json:"request_identity_sha256"`
+	InputTokens   int64   `json:"input_tokens"`
+	OutputTokens  int64   `json:"output_tokens"`
+	Reasoning     int64   `json:"reasoning_tokens"`
+	CostNano      NanoUSD `json:"cost_nano_usd"` // always 0 for the subscription judge: no USD is invented
+	// UsageKnown / CostKnown say whether the token counters and the USD cost were reported; when
+	// false the zero values are "unknown", not "none", and must not feed a budget forecast.
+	UsageKnown    bool     `json:"usage_known"`
+	CostKnown     bool     `json:"cost_known"`
 	LatencyMillis int64    `json:"latency_ms"`
 	State         RowState `json:"state"`
 	// Judge telemetry (StageJudge only; one measurement per call). Outcome is the protocol

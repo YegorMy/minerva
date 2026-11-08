@@ -102,3 +102,11 @@ Implemented without any live call in tests (fake runners). Highlights:
 - Dev check: stages `devcheck` (one atomic $3 metered cap across extraction and answering) and `devcheck-judge` (15 calls); `measurements.jsonl` only.
 
 Commands: `minerva-lme pilot-manifest|pilot-validate|dev-check|pilot-run|pilot-report` (`minerva-lme pilot-run --help`).
+
+### 8.1 Admission and durability (runtime review RT2)
+
+- Admission (`validateRun`, before any model call): every profile's declared backend/model/effort/tariff is compared with the parsed settings and the actual backend; the ledger is the pinned LME ledger (canonical path) whose bytes still start with the sha-pinned historical prefix carrying exactly `SpentBefore` (appends are fine); every cell freeze is loaded and checked against the manifest (stage, ceiling, exact ledger file, profile, runner settings, tariff key, price table, attempt policy, timeout, r0-only replication).
+- Loader (`LoadEnv`) pins the benchmark manifest, sample plan and partition, private map, price table, `questions.jsonl` (through the benchmark manifest), per-case sources and export manifest, the context ids by the public id scheme, the embedding/reranker settings and the real search-profile ids, and the prompt/schema/render/projection pins against the executable.
+- The event locator is public (`PublicLocator`: sources + `longmemeval.EventID`); the private map feeds only gold/type/evidence for judge and reports.
+- Retrieval resume reloads the record and proves it: payload hash and length, refs equal the payload's citations, identity recomputed from live unit renderings, question and pins, every packed unit a live rendering. The run root is bound to one manifest and mode (`RUN-<mode>.json`) and locked per launcher.
+- Journal: strict replay; only an incomplete final line is repaired, a complete valid final record without newline is kept, any other corruption fails closed and leaves the file untouched. A durable `intent` precedes the ledger reservation; a ledger-only reservation (crash in between) is consumed as an explicit unknown attempt and never re-dispatched.

@@ -79,26 +79,36 @@ func PilotCaseIDs(planPath, privateMap string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	mb, err := os.ReadFile(privateMap)
+	if err != nil {
+		return nil, err
+	}
+	return pilotCaseIDsFrom(pb, mb)
+}
+
+func pilotCaseIDsFrom(planBytes, privateMap []byte) ([]string, error) {
 	var plan longmemeval.SamplePlan
-	if err := json.Unmarshal(pb, &plan); err != nil || plan.Validate() != nil {
+	if err := json.Unmarshal(planBytes, &plan); err != nil || plan.Validate() != nil {
 		return nil, errors.New("sample plan is invalid")
 	}
 	want := map[string]bool{}
 	for _, id := range plan.PilotIDs {
 		want[id] = true
 	}
-	f, err := os.Open(privateMap)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
 	var out []string
-	dec := json.NewDecoder(f)
-	for dec.More() {
+	seen := map[string]bool{}
+	for _, ln := range bytes.Split(privateMap, []byte{'\n'}) {
+		if len(ln) == 0 {
+			continue
+		}
 		var r longmemeval.PrivateRow
-		if err := dec.Decode(&r); err != nil {
+		if err := json.Unmarshal(ln, &r); err != nil {
 			return nil, err
 		}
+		if seen[r.CaseID] {
+			return nil, fmt.Errorf("private map: duplicate row for %s", r.CaseID)
+		}
+		seen[r.CaseID] = true
 		if want[r.OriginalID] {
 			out = append(out, r.CaseID)
 		}
@@ -109,6 +119,100 @@ func PilotCaseIDs(planPath, privateMap string) ([]string, error) {
 	}
 	return out, nil
 }
+
+// checkBenchmarkBinding verifies the execution manifest agrees with the benchmark manifest it
+// pins: the exact sample plan and partition, and every pilot case present once in the import.
+func checkBenchmarkBinding(bm longmemeval.Manifest, m pilot.Manifest) error {
+	if bm.Sample.PlanSHA256 != m.SamplePlan.SHA256 || bm.Sample.PilotSHA256 != m.PilotSHA256 {
+		return errors.New("the benchmark manifest was imported for another sample plan or pilot partition")
+	}
+	sample := map[string]bool{}
+	for _, id := range bm.SampleIDs {
+		sample[id] = true
+	}
+	bound := map[string]int{}
+	for _, c := range bm.Cases {
+		bound[c.CaseID]++
+	}
+	for _, id := range m.PilotCases {
+		if !sample[id] || bound[id] != 1 {
+			return fmt.Errorf("pilot case %s is not imported exactly once in the benchmark manifest", id)
+		}
+	}
+	return nil
+}
+
+// questionsPin returns the questions.jsonl hash recorded in the benchmark manifest.
+func questionsPin(bm longmemeval.Manifest) (string, error) {
+	var out string
+	for _, a := range bm.Artifacts {
+		if a.Kind == "questions" && a.Path == longmemeval.QuestionsFile {
+			if out != "" {
+				return "", errors.New("benchmark manifest lists the questions file twice")
+			}
+			out = a.SHA256
+		}
+	}
+	if out == "" {
+		return "", errors.New("benchmark manifest has no questions pin")
+	}
+	return out, nil
+}
+
+// buildRanker constructs the pinned local embedder and reranker from their settings bytes (no
+// network call) and returns them with the search profile whose ids the retrieval really uses.
+func buildRanker(eb, rb []byte, allowHosted bool) (embed.Embedder, rerank.Reranker, model.SearchProfile, error) {
+	var sp model.SearchProfile
+	es, err := embedconfig.Parse(eb)
+	if err != nil {
+		return nil, nil, sp, err
+	}
+	rs, err := rerankconfig.Parse(rb)
+	if err != nil {
+		return nil, nil, sp, err
+	}
+	emb, err := embedconfig.New(es, embedconfig.Options{AllowHosted: allowHosted})
+	if err != nil {
+		return nil, nil, sp, err
+	}
+	rk, err := rerankconfig.New(rs, rerankconfig.Options{AllowHosted: allowHosted})
+	if err != nil {
+		return nil, nil, sp, err
+	}
+	sp = model.SearchProfile{EmbeddingProfileID: model.EmbeddingProfileID(emb.Profile()), RerankerProfileID: model.RerankerProfileID(rk.Profile()),
+		CandidatePolicy: model.CandidatePolicyDenseRerankV1, DenseTopK: pilot.PinnedTopK, MaxPairs: pilot.PinnedTopK}
+	sp.ID = model.SearchProfileID(sp)
+	return emb, rk, sp, sp.Validate()
+}
+
+// verifyExecutablePins compares the manifest's prompt, schema, rendering, projection and judge
+// pins with the configuration this binary will actually execute.
+func verifyExecutablePins(m pilot.Manifest) error {
+	if m.ExtractPrompts != FrozenPromptBundle() {
+		return errors.New("manifest extraction prompt bundle differs from the frozen E1 bundle in this binary")
+	}
+	if m.FramingID != longmemeval.FramingID || m.FramingSHA256 != longmemeval.FramingSHA256() || m.WrapperID != pilot.RequestWrapperID {
+		return errors.New("manifest framing or wrapper pin differs from this binary")
+	}
+	a := m.Answer
+	instr, schema := harness.AnswerProtocol()
+	proj := retrieval.DefaultProjection()
+	switch {
+	case a.UnitRenderSHA != UnitRenderSHA():
+		return errors.New("manifest unit rendering pin differs from this binary")
+	case a.AnswerPromptSHA != sha([]byte(instr)) || a.AnswerSchemaSHA != sha(schema):
+		return errors.New("manifest answer prompt or schema pin differs from this binary")
+	case a.ProjectionID != proj.ID || a.ProjectionSHA != sha([]byte(proj.ID)):
+		return errors.New("manifest projection pin differs from this binary")
+	case m.Judge.PromptSetSHA256 != PromptSetSHA256():
+		return errors.New("manifest judge prompt set differs from this binary")
+	}
+	return nil
+}
+
+// buildPinFn is the executable pin source of the manifest writer; tests substitute it because a
+// test binary has no clean VCS revision.
+var buildPinFn = BuildPinOfExecutable
 
 // BuildPinOfExecutable pins the running binary and its clean VCS revision.
 func BuildPinOfExecutable() (pilot.BuildPin, error) {
@@ -166,16 +270,25 @@ func BuildManifest(inputsPath string) (pilot.Manifest, error) {
 	var m pilot.Manifest
 	m.Schema, m.Replicates, m.WrapperID = pilot.ManifestSchema, pilot.MainReplicas, pilot.RequestWrapperID
 	m.FramingID, m.FramingSHA256 = longmemeval.FramingID, longmemeval.FramingSHA256()
-	_, bsha, err := readSHA(p(in.BenchmarkManifest))
+	bmb, bsha, err := readSHA(p(in.BenchmarkManifest))
 	if err != nil {
 		return m, err
 	}
 	m.BenchmarkManifest = pilot.Pin{Path: p(in.BenchmarkManifest), SHA256: bsha}
+	var bm longmemeval.Manifest
+	if err := json.Unmarshal(bmb, &bm); err != nil {
+		return m, err
+	}
 	pb, psha, err := readSHA(p(in.SamplePlan))
 	if err != nil {
 		return m, err
 	}
 	m.SamplePlan = pilot.Pin{Path: p(in.SamplePlan), SHA256: psha}
+	_, pmsha, err := readSHA(p(in.PrivateMap))
+	if err != nil {
+		return m, err
+	}
+	m.PrivateMap = pilot.Pin{Path: p(in.PrivateMap), SHA256: pmsha}
 	var plan longmemeval.SamplePlan
 	if json.Unmarshal(pb, &plan) != nil {
 		return m, errors.New("sample plan is undecodable")
@@ -184,20 +297,40 @@ func BuildManifest(inputsPath string) (pilot.Manifest, error) {
 	if m.PilotCases, err = PilotCaseIDs(p(in.SamplePlan), p(in.PrivateMap)); err != nil {
 		return m, err
 	}
-	if _, ptsha, err := readSHA(p(in.PriceTable)); err == nil {
-		m.Budget.PriceTable = pilot.Pin{Path: p(in.PriceTable), SHA256: ptsha}
-	} else {
+	if err := checkBenchmarkBinding(bm, m); err != nil {
+		return m, err
+	}
+	ptb, ptsha, err := readSHA(p(in.PriceTable))
+	if err != nil {
+		return m, err
+	}
+	m.Budget.PriceTable = pilot.Pin{Path: p(in.PriceTable), SHA256: ptsha}
+	price, _, err := artifact.ReadPriceTable(ptb)
+	if err != nil {
 		return m, err
 	}
 	m.ExtractPrompts = FrozenPromptBundle()
 
 	var luna, terra string
 	for _, pi := range in.Profiles {
-		_, ssha, err := readSHA(p(pi.SettingsPath))
+		sb, ssha, err := readSHA(p(pi.SettingsPath))
 		if err != nil {
 			return m, err
 		}
-		m.Profiles = append(m.Profiles, pilot.ModelProfile{ID: pi.ID, Role: pi.Role, Backend: pi.Backend, Model: pi.Model, Effort: pi.Effort, ProfileSHA256: ssha, PriceKey: pi.PriceKey})
+		mp := pilot.ModelProfile{ID: pi.ID, Role: pi.Role, Backend: pi.Backend, Model: pi.Model, Effort: pi.Effort, ProfileSHA256: ssha, PriceKey: pi.PriceKey}
+		st, err := runnerconfig.Parse(sb)
+		if err != nil {
+			return m, fmt.Errorf("profile %s settings: %w", pi.ID, err)
+		}
+		if err := declaredMatchesSettings(mp, st); err != nil {
+			return m, err
+		}
+		if mp.Role != pilot.RoleJudge {
+			if _, ok := price.Models[mp.PriceKey]; !ok {
+				return m, fmt.Errorf("profile %s price key %q is not in the price table", pi.ID, mp.PriceKey)
+			}
+		}
+		m.Profiles = append(m.Profiles, mp)
 		if pi.Role == pilot.RoleExtractor {
 			switch pi.Model {
 			case pilot.ModelLuna:
@@ -225,19 +358,15 @@ func BuildManifest(inputsPath string) (pilot.Manifest, error) {
 		}
 		m.Cells = append(m.Cells, cs)
 	}
-	_, esha, err := readSHA(p(in.EmbeddingSettings))
+	eb, esha, err := readSHA(p(in.EmbeddingSettings))
 	if err != nil {
 		return m, err
 	}
-	_, rsha, err := readSHA(p(in.RerankerSettings))
+	rb, rsha, err := readSHA(p(in.RerankerSettings))
 	if err != nil {
 		return m, err
 	}
-	emb, err := embedconfig.Read(p(in.EmbeddingSettings))
-	if err != nil {
-		return m, err
-	}
-	rr, err := rerankconfig.Read(p(in.RerankerSettings))
+	emb, rr, _, err := buildRanker(eb, rb, false)
 	if err != nil {
 		return m, err
 	}
@@ -251,7 +380,7 @@ func BuildManifest(inputsPath string) (pilot.Manifest, error) {
 	proj := retrieval.DefaultProjection()
 	m.Answer = pilot.AnswerSettings{TopK: pilot.PinnedTopK, Rerank: true, MaxPayloadBytes: pilot.PinnedMaxPayloadBytes,
 		SelectionRule: pilot.SelectionRuleScorePack, OrderingRule: pilot.OrderingChronological, UnitRenderSHA: UnitRenderSHA(),
-		EmbeddingID: emb.Model, EmbeddingSHA: esha, RerankerID: rr.Model, RerankerSHA: rsha,
+		EmbeddingID: model.EmbeddingProfileID(emb.Profile()), EmbeddingSHA: esha, RerankerID: model.RerankerProfileID(rr.Profile()), RerankerSHA: rsha,
 		ProjectionID: proj.ID, ProjectionSHA: sha([]byte(proj.ID)), AnswerPromptSHA: sha([]byte(instr)), AnswerSchemaSHA: sha(schema), AnswererProfile: answerer}
 	var judge string
 	for _, pi := range in.Profiles {
@@ -300,10 +429,31 @@ func BuildManifest(inputsPath string) (pilot.Manifest, error) {
 	m.Retry = pilot.RetryPolicy{MaxAttempts: 3, TimeoutSeconds: 300, BackoffMillis: 10000}
 	m.Order = pilot.RunOrder{RawFirst: true, Lanes: []pilot.Lane{{ExtractorProfile: terra, Order: []pilot.Representation{pilot.A, pilot.B}},
 		{ExtractorProfile: luna, Order: []pilot.Representation{pilot.A, pilot.B}}}}
-	if m.Build, err = BuildPinOfExecutable(); err != nil {
+	if m.Build, err = buildPinFn(); err != nil {
 		return m, err
 	}
-	return m, m.Validate()
+	if err := m.Validate(); err != nil {
+		return m, err
+	}
+	if err := verifyExecutablePins(m); err != nil {
+		return m, err
+	}
+	// The freezes and the ledger must agree with what was just declared (same checks the loader
+	// repeats before any call).
+	chk := &Env{M: m, Ledger: artifact.OpenLedger(p(in.Ledger)), FreezePath: map[pilot.Cell]string{}}
+	if err := chk.checkLedgerPin(); err != nil {
+		return m, err
+	}
+	for _, cs := range m.Cells {
+		if cs.Freeze == nil {
+			continue
+		}
+		chk.FreezePath[cs.Cell] = cs.Freeze.Path
+		if err := chk.checkFreeze(cs.Cell, "extract:"+cs.ExtractorProfile); err != nil {
+			return m, err
+		}
+	}
+	return m, nil
 }
 
 // MarshalManifest renders the manifest canonically (indented JSON, trailing newline).
@@ -377,16 +527,49 @@ func LoadEnv(cfgPath string, dev, checkBuild bool) (*Env, error) {
 		}
 		return b, nil
 	}
-	if _, err := pin("benchmark manifest", m.BenchmarkManifest, m.BenchmarkManifest.Path); err != nil {
+	if err := verifyExecutablePins(m); err != nil {
+		return nil, err
+	}
+	if !m.PrivateMap.OK() {
+		return nil, errors.New("manifest has no private map pin")
+	}
+	bb, err := pin("benchmark manifest", m.BenchmarkManifest, m.BenchmarkManifest.Path)
+	if err != nil {
 		return nil, err
 	}
 	var bm longmemeval.Manifest
-	bb, _ := os.ReadFile(m.BenchmarkManifest.Path)
 	if err := json.Unmarshal(bb, &bm); err != nil {
 		return nil, err
 	}
 	if bm.Framing.SHA256 != longmemeval.FramingSHA256() || m.FramingSHA256 != bm.Framing.SHA256 {
 		return nil, errors.New("framing sha differs between the benchmark manifest, the manifest and the code")
+	}
+	planBytes, err := pin("sample plan", m.SamplePlan, m.SamplePlan.Path)
+	if err != nil {
+		return nil, err
+	}
+	var plan longmemeval.SamplePlan
+	if err := json.Unmarshal(planBytes, &plan); err != nil || plan.Validate() != nil || plan.PilotSHA256 != m.PilotSHA256 {
+		return nil, errors.New("sample plan is invalid or differs from the manifest partition")
+	}
+	privBytes, err := pin("private map", m.PrivateMap, m.PrivateMap.Path)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkBenchmarkBinding(bm, m); err != nil {
+		return nil, err
+	}
+	ids, err := pilotCaseIDsFrom(planBytes, privBytes)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) != len(m.PilotCases) {
+		return nil, errors.New("pilot cases differ between the manifest and the pinned plan and private map")
+	}
+	for i := range ids {
+		if ids[i] != m.PilotCases[i] {
+			return nil, errors.New("pilot cases differ between the manifest and the pinned plan and private map")
+		}
 	}
 	pt, err := pin("price table", m.Budget.PriceTable, m.Budget.PriceTable.Path)
 	if err != nil {
@@ -435,51 +618,52 @@ func LoadEnv(cfgPath string, dev, checkBuild bool) (*Env, error) {
 	if err != nil || sha(rb) != m.Answer.RerankerSHA {
 		return nil, errors.New("reranker settings differ from the manifest pin")
 	}
-	es, err := embedconfig.Parse(eb)
+	emb, rk, sp, err := buildRanker(eb, rb, cfg.AllowHosted)
 	if err != nil {
 		return nil, err
 	}
-	rs, err := rerankconfig.Parse(rb)
-	if err != nil {
-		return nil, err
-	}
-	var emb embed.Embedder
-	var rk rerank.Reranker
-	if emb, err = embedconfig.New(es, embedconfig.Options{AllowHosted: cfg.AllowHosted}); err != nil {
-		return nil, err
-	}
-	if rk, err = rerankconfig.New(rs, rerankconfig.Options{AllowHosted: cfg.AllowHosted}); err != nil {
-		return nil, err
-	}
-	sp := model.SearchProfile{EmbeddingProfileID: model.EmbeddingProfileID(emb.Profile()), RerankerProfileID: model.RerankerProfileID(rk.Profile()),
-		CandidatePolicy: model.CandidatePolicyDenseRerankV1, DenseTopK: pilot.PinnedTopK, MaxPairs: pilot.PinnedTopK}
-	sp.ID = model.SearchProfileID(sp)
-	if err := sp.Validate(); err != nil {
-		return nil, err
-	}
-	if retrieval.DefaultProjection().ID != m.Answer.ProjectionID {
-		return nil, errors.New("projection differs from the manifest pin")
+	if model.EmbeddingProfileID(emb.Profile()) != m.Answer.EmbeddingID || model.RerankerProfileID(rk.Profile()) != m.Answer.RerankerID {
+		return nil, errors.New("embedding or reranker profile id differs from the manifest")
 	}
 	e.Ranker = LocalRanker{Embedder: emb, Reranker: rk, Embedding: emb.Profile(), Search: sp}
 
-	pi, loc, err := LoadPrivate(p(cfg.PrivateMap))
+	// Evaluator side: gold, types and evidence flags, pinned and used for judging/reports only.
+	if e.Private, err = ParsePrivate(privBytes); err != nil {
+		return nil, err
+	}
+	// Model-visible side: questions and sources, pinned through the benchmark manifest.
+	qb, err := os.ReadFile(filepath.Join(e.PublicRoot, longmemeval.QuestionsFile))
 	if err != nil {
 		return nil, err
 	}
-	e.Private = pi
-	qs, err := LoadQuestions(filepath.Join(e.PublicRoot, "questions.jsonl"))
+	qpin, err := questionsPin(bm)
 	if err != nil {
 		return nil, err
+	}
+	if sha(qb) != qpin {
+		return nil, errors.New("questions.jsonl differs from the benchmark manifest pin")
+	}
+	qs, err := ParseQuestions(qb)
+	if err != nil {
+		return nil, err
+	}
+	if len(qs) != len(bm.SampleIDs) {
+		return nil, errors.New("questions.jsonl does not hold exactly the imported sample")
+	}
+	for _, id := range bm.SampleIDs {
+		if _, ok := qs[id]; !ok {
+			return nil, fmt.Errorf("questions.jsonl has no row for imported case %s", id)
+		}
 	}
 	e.Cases = m.PilotCases
 	if dev {
 		e.Cases = []string{pilot.DevCaseID}
 	}
 	for _, id := range e.Cases {
-		if e.CaseIn[id], err = LoadCaseInputs(e.PublicRoot, bm, id, loc, qs); err != nil {
+		if e.CaseIn[id], err = LoadCaseInputs(e.PublicRoot, bm, id, qs); err != nil {
 			return nil, err
 		}
-		if _, ok := pi[id]; !ok {
+		if _, ok := e.Private[id]; !ok {
 			return nil, fmt.Errorf("case %s has no private row", id)
 		}
 	}

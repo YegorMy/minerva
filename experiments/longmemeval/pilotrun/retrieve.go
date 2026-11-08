@@ -1,7 +1,7 @@
 package pilotrun
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"aluna/minerva/embed"
@@ -126,25 +127,39 @@ type RetrievalPins struct {
 	Budget    int
 }
 
+// liveUnits reads the candidate units of a row from the pinned export (and extraction run) and
+// returns them with the identity a retrieval record of this row must carry. The identity covers
+// the key, every unit's id and exact rendering (text, source tuples, metadata, citation refs),
+// the question, the unit rendering spec and the ranker/budget pins.
+func liveUnits(ctx context.Context, ci CaseInputs, key pilot.CellKey, src UnitSource, pins RetrievalPins) (hu []harness.Unit, units []Unit, ident string, err error) {
+	if hu, err = src.Units(ctx, key); err != nil {
+		return nil, nil, "", err
+	}
+	if units, err = ci.ToUnits(hu); err != nil {
+		return nil, nil, "", err
+	}
+	parts := make([]string, len(units))
+	for i, u := range units {
+		r, err := RenderUnit(u)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		parts[i] = u.ID + ":" + sha(r)
+	}
+	sort.Strings(parts)
+	set, err := artifact.HashArray("lme-unitset/2", parts)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	qsha := sha([]byte(ci.Question.Question))
+	ident, err = artifact.HashArray("lme-retrieval/2", key.String(), set, qsha, UnitRenderSHA(), pins.RankerPin, pins.Budget)
+	return hu, units, ident, err
+}
+
 // RetrieveCell computes the packed memory of one cell row.
 func RetrieveCell(ctx context.Context, ci CaseInputs, key pilot.CellKey, src UnitSource, rk Ranker, pins RetrievalPins) (RetrievalRecord, error) {
 	start := time.Now()
-	hu, err := src.Units(ctx, key)
-	if err != nil {
-		return RetrievalRecord{}, err
-	}
-	units, err := ci.ToUnits(hu)
-	if err != nil {
-		return RetrievalRecord{}, err
-	}
-	ids := make([]string, len(units))
-	for i, u := range units {
-		ids[i] = u.ID
-	}
-	sort.Strings(ids)
-	set, _ := artifact.HashArray("lme-unitset/1", ids)
-	qsha := sha([]byte(ci.Question.Question))
-	ident, err := artifact.HashArray("lme-retrieval/1", key.String(), set, qsha, UnitRenderSHA(), pins.RankerPin, pins.Budget)
+	hu, units, ident, err := liveUnits(ctx, ci, key, src, pins)
 	if err != nil {
 		return RetrievalRecord{}, err
 	}
@@ -216,7 +231,85 @@ func (s RetrievalStore) Load(k pilot.CellKey) (*RetrievalRecord, error) {
 	if err := json.Unmarshal(b, &r); err != nil || r.Key != k {
 		return nil, fmt.Errorf("retrieval store: record of %s is damaged", k)
 	}
+	if err := r.validate(); err != nil {
+		return nil, fmt.Errorf("retrieval store: record of %s is inconsistent: %w", k, err)
+	}
 	return &r, nil
+}
+
+// memoryUnits splits a packed payload into its raw unit objects and their citation refs.
+func memoryUnits(payload string) ([]json.RawMessage, []model.SpanRef, error) {
+	var env struct {
+		Memory []json.RawMessage `json:"memory"`
+	}
+	d := json.NewDecoder(strings.NewReader(payload))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&env); err != nil || env.Memory == nil {
+		return nil, nil, errors.New("payload is not a memory container")
+	}
+	var refs []model.SpanRef
+	for _, raw := range env.Memory {
+		var u struct {
+			Sources []refOut `json:"sources"`
+		}
+		if err := json.Unmarshal(raw, &u); err != nil || len(u.Sources) == 0 {
+			return nil, nil, errors.New("payload unit has no citation refs")
+		}
+		for _, r := range u.Sources {
+			refs = append(refs, model.SpanRef{EventID: r.EventID, Revision: r.Revision, PartIndex: r.PartIndex, Start: r.Start, End: r.End})
+		}
+	}
+	return env.Memory, refs, nil
+}
+
+// validate checks the record against itself: payload hash and length, unit count, and that the
+// stored citation allowlist is exactly the refs of the units inside the stored payload.
+func (r RetrievalRecord) validate() error {
+	if r.Identity == "" || r.UnitRenderSHA != UnitRenderSHA() {
+		return errors.New("identity or unit rendering pin missing or changed")
+	}
+	if sha([]byte(r.Payload)) != r.PayloadSHA256 || len(r.Payload) != r.PayloadBytes {
+		return errors.New("payload differs from its recorded hash or length")
+	}
+	units, refs, err := memoryUnits(r.Payload)
+	if err != nil {
+		return err
+	}
+	if len(units) != r.PackedUnits || len(refs) != len(r.Refs) {
+		return errors.New("payload unit or ref count differs from the record")
+	}
+	for i := range refs {
+		if refKey(refs[i]) != refKey(r.Refs[i]) {
+			return errors.New("citation allowlist differs from the refs of the payload")
+		}
+	}
+	return nil
+}
+
+// verifyLive proves a stored record is what a fresh retrieval over the live pinned inputs would
+// be built from: same identity, and every packed unit is exactly a live unit rendering.
+func (r RetrievalRecord) verifyLive(units []Unit, ident string) error {
+	if r.Identity != ident {
+		return errors.New("retrieval identity differs from the live inputs (question, units, rendering or pins changed)")
+	}
+	live := map[string]bool{}
+	for _, u := range units {
+		b, err := RenderUnit(u)
+		if err != nil {
+			return err
+		}
+		live[string(b)] = true
+	}
+	packed, _, err := memoryUnits(r.Payload)
+	if err != nil {
+		return err
+	}
+	for _, p := range packed {
+		if !live[string(p)] {
+			return errors.New("a packed unit is not a live unit of the pinned export")
+		}
+	}
+	return nil
 }
 
 // Save writes atomically (temp file, fsync, rename).
@@ -236,8 +329,10 @@ type ExportUnits struct {
 	ExportDir  string
 	ContextIDs []string
 	Runs       map[pilot.Cell]ArmRun
-	snap       *harness.Snapshot
-	arms       map[pilot.Cell]*harness.ArmCorpus
+	// ExpectManifestSHA is the export manifest hash the case binding pins ("" skips the check).
+	ExpectManifestSHA string
+	snap              *harness.Snapshot
+	arms              map[pilot.Cell]*harness.ArmCorpus
 }
 
 // ArmRun locates one framed extraction run of a case.
@@ -254,6 +349,10 @@ func (x *ExportUnits) Units(ctx context.Context, key pilot.CellKey) ([]harness.U
 	if x.snap == nil {
 		if x.snap, err = harness.OpenSnapshot(x.ExportDir); err != nil {
 			return nil, err
+		}
+		if x.ExpectManifestSHA != "" && x.snap.ManifestSHA256() != x.ExpectManifestSHA {
+			x.snap = nil
+			return nil, errors.New("the export differs from the case binding in the benchmark manifest")
 		}
 		x.arms = map[pilot.Cell]*harness.ArmCorpus{}
 	}
@@ -279,13 +378,33 @@ func (x *ExportUnits) Units(ctx context.Context, key pilot.CellKey) ([]harness.U
 
 // ---- loading the public inputs and the event locator ----
 
-// LoadCaseInputs reads the model-visible side of one case from the public root, and the event
-// locator (event id -> session/turn ordinal) from the private map by code only; the locator
-// takes nothing else from it (no type, gold, abstention or has_answer).
-func LoadCaseInputs(publicRoot string, m longmemeval.Manifest, caseID string, loc map[string]map[string]EventLoc, qs map[string]longmemeval.QuestionRow) (CaseInputs, error) {
+// PublicLocator derives event id -> (session ordinal, turn ordinal) from public data only: the
+// sources namespace (opaque session ids, turn ordinals, contents) and the public id scheme. A turn
+// with empty content has no event. No private map is involved.
+func PublicLocator(src longmemeval.SourceNamespace) map[string]EventLoc {
+	loc := map[string]EventLoc{}
+	for _, s := range src.Sessions {
+		for _, t := range s.Turns {
+			if t.Content == "" {
+				continue
+			}
+			loc[longmemeval.EventID(src.NamespaceID, s.ID, t.Ordinal)] = EventLoc{s.Ordinal, t.Ordinal}
+		}
+	}
+	return loc
+}
+
+// LoadCaseInputs reads the model-visible side of one case from the public root and verifies it
+// against the benchmark manifest: sources hash, the export manifest digest, the namespace and the
+// ordered context ids. The event locator is derived from the public sources, never from the
+// evaluator-private map.
+func LoadCaseInputs(publicRoot string, m longmemeval.Manifest, caseID string, qs map[string]longmemeval.QuestionRow) (CaseInputs, error) {
 	var ci CaseInputs
 	for _, b := range m.Cases {
 		if b.CaseID == caseID {
+			if ci.Binding.CaseID != "" {
+				return ci, fmt.Errorf("case %s appears twice in the benchmark manifest", caseID)
+			}
 			ci.Binding = b
 		}
 	}
@@ -307,31 +426,51 @@ func LoadCaseInputs(publicRoot string, m longmemeval.Manifest, caseID string, lo
 	if err := json.Unmarshal(b, &ci.Sources); err != nil {
 		return ci, err
 	}
-	ci.Events = loc[caseID]
-	if len(ci.Events) == 0 {
-		return ci, fmt.Errorf("case %s: no event locator", caseID)
+	if ci.Sources.NamespaceID != ci.Binding.NamespaceID {
+		return ci, fmt.Errorf("case %s: sources namespace differs from the case binding", caseID)
+	}
+	mb, err := os.ReadFile(filepath.Join(publicRoot, filepath.FromSlash(ci.Binding.ExportPath), artifact.ManifestName))
+	if err != nil {
+		return ci, err
+	}
+	if sha(mb) != ci.Binding.ExportManifestSHA256 {
+		return ci, fmt.Errorf("case %s: the export differs from the manifest binding", caseID)
+	}
+	ctxs := map[int]string{}
+	for _, s := range ci.Sources.Sessions {
+		ctxs[s.Ordinal] = longmemeval.ContextID(ci.Sources.NamespaceID, s.ID)
+	}
+	if len(ci.Binding.Contexts) != len(ci.Sources.Sessions) || len(q.ContextIDs) != len(ci.Binding.Contexts) {
+		return ci, fmt.Errorf("case %s: context list differs between the question, binding and sources", caseID)
+	}
+	for i, c := range ci.Binding.Contexts {
+		if ctxs[c.SessionOrdinal] != c.ContextID || q.ContextIDs[i] != c.ContextID {
+			return ci, fmt.Errorf("case %s: context %d does not match the public id scheme", caseID, i)
+		}
+	}
+	if ci.Events = PublicLocator(ci.Sources); len(ci.Events) == 0 {
+		return ci, fmt.Errorf("case %s: no events in the sources", caseID)
 	}
 	return ci, nil
 }
 
-// LoadQuestions reads questions.jsonl.
-func LoadQuestions(path string) (map[string]longmemeval.QuestionRow, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
+// ParseQuestions decodes questions.jsonl bytes; a duplicate case id or a bad row is an error.
+func ParseQuestions(b []byte) (map[string]longmemeval.QuestionRow, error) {
 	out := map[string]longmemeval.QuestionRow{}
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 16<<20)
-	for sc.Scan() {
+	for _, ln := range bytes.Split(b, []byte{'\n'}) {
+		if len(ln) == 0 {
+			continue
+		}
 		var q longmemeval.QuestionRow
-		if err := json.Unmarshal(sc.Bytes(), &q); err != nil || q.CaseID == "" {
+		if err := json.Unmarshal(ln, &q); err != nil || q.CaseID == "" || q.Schema != longmemeval.QuestionsSchema {
 			return nil, errors.New("questions.jsonl: bad row")
+		}
+		if _, dup := out[q.CaseID]; dup {
+			return nil, fmt.Errorf("questions.jsonl: duplicate case %s", q.CaseID)
 		}
 		out[q.CaseID] = q
 	}
-	return out, sc.Err()
+	return out, nil
 }
 
 // PrivateInfo is the evaluator-only view of a private-map row.
@@ -343,42 +482,37 @@ type PrivateInfo struct {
 	HitTurns map[[2]int]bool
 }
 
-// LoadPrivate reads private-map.jsonl once, returning the evaluator view and the event locator.
-// It is called by code only; no value from it reaches a model-visible artifact except the event
-// locator ordinals.
-func LoadPrivate(path string) (map[string]PrivateInfo, map[string]map[string]EventLoc, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer f.Close()
+// ParsePrivate decodes private-map.jsonl bytes into the evaluator view (judge, gold, reports
+// only). Nothing from it feeds a model-visible artifact or retrieval. Duplicate case ids or
+// original ids are errors.
+func ParsePrivate(b []byte) (map[string]PrivateInfo, error) {
 	info := map[string]PrivateInfo{}
-	loc := map[string]map[string]EventLoc{}
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 64<<20)
-	for sc.Scan() {
-		var r longmemeval.PrivateRow
-		if err := json.Unmarshal(sc.Bytes(), &r); err != nil || r.CaseID == "" {
-			return nil, nil, errors.New("private map: bad row")
+	orig := map[string]bool{}
+	for _, ln := range bytes.Split(b, []byte{'\n'}) {
+		if len(ln) == 0 {
+			continue
 		}
+		var r longmemeval.PrivateRow
+		if err := json.Unmarshal(ln, &r); err != nil || r.CaseID == "" {
+			return nil, errors.New("private map: bad row")
+		}
+		if _, dup := info[r.CaseID]; dup || orig[r.OriginalID] {
+			return nil, fmt.Errorf("private map: duplicate row for %s", r.CaseID)
+		}
+		orig[r.OriginalID] = true
 		g, err := pilot.FormatGold(r.Answer)
 		if err != nil {
-			return nil, nil, fmt.Errorf("private map: case gold: %w", err)
+			return nil, fmt.Errorf("private map: case gold: %w", err)
 		}
 		pi := PrivateInfo{Type: r.QuestionType, Abstention: r.Abstention, Gold: g, HitTurns: map[[2]int]bool{}}
-		l := map[string]EventLoc{}
 		for _, s := range r.Sessions {
 			for _, t := range s.Turns {
-				if t.OmittedEmpty || t.EventID == "" {
-					continue
-				}
-				l[t.EventID] = EventLoc{s.Ordinal, t.Ordinal}
-				if t.HasAnswer {
+				if !t.OmittedEmpty && t.EventID != "" && t.HasAnswer {
 					pi.HitTurns[[2]int{s.Ordinal, t.Ordinal}] = true
 				}
 			}
 		}
-		info[r.CaseID], loc[r.CaseID] = pi, l
+		info[r.CaseID] = pi
 	}
-	return info, loc, sc.Err()
+	return info, nil
 }
