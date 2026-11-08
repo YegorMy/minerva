@@ -225,8 +225,12 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 		return out, model.ErrInvalid
 	}
 	out.Limits = model.AppliedLimits{MaxItems: req.MaxItems, MaxTokens: req.MaxTokens, Tokenizer: "utf8-bytes@1"}
+	var identifiers []string
+	if strategy == model.StrategyDenseIdentifierPriorityV1 {
+		identifiers = identifierTerms(req.Query)
+	}
 	lex := route{status: model.RouteStatus{Name: "lexical", Status: model.RouteStatusDisabled, Detail: model.RouteDetailNotSelected}}
-	if strategy == model.StrategyHybridRRFV1 {
+	if strategy == model.StrategyHybridRRFV1 || len(identifiers) > 0 {
 		lex, err = e.resolve(ctx, auth, req.SpaceID, model.GenerationLexical, req.LexicalGeneration)
 		if err != nil {
 			return out, err
@@ -275,6 +279,7 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 			}
 		}
 	}
+	var identifierHits []model.DocHit
 	for _, r := range []*route{&lex, &vec} {
 		if r.status.Status != "ok" {
 			continue
@@ -283,9 +288,14 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 		var queryErr error
 		if r == &lex {
 			var normalized string
-			normalized, queryErr = r.projector.Normalize(req.Query)
+			limit := candidateLimit
+			if strategy == model.StrategyDenseIdentifierPriorityV1 {
+				normalized, limit = strings.Join(identifiers, " "), identifierCandidateLimit
+			} else {
+				normalized, queryErr = r.projector.Normalize(req.Query)
+			}
 			if queryErr == nil && normalized != "" {
-				page, queryErr = e.store.QueryLexical(ctx, auth, req.SpaceID, r.gen.ID, normalized, candidateLimit)
+				page, queryErr = e.store.QueryLexical(ctx, auth, req.SpaceID, r.gen.ID, normalized, limit)
 			} else if queryErr == nil {
 				page.Exhausted = true
 			}
@@ -303,7 +313,11 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 			return out, model.ErrDenied
 		}
 		if queryErr == nil {
-			queryErr = addCandidates(pool, page.Hits, r.status.Name)
+			if r == &lex && strategy == model.StrategyDenseIdentifierPriorityV1 {
+				identifierHits = page.Hits
+			} else {
+				queryErr = addCandidates(pool, page.Hits, r.status.Name)
+			}
 		}
 		if queryErr != nil {
 			r.status.Status = "failed"
@@ -311,9 +325,29 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 			continue
 		}
 		if !page.Exhausted {
-			cut(r.status.Name + "_candidates")
+			reason := r.status.Name + "_candidates"
+			if r == &lex && strategy == model.StrategyDenseIdentifierPriorityV1 {
+				reason = "identifier_candidates"
+			}
+			cut(reason)
 			r.status.Status = "partial"
 			r.status.Detail = "candidate_limit"
+		}
+	}
+	priorityKey := ""
+	if strategy == model.StrategyDenseIdentifierPriorityV1 && len(identifierHits) > 0 && (vec.status.Status == "ok" || vec.status.Status == "partial") {
+		priority, proofErr := e.identifierPriority(ctx, auth, identifiers, identifierHits, pool, lex.projector.profile.Params.MaxChunkBytes)
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+		if proofErr != nil {
+			lex.status.Status, lex.status.Detail = "failed", "identifier_verification_failed"
+		} else if priority != nil {
+			priorityKey = priority.key
+			if pool[priorityKey] == nil {
+				pool[priorityKey] = priority
+			}
+			pool[priorityKey].routes = append(pool[priorityKey].routes, "lexical")
 		}
 	}
 	ordered := make([]*candidate, 0, len(pool))
@@ -321,6 +355,9 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 		ordered = append(ordered, c)
 	}
 	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].key == priorityKey || ordered[j].key == priorityKey {
+			return ordered[i].key == priorityKey && ordered[j].key != priorityKey
+		}
 		if ordered[i].score != ordered[j].score {
 			return ordered[i].score > ordered[j].score
 		}
@@ -383,6 +420,8 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 	ranking := "RRF fusion policy version 1 (k=60)."
 	if strategy == model.StrategyDenseOnlyV1 {
 		ranking = "Dense-only v1 preserves vector rank; exact and lexical routes are disabled, with no fallback."
+	} else if strategy == model.StrategyDenseIdentifierPriorityV1 {
+		ranking = "Dense identifier-priority v1: at most one span with all pinned query identifier tokens precedes dense rank; at most 20 lexical candidates and OpenSpan checks. Numeric tokens qualify; token conjunction does not imply whole-compound identity. No vector fallback."
 	}
 	layer := model.LayerCoverage{Layer: "evidence", Status: "current", Unit: "eligible_text_parts", Limitations: []string{"Token budget counts UTF-8 bytes of serialized hit objects, excluding the envelope.", "Exact route addresses whole text parts; indexed routes address chunks.", "No continuation in M0b; candidate work is bounded.", ranking}}
 	if lag {
@@ -408,7 +447,7 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 		out.Status = "matches"
 	case failed:
 		out.Status = "route_failed"
-	case strategy == model.StrategyDenseOnlyV1 && vec.status.Status == "unavailable":
+	case strategy != model.StrategyHybridRRFV1 && vec.status.Status == "unavailable":
 		out.Status = "route_unavailable"
 	case len(cutReasons) > 0:
 		out.Status = "budget_exhausted"

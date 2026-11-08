@@ -33,9 +33,14 @@ Flags:
                     B3-contract: lexical + deterministic fake vectors, no quality score.
   --retrieval       Search-only mode: build each corpus once, then query pinned
                     generations. Requires exact gold spans; default: false.
-  --strategy VALUE  Only with --retrieval: hybrid-rrf-v1 (default) or dense-only-v1.
-                    Dense-only requires B3, queries only vector candidates and
-                    has no lexical fallback. Selected-route failures fail the run.
+  --strategy VALUE  Only with --retrieval: hybrid-rrf-v1 (default), dense-only-v1,
+                    or dense-identifier-priority-v1. Dense strategies require B3
+                    and have no lexical fallback if vector is unavailable.
+                    Identifier-priority promotes at most one span containing ALL
+                    pinned identifier tokens (numbers qualify); max 20 candidates
+                    and source checks. Token conjunction is not whole-ID equality.
+                    A dense-only reference reuses the query vector for diagnostics;
+                    its latency is separate. Selected-route failures fail the run.
   --embedding-config PATH
                     Required for real B3-bge/B3-voyage; strict JSON, max 64 KiB.
                     Contains public model metadata and api_key_env NAME, no key.
@@ -145,7 +150,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		return 2
 	}
 	strategy, err := model.EffectiveStrategy(model.SearchStrategy(*strategyFlag))
-	if err != nil || (!*shared && *strategyFlag != "") || (*profile == eval.ProfileB1 && strategy == model.StrategyDenseOnlyV1) {
+	if err != nil || (!*shared && *strategyFlag != "") || (*profile == eval.ProfileB1 && strategy != model.StrategyHybridRRFV1) {
 		fmt.Fprintln(errOut, "unsupported strategy for selected mode/profile; use --help")
 		return 2
 	}

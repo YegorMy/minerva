@@ -15,7 +15,6 @@ import (
 	"aluna/minerva/model"
 	"github.com/kljensen/snowball/english"
 	"github.com/kljensen/snowball/russian"
-	"golang.org/x/text/unicode/norm"
 )
 
 const maxChunkBytes = 64 << 10
@@ -87,7 +86,7 @@ func (p *Projector) Normalize(text string) (string, error) {
 	if !utf8.ValidString(text) {
 		return "", fmt.Errorf("invalid UTF-8 projection input: %w", model.ErrInvalid)
 	}
-	words := strings.FieldsFunc(norm.NFC.String(text), func(r rune) bool { return !wordRune(r) })
+	words := projectionWords(text)
 	out := make([]string, 0, len(words))
 	for _, word := range words {
 		word = strings.Trim(word, "'")

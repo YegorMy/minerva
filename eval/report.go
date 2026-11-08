@@ -35,28 +35,29 @@ type IndexBuild struct {
 }
 
 type Result struct {
-	AbsentSupport  bool                        `json:"absent_support,omitempty"`
-	EmptyResponse  *bool                       `json:"empty_response,omitempty"`
-	ProviderUsage  *model.Usage                `json:"provider_usage,omitempty"`
-	Builds         []IndexBuild                `json:"builds,omitempty"`
-	Evidence       *model.SearchEvidenceResult `json:"evidence,omitempty"`
-	CaseID         string                      `json:"case_id"`
-	FamilyID       string                      `json:"family_id"`
-	Split          string                      `json:"split"`
-	Kind           string                      `json:"kind"`
-	Language       string                      `json:"query_language,omitempty"`
-	SourceLanguage string                      `json:"source_language,omitempty"`
-	Category       string                      `json:"category,omitempty"`
-	Outcome        string                      `json:"outcome"` // passed|failed|measured|not_run|error
-	ErrorCode      string                      `json:"error_code,omitempty"`
-	Checks         []Check                     `json:"checks"`
-	SearchStatus   string                      `json:"search_status,omitempty"`
-	Route          string                      `json:"route,omitempty"`
-	Truncated      bool                        `json:"truncated"`
-	Returned       []ReturnedSource            `json:"returned,omitempty"`
-	Metrics        Metrics                     `json:"metrics"`
-	ElapsedMS      float64                     `json:"elapsed_ms"`
-	Limitations    []string                    `json:"limitations"`
+	PriorityDiagnostic *PriorityDiagnostic         `json:"identifier_priority,omitempty"`
+	AbsentSupport      bool                        `json:"absent_support,omitempty"`
+	EmptyResponse      *bool                       `json:"empty_response,omitempty"`
+	ProviderUsage      *model.Usage                `json:"provider_usage,omitempty"`
+	Builds             []IndexBuild                `json:"builds,omitempty"`
+	Evidence           *model.SearchEvidenceResult `json:"evidence,omitempty"`
+	CaseID             string                      `json:"case_id"`
+	FamilyID           string                      `json:"family_id"`
+	Split              string                      `json:"split"`
+	Kind               string                      `json:"kind"`
+	Language           string                      `json:"query_language,omitempty"`
+	SourceLanguage     string                      `json:"source_language,omitempty"`
+	Category           string                      `json:"category,omitempty"`
+	Outcome            string                      `json:"outcome"` // passed|failed|measured|not_run|error
+	ErrorCode          string                      `json:"error_code,omitempty"`
+	Checks             []Check                     `json:"checks"`
+	SearchStatus       string                      `json:"search_status,omitempty"`
+	Route              string                      `json:"route,omitempty"`
+	Truncated          bool                        `json:"truncated"`
+	Returned           []ReturnedSource            `json:"returned,omitempty"`
+	Metrics            Metrics                     `json:"metrics"`
+	ElapsedMS          float64                     `json:"elapsed_ms"`
+	Limitations        []string                    `json:"limitations"`
 }
 
 type RunManifest struct {
@@ -166,6 +167,9 @@ func (r Report) Markdown() string {
 		fmt.Fprintf(&b, "\nExact-span support: hit %d/%d; complete support %d/%d. Failed/unrun cases retained in the denominator: %d. Absent-support probes are not answerability scores.\n", hits, positives, complete, positives, failed)
 	} else {
 		fmt.Fprintf(&b, "\nMeasured source-retrieval cases: hit %d/%d; complete support %d/%d; correct absence %d/%d.\n", hits, hitCases, complete, hitCases, absent, absenceCases)
+	}
+	if r.Manifest.Strategy == model.StrategyDenseIdentifierPriorityV1 {
+		writePriorityMarkdown(&b, r.Cases)
 	}
 	b.WriteString("\nLimits and unmeasured work:\n\n")
 	for _, l := range r.Manifest.Limitations {

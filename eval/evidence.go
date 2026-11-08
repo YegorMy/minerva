@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"aluna/minerva"
@@ -102,6 +103,8 @@ func search(ctx context.Context, e *environment, c Corpus, query string, limit i
 	page := searchPage{SearchPage: model.SearchPage{Status: evidence.Status, Route: "evidence-rrf-v1", Truncated: evidence.Coverage.Truncated}, Evidence: &evidence}
 	if evidence.Coverage.Strategy == model.StrategyDenseOnlyV1 {
 		page.Route = "evidence-dense-only-v1"
+	} else if evidence.Coverage.Strategy == model.StrategyDenseIdentifierPriorityV1 {
+		page.Route = "evidence-dense-identifier-priority-v1"
 	}
 	for _, hit := range evidence.Hits {
 		for _, span := range hit.Spans {
@@ -191,22 +194,27 @@ func checkEvidenceSearch(ctx context.Context, e *environment, c Corpus, query st
 				continue
 			}
 			found = true
-			if strategy == model.StrategyDenseOnlyV1 && kind != "vector" {
+			idDisabled := strategy == model.StrategyDenseIdentifierPriorityV1 && (kind == "exact" || (kind == "lexical" && route.Status == model.RouteStatusDisabled))
+			if (strategy == model.StrategyDenseOnlyV1 && kind != "vector") || idDisabled {
 				r.check("route_disabled_"+kind, route.Status == model.RouteStatusDisabled && route.Detail == model.RouteDetailNotSelected && route.GenerationID == "" && route.ProfileID == "")
 			} else if kind == "vector" && e.profile == ProfileB1 {
 				r.check("vector_unavailable", route.Status == "unavailable")
 			} else {
-				r.check("route_ready_"+kind, route.Status == "ok" && route.ProfileID != "")
+				ready := route.Status == "ok"
+				if strategy == model.StrategyDenseIdentifierPriorityV1 && kind == "lexical" && route.Status == "partial" {
+					ready = route.Detail == "candidate_limit" && slices.Contains(strings.Split(p.Coverage.TruncationReason, ","), "identifier_candidates")
+				}
+				r.check("route_ready_"+kind, ready && route.ProfileID != "")
 				if kind != "exact" {
 					r.check("generation_pinned_"+kind, route.GenerationID == e.active[model.GenerationKind(kind)])
 				}
-				if strategy == model.StrategyDenseOnlyV1 && route.Status != "ok" {
-					return errors.New("selected_vector_incomplete")
+				if strategy != model.StrategyHybridRRFV1 && !ready {
+					return errors.New("selected_" + kind + "_incomplete")
 				}
 			}
 		}
 		r.check("reported_route_"+kind, found)
-		if strategy == model.StrategyDenseOnlyV1 && kind == "vector" && !found {
+		if strategy != model.StrategyHybridRRFV1 && kind == "vector" && !found {
 			return errors.New("selected_vector_missing")
 		}
 	}

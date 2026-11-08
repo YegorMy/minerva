@@ -73,6 +73,25 @@ absence search. Unknown strategies fail before route/provider calls. The
 effective strategy is recorded in coverage and included in snapshot identity.
 Dense-only is a matched diagnostic mode, not a replacement hybrid default.
 
+`dense-identifier-priority-v1` keeps dense ranking and may put one verified
+identifier span first. With no query identifiers it runs no lexical search and
+returns the dense order. Otherwise it queries at most 20 lexical candidates using
+only the pinned identifier tokens and checks each exact span through authorized
+OpenSpan (at most 20 calls). Every distinct query ID must be present in the same
+span; an OR match alone is insufficient. Exhaustion reports `identifier_candidates`
+truncation and a partial lexical route. Of the verified candidates it chooses the
+best dense rank; candidates outside the dense pool use lexical rank and stable
+span-key ties. Only that chosen hit gains lexical provenance, with no added RRF
+vote. Final filtering, exact-span deduplication and prefix budgets still apply.
+Unavailable or failed vector retrieval has no identifier-only fallback.
+
+This uses the existing classifier unchanged: any digit, underscore, camelCase or
+mixed-script token is an identifier. Numbers such as 2024 therefore activate it.
+Hyphens and dots split words: INV-2024-0173 contributes 2024 and 0173, while v1.4.2
+contributes v1, 4 and 2. This is token conjunction, not equality of a whole compound
+identifier or its prefix/adjacency. There is no language heuristic or special
+negation rule. It is an explicit candidate strategy; hybrid remains the default.
+
 Defaults: 20 emitted hits and 8192 budget units; maxima: 100 hits and 65536 units;
 query at most 4096 UTF-8 bytes. `Tokenizer=utf8-bytes@1` means one byte in the JSON
 encoding of each emitted EvidenceHit object per unit. The response envelope and

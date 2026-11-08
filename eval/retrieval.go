@@ -147,10 +147,13 @@ func RunRetrieval(ctx context.Context, suite *Suite, opts RetrievalOptions) Repo
 		return failAll("invalid_search_strategy")
 	}
 	r.Manifest.Strategy = strategy
-	if strategy == model.StrategyDenseOnlyV1 && opts.Profile == ProfileB1 {
+	if strategy != model.StrategyHybridRRFV1 && opts.Profile == ProfileB1 {
 		return failAll("dense_strategy_requires_vector_profile")
 	}
 	r.Manifest.Limitations = append(r.Manifest.Limitations, "Query strategy is selected independently from embedding/index profiles. B3 runs build both indexes for comparable build accounting; dense-only disables lexical and exact queries.")
+	if strategy == model.StrategyDenseIdentifierPriorityV1 {
+		r.Manifest.Limitations = append(r.Manifest.Limitations, "Identifier-priority diagnostics run a dense-only reference on the same query vector and pinned generations. Its separate latency is excluded from primary query latency; provider calls/usage count only the first embedding. Numeric tokens are identifiers; compound spelling/adjacency is not guaranteed.")
+	}
 	for _, c := range suite.Cases {
 		if c.Kind != "search" {
 			return failAll("retrieval_requires_search_cases")
@@ -220,6 +223,11 @@ func RunRetrieval(ctx context.Context, suite *Suite, opts RetrievalOptions) Repo
 		if meter != nil {
 			emb = meter
 		}
+		var memo *queryMemo
+		if strategy == model.StrategyDenseIdentifierPriorityV1 && emb != nil {
+			memo = &queryMemo{Embedder: emb}
+			emb = memo
+		}
 		e, err := newEnvironmentWithEmbedder(ctx, opts.Profile, emb)
 		if err != nil {
 			setError("store_open")
@@ -254,9 +262,15 @@ func RunRetrieval(ctx context.Context, suite *Suite, opts RetrievalOptions) Repo
 					continue
 				}
 				start := time.Now()
+				if memo != nil {
+					memo.reset()
+				}
 				result.Outcome = "passed"
 				err := measureSearch(ctx, e, corpus, c, suite.Manifest.Limit, result)
 				result.ElapsedMS = float64(time.Since(start).Microseconds()) / 1000
+				if err == nil && strategy == model.StrategyDenseIdentifierPriorityV1 {
+					err = measurePriorityDiagnostic(ctx, e, corpus, c, suite.Manifest.Limit, result)
+				}
 				if meter != nil {
 					u := meter.take()
 					result.ProviderUsage = &u

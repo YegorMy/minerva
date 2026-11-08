@@ -98,3 +98,32 @@ snapshot identity. Compare runs at the same code revision and manifest digests;
 an external event-level probe with a different chunker is not this measurement.
 Use a fresh output directory for every run; do not overwrite the frozen hybrid
 results or tune a new policy on an already inspected holdout.
+
+## Identifier-priority candidate and diagnostics
+
+Use `--strategy dense-identifier-priority-v1` with B3-bge, B3-voyage or the
+unscored B3-contract. It promotes at most one span after checking every distinct
+query identifier token through OpenSpan. Lexical candidates and source proofs
+are capped at 20 and truncation is reported. Numeric tokens qualify; hyphenated
+or dotted IDs are split by the existing tokenizer, so matching all identifier
+tokens does not guarantee a compound's prefix, spelling or adjacency.
+
+```sh
+go run ./cmd/minerva-eval --retrieval --profile B3-bge --strategy dense-identifier-priority-v1 --suite testdata/eval/m0c/manifest.json --embedding-config testdata/eval/m0c/bge.omlx.example.json --chunks /tmp/minerva-m0c-b1/indexes.json --output /tmp/minerva-m0c-bge-id-priority
+```
+
+Each case also records a dense-only reference against the same generation IDs
+and the exact same query vector. A case-local eval memo avoids a second provider
+call, resets between cases and never caches document embeddings. This diagnostic
+does not change the production embedder. The reference's full evidence and
+separate elapsed time, plus total diagnostic time, are recorded in cases.jsonl;
+primary query latency excludes that diagnostic work. Provider usage counts all
+actual attempts, including retries, without charging a replay as another call.
+
+Per-case and per-category tables show rule eligibility, an emitted priority span,
+whether it moved the first rank, whether it fully covers any gold support and
+whether complete support was lost compared with the same-vector dense reference.
+An already top-ranked qualifying span counts as applied but not moved. No emitted
+priority span means applied=false, even if a candidate was filtered or did not fit
+the output budget. Absence and fake-vector semantic fields stay unmeasured.
+Failed references remain incomplete cases; they are not dropped from totals.
