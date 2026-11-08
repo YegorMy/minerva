@@ -24,7 +24,7 @@ func (f *fakeBackend) Generate(ctx context.Context, req runner.Request) runner.C
 }
 
 func prof() runner.Profile {
-	return runner.Profile{Kind: "fake", BaseURL: "http://127.0.0.1:1/v1", Model: "m", ModelRevision: "r1", Temperature: 0, MaxOutputTokens: 100, JSONSchemaMode: runner.SchemaModeNone, AdapterVersion: "v1"}
+	return runner.Profile{Kind: "fake", BaseURL: "http://127.0.0.1:1/v1", Model: "m", ModelRevision: "r1", Temperature: fp64(0), MaxOutputTokens: 100, JSONSchemaMode: runner.SchemaModeNone, AdapterVersion: "v1"}
 }
 
 const objSchema = `{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false}`
@@ -156,7 +156,10 @@ func TestFingerprint(t *testing.T) {
 		"base_url": func(p *runner.Profile) { p.BaseURL = "http://127.0.0.1:2/v1" },
 		"model":    func(p *runner.Profile) { p.Model = "m2" },
 		"revision": func(p *runner.Profile) { p.ModelRevision = "r2" },
-		"temp":     func(p *runner.Profile) { p.Temperature = 0.5 },
+		"temp":     func(p *runner.Profile) { p.Temperature = fp64(0.5) },
+		"temp nil": func(p *runner.Profile) { p.Temperature = nil },
+		"tlp":      func(p *runner.Profile) { p.TokenLimitParam = "max_completion_tokens" },
+		"effort":   func(p *runner.Profile) { p.ReasoningEffort = "low" },
 		"maxtok":   func(p *runner.Profile) { p.MaxOutputTokens = 101 },
 		"mode":     func(p *runner.Profile) { p.JSONSchemaMode = runner.SchemaModeNative },
 		"adapter":  func(p *runner.Profile) { p.AdapterVersion = "v2" },
@@ -665,5 +668,19 @@ func TestEffectiveInstructionsBound(t *testing.T) {
 	r.Instructions = strings.Repeat("a", room+1)
 	if _, err := runner.Fingerprint(r, pp); !errors.Is(err, runner.ErrInvalid) {
 		t.Fatalf("Fingerprint must reject too: %v", err)
+	}
+}
+
+func fp64(f float64) *float64 { return &f }
+
+// The fingerprint of an unchanged oMLX-style profile (temperature set, new dialect fields
+// empty) was computed on the pre-dialect commit 82f0941 and must never change.
+func TestGoldenFingerprintUnchangedProfile(t *testing.T) {
+	p := runner.Profile{Kind: "openai-compatible", BaseURL: "http://127.0.0.1:3999/v1", Model: "omlx-model", ModelRevision: "rev-1", Temperature: fp64(0.2), MaxOutputTokens: 2048, JSONSchemaMode: runner.SchemaModePrompt, SchemaFraming: runner.SchemaFramingVersion, AdapterVersion: "openaicompat/1"}
+	req := runner.Request{TaskID: "t", AttemptID: "a", Instructions: "Be brief.", Input: "hello", Schema: []byte(`{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}`), Labels: map[string]string{"k": "v"}}
+	got, err := runner.Fingerprint(req, p)
+	const want = "14402d5e50cfa48a1f4fc9fb1f2648526c515888cc340af5d28ed7714e9c3b41"
+	if err != nil || got != want {
+		t.Fatalf("fingerprint drifted: %v %s", err, got)
 	}
 }

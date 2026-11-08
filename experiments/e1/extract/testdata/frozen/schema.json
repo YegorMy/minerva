@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "minerva.e1.extraction/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["records"],
+  "properties": {
+    "records": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "basis", "record_kind", "subject", "attribution", "scope", "valid_from", "valid_to", "sources"],
+        "properties": {
+          "text": {"type": "string", "minLength": 1, "maxLength": 2000},
+          "basis": {"enum": ["reported", "observed", "inferred"]},
+          "record_kind": {"enum": ["preference", "decision", "commitment", "plan", "fact", "opinion", "correction", "other"]},
+          "subject": {"type": "string", "minLength": 1, "maxLength": 200},
+          "attribution": {"type": "string", "minLength": 1, "maxLength": 200},
+          "scope": {"type": "string", "maxLength": 300},
+          "valid_from": {"type": ["string", "null"], "maxLength": 32},
+          "valid_to": {"type": ["string", "null"], "maxLength": 32},
+          "sources": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["event_id", "quote"],
+              "properties": {
+                "event_id": {"type": "string", "minLength": 1, "maxLength": 200},
+                "quote": {"type": "string", "minLength": 1, "maxLength": 400}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

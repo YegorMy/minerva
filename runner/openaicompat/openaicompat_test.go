@@ -25,7 +25,7 @@ func req() runner.Request {
 
 func newBackend(t *testing.T, url string, mod func(*openaicompat.Config)) *openaicompat.Backend {
 	t.Helper()
-	cfg := openaicompat.Config{BaseURL: url + "/v1", Model: "m", ModelRevision: "r", Temperature: 0.25, MaxOutputTokens: 77, SchemaMode: runner.SchemaModeNone}
+	cfg := openaicompat.Config{BaseURL: url + "/v1", Model: "m", ModelRevision: "r", Temperature: f64(0.25), MaxOutputTokens: 77, SchemaMode: runner.SchemaModeNone}
 	if mod != nil {
 		mod(&cfg)
 	}
@@ -75,7 +75,7 @@ func TestRequestShapeAndOK(t *testing.T) {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path, auth = r.URL.Path, r.Header.Get("Authorization")
 		json.NewDecoder(r.Body).Decode(&got)
-		io.WriteString(w, chat(`{"n":4}`, "stop", "", `{"prompt_tokens":11,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":2},"completion_tokens_details":{"reasoning_tokens":1}}`))
+		io.WriteString(w, chat(`{"n":4}`, "stop", "", `{"prompt_tokens":11,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":2,"cache_write_tokens":5},"completion_tokens_details":{"reasoning_tokens":1}}`))
 	}))
 	defer s.Close()
 	b := newBackend(t, s.URL, func(c *openaicompat.Config) {
@@ -87,7 +87,7 @@ func TestRequestShapeAndOK(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 	u := res.Usage
-	if u.AdapterAttempts != 1 || *u.ProviderRequests != 1 || *u.InputTokens != 11 || *u.OutputTokens != 3 || *u.CacheReadTokens != 2 || *u.ReasoningTokens != 1 || u.Cost.Amount != nil || u.Cost.Source != runner.CostUnknown {
+	if u.AdapterAttempts != 1 || *u.ProviderRequests != 1 || *u.InputTokens != 11 || *u.OutputTokens != 3 || *u.CacheReadTokens != 2 || *u.CacheWriteTokens != 5 || *u.ReasoningTokens != 1 || u.Cost.Amount != nil || u.Cost.Source != runner.CostUnknown {
 		t.Fatalf("%+v", u)
 	}
 	if res.Backend.ActualModel != "m-served" || res.Backend.RequestedModel != "m" || res.Backend.Kind != "openai-compatible" || res.Backend.AdapterVersion != openaicompat.AdapterVersion || res.Backend.ServerVersion != "" {
@@ -437,7 +437,9 @@ func TestNewValidation(t *testing.T) {
 		"no revision": func(c *openaicompat.Config) { c.ModelRevision = "" },
 		"no tokens":   func(c *openaicompat.Config) { c.MaxOutputTokens = 0 },
 		"schema mode": func(c *openaicompat.Config) { c.SchemaMode = "yes" },
-		"temp":        func(c *openaicompat.Config) { c.Temperature = 3 },
+		"temp":        func(c *openaicompat.Config) { c.Temperature = f64(3) },
+		"tlp":         func(c *openaicompat.Config) { c.TokenLimitParam = "max_output" },
+		"effort":      func(c *openaicompat.Config) { c.ReasoningEffort = "Low" },
 		"key unset": func(c *openaicompat.Config) {
 			c.APIKeyEnv = "X"
 			c.LookupEnv = func(string) (string, bool) { return "", false }
@@ -452,5 +454,81 @@ func TestNewValidation(t *testing.T) {
 	}
 	if _, err := openaicompat.New(ok); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestProfileIsDeepCopy(t *testing.T) {
+	var got map[string]any
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		io.WriteString(w, chat(`{"n":1}`, "stop", "", ""))
+	}))
+	defer s.Close()
+	b := newBackend(t, s.URL, nil)
+	fp1, _ := runner.Fingerprint(req(), b.Profile())
+	*b.Profile().Temperature = 1.75
+	p := b.Profile()
+	*p.Temperature = 1.75
+	if res := run(t, b, req()); res.Status != runner.StatusOK || res.Fingerprint != fp1 {
+		t.Fatalf("%+v", res)
+	}
+	if got["temperature"] != 0.25 {
+		t.Fatalf("wire temperature changed: %v", got["temperature"])
+	}
+}
+
+func f64(f float64) *float64 { return &f }
+
+func TestWireDialects(t *testing.T) {
+	cases := []struct {
+		name    string
+		mod     func(*openaicompat.Config)
+		present []string
+		absent  []string
+	}{
+		{"legacy", nil, []string{"max_tokens", "temperature"}, []string{"max_completion_tokens", "reasoning_effort"}},
+		{"explicit max_tokens", func(c *openaicompat.Config) { c.TokenLimitParam = "max_tokens" }, []string{"max_tokens"}, []string{"max_completion_tokens"}},
+		{"openai", func(c *openaicompat.Config) {
+			c.Temperature, c.TokenLimitParam, c.ReasoningEffort = nil, "max_completion_tokens", "low"
+		}, []string{"max_completion_tokens", "reasoning_effort"}, []string{"max_tokens", "temperature"}},
+		{"temp zero is sent", func(c *openaicompat.Config) { c.Temperature = f64(0) }, []string{"temperature"}, nil},
+	}
+	for _, tc := range cases {
+		var got map[string]any
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			json.NewDecoder(r.Body).Decode(&got)
+			io.WriteString(w, chat(`{"n":1}`, "stop", "", ""))
+		}))
+		b := newBackend(t, s.URL, tc.mod)
+		if res := run(t, b, req()); res.Status != runner.StatusOK {
+			t.Fatalf("%s: %+v", tc.name, res)
+		}
+		s.Close()
+		for _, k := range tc.present {
+			if _, ok := got[k]; !ok {
+				t.Errorf("%s: %s missing", tc.name, k)
+			}
+		}
+		for _, k := range tc.absent {
+			if _, ok := got[k]; ok {
+				t.Errorf("%s: %s must be absent", tc.name, k)
+			}
+		}
+		if tc.name == "openai" && (got["max_completion_tokens"] != float64(77) || got["reasoning_effort"] != "low") {
+			t.Errorf("%v", got)
+		}
+	}
+}
+
+func TestProfileDialectIdentity(t *testing.T) {
+	legacy := newBackend(t, "http://127.0.0.1:1", func(c *openaicompat.Config) { c.TokenLimitParam = "max_tokens" }).Profile()
+	if legacy.TokenLimitParam != "" || legacy.ReasoningEffort != "" || legacy.Temperature == nil || *legacy.Temperature != 0.25 {
+		t.Fatalf("%+v", legacy)
+	}
+	p := newBackend(t, "http://127.0.0.1:1", func(c *openaicompat.Config) {
+		c.Temperature, c.TokenLimitParam, c.ReasoningEffort = nil, "max_completion_tokens", "xhigh"
+	}).Profile()
+	if p.TokenLimitParam != "max_completion_tokens" || p.ReasoningEffort != "xhigh" || p.Temperature != nil {
+		t.Fatalf("%+v", p)
 	}
 }

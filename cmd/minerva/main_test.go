@@ -57,7 +57,7 @@ func TestHelpListsChatGPTProvider(t *testing.T) {
 }
 
 func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
-	paths := [][]string{{}, {"inspect"}, {"import"}, {"search"}, {"open"}, {"memory"}, {"memory", "write"}, {"memory", "history"}, {"index"}, {"index", "rebuild"}, {"evidence"}, {"evidence", "build"}, {"evidence", "search"}, {"delete"}, {"backup"}, {"restore"}, {"export"}}
+	paths := [][]string{{}, {"inspect"}, {"import"}, {"search"}, {"open"}, {"memory"}, {"memory", "write"}, {"memory", "history"}, {"index"}, {"index", "rebuild"}, {"evidence"}, {"evidence", "build"}, {"evidence", "search"}, {"runner"}, {"runner", "run"}, {"runner", "smoke"}, {"delete"}, {"backup"}, {"restore"}, {"export"}}
 	for _, path := range paths {
 		for _, h := range []string{"--help", "-h"} {
 			t.Run(strings.Join(append(append([]string{}, path...), h), "/"), func(t *testing.T) {

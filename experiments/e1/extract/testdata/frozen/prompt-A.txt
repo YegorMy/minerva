@@ -1,0 +1,2 @@
+Granularity: ATOMIC records.
+Each record states exactly one claim. Split compound statements into separate records ("we moved the launch to Friday and Anna owns QA" gives two records). Every record must be understandable on its own, without reading the other records. Do not merge claims from different exchanges into one record.

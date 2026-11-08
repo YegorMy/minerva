@@ -1,0 +1,8 @@
+{
+  "provider": "codex-cli",
+  "binary_path": "/opt/homebrew/bin/codex",
+  "model": "gpt-6-luna",
+  "model_revision": "alias:gpt-6-luna;codex-cli-0.164.0;subscription",
+  "schema_mode": "native",
+  "timeout": "120s"
+}

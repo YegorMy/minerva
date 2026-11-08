@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"aluna/minerva"
 	"aluna/minerva/embed"
@@ -43,6 +44,8 @@ type commandOptions struct {
 	embeddingConfig, strategy                                   string
 	maxItems                                                    int
 	allowHosted, quotes                                         bool
+	configPath, requestPath, captureDir                         string
+	timeout                                                     time.Duration
 }
 
 // commandFlags is shared by parsing and help generation. Flags are defined once.
@@ -75,6 +78,16 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 			f.StringVar(&o.strategy, "strategy", "", "auto-v1 (default when empty), dense-only-v1, hybrid-rrf-v1, dense-identifier-priority-v1")
 			f.IntVar(&o.maxItems, "max-items", 10, "maximum hits, from 1 to 100")
 			f.BoolVar(&o.quotes, "quotes", false, "include the quoted span text for each hit (reveals private content)")
+		}
+	case "runner run", "runner smoke":
+		f.StringVar(&o.configPath, "config", "", "runner settings JSON, at most 64 KiB (required)")
+		f.BoolVar(&o.allowHosted, "allow-hosted", false, "permit a non-loopback endpoint; sends the request/canary text to a remote service")
+		f.StringVar(&o.captureDir, "capture-dir", "", "SYNTHETIC SMOKE ONLY: write raw CLI stdout and redacted meta of each CLI process run into this directory (off by default)")
+		if name == "runner run" {
+			f.StringVar(&o.requestPath, "request", "", "request JSON file, at most 1 MiB (required)")
+			f.DurationVar(&o.timeout, "timeout", 0, "overall deadline, e.g. 90s (0: limits.timeout_ms, else 120s; the smaller one wins)")
+		} else {
+			f.DurationVar(&o.timeout, "timeout", 0, "deadline per check, e.g. 90s (0: 120s)")
 		}
 	case "open":
 		f.StringVar(&o.event, "event", "", "canonical event ID returned by search (required)")
@@ -113,7 +126,7 @@ func execute(args []string, out, errOut io.Writer) (err error) {
 		return writeHelp(out, "root")
 	}
 	name, rest := args[0], args[1:]
-	if (name == "memory" || name == "index" || name == "evidence") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+	if (name == "memory" || name == "index" || name == "evidence" || name == "runner") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 		name += " " + rest[0]
 		rest = rest[1:]
 	}
@@ -127,11 +140,20 @@ func execute(args []string, out, errOut io.Writer) (err error) {
 	} else if parseErr != nil || fs.NArg() != 0 {
 		return errors.New("invalid command arguments; run command --help")
 	}
-	if name == "memory" || name == "index" || name == "evidence" {
+	if name == "memory" || name == "index" || name == "evidence" || name == "runner" {
 		return writeHelp(out, name)
 	}
 	if err := validate(name, o); err != nil {
 		return err
+	}
+	if name == "runner run" || name == "runner smoke" {
+		// No data directory is opened or created: the runner is stateless.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if name == "runner run" {
+			return runRunnerRun(ctx, out, o)
+		}
+		return runRunnerSmoke(ctx, out, o)
 	}
 	if name == "restore" && *data == "" {
 		return errors.New("restore requires an explicit --data NEW_DIRECTORY before the command")
@@ -320,6 +342,16 @@ func validate(name string, o commandOptions) error {
 		pairs = append(pairs, [2]string{o.event, "event"})
 		if o.revision < 0 {
 			return errors.New("--revision must not be negative")
+		}
+	case "runner run":
+		pairs = append(pairs, [2]string{o.configPath, "config"}, [2]string{o.requestPath, "request"})
+		if o.timeout < 0 {
+			return errors.New("--timeout must not be negative")
+		}
+	case "runner smoke":
+		pairs = append(pairs, [2]string{o.configPath, "config"})
+		if o.timeout < 0 {
+			return errors.New("--timeout must not be negative")
 		}
 	case "memory write":
 		pairs = append(pairs, [2]string{o.file, "file"})
