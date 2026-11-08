@@ -14,13 +14,13 @@ const ChunkManifestSchema = "minerva-chunk-manifest-v1"
 // Canonical chunk order is ascending DocumentID (byte-wise string comparison); the hash sorts
 // a copy, so input order does not matter.
 type ChunkManifest struct {
-	Schema           string               `json:"schema"`
-	SpaceID          string               `json:"space_id"`
-	Projection       ProjectionProfile    `json:"projection"`
-	CorpusWatermark  int64                `json:"corpus_watermark"`
-	ControlWatermark int64                `json:"control_watermark"`
+	Schema           string            `json:"schema"`
+	SpaceID          string            `json:"space_id"`
+	Projection       ProjectionProfile `json:"projection"`
+	CorpusWatermark  int64             `json:"corpus_watermark"`
+	ControlWatermark int64             `json:"control_watermark"`
 	Chunks           []ChunkDescriptor `json:"chunks"`
-	SHA256           string               `json:"sha256,omitempty"`
+	SHA256           string            `json:"sha256,omitempty"`
 }
 
 // ChunkDescriptor identifies one index chunk by document ID, exactly one source span and the
