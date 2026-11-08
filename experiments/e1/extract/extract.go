@@ -359,8 +359,8 @@ func (e *engine) runTask(ctx context.Context, t task, ts *artifact.TaskState) er
 			e.diag(map[string]any{"type": "retry_nonretryable_override", "task_id": t.id, "attempt_id": out.attemptID,
 				"error_code": string(out.code), "http_status": out.http})
 		}
+		waits = countBackoffs(ts) // the schedule ordinal survives non-backoff outcomes and restarts
 		if backoff {
-			waits = countBackoffs(ts)
 			if remaining := e.cooldown(*resumed, ts.Started[used-1], waits-1); remaining > 0 {
 				if err := e.sleep(ctx, t, out, remaining); err != nil {
 					e.count(func(r *Report) { r.NotDispatched++ })
