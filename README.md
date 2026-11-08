@@ -174,7 +174,12 @@ instance isolation and the B0 literal-search baseline:
 ```sh
 go run ./cmd/minerva-eval --help
 go run ./cmd/minerva-eval --suite testdata/eval/m0a/manifest.json --output /tmp/minerva-m0a-run
+go run ./cmd/minerva-eval --suite testdata/eval/m0a/manifest.json --profile B1 --output /tmp/minerva-b1-run
 ```
+
+Profiles: `B0` (default, legacy literal FTS), `B1` (evidence index: exact + normalized
+RU/EN lexical routes) and `B3-contract` (adds a vector route with the deterministic fake
+embedder; it checks contracts only and reports no retrieval-quality metrics).
 
 The destination must not exist. See `testdata/eval/m0a/README.md` for the fixture
 format, limits and what the report does and does not measure.
