@@ -14,8 +14,11 @@ const (
 	ScoreProviderRelevance = "provider-relevance"
 )
 
-// TruncationReject is the only valid TruncationPolicy in v1: a pair that may exceed the
-// bound is an error before any call; text is never silently truncated.
+// TruncationReject is the only valid TruncationPolicy in v1: no truncated or unverified pair
+// score is ever returned as success. Depending on PairBound the check happens before the call
+// (an a-priori bound) or after it (a verified-usage method that may cost extra requests and may
+// refuse a pair that was not actually truncated); either way the pair is an error, never a
+// silently truncated score.
 const TruncationReject = "reject"
 
 // RerankerProfile fixes how a reranker scores (query, document) pairs. Content-addressed like
@@ -30,8 +33,11 @@ type RerankerProfile struct {
 	TokenizerRevision string `json:"tokenizer_revision"`
 	// MaxPairTokens is the effective per-pair limit of model+tokenizer as audited.
 	MaxPairTokens int `json:"max_pair_tokens"`
-	// PairBound is the versioned identifier of the PROVEN upper-bound method for
-	// query+document+framing tokens against MaxPairTokens (e.g. "bge-xlmr-bytes+specials/1").
+	// PairBound is the versioned identifier of the PROVEN method that establishes no pair was
+	// truncated at MaxPairTokens, including framing tokens. It may be an a-priori bound checked
+	// before the call or a post-call verification pinned to an audited server, tokenizer and
+	// framing (e.g. "omlx-0.7.2-usage-sum-below-max-length/1"); a post-call method is never
+	// presented as an a-priori bound.
 	PairBound string `json:"pair_bound"`
 	// Framing identifies the instruction/template/special-token framing; "" only when the
 	// provider applies none.

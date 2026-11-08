@@ -15,7 +15,9 @@ import (
 type Reranker interface {
 	Profile() model.RerankerProfile
 	// Rerank returns exactly one finite score per input document, in input order.
-	// It never truncates: a pair that may exceed the profile bound is an error before any call.
+	// No truncated or unverified score is ever returned as success: a pair that the profile's
+	// PairBound method cannot prove untruncated is an error. Depending on that method the check
+	// happens before the call or after it, so verification may cost extra requests.
 	// On cancellation it returns ctx.Err().
 	Rerank(ctx context.Context, query string, docs []string) ([]float64, model.RerankUsage, error)
 }
