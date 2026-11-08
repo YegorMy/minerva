@@ -1,6 +1,6 @@
 # Minerva
 
-Minerva is a local, model-independent store for conversation evidence and curated knowledge. It provides a Go API and a small local CLI; it does not run a server or make network calls.
+Minerva is a standalone, local store for conversation evidence and curated knowledge. It provides a Go API and a small local CLI and depends on no other Aluna component. It runs no server. Network calls happen only through an embedding adapter you configure explicitly; non-loopback endpoints and hosted providers additionally require `--allow-hosted`. Morpheus, the planned sleep/consolidation part of Minerva, and an MCP entry point are not implemented yet.
 
 ## Quick start
 
