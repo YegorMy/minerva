@@ -90,3 +90,15 @@ Resolved by review T0022.M310: selection by score then chronological presentatio
 3. Haiku subscription throughput for 250 tasks (latency/concurrency) is measured only on the 5 dev judge tasks.
 4. If the budget forces a Terra subset of pilot50: ids and identical schedule fixed before answers; confirm that is preferred over dropping Terra B.
 5. Turn-level hit via `has_answer` in the private map: evaluator-only diagnostic, not blocking the harness.
+
+## 8. Runtime (package `pilotrun`, commands in `minerva-lme`)
+
+Implemented without any live call in tests (fake runners). Highlights:
+
+- Wrapper: `FrameBlock`/`WrapInput` prepend the identical framing block; extraction uses the opt-in hooks `extract.Options{InputWrap, WrapperID, StageCap, Gate}` (all zero = frozen E1 bytes, ids and resume checks) and `harness.ReadArmOptions.InputWrap`; `Ledger.ReserveStage` adds an atomic per-stage cap under the same flock as the ceiling. The wrapper id includes the framing sha, so run, task and request ids differ from any unframed run.
+- Units: `RenderUnit` (`lme-unit/1`, header first, pinned by `UnitRenderSpec`/`UnitRenderSHA` and golden bytes); `SelectAndPack` = score order, whole units, headers inside the 8192-byte cap, then chronological order (anchor, unit id).
+- Executor (`Exec`, `Journal`): durable JSONL journal with process lock, dangling attempt -> unknown, one atomic ledger reservation per attempt (metered: ceiling plus stage cap; Haiku: subscription call cap), shared per-model gate (`model_slots`, at most 8 per model across extraction, answering and retries), explicit stop records for the full remainder on a budget or call-cap stop; the expected 250 keys are never substituted.
+- Judge: blinded request (HMAC blind id, no case/cell/model), prompts ported in semantics from `evaluate_qa.py`, strict parser, attempts and stop reasons per `JudgeRecord`, owner map blind->key only under `<run_root>/private/`.
+- Dev check: stages `devcheck` (one atomic $3 metered cap across extraction and answering) and `devcheck-judge` (15 calls); `measurements.jsonl` only.
+
+Commands: `minerva-lme pilot-manifest|pilot-validate|dev-check|pilot-run|pilot-report` (`minerva-lme pilot-run --help`).
