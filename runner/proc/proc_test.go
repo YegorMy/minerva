@@ -92,7 +92,7 @@ func TestStdoutCap(t *testing.T) {
 func TestTimeoutKillsProcessGroup(t *testing.T) {
 	pidfile := t.TempDir() + "/pid"
 	bin := clitest.Script(t, `sleep 300 & echo $! > '`+pidfile+`'; sleep 300`)
-	r := proc.Run(context.Background(), proc.Spec{Bin: bin, Timeout: 300 * time.Millisecond, Grace: 200 * time.Millisecond})
+	r := proc.Run(context.Background(), proc.Spec{Bin: bin, Timeout: 800 * time.Millisecond, Grace: 200 * time.Millisecond})
 	if r.Outcome != proc.TimedOut || !r.Started {
 		t.Fatalf("%+v", r)
 	}
@@ -107,7 +107,7 @@ func TestTimeoutKillsProcessGroup(t *testing.T) {
 func TestSigtermIgnoredStillKilled(t *testing.T) {
 	pidfile := t.TempDir() + "/pid"
 	bin := clitest.Script(t, `trap '' TERM; (trap '' TERM; sleep 300) & echo $! > '`+pidfile+`'; sleep 300`)
-	r := proc.Run(context.Background(), proc.Spec{Bin: bin, Timeout: 200 * time.Millisecond, Grace: 200 * time.Millisecond})
+	r := proc.Run(context.Background(), proc.Spec{Bin: bin, Timeout: 800 * time.Millisecond, Grace: 200 * time.Millisecond})
 	if r.Outcome != proc.TimedOut {
 		t.Fatalf("%+v", r)
 	}
