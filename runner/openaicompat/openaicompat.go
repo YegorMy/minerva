@@ -253,13 +253,16 @@ func stopped(ctx context.Context, dispatched bool) runner.Completion {
 		return runner.Completion{Status: runner.StatusUnknown, ErrorCode: runner.CodeUnknownOutcome,
 			Diagnostics: runner.Diagnostics{Detail: "deadline exceeded after dispatch"}}
 	}
-	return runner.Completion{Status: runner.StatusCancelled, ErrorCode: runner.CodeCancelled}
+	c := runner.Completion{Status: runner.StatusCancelled, ErrorCode: runner.CodeCancelled}
+	if !dispatched {
+		c.Usage.ProviderRequests = count(0) // proof that nothing was sent
+	}
+	return c
 }
 
 func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Completion {
-	cancelled := runner.Completion{Status: runner.StatusCancelled, ErrorCode: runner.CodeCancelled}
 	if ctx.Err() != nil {
-		return cancelled
+		return stopped(ctx, false)
 	}
 	maxTokens := req.Limits.MaxOutputTokens
 	if maxTokens <= 0 {

@@ -699,7 +699,7 @@ func TestDeadlineAfterDispatchIsUnknown(t *testing.T) {
 	// a backend that reports cancellation (not dispatched) stays cancelled on a deadline
 	cancelled := &fakeBackend{prof: prof(), fn: func(ctx context.Context, _ runner.Request) runner.Completion {
 		<-ctx.Done()
-		return runner.Completion{Status: runner.StatusCancelled, ErrorCode: runner.CodeCancelled}
+		return runner.Completion{Status: runner.StatusCancelled, ErrorCode: runner.CodeCancelled, Usage: runner.Usage{ProviderRequests: p64(0)}}
 	}}
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel2()

@@ -407,7 +407,7 @@ func Run(ctx context.Context, b Backend, req Request) (Result, error) {
 		// layer needs them for retry decisions); anything else is not proof that nothing was
 		// sent, so the outcome is unknown.
 		switch {
-		case c.Status == StatusCancelled && c.ErrorCode == CodeCancelled && (c.Usage.ProviderRequests == nil || *c.Usage.ProviderRequests == 0):
+		case c.Status == StatusCancelled && c.ErrorCode == CodeCancelled && res.Usage.ProviderRequests != nil && *res.Usage.ProviderRequests == 0:
 			res.Status, res.ErrorCode = StatusCancelled, CodeCancelled
 			res.Diagnostics = Diagnostics{}
 		case c.Status == StatusFailed && c.ErrorCode.valid() && c.ErrorCode != CodeCancelled && c.ErrorCode != CodeUnknownOutcome:

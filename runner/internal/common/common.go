@@ -143,7 +143,11 @@ func Abnormal(r proc.Result) (c runner.Completion, handled bool) {
 	case proc.NotStarted:
 		return Fail(runner.CodeTransport, "process not started: "+r.Reason, runner.Usage{ProviderRequests: ptr(0)}), true
 	case proc.Cancelled:
-		return runner.Completion{Status: runner.StatusCancelled, ErrorCode: runner.CodeCancelled}, true
+		c := runner.Completion{Status: runner.StatusCancelled, ErrorCode: runner.CodeCancelled}
+		if !r.Started {
+			c.Usage.ProviderRequests = ptr(0) // proof that nothing was sent
+		}
+		return c, true
 	case proc.TimedOut:
 		// The provider may have processed the request.
 		return runner.Completion{Status: runner.StatusUnknown, ErrorCode: runner.CodeUnknownOutcome,
