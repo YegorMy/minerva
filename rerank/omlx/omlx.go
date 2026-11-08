@@ -24,7 +24,14 @@
 //   - missing, negative or non-integer usage means truncation cannot be verified: error
 //     wrapping model.ErrInvalid.
 //
-// The initial grouping is greedy by a byte-length estimate (efficiency only, never a proof).
+// The initial grouping is greedy by a byte-length estimate (efficiency only, never a proof; see
+// GroupingPolicy, which is pinned in the profile's AdapterVersion). Splitting is deterministic
+// halving, so a call makes at most 2N-1 HTTP requests for N documents (a binary tree with at
+// most N leaves per initial group), with no network retries and one shared ctx. If any group
+// fails, Rerank returns nil scores: there is no partial success.
+//
+// Usage totals below 4 tokens per document are impossible under XLM-R pair framing (at least
+// four special tokens per pair) and are treated as invalid usage.
 // The proof is verified only for the audited server behaviour; it is not a guarantee for other
 // servers.
 //
@@ -69,7 +76,15 @@ const (
 	// PairBound identifies the truncation proof method documented above.
 	PairBound = "omlx-0.7.2-usage-sum-below-max-length/1"
 	// AdapterVersion is recorded in the profile.
-	AdapterVersion = "rerank-omlx/1"
+	AdapterVersion = "rerank-omlx/1;grouping=" + GroupingPolicy
+	// GroupingPolicy pins the initial grouping and splitting rules (profile-visible, scheduling
+	// only, never a proof): documents are packed greedily in input order into groups whose
+	// estimated size (sum of len(query)+len(doc) in UTF-8 bytes) stays below MaxPairTokens/2,
+	// each group holding at least one document; a rejected group of n>1 documents is split into
+	// its first n/2 and remaining n-n/2 documents (integer halving), recursively.
+	GroupingPolicy = "bytes-greedy/1"
+	// minPairTokens is the smallest token count of one pair under XLM-R framing: <s> q </s></s> d </s>.
+	minPairTokens = 4
 	// DefaultFraming is the pair framing of XLM-R based cross-encoders.
 	DefaultFraming = "xlmr-pair/1"
 
@@ -261,7 +276,6 @@ func (r *Reranker) Rerank(ctx context.Context, query string, docs []string) ([]f
 		if cerr := ctx.Err(); cerr != nil {
 			err = cerr
 		}
-		m.known = false
 		return nil, m.usage(), err
 	}
 	if err := ctx.Err(); err != nil {
@@ -347,6 +361,9 @@ func (r *Reranker) process(ctx context.Context, m *meter, query string, docs []s
 // request performs one HTTP exchange for one group and returns the scores in group order and
 // the verified usage total (-1 when absent or invalid).
 func (r *Reranker) request(ctx context.Context, m *meter, query string, texts []string) ([]float64, int64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
 	body, err := json.Marshal(request{Model: r.model, Query: query, Documents: texts, ReturnDocuments: false, MaxLength: r.limit})
 	if err != nil {
 		m.known = false
@@ -382,52 +399,55 @@ func (r *Reranker) request(ctx context.Context, m *meter, query string, texts []
 		return nil, 0, errors.New("omlx: read error")
 	}
 	got, total, err := r.parse(raw, len(texts))
-	if err != nil {
-		m.known = false
-		return nil, 0, err
-	}
+	// A valid count is accounted even when the rest of the response fails validation.
 	if total < 0 {
 		m.known = false
 	} else {
 		m.add(total)
 	}
+	if err != nil {
+		return nil, 0, err
+	}
 	return got, total, nil
 }
 
+// parse validates a 200 body. total is the verified usage count, or -1 when the body is not
+// trustworthy or the count is missing, negative, non-integer or impossibly small; it is
+// returned even when later validation fails.
 func (r *Reranker) parse(raw []byte, n int) ([]float64, int64, error) {
 	if len(raw) > r.maxResp {
-		return nil, 0, invalid("response too large")
+		return nil, -1, invalid("response too large")
 	}
 	if err := runner.ValidateStrictJSON(raw, maxJSONDepth); err != nil {
-		return nil, 0, invalid("response is not strict JSON")
+		return nil, -1, invalid("response is not strict JSON")
 	}
 	var resp response
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		return nil, 0, invalid("malformed response")
+		return nil, -1, invalid("malformed response")
+	}
+	total := int64(-1)
+	if resp.Usage != nil && len(resp.Usage.TotalTokens) > 0 {
+		if v, err := strconv.ParseInt(string(resp.Usage.TotalTokens), 10, 64); err == nil && v >= int64(n)*minPairTokens {
+			total = v
+		}
 	}
 	if resp.Model != "" && resp.Model != r.model {
-		return nil, 0, invalid("response model mismatch")
+		return nil, total, invalid("response model mismatch")
 	}
 	if len(resp.Results) != n {
-		return nil, 0, invalid("response has %d results for %d documents", len(resp.Results), n)
+		return nil, total, invalid("response has %d results for %d documents", len(resp.Results), n)
 	}
 	scores := make([]float64, n)
 	seen := make([]bool, n)
 	for _, res := range resp.Results {
 		if res.Index == nil || *res.Index < 0 || *res.Index >= n || seen[*res.Index] {
-			return nil, 0, invalid("response index missing, out of range or duplicated")
+			return nil, total, invalid("response index missing, out of range or duplicated")
 		}
 		if res.RelevanceScore == nil || math.IsNaN(*res.RelevanceScore) || math.IsInf(*res.RelevanceScore, 0) || *res.RelevanceScore < 0 || *res.RelevanceScore > 1 {
-			return nil, 0, invalid("response score missing, non-finite or outside [0,1]")
+			return nil, total, invalid("response score missing, non-finite or outside [0,1]")
 		}
 		seen[*res.Index] = true
 		scores[*res.Index] = *res.RelevanceScore
-	}
-	total := int64(-1)
-	if resp.Usage != nil && len(resp.Usage.TotalTokens) > 0 {
-		if v, err := strconv.ParseInt(string(resp.Usage.TotalTokens), 10, 64); err == nil && v >= 0 {
-			total = v
-		}
 	}
 	return scores, total, nil
 }

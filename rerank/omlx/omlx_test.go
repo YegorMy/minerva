@@ -35,7 +35,7 @@ type fake struct {
 }
 
 func (f *fake) tokens(q, d string, maxLen int) int {
-	n := len(q) + len(d)
+	n := len(q) + len(d) + 4 // + XLM-R specials
 	if n > maxLen {
 		n = maxLen
 	}
@@ -121,7 +121,7 @@ func TestHappyPathInputOrder(t *testing.T) {
 			t.Fatalf("score %d = %v", i, s[i])
 		}
 	}
-	if ptr(u.Calls) != 1 || ptr(u.TotalTokens) != int64(4*1+1+2+3+4) || u.InputTokens != nil {
+	if ptr(u.Calls) != 1 || ptr(u.TotalTokens) != int64(4*5+1+2+3+4) || u.InputTokens != nil {
 		t.Fatalf("usage %+v", u)
 	}
 	for _, q := range f.reqs {
@@ -145,7 +145,7 @@ func TestGroupingAndSplit(t *testing.T) {
 	if err != nil || len(s) != 8 {
 		t.Fatal(err)
 	}
-	if ptr(u.Calls) != 4 || ptr(u.TotalTokens) != 8*21 {
+	if ptr(u.Calls) != 4 || ptr(u.TotalTokens) != 8*25 {
 		t.Fatalf("usage %+v", u)
 	}
 }
@@ -194,7 +194,7 @@ func TestOversizedSingle(t *testing.T) {
 	if !strings.Contains(err.Error(), "document 1") || strings.Contains(err.Error(), canary) {
 		t.Fatalf("err text %q", err)
 	}
-	if u.TotalTokens != nil || ptr(u.Calls) < 1 {
+	if u.TotalTokens == nil || ptr(u.Calls) != 2 {
 		t.Fatalf("usage %+v", u)
 	}
 }
@@ -203,7 +203,7 @@ func TestBoundaryLminus1AndL(t *testing.T) {
 	for _, c := range []struct {
 		doc int
 		ok  bool
-	}{{48, true}, {49, false}, {50, false}} {
+	}{{44, true}, {45, false}, {46, false}} {
 		f := &fake{}
 		r := mk(t, f, 50)
 		// query "q" (1) + doc: pair = 1+doc
@@ -218,6 +218,7 @@ func TestUsageUnverifiable(t *testing.T) {
 	cases := map[string]func(map[string]any){
 		"missing":  func(m map[string]any) { delete(m, "usage") },
 		"nousage":  func(m map[string]any) { m["usage"] = map[string]any{} },
+		"tiny":     func(m map[string]any) { m["usage"] = map[string]any{"total_tokens": 3} },
 		"negative": func(m map[string]any) { m["usage"] = map[string]any{"total_tokens": -1} },
 		"float":    func(m map[string]any) { m["usage"] = map[string]any{"total_tokens": 1.5} },
 		"string":   func(m map[string]any) { m["usage"] = map[string]any{"total_tokens": "3"} },
@@ -240,7 +241,7 @@ func TestUsageUnverifiable(t *testing.T) {
 
 func TestResponseViolations(t *testing.T) {
 	res := func(items ...string) string {
-		return `{"model":"m","results":[` + strings.Join(items, ",") + `],"usage":{"total_tokens":3}}`
+		return `{"model":"m","results":[` + strings.Join(items, ",") + `],"usage":{"total_tokens":20}}`
 	}
 	it := func(i int, s string) string { return fmt.Sprintf(`{"index":%d,"relevance_score":%s}`, i, s) }
 	cases := map[string]string{
@@ -255,9 +256,9 @@ func TestResponseViolations(t *testing.T) {
 		"missing score":   res(it(0, "0.5"), `{"index":1}`),
 		"null score":      res(it(0, "0.5"), it(1, "null")),
 		"huge score":      res(it(0, "0.5"), it(1, "1e999")),
-		"model mismatch":  `{"model":"other","results":[` + it(0, "0.5") + `,` + it(1, "0.5") + `],"usage":{"total_tokens":3}}`,
+		"model mismatch":  `{"model":"other","results":[` + it(0, "0.5") + `,` + it(1, "0.5") + `],"usage":{"total_tokens":20}}`,
 		"malformed":       `{"results":`,
-		"duplicate key":   `{"model":"m","model":"m","results":[` + it(0, "0.5") + `,` + it(1, "0.5") + `],"usage":{"total_tokens":3}}`,
+		"duplicate key":   `{"model":"m","model":"m","results":[` + it(0, "0.5") + `,` + it(1, "0.5") + `],"usage":{"total_tokens":20}}`,
 		"trailing":        res(it(0, "0.5"), it(1, "0.5")) + ` {}`,
 		"not json":        `<html>` + canary + `</html>`,
 	}
@@ -269,7 +270,8 @@ func TestResponseViolations(t *testing.T) {
 			if err == nil || s != nil || !errors.Is(err, model.ErrInvalid) {
 				t.Fatalf("want ErrInvalid, got %v %v", s, err)
 			}
-			if strings.Contains(err.Error(), canary) || u.TotalTokens != nil || ptr(u.Calls) != 1 {
+			strict := name == "malformed" || name == "duplicate key" || name == "trailing" || name == "not json"
+			if strings.Contains(err.Error(), canary) || (strict && u.TotalTokens != nil) || (!strict && ptr(u.TotalTokens) != 20) || ptr(u.Calls) != 1 {
 				t.Fatalf("err %q usage %+v", err, u)
 			}
 		})
@@ -278,7 +280,7 @@ func TestResponseViolations(t *testing.T) {
 
 func TestNaNScoreRejected(t *testing.T) {
 	// NaN is not valid JSON; strict parsing rejects it.
-	f := &fake{rawBody: `{"model":"m","results":[{"index":0,"relevance_score":NaN}],"usage":{"total_tokens":3}}`}
+	f := &fake{rawBody: `{"model":"m","results":[{"index":0,"relevance_score":NaN}],"usage":{"total_tokens":20}}`}
 	r := mk(t, f, 8192)
 	if _, _, err := r.Rerank(context.Background(), "q", []string{"a"}); err == nil {
 		t.Fatal("want error")
@@ -457,5 +459,141 @@ func TestUsageOverflowAndNaNHelpers(t *testing.T) {
 	m.add(5)
 	if m.usage().TotalTokens != nil {
 		t.Fatal("overflow must be unknown")
+	}
+}
+
+func TestTotalEqualsLSplitsAndBound(t *testing.T) {
+	const L = 8192
+	// Any multi-document group reports total == L; singletons are normal. Worst case: 2N-1 calls.
+	for _, n := range []int{1, 2, 3, 7, 8, 13} {
+		f := &fake{}
+		f.tokLimit = L
+		f.start(t)
+		f.override = func(w http.ResponseWriter, r *http.Request, req request, _ int) bool {
+			if len(req.Documents) < 2 {
+				return false
+			}
+			res := []map[string]any{}
+			for i := range req.Documents {
+				res = append(res, map[string]any{"index": i, "relevance_score": 0.5})
+			}
+			json.NewEncoder(w).Encode(map[string]any{"model": req.Model, "results": res, "usage": map[string]any{"total_tokens": L}})
+			return true
+		}
+		r, _ := New(cfg(f.srv.URL, L))
+		docs := make([]string, n)
+		for i := range docs {
+			docs[i] = "d"
+		}
+		s, u, err := r.Rerank(context.Background(), "q", docs)
+		if err != nil || len(s) != n {
+			t.Fatalf("n=%d: %v", n, err)
+		}
+		if want := int64(2*n - 1); ptr(u.Calls) != want || int64(f.hits) != want {
+			t.Fatalf("n=%d: calls %d hits %d want %d", n, ptr(u.Calls), f.hits, want)
+		}
+	}
+}
+
+func TestCallBoundManyGroups(t *testing.T) {
+	// Many initial groups, every multi-doc group rejected: still <= 2N-1.
+	f := &fake{}
+	f.tokLimit = 100
+	f.start(t)
+	f.override = func(w http.ResponseWriter, r *http.Request, req request, _ int) bool {
+		if len(req.Documents) < 2 {
+			return false
+		}
+		res := []map[string]any{}
+		for i := range req.Documents {
+			res = append(res, map[string]any{"index": i, "relevance_score": 0.5})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"model": req.Model, "results": res, "usage": map[string]any{"total_tokens": 100}})
+		return true
+	}
+	r, _ := New(cfg(f.srv.URL, 100))
+	docs := make([]string, 20)
+	for i := range docs {
+		docs[i] = "dddddd"
+	}
+	_, u, err := r.Rerank(context.Background(), "q", docs)
+	if err != nil || ptr(u.Calls) > 39 {
+		t.Fatalf("%v calls %d", err, ptr(u.Calls))
+	}
+}
+
+func TestChildFailureNoPartialScores(t *testing.T) {
+	f := &fake{}
+	f.tokLimit = 8192
+	f.start(t)
+	f.override = func(w http.ResponseWriter, r *http.Request, req request, n int) bool {
+		switch n {
+		case 1:
+			res := []map[string]any{{"index": 0, "relevance_score": 0.5}, {"index": 1, "relevance_score": 0.5}}
+			json.NewEncoder(w).Encode(map[string]any{"model": req.Model, "results": res, "usage": map[string]any{"total_tokens": 8192}})
+			return true
+		case 3:
+			w.WriteHeader(500)
+			return true
+		}
+		return false
+	}
+	r, _ := New(cfg(f.srv.URL, 8192))
+	s, u, err := r.Rerank(context.Background(), "q", []string{"a", "b"})
+	if err == nil || s != nil || ptr(u.Calls) != 3 || u.TotalTokens != nil {
+		t.Fatalf("%v %v %+v", err, s, u)
+	}
+}
+
+type cancelAfterFirst struct {
+	cancel context.CancelFunc
+	n      int
+}
+
+func (c *cancelAfterFirst) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(r)
+	c.n++
+	if c.n == 1 {
+		c.cancel()
+	}
+	return resp, err
+}
+
+func TestCancelMidTreeKeepsUsage(t *testing.T) {
+	f := &fake{}
+	f.tokLimit = 8192
+	f.start(t)
+	f.override = func(w http.ResponseWriter, r *http.Request, req request, n int) bool {
+		res := []map[string]any{{"index": 0, "relevance_score": 0.5}, {"index": 1, "relevance_score": 0.5}}
+		json.NewEncoder(w).Encode(map[string]any{"model": req.Model, "results": res, "usage": map[string]any{"total_tokens": 8192}})
+		return true
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c := cfg(f.srv.URL, 8192)
+	c.HTTPClient = &http.Client{Transport: &cancelAfterFirst{cancel: cancel}}
+	r, _ := New(c)
+	s, u, err := r.Rerank(ctx, "q", []string{"a", "b"})
+	if !errors.Is(err, context.Canceled) || s != nil {
+		t.Fatalf("%v %v", err, s)
+	}
+	if ptr(u.Calls) != 1 || ptr(u.TotalTokens) != 8192 || f.hits != 1 {
+		t.Fatalf("usage %+v hits %d", u, f.hits)
+	}
+}
+
+func TestGreekCombiningSingletonOversized(t *testing.T) {
+	const L = 8192
+	f := &fake{}
+	f.tokLimit = L
+	f.start(t)
+	f.override = func(w http.ResponseWriter, r *http.Request, req request, _ int) bool {
+		res := []map[string]any{{"index": 0, "relevance_score": 0.5}}
+		json.NewEncoder(w).Encode(map[string]any{"model": req.Model, "results": res, "usage": map[string]any{"total_tokens": L}})
+		return true
+	}
+	r, _ := New(cfg(f.srv.URL, L))
+	_, _, err := r.Rerank(context.Background(), "q", []string{"x" + strings.Repeat("ΐ", 100)})
+	if !errors.Is(err, ErrOversizedPair) || !errors.Is(err, model.ErrInvalid) {
+		t.Fatalf("%v", err)
 	}
 }
