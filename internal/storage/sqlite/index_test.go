@@ -91,7 +91,7 @@ func (f *fx) imp(space, art string, events map[string][]string) model.ImportRece
 
 func (f *fx) wm() (int64, int64) {
 	f.t.Helper()
-	c, k, err := f.s.Watermarks(f.ctx, owner)
+	c, k, err := f.s.Watermarks(f.ctx, owner, "a")
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestMigrationV3ToV4KeepsDataAndWatermarks(t *testing.T) {
 	if v != 4 || title != "kept" {
 		t.Fatalf("v=%d title=%q", v, title)
 	}
-	if c, k, err := s.Watermarks(ctx, owner); err != nil || c != 0 || k != 0 {
+	if c, k, err := s.Watermarks(ctx, owner, "a"); err != nil || c != 0 || k != 0 {
 		t.Fatalf("wm %d %d %v", c, k, err)
 	}
 }
@@ -219,7 +219,7 @@ func TestWatermarksFollowImportAndDelete(t *testing.T) {
 
 func TestLexicalBuildScanPublishQuery(t *testing.T) {
 	f := newFx(t)
-	big := strings.Repeat("x", 50)
+	big := strings.Repeat("x", 400)
 	f.imp("a", "art", map[string][]string{"e1": {"alpha beta"}, "e2": {"gamma delta"}, "e3": {big}, "e4": {"epsilon"}, "e5": {"zeta"}})
 	p := f.proj()
 	g := f.begin("a", model.GenerationLexical, p.ID, "")
@@ -247,7 +247,7 @@ func TestLexicalBuildScanPublishQuery(t *testing.T) {
 	var over, seen int
 	cur = model.SourceCursor{}
 	for {
-		b, err := f.s.ScanSources(f.ctx, owner, "a", cur, model.ScanLimits{MaxItems: 10, MaxBytes: 20})
+		b, err := f.s.ScanSources(f.ctx, owner, "a", cur, model.ScanLimits{MaxItems: 10, MaxBytes: 300})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -258,7 +258,7 @@ func TestLexicalBuildScanPublishQuery(t *testing.T) {
 			seen++
 			if it.Oversized {
 				over++
-				if len(it.Parts) != 0 || it.Ref.Parts != 1 {
+				if len(it.Parts) != 0 {
 					t.Fatalf("oversized item %+v", it)
 				}
 			} else if len(it.Parts) == 0 {
@@ -775,5 +775,144 @@ func TestLexicalRanksIndependentOfOtherGenerations(t *testing.T) {
 		if before.Hits[i].DocID != after.Hits[i].DocID || before.Hits[i].Rank != after.Hits[i].Rank {
 			t.Fatalf("ranking changed at %d: %+v vs %+v", i, before.Hits[i], after.Hits[i])
 		}
+	}
+}
+
+func (f *fx) reopenGate(g policy.Gate) {
+	f.t.Helper()
+	if err := f.s.Close(); err != nil {
+		f.t.Fatal(err)
+	}
+	f.open(g)
+}
+
+func TestPerEventReadPolicy(t *testing.T) {
+	f := newFx(t)
+	f.imp("a", "art", map[string][]string{"e1": {"alpha"}, "e2": {"beta"}, "e3": {"gamma"}})
+	p := f.proj()
+	g := f.begin("a", model.GenerationLexical, p.ID, "")
+	deny := false
+	f.reopenGate(policy.GateFunc(func(_ context.Context, r policy.Request) error {
+		if deny && r.Operation == policy.SourceRead && r.ObjectID == "a/e2" {
+			return errors.New("no")
+		}
+		return nil
+	}))
+	// The interrupted build is failed on reopen; build a fresh one.
+	g = f.begin("a", model.GenerationLexical, p.ID, "")
+	lim := model.ScanLimits{MaxItems: 10, MaxBytes: 1 << 20}
+	if b, err := f.s.ScanSources(f.ctx, owner, "a", model.SourceCursor{}, lim); err != nil || len(b.Items) != 3 {
+		t.Fatalf("allowed scan %v %v", b, err)
+	}
+	d1, d2 := f.doc("a", "e1", p.ID, "alpha", 1, "alpha"), f.doc("a", "e2", p.ID, "beta", 1, "beta")
+	deny = true
+	b, err := f.s.ScanSources(f.ctx, owner, "a", model.SourceCursor{}, lim)
+	is(t, err, model.ErrDenied, "scan with denied event")
+	if len(b.Items) != 0 {
+		t.Fatal("text returned with denial")
+	}
+	if b, err := f.s.ScanSources(f.ctx, owner, "a", model.SourceCursor{AfterEventID: "a/e2"}, lim); err != nil || len(b.Items) != 1 {
+		t.Fatalf("page without denied event %v %v", b, err)
+	}
+	ok, err := f.s.FilterCurrent(f.ctx, owner, "a", []model.SpanRef{d1.SourceSpans[0], d2.SourceSpans[0]})
+	if err != nil || !ok[0] || ok[1] {
+		t.Fatalf("filter %v %v", ok, err)
+	}
+	is(t, f.s.PutDocuments(f.ctx, owner, "a", g.ID, []model.IndexDocument{d1, d2}), model.ErrDenied, "put denied span")
+	if n := count(t, f.s, "SELECT count(*) FROM index_documents"); n != 0 {
+		t.Fatal("batch not atomic")
+	}
+	if err := f.s.PutDocuments(f.ctx, owner, "a", g.ID, []model.IndexDocument{d1}); err != nil {
+		t.Fatalf("unaffected event: %v", err)
+	}
+}
+
+func TestScanLimitsAndOversizedBodyNeverDecoded(t *testing.T) {
+	f := newFx(t)
+	f.imp("a", "art", map[string][]string{"e1": {"aa"}, "e2": {strings.Repeat("z", 200)}, "e3": {"cc"}})
+	lim := func(i int, b int64) model.ScanLimits { return model.ScanLimits{MaxItems: i, MaxBytes: b} }
+	for _, l := range []model.ScanLimits{lim(0, 10), lim(10001, 10), lim(1, 0), lim(1, 256<<20+1)} {
+		_, err := f.s.ScanSources(f.ctx, owner, "a", model.SourceCursor{}, l)
+		is(t, err, model.ErrInvalid, "caps")
+	}
+	if _, err := f.s.ScanSources(f.ctx, owner, "a", model.SourceCursor{}, lim(10000, 256<<20)); err != nil {
+		t.Fatalf("max caps: %v", err)
+	}
+	// Corrupt the oversized event's stored body: it must not be loaded or decoded.
+	if _, err := f.s.db.Exec(`UPDATE event_revisions SET body='{corrupt'||hex(zeroblob(400)) WHERE event_id='a/e2'`); err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	cur := model.SourceCursor{}
+	for {
+		b, err := f.s.ScanSources(f.ctx, owner, "a", cur, lim(10, 300))
+		if err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		for _, it := range b.Items {
+			if it.Oversized {
+				kinds = append(kinds, "over:"+it.Ref.EventID)
+				if len(it.Parts) != 0 {
+					t.Fatal("oversized item has parts")
+				}
+			} else {
+				kinds = append(kinds, it.Ref.EventID)
+			}
+		}
+		if b.Next == nil {
+			break
+		}
+		cur = *b.Next
+	}
+	if strings.Join(kinds, ",") != "a/e1,over:a/e2,a/e3" && strings.Join(kinds, ",") != "a/e1,a/e3,over:a/e2" {
+		t.Fatalf("items %v", kinds)
+	}
+	if kinds[0] != "a/e1" || len(kinds) != 3 || kinds[1] != "over:a/e2" || kinds[2] != "a/e3" {
+		t.Fatalf("order %v", kinds)
+	}
+}
+
+func TestProjectionProfileNilStemmersIdempotent(t *testing.T) {
+	f := newFx(t)
+	p := model.ProjectionProfile{Name: "p", Version: "1", Tokenizer: "t@1", Normalizer: "n@1", Chunker: "c@1", Params: model.ProjectionParams{MaxChunkBytes: 10}}
+	p.ID = model.ProjectionProfileID(p)
+	if err := f.s.PutProjectionProfile(f.ctx, owner, p); err != nil {
+		t.Fatal(err)
+	}
+	q := p
+	q.Stemmers = []string{}
+	if err := f.s.PutProjectionProfile(f.ctx, owner, q); err != nil {
+		t.Fatalf("nil then []: %v", err)
+	}
+	if err := f.s.PutProjectionProfile(f.ctx, owner, p); err != nil {
+		t.Fatalf("repeat nil: %v", err)
+	}
+}
+
+func TestDotMetricAndQueryVectorChecks(t *testing.T) {
+	f := newFx(t)
+	f.imp("a", "art", map[string][]string{"e1": {"aaa"}})
+	p, e := f.proj(), f.emb(true)
+	dot := model.EmbeddingProfile{Provider: "fake", Model: "dot", ModelRevision: "1", Dimensions: 3, Metric: "dot", Normalized: true, Tokenizer: "t", MaxTokens: 10}
+	dot.ID = model.EmbeddingProfileID(dot)
+	if err := f.s.PutEmbeddingProfile(f.ctx, owner, dot); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.s.BeginGeneration(f.ctx, owner, "a", model.GenerationVector, p.ID, dot.ID)
+	is(t, err, model.ErrInvalid, "dot metric")
+	g := f.begin("a", model.GenerationVector, p.ID, e.ID)
+	d := f.doc("a", "e1", p.ID, "aaa", 1, "aaa")
+	if err := f.s.PutDocuments(f.ctx, owner, "a", g.ID, []model.IndexDocument{d}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.PutVectors(f.ctx, owner, "a", g.ID, []string{d.ID}, [][]float32{{1, 0, 0}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.PublishGeneration(f.ctx, owner, "a", g.ID, "", seal(1, 1)); err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range map[string][]float32{"zero": {0, 0, 0}, "non-unit": {2, 0, 0}, "dims": {1, 0}, "nan": {float32(math.NaN()), 0, 0}} {
+		_, err := f.s.QueryVectors(f.ctx, owner, "a", g.ID, v, 1)
+		is(t, err, model.ErrInvalid, name)
 	}
 }

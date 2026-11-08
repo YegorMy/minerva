@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"fmt"
-	"math"
 	"sort"
 	"strings"
 
@@ -116,11 +115,6 @@ func (s *Store) QueryVectors(ctx context.Context, auth model.Auth, space, gen st
 	if k <= 0 || k > maxQueryK {
 		return page, fmt.Errorf("k out of range: %w", model.ErrInvalid)
 	}
-	for _, f := range vec {
-		if math.IsNaN(float64(f)) || math.IsInf(float64(f), 0) {
-			return page, fmt.Errorf("query vector is not finite: %w", model.ErrInvalid)
-		}
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.readAuth(ctx, auth, space, gen); err != nil {
@@ -139,8 +133,8 @@ func (s *Store) QueryVectors(ctx context.Context, auth model.Auth, space, gen st
 	if err := loadProfile(ctx, tx, "embedding_profiles", m.EmbeddingProfileID, &ep); err != nil {
 		return page, err
 	}
-	if len(vec) != ep.Dimensions {
-		return page, fmt.Errorf("query vector has wrong dimensions: %w", model.ErrInvalid)
+	if err := checkVector(ep, vec); err != nil {
+		return page, err
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT doc_rowid,distance FROM "+vecTable(gen)+" WHERE embedding MATCH ? AND k=? ORDER BY distance", encodeVec(vec), k)
 	if err != nil {

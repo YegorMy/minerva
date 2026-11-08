@@ -71,7 +71,10 @@ type DeleteReceipt struct {
 type IndexStore interface {
 	// ScanSources reads one keyset batch of current event revisions of space in a single short
 	// read transaction together with both watermarks. An event larger than lim.MaxBytes is
-	// returned as SourcePart{Oversized: true} without text and the cursor advances. Next is nil at the end.
+	// returned as SourcePart{Oversized: true} without text and the cursor advances (its body is not
+	// loaded, so its Ref.Parts and Role are unknown: 0 and empty). MaxBytes bounds the stored event body
+	// bytes read per call, a conservative memory bound rather than text-only bytes; MaxItems <= 10000 and
+	// MaxBytes <= 256 MiB. An event the caller may not read (policy.SourceRead) fails the call with ErrDenied. Next is nil at the end.
 	ScanSources(ctx context.Context, auth model.Auth, space string, cur model.SourceCursor, lim model.ScanLimits) (model.SourceBatch, error)
 	// PutProjectionProfile stores a validated profile; idempotent by content-addressed ID.
 	PutProjectionProfile(ctx context.Context, auth model.Auth, p model.ProjectionProfile) error
@@ -110,7 +113,7 @@ type IndexStore interface {
 	// OpenGeneration returns the manifest of an exact generation of space or ErrNotFound.
 	OpenGeneration(ctx context.Context, auth model.Auth, space, gen string) (model.GenerationManifest, error)
 	// Watermarks returns the monotonic corpus (import changes) and control (delete, tombstone, restore) counters.
-	Watermarks(ctx context.Context, auth model.Auth) (corpus, control int64, err error)
+	Watermarks(ctx context.Context, auth model.Auth, space string) (corpus, control int64, err error)
 	// FilterCurrent is the authoritative output filter: result[i] is true only if spans[i] is still
 	// current, visible and not deleted for this caller within space. Retrieval calls it after routes
 	// and before paging.

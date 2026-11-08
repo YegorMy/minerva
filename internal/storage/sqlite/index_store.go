@@ -99,6 +99,9 @@ func (s *Store) PutProjectionProfile(ctx context.Context, auth model.Auth, p mod
 	if p.ID == "" || p.ID != model.ProjectionProfileID(p) {
 		return fmt.Errorf("projection profile id missing or wrong: %w", model.ErrInvalid)
 	}
+	if p.Stemmers == nil {
+		p.Stemmers = []string{} // nil and [] share one ID, so they share one stored spec
+	}
 	return s.putProfile(ctx, auth, "projection_profiles", p.ID, p)
 }
 
@@ -270,11 +273,8 @@ func (s *Store) BeginGeneration(ctx context.Context, auth model.Auth, space stri
 		case ep.Metric == "cosine":
 			metric = " distance_metric=cosine"
 		case ep.Metric == "l2":
-		case ep.Metric == "dot" && ep.Normalized:
-			// For unit vectors dot-product order equals cosine order.
-			metric = " distance_metric=cosine"
 		default:
-			return model.GenerationManifest{}, fmt.Errorf("dot metric needs normalized vectors: %w", model.ErrInvalid)
+			return model.GenerationManifest{}, fmt.Errorf("metric %q is not supported by vector generations: %w", ep.Metric, model.ErrInvalid)
 		}
 		ddl := fmt.Sprintf("CREATE VIRTUAL TABLE %s USING vec0(doc_rowid INTEGER PRIMARY KEY, embedding float[%d]%s)", vecTable(id), ep.Dimensions, metric)
 		if _, err := tx.ExecContext(ctx, ddl); err != nil {
@@ -318,22 +318,10 @@ func (s *Store) OpenGeneration(ctx context.Context, auth model.Auth, space, gen 
 	return loadGen(ctx, s.db, space, gen)
 }
 
-func (s *Store) Watermarks(ctx context.Context, auth model.Auth) (int64, int64, error) {
+func (s *Store) Watermarks(ctx context.Context, auth model.Auth, space string) (int64, int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.ready(); err != nil {
-		return 0, 0, err
-	}
-	// Global counters have no space: owners pass the owner-only gate, others need a granted space.
-	var err error
-	if auth.Owner {
-		err = s.authorize(ctx, auth, "", policy.IndexRebuild, "")
-	} else if len(auth.Spaces) == 0 {
-		err = model.ErrDenied
-	} else {
-		err = s.authorize(ctx, auth, auth.Spaces[0], policy.SourceSearch, "")
-	}
-	if err != nil {
+	if err := s.readAuth(ctx, auth, space, ""); err != nil {
 		return 0, 0, err
 	}
 	return readWatermarks(ctx, s.db)
@@ -499,10 +487,19 @@ func loadParts(ctx context.Context, q querier, id string, rev int64) (model.Even
 	return e, err
 }
 
+const (
+	maxScanItems = 10000
+	maxScanBytes = 256 << 20
+)
+
+// ScanSources reads one keyset batch. MaxBytes bounds the stored event-body bytes read per call:
+// a header pass selects candidates with their body length, and bodies are loaded and decoded one
+// at a time only while the running total stays within MaxBytes. An event whose body alone exceeds
+// MaxBytes is Oversized and its body is never loaded.
 func (s *Store) ScanSources(ctx context.Context, auth model.Auth, space string, cur model.SourceCursor, lim model.ScanLimits) (model.SourceBatch, error) {
 	var b model.SourceBatch
-	if lim.MaxItems <= 0 || lim.MaxBytes <= 0 {
-		return b, fmt.Errorf("scan limits must be positive: %w", model.ErrInvalid)
+	if lim.MaxItems <= 0 || lim.MaxItems > maxScanItems || lim.MaxBytes <= 0 || lim.MaxBytes > maxScanBytes {
+		return b, fmt.Errorf("scan limits out of range: %w", model.ErrInvalid)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -518,7 +515,7 @@ func (s *Store) ScanSources(ctx context.Context, auth model.Auth, space string, 
 	if err != nil {
 		return b, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.current_revision,r.body,c.id FROM events e
+	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.current_revision,length(r.body),c.id FROM events e
  JOIN conversations c ON c.id=e.conversation_id
  JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
  WHERE e.id>? AND e.deleted=0 AND c.deleted=0 AND c.space_id=?
@@ -527,55 +524,54 @@ func (s *Store) ScanSources(ctx context.Context, auth model.Auth, space string, 
 	if err != nil {
 		return b, err
 	}
-	type row struct {
+	type head struct {
 		id, conv string
-		rev      int64
-		ev       model.Event
+		rev, n   int64
 	}
-	var got []row
+	var heads []head
 	for rows.Next() {
-		var r row
-		var body []byte
-		if err := rows.Scan(&r.id, &r.rev, &body, &r.conv); err != nil {
+		var h head
+		if err := rows.Scan(&h.id, &h.rev, &h.n, &h.conv); err != nil {
 			rows.Close()
 			return b, err
 		}
-		if err := json.Unmarshal(body, &r.ev); err != nil {
-			rows.Close()
-			return b, err
-		}
-		got = append(got, r)
+		heads = append(heads, h)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
 		return b, err
 	}
-	var bytes int64
+	var total int64
 	more := false
-	for i, r := range got {
+	for i, h := range heads {
 		if i >= lim.MaxItems {
 			more = true
 			break
 		}
-		var size int64
-		for _, p := range r.ev.Parts {
-			size += int64(len(p.Text))
+		if err := s.authorize(ctx, auth, space, policy.SourceRead, h.id); err != nil {
+			return model.SourceBatch{}, err
 		}
-		item := model.SourcePart{Ref: model.EventRef{EventID: r.id, Revision: r.rev, Parts: len(r.ev.Parts)}, ConversationID: r.conv, SpaceID: space, Role: r.ev.Role}
-		if size > lim.MaxBytes {
+		item := model.SourcePart{Ref: model.EventRef{EventID: h.id, Revision: h.rev}, ConversationID: h.conv, SpaceID: space}
+		if h.n > lim.MaxBytes {
 			if len(b.Items) > 0 {
 				more = true
 				break
 			}
 			item.Oversized = true
 		} else {
-			if len(b.Items) > 0 && bytes+size > lim.MaxBytes {
+			if len(b.Items) > 0 && total+h.n > lim.MaxBytes {
 				more = true
 				break
 			}
-			bytes += size
-			item.Parts = r.ev.Parts
+			total += h.n
+			e, err := loadParts(ctx, tx, h.id, h.rev)
+			if err != nil {
+				return b, err
+			}
+			item.Ref.Parts = len(e.Parts)
+			item.Parts = e.Parts
+			item.Role = e.Role
 		}
 		b.Items = append(b.Items, item)
 	}
@@ -624,7 +620,22 @@ func (s *Store) FilterCurrent(ctx context.Context, auth model.Auth, space string
 	}
 	defer tx.Rollback()
 	out := make([]bool, len(spans))
+	allowed := map[string]bool{}
 	for i, sp := range spans {
+		ok, seen := allowed[sp.EventID]
+		if !seen {
+			switch err := s.authorize(ctx, auth, space, policy.SourceRead, sp.EventID); {
+			case err == nil:
+				ok = true
+			case errors.Is(err, model.ErrDenied):
+			default:
+				return nil, err
+			}
+			allowed[sp.EventID] = ok
+		}
+		if !ok {
+			continue
+		}
 		_, err := validSupport(ctx, tx, space, sp)
 		switch {
 		case err == nil:
@@ -658,6 +669,11 @@ func (s *Store) PutDocuments(ctx context.Context, auth model.Auth, space, gen st
 		return fmt.Errorf("generation is not building: %w", model.ErrConflict)
 	}
 	for _, d := range docs {
+		for _, sp := range d.SourceSpans {
+			if err := s.authorize(ctx, auth, space, policy.SourceRead, sp.EventID); err != nil {
+				return err
+			}
+		}
 		if err := putDocument(ctx, tx, space, m, d); err != nil {
 			return err
 		}
