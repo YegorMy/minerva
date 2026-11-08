@@ -342,7 +342,7 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 		encoded, _ := json.Marshal(hit)
 		if out.Limits.TokensEmitted+len(encoded) > req.MaxTokens {
 			cut("tokens")
-			continue
+			break // Preserve the ranked prefix; do not prefer smaller lower ranks.
 		}
 		out.Hits = append(out.Hits, hit)
 		out.Limits.TokensEmitted += len(encoded)

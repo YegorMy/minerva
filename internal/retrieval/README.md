@@ -59,6 +59,8 @@ Defaults: 20 emitted hits and 8192 budget units; maxima: 100 hits and 65536 unit
 query at most 4096 UTF-8 bytes. `Tokenizer=utf8-bytes@1` means one byte in the JSON
 encoding of each emitted EvidenceHit object per unit. The response envelope and
 coverage are excluded; this is not a claim about a particular LLM tokenizer.
+The first allowed hit that exceeds the remaining byte budget ends emission,
+preserving a prefix of the filtered ranking. Smaller lower ranks do not skip it.
 Output contains refs and route provenance, not source quotes or normalized text.
 Use the public OpenSpan to open precisely the requested source revision.
 

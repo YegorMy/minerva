@@ -2,6 +2,7 @@ package retrieval_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -171,6 +172,26 @@ func TestRealStoreBuildHybridExactSpansAndBudgets(t *testing.T) {
 		if _, err := h.engine.Search(context.Background(), owner, req); !errors.Is(err, model.ErrInvalid) {
 			t.Fatalf("unsupported request accepted: %v", err)
 		}
+	}
+}
+
+func TestBudgetPreservesRankedPrefix(t *testing.T) {
+	h := newHarness(t)
+	h.build(t, model.GenerationLexical)
+	req := model.SearchEvidenceRequest{SpaceID: "personal", Query: "memory"}
+	full, err := h.engine.Search(context.Background(), owner, req)
+	if err != nil || len(full.Hits) < 2 {
+		t.Fatalf("fixture: %+v %v", full, err)
+	}
+	first, _ := json.Marshal(full.Hits[0])
+	second, _ := json.Marshal(full.Hits[1])
+	if len(second) >= len(first) {
+		t.Fatalf("fixture needs smaller lower rank: %d >= %d", len(second), len(first))
+	}
+	req.MaxTokens = len(first) - 1
+	limited, err := h.engine.Search(context.Background(), owner, req)
+	if err != nil || len(limited.Hits) != 0 || limited.Status != "budget_exhausted" || limited.Coverage.TruncationReason != "tokens" {
+		t.Fatalf("lower rank skipped the budget-blocked first hit: %+v %v", limited, err)
 	}
 }
 
