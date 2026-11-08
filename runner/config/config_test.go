@@ -11,7 +11,7 @@ import (
 	"aluna/minerva/runner/config"
 )
 
-const good = `{"provider":"openai-compatible","base_url":"http://127.0.0.1:3999/v1","model":"m","model_revision":"r","temperature":0,"max_output_tokens":10,"supports_json_schema":true,"api_key_env":""}`
+const good = `{"provider":"openai-compatible","base_url":"http://127.0.0.1:3999/v1","model":"m","model_revision":"r","temperature":0,"max_output_tokens":10,"schema_mode":"native","api_key_env":""}`
 
 func TestExampleFile(t *testing.T) {
 	s, err := config.Read("../../testdata/runner/omlx-chat.example.json")
@@ -39,6 +39,9 @@ func TestParse(t *testing.T) {
 		{"oversize", good + strings.Repeat(" ", config.MaxFileBytes), runner.ErrInvalid},
 		{"no temperature", strings.Replace(good, `"temperature":0,`, ``, 1), runner.ErrInvalid},
 		{"temperature high", strings.Replace(good, `"temperature":0`, `"temperature":2.5`, 1), runner.ErrInvalid},
+		{"no schema mode", strings.Replace(good, `"schema_mode":"native",`, ``, 1), runner.ErrInvalid},
+		{"bad schema mode", strings.Replace(good, `"native"`, `"yes"`, 1), runner.ErrInvalid},
+		{"old bool field", strings.Replace(good, `"schema_mode":"native"`, `"supports_json_schema":true`, 1), runner.ErrInvalid},
 		{"no tokens", strings.Replace(good, `"max_output_tokens":10`, `"max_output_tokens":0`, 1), runner.ErrInvalid},
 		{"no revision", strings.Replace(good, `"model_revision":"r"`, `"model_revision":""`, 1), runner.ErrInvalid},
 		{"creds in url", strings.Replace(good, `127.0.0.1`, `u:p@127.0.0.1`, 1), runner.ErrInvalid},

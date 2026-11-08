@@ -89,10 +89,24 @@ func addSub(s Subtotal, p *int64) (Subtotal, error) {
 	return s, nil
 }
 
-// Add folds u into a. It is atomic: on error a is unchanged.
+// Add folds the usage of ONE Run into a (AdapterAttempts is 0 or 1; anything else is an
+// error). A zero-attempt usage (request rejected before Generate, or cancelled before it) is
+// the identity: it adds no unknown observations, and it is an error if it carries any
+// non-zero usage. Add is atomic: on error a is unchanged.
 func (a *Aggregate) Add(u Usage) error {
-	if u.AdapterAttempts < 0 {
-		return usageErr("negative attempts")
+	if u.AdapterAttempts < 0 || u.AdapterAttempts > 1 {
+		return usageErr("Add takes the usage of a single Run (0 or 1 attempts)")
+	}
+	if u.AdapterAttempts == 0 {
+		for _, p := range []*int64{u.ProviderRequests, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.ReasoningTokens} {
+			if p != nil && *p != 0 {
+				return usageErr("non-zero usage without an attempt")
+			}
+		}
+		if u.Cost.Amount != nil {
+			return usageErr("cost without an attempt")
+		}
+		return nil
 	}
 	if u.AdapterAttempts > math.MaxInt64-a.Attempts {
 		return usageErr("attempts overflow")

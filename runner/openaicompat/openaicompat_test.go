@@ -25,7 +25,7 @@ func req() runner.Request {
 
 func newBackend(t *testing.T, url string, mod func(*openaicompat.Config)) *openaicompat.Backend {
 	t.Helper()
-	cfg := openaicompat.Config{BaseURL: url + "/v1", Model: "m", ModelRevision: "r", Temperature: 0.25, MaxOutputTokens: 77}
+	cfg := openaicompat.Config{BaseURL: url + "/v1", Model: "m", ModelRevision: "r", Temperature: 0.25, MaxOutputTokens: 77, SchemaMode: runner.SchemaModeNone}
 	if mod != nil {
 		mod(&cfg)
 	}
@@ -114,7 +114,7 @@ func TestRequestLimitOverridesAndNativeSchema(t *testing.T) {
 		io.WriteString(w, chat(`{"n":4}`, "stop", "", ""))
 	}))
 	defer s.Close()
-	b := newBackend(t, s.URL, func(c *openaicompat.Config) { c.SupportsJSONSchema = true })
+	b := newBackend(t, s.URL, func(c *openaicompat.Config) { c.SchemaMode = runner.SchemaModeNative })
 	if b.Profile().JSONSchemaMode != runner.SchemaModeNative {
 		t.Fatal("profile mode")
 	}
@@ -176,7 +176,13 @@ func TestResponseClassification(t *testing.T) {
 		{"schema violation", chat(`{"n":"x"}`, "stop", "", ""), runner.StatusFailed, runner.CodeSchemaViolation},
 		{"no choices", `{"choices":[]}`, runner.StatusFailed, runner.CodeMalformedResponse},
 		{"not json", `<html>`, runner.StatusFailed, runner.CodeMalformedResponse},
-		{"missing finish reason ok", `{"choices":[{"message":{"content":"{\"n\":1}"}}]}`, runner.StatusOK, ""},
+		{"missing finish reason", `{"choices":[{"message":{"content":"{\"n\":1}"}}]}`, runner.StatusFailed, runner.CodeMalformedResponse},
+		{"null finish reason", `{"choices":[{"finish_reason":null,"message":{"content":"{\"n\":1}"}}]}`, runner.StatusFailed, runner.CodeMalformedResponse},
+		{"empty finish reason", chat(`{"n":1}`, "", "", ""), runner.StatusFailed, runner.CodeMalformedResponse},
+		{"duplicate content", `{"choices":[{"finish_reason":"stop","message":{"content":"{","content":"{\"n\":1}"}}]}`, runner.StatusFailed, runner.CodeMalformedResponse},
+		{"duplicate top-level", `{"choices":[],"choices":[{"finish_reason":"stop","message":{"content":"{\"n\":1}"}}]}`, runner.StatusFailed, runner.CodeMalformedResponse},
+		{"invalid utf8 envelope", "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"{\\\"n\\\":1}\\u00ff\xff\"}}]}", runner.StatusFailed, runner.CodeMalformedResponse},
+		{"lone surrogate envelope", `{"choices":[{"finish_reason":"stop","message":{"content":"\ud800"}}]}`, runner.StatusFailed, runner.CodeMalformedResponse},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -195,6 +201,31 @@ func TestResponseClassification(t *testing.T) {
 	res := run(t, newBackend(t, s.URL, nil), req())
 	if res.Usage.InputTokens == nil || *res.Usage.InputTokens != 5 {
 		t.Fatalf("%+v", res.Usage)
+	}
+}
+
+func TestPromptModeWireBytes(t *testing.T) {
+	var got map[string]any
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		io.WriteString(w, chat(`{"n":4}`, "stop", "", ""))
+	}))
+	defer s.Close()
+	b := newBackend(t, s.URL, func(c *openaicompat.Config) { c.SchemaMode = runner.SchemaModePrompt })
+	if p := b.Profile(); p.JSONSchemaMode != runner.SchemaModePrompt || p.SchemaFraming != runner.SchemaFramingVersion {
+		t.Fatalf("%+v", p)
+	}
+	res := run(t, b, req())
+	if res.Status != runner.StatusOK {
+		t.Fatalf("%+v", res)
+	}
+	sys := got["messages"].([]any)[0].(map[string]any)["content"]
+	want := "SYS\n\nReturn exactly one JSON value that conforms to this JSON Schema:\n" + `{"additionalProperties":false,"properties":{"n":{"type":"integer"}},"required":["n"],"type":"object"}`
+	if sys != want {
+		t.Fatalf("got %q want %q", sys, want)
+	}
+	if _, has := got["response_format"]; has {
+		t.Fatal("prompt mode must not send response_format")
 	}
 }
 
@@ -396,7 +427,7 @@ func TestDiagnosticsNeverContainCanary(t *testing.T) {
 }
 
 func TestNewValidation(t *testing.T) {
-	ok := openaicompat.Config{BaseURL: "http://127.0.0.1:1/v1", Model: "m", ModelRevision: "r", MaxOutputTokens: 1}
+	ok := openaicompat.Config{BaseURL: "http://127.0.0.1:1/v1", Model: "m", ModelRevision: "r", MaxOutputTokens: 1, SchemaMode: "none"}
 	mods := map[string]func(*openaicompat.Config){
 		"no url":      func(c *openaicompat.Config) { c.BaseURL = "" },
 		"creds":       func(c *openaicompat.Config) { c.BaseURL = "http://u:p@127.0.0.1/v1" },
@@ -405,6 +436,7 @@ func TestNewValidation(t *testing.T) {
 		"no model":    func(c *openaicompat.Config) { c.Model = "" },
 		"no revision": func(c *openaicompat.Config) { c.ModelRevision = "" },
 		"no tokens":   func(c *openaicompat.Config) { c.MaxOutputTokens = 0 },
+		"schema mode": func(c *openaicompat.Config) { c.SchemaMode = "yes" },
 		"temp":        func(c *openaicompat.Config) { c.Temperature = 3 },
 		"key unset": func(c *openaicompat.Config) {
 			c.APIKeyEnv = "X"

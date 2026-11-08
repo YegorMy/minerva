@@ -13,9 +13,15 @@
 //   - Status ok means a payload that is exactly one JSON value, valid against the schema
 //     subset (see Schema). Refusals, truncation, tool calls, malformed or trailing JSON and
 //     oversize output are never ok. failed is a confirmed error or unusable result.
-//     cancelled means the attempt was stopped locally (ctx canceled or deadline); usage is
-//     unknown and any late payload is discarded. unknown means the request may have reached
+//     cancelled means the attempt was stopped locally (ctx canceled or deadline); any late
+//     payload is discarded, usage the backend actually reported is kept and is otherwise
+//     unknown. unknown means the request may have reached
 //     the provider but completion is not established.
+//   - Model output, the provider envelope and schemas are parsed as strict JSON first
+//     (ValidateStrictJSON). MaxOutputBytes bounds the raw content and the normalised payload.
+//   - With SchemaModePrompt, Run appends a fixed framing plus the canonical schema to the
+//     system Instructions sent to the backend; the fingerprint covers the original
+//     Instructions, the schema and the profile (mode and framing version).
 //   - Diagnostics never carry prompt, input or model output text, nor secrets.
 //   - No token or cost hard caps exist in R1: a request asking for one is rejected as
 //     unsupported before any call.
@@ -126,14 +132,21 @@ type Profile struct {
 	ModelRevision   string  `json:"model_revision"`
 	Temperature     float64 `json:"temperature"`
 	MaxOutputTokens int     `json:"max_output_tokens"`
-	JSONSchemaMode  string  `json:"json_schema_mode"` // SchemaModeNone or SchemaModeNative
-	AdapterVersion  string  `json:"adapter_version"`
+	JSONSchemaMode  string  `json:"json_schema_mode"` // SchemaModeNone, SchemaModePrompt or SchemaModeNative
+	// SchemaFraming is SchemaFramingVersion when JSONSchemaMode is SchemaModePrompt, else "".
+	SchemaFraming  string `json:"schema_framing"`
+	AdapterVersion string `json:"adapter_version"`
 }
 
 // JSON-schema modes.
 const (
 	SchemaModeNone   = "none"   // schema is enforced only by the common validation stage
-	SchemaModeNative = "native" // schema is also sent to the provider
+	SchemaModePrompt = "prompt" // Run appends the schema to the system Instructions
+	SchemaModeNative = "native" // schema is also sent to the provider (response_format)
+
+	// SchemaFramingVersion names the exact framing text below; bump it when that text changes.
+	SchemaFramingVersion = "runner-schema-framing/1"
+	schemaFraming        = "\n\nReturn exactly one JSON value that conforms to this JSON Schema:\n"
 )
 
 // Identity says which backend produced a Result. Empty ActualModel / ServerVersion mean unknown.
@@ -284,6 +297,16 @@ func fingerprint(req Request, s *Schema, p Profile) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+func validSchemaMode(p Profile) bool {
+	switch p.JSONSchemaMode {
+	case "", SchemaModeNone, SchemaModeNative: // "" means none
+		return p.SchemaFraming == ""
+	case SchemaModePrompt:
+		return p.SchemaFraming == SchemaFramingVersion
+	}
+	return false
+}
+
 func clip(s string) string {
 	if len(s) <= MaxDiagnosticBytes {
 		return s
@@ -300,6 +323,9 @@ func clip(s string) string {
 // or ErrUnsupported; the Result then has Status failed and zero attempts).
 func Run(ctx context.Context, b Backend, req Request) (Result, error) {
 	p := b.Profile()
+	if p.JSONSchemaMode == "" {
+		p.JSONSchemaMode = SchemaModeNone
+	}
 	res := Result{
 		TaskID: req.TaskID, AttemptID: req.AttemptID,
 		Backend: Identity{Kind: p.Kind, RequestedModel: p.Model, AdapterVersion: p.AdapterVersion},
@@ -309,11 +335,15 @@ func Run(ctx context.Context, b Backend, req Request) (Result, error) {
 	if err == nil {
 		if p.Kind == "" || p.Model == "" {
 			err = invalid("backend profile lacks kind or model")
+		} else if !validSchemaMode(p) {
+			err = invalid("backend profile has an unknown schema mode or framing version")
 		} else {
 			res.Fingerprint, err = fingerprint(req, schema, p)
 		}
 	}
 	if err != nil {
+		zero := int64(0)
+		res.Usage.ProviderRequests = &zero
 		res.Status, res.ErrorCode = StatusFailed, CodeInvalidRequest
 		if errors.Is(err, ErrUnsupported) {
 			res.ErrorCode = CodeUnsupported
@@ -330,16 +360,19 @@ func Run(ctx context.Context, b Backend, req Request) (Result, error) {
 		res.Status, res.ErrorCode, res.Usage.ProviderRequests = StatusCancelled, CodeCancelled, &zero
 		return res, nil
 	}
-	c := b.Generate(ctx, req)
+	sent := req
+	if p.JSONSchemaMode == SchemaModePrompt {
+		sent.Instructions = req.Instructions + schemaFraming + string(schema.Canonical())
+	}
+	c := b.Generate(ctx, sent)
 	res.Usage = c.Usage.sanitized()
 	res.Usage.AdapterAttempts = 1
 	res.Diagnostics = Diagnostics{HTTPStatus: c.Diagnostics.HTTPStatus, Detail: clip(c.Diagnostics.Detail)}
 	res.Backend.ActualModel, res.Backend.ServerVersion = clip(c.ActualModel), clip(c.ServerVersion)
 
 	if ctx.Err() != nil {
-		// Stopped locally: discard any late payload; usage is unknown.
+		// Stopped locally: discard any late payload but keep accounting the backend reported.
 		res.Status, res.ErrorCode = StatusCancelled, CodeCancelled
-		res.Usage = Usage{AdapterAttempts: 1, Cost: Cost{Source: CostUnknown}}
 		res.Diagnostics = Diagnostics{}
 		return res, nil
 	}
@@ -360,7 +393,6 @@ func Run(ctx context.Context, b Backend, req Request) (Result, error) {
 		// Backend broke its contract (including claiming cancellation with a live ctx).
 		res.Status, res.ErrorCode = StatusUnknown, CodeUnknownOutcome
 		res.Diagnostics = Diagnostics{Detail: "backend returned an inconsistent completion"}
-		res.Usage = Usage{AdapterAttempts: 1, Cost: Cost{Source: CostUnknown}}
 	}
 	return res, nil
 }

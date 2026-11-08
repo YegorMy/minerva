@@ -116,6 +116,9 @@ func CompileSchema(raw []byte) (*Schema, error) {
 	if !checkDepth(raw, MaxSchemaDepth) {
 		return nil, schemaErr(ErrInvalid, "nesting deeper than %d", MaxSchemaDepth)
 	}
+	if ValidateStrictJSON(raw, MaxSchemaDepth) != nil {
+		return nil, schemaErr(ErrInvalid, "not strict JSON (duplicate member, bad UTF-8 or surrogate, or trailing data)")
+	}
 	v, err := decodeOne(raw)
 	if err != nil {
 		return nil, schemaErr(ErrInvalid, "not exactly one JSON value")
@@ -445,21 +448,21 @@ func literalEqual(lit, v any) bool {
 	return false
 }
 
-// Validate checks content against the schema. content must be exactly one JSON value (no
-// trailing data) of at most maxBytes bytes and MaxPayloadDepth nesting. On success it
-// returns the normalised payload (object keys sorted, numbers kept as written). On failure
-// the error code is malformed_json, output_too_large or schema_violation and detail holds
-// no payload text.
+// Validate checks content against the schema. content must be strict JSON (see
+// ValidateStrictJSON: one value, no duplicate members, valid UTF-8, JSON whitespace only), at
+// most maxBytes bytes BEFORE any trimming, at most MaxPayloadDepth deep; the normalised
+// payload must also fit maxBytes. On success it returns the normalised payload (object keys
+// sorted, numbers kept as written). On failure the error code is malformed_json,
+// output_too_large or schema_violation and detail holds no payload text.
 func (s *Schema) Validate(content []byte, maxBytes int) (payload []byte, code ErrorCode, detail string) {
-	content = bytes.TrimSpace(content)
 	if len(content) > maxBytes {
 		return nil, CodeOutputTooLarge, "output exceeds the byte limit"
 	}
-	if len(content) == 0 {
+	if len(bytes.Trim(content, " \t\r\n")) == 0 {
 		return nil, CodeMalformedJSON, "output is empty"
 	}
-	if !checkDepth(content, MaxPayloadDepth) {
-		return nil, CodeMalformedJSON, "output nesting exceeds the limit"
+	if ValidateStrictJSON(content, MaxPayloadDepth) != nil {
+		return nil, CodeMalformedJSON, "output is not exactly one strict JSON value"
 	}
 	v, err := decodeOne(content)
 	if err != nil {
@@ -471,6 +474,9 @@ func (s *Schema) Validate(content []byte, maxBytes int) (payload []byte, code Er
 	out, err := canonicalJSON(v)
 	if err != nil {
 		return nil, CodeMalformedJSON, "output cannot be normalised"
+	}
+	if len(out) > maxBytes {
+		return nil, CodeOutputTooLarge, "normalised output exceeds the byte limit"
 	}
 	return out, "", ""
 }

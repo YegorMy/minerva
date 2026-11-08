@@ -6,11 +6,16 @@
 //   - One HTTP request per Generate. No retries, no redirects (so a bearer key is never
 //     forwarded), bounded request and response bodies.
 //   - The request carries model, messages [system=Instructions, user=Input], max_tokens and
-//     temperature. response_format json_schema is sent only when the profile declares
-//     SupportsJSONSchema; otherwise the runner's common validation is the only enforcement.
+//     temperature. response_format json_schema is sent only in SchemaModeNative. In
+//     SchemaModePrompt runner.Run has already appended the schema to Instructions; in
+//     SchemaModeNone the model never sees the schema and only the common validation applies.
+//   - The response envelope must be strict JSON (no duplicate members, valid UTF-8) before any
+//     typed decode; otherwise failed/malformed_response.
 //   - choices[0].message.content is the payload source. tool_calls, a non-empty refusal,
 //     finish_reason "length" or content_filter, and any unexpected finish_reason are failures.
-//     Content is handed back raw; runner.Run does JSON and schema validation.
+//     Only finish_reason "stop" is success for this non-streaming profile; a missing, null or
+//     empty reason is malformed_response. Content is handed back raw; runner.Run does JSON and
+//     schema validation.
 //   - Usage comes from usage.prompt_tokens / completion_tokens (and cached / reasoning detail
 //     when present), only as non-negative integers; anything else is unknown (nil). Cost is
 //     never reported. ServerVersion is unknown (empty).
@@ -52,12 +57,12 @@ var _ runner.Backend = (*Backend)(nil)
 
 // Config configures a Backend.
 type Config struct {
-	BaseURL            string  // required, e.g. http://127.0.0.1:3999/v1
-	Model              string  // required
-	ModelRevision      string  // required exact checkpoint identity supplied by the caller
-	Temperature        float64 // 0..2
-	MaxOutputTokens    int     // required, > 0; used when the request sets none
-	SupportsJSONSchema bool
+	BaseURL         string  // required, e.g. http://127.0.0.1:3999/v1
+	Model           string  // required
+	ModelRevision   string  // required exact checkpoint identity supplied by the caller
+	Temperature     float64 // 0..2
+	MaxOutputTokens int     // required, > 0; used when the request sets none
+	SchemaMode      string  // runner.SchemaModeNone (default), SchemaModePrompt or SchemaModeNative
 
 	APIKeyEnv  string                      // optional env var NAME holding a bearer key
 	LookupEnv  func(string) (string, bool) // default os.LookupEnv
@@ -86,6 +91,9 @@ func New(cfg Config) (*Backend, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, invalid("BaseURL must be an http(s) URL without credentials, query or fragment")
 	}
+	if cfg.SchemaMode == "" {
+		cfg.SchemaMode = runner.SchemaModeNone // Go API default; settings files must name a mode
+	}
 	switch {
 	case cfg.Model == "":
 		return nil, invalid("Model is required")
@@ -95,10 +103,12 @@ func New(cfg Config) (*Backend, error) {
 		return nil, invalid("MaxOutputTokens must be positive and within the cap")
 	case !(cfg.Temperature >= 0 && cfg.Temperature <= 2):
 		return nil, invalid("Temperature must be within 0..2")
+	case cfg.SchemaMode != runner.SchemaModeNone && cfg.SchemaMode != runner.SchemaModePrompt && cfg.SchemaMode != runner.SchemaModeNative:
+		return nil, invalid("SchemaMode must be none, prompt or native")
 	case cfg.MaxResponseBytes < 0:
 		return nil, invalid("MaxResponseBytes must not be negative")
 	}
-	b := &Backend{endpoint: strings.TrimRight(cfg.BaseURL, "/") + "/chat/completions", maxResp: cfg.MaxResponseBytes, native: cfg.SupportsJSONSchema}
+	b := &Backend{endpoint: strings.TrimRight(cfg.BaseURL, "/") + "/chat/completions", maxResp: cfg.MaxResponseBytes, native: cfg.SchemaMode == runner.SchemaModeNative}
 	if b.maxResp == 0 {
 		b.maxResp = defaultMaxResponseBytes
 	}
@@ -120,13 +130,13 @@ func New(cfg Config) (*Backend, error) {
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	b.client = &client
-	mode := runner.SchemaModeNone
-	if cfg.SupportsJSONSchema {
-		mode = runner.SchemaModeNative
+	framing := ""
+	if cfg.SchemaMode == runner.SchemaModePrompt {
+		framing = runner.SchemaFramingVersion
 	}
 	b.profile = runner.Profile{
 		Kind: Kind, BaseURL: strings.TrimRight(cfg.BaseURL, "/"), Model: cfg.Model, ModelRevision: cfg.ModelRevision,
-		Temperature: cfg.Temperature, MaxOutputTokens: cfg.MaxOutputTokens, JSONSchemaMode: mode, AdapterVersion: AdapterVersion,
+		Temperature: cfg.Temperature, MaxOutputTokens: cfg.MaxOutputTokens, JSONSchemaMode: cfg.SchemaMode, SchemaFraming: framing, AdapterVersion: AdapterVersion,
 	}
 	return b, nil
 }
@@ -275,6 +285,9 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 		return fail(runner.CodeOutputTooLarge, "response exceeds the byte limit", used)
 	}
 	var r chatResponse
+	if runner.ValidateStrictJSON(raw, 32) != nil {
+		return fail(runner.CodeMalformedResponse, "response is not strict JSON", used)
+	}
 	if err := json.Unmarshal(raw, &r); err != nil || len(r.Choices) == 0 {
 		return fail(runner.CodeMalformedResponse, "response is not a chat completion", used)
 	}
@@ -304,8 +317,8 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 		return setFail(runner.CodeTruncated, "output truncated by the token limit")
 	case finish == "content_filter":
 		return setFail(runner.CodeRefusal, "output blocked by a content filter")
-	case finish != "" && finish != "stop":
-		return setFail(runner.CodeMalformedResponse, "unexpected finish_reason")
+	case finish != "stop":
+		return setFail(runner.CodeMalformedResponse, "finish_reason is missing or not stop")
 	case ch.Message.Content == nil:
 		return setFail(runner.CodeMalformedJSON, "response has no content")
 	}

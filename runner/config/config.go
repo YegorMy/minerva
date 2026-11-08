@@ -34,14 +34,14 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // Settings is the on-disk runner profile. It holds public model metadata and an environment
 // variable NAME, never a key.
 type Settings struct {
-	Provider           string   `json:"provider"`
-	BaseURL            string   `json:"base_url"`
-	Model              string   `json:"model"`
-	ModelRevision      string   `json:"model_revision"`
-	Temperature        *float64 `json:"temperature"`
-	MaxOutputTokens    int      `json:"max_output_tokens"`
-	SupportsJSONSchema bool     `json:"supports_json_schema"`
-	APIKeyEnv          string   `json:"api_key_env"`
+	Provider        string   `json:"provider"`
+	BaseURL         string   `json:"base_url"`
+	Model           string   `json:"model"`
+	ModelRevision   string   `json:"model_revision"`
+	Temperature     *float64 `json:"temperature"`
+	MaxOutputTokens int      `json:"max_output_tokens"`
+	SchemaMode      string   `json:"schema_mode"`
+	APIKeyEnv       string   `json:"api_key_env"`
 }
 
 func invalid(format string, a ...any) error {
@@ -115,6 +115,9 @@ func (s Settings) Validate() error {
 		if s.Temperature == nil || math.IsNaN(*s.Temperature) || *s.Temperature < 0 || *s.Temperature > 2 {
 			return invalid("temperature is required and must be within 0..2")
 		}
+		if s.SchemaMode != runner.SchemaModeNone && s.SchemaMode != runner.SchemaModePrompt && s.SchemaMode != runner.SchemaModeNative {
+			return invalid("schema_mode must be none, prompt or native")
+		}
 		if s.MaxOutputTokens <= 0 || s.MaxOutputTokens > runner.MaxOutputTokensCap {
 			return invalid("max_output_tokens must be positive and within the cap")
 		}
@@ -164,7 +167,7 @@ func New(s Settings, o Options) (runner.Backend, error) {
 	}
 	b, err := openaicompat.New(openaicompat.Config{
 		BaseURL: s.BaseURL, Model: s.Model, ModelRevision: s.ModelRevision, Temperature: *s.Temperature,
-		MaxOutputTokens: s.MaxOutputTokens, SupportsJSONSchema: s.SupportsJSONSchema,
+		MaxOutputTokens: s.MaxOutputTokens, SchemaMode: s.SchemaMode,
 		APIKeyEnv: s.APIKeyEnv, LookupEnv: o.LookupEnv, HTTPClient: o.HTTPClient,
 	})
 	if err != nil {

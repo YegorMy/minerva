@@ -282,15 +282,28 @@ func TestCancellation(t *testing.T) {
 			t.Fatalf("%v %+v", err, res)
 		}
 	})
-	t.Run("late payload discarded", func(t *testing.T) {
+	t.Run("late payload discarded, reported accounting kept", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		amt := "0.01"
+		b := &fakeBackend{prof: prof(), fn: func(context.Context, runner.Request) runner.Completion {
+			cancel()
+			return runner.Completion{Status: runner.StatusOK, Content: []byte(`{"n":1}`), Usage: runner.Usage{
+				ProviderRequests: p64(1), InputTokens: p64(9), Cost: runner.Cost{Amount: &amt, Currency: "USD", Source: runner.CostReported}}}
+		}}
+		res, _ := runner.Run(ctx, b, baseReq())
+		if res.Status != runner.StatusCancelled || res.Payload != nil || res.Usage.AdapterAttempts != 1 ||
+			res.Usage.InputTokens == nil || *res.Usage.InputTokens != 9 || *res.Usage.ProviderRequests != 1 || res.Usage.Cost.Amount == nil || *res.Usage.Cost.Amount != "0.01" {
+			t.Fatalf("%+v", res)
+		}
+	})
+	t.Run("cancelled without reported usage stays unknown", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		b := &fakeBackend{prof: prof(), fn: func(context.Context, runner.Request) runner.Completion {
 			cancel()
-			n := int64(9)
-			return runner.Completion{Status: runner.StatusOK, Content: []byte(`{"n":1}`), Usage: runner.Usage{InputTokens: &n}}
+			return runner.Completion{Status: runner.StatusCancelled, ErrorCode: runner.CodeCancelled}
 		}}
 		res, _ := runner.Run(ctx, b, baseReq())
-		if res.Status != runner.StatusCancelled || res.Payload != nil || res.Usage.InputTokens != nil || res.Usage.AdapterAttempts != 1 {
+		if res.Status != runner.StatusCancelled || res.Usage.InputTokens != nil || res.Usage.Cost.Amount != nil {
 			t.Fatalf("%+v", res)
 		}
 	})
@@ -306,6 +319,16 @@ func TestCancellation(t *testing.T) {
 			t.Fatal("no default deadline")
 		}
 	})
+}
+
+func TestInconsistentBackendKeepsAccounting(t *testing.T) {
+	b := &fakeBackend{prof: prof(), fn: func(context.Context, runner.Request) runner.Completion {
+		return runner.Completion{Status: runner.StatusOK, ErrorCode: runner.CodeRefusal, Content: []byte(`{"n":1}`), Usage: runner.Usage{InputTokens: p64(4)}}
+	}}
+	res, _ := runner.Run(context.Background(), b, baseReq())
+	if res.Status != runner.StatusUnknown || res.Payload != nil || res.Usage.InputTokens == nil || *res.Usage.InputTokens != 4 {
+		t.Fatalf("%+v", res)
+	}
 }
 
 func TestUsageSanitized(t *testing.T) {
@@ -346,35 +369,217 @@ func TestAggregate(t *testing.T) {
 
 func TestAggregateErrors(t *testing.T) {
 	bad := "x1"
+	cost := "1"
 	neg := int64(-1)
 	cases := map[string]runner.Usage{
-		"negative attempts": {AdapterAttempts: -1},
-		"negative tokens":   {AdapterAttempts: 1, InputTokens: &neg},
-		"bad amount":        {AdapterAttempts: 1, Cost: runner.Cost{Amount: &bad, Currency: "USD", Source: runner.CostReported}},
-		"overflow":          {AdapterAttempts: 1, InputTokens: p64(1)},
-		"attempts overflow": {AdapterAttempts: 1},
+		"negative attempts":           {AdapterAttempts: -1},
+		"two attempts":                {AdapterAttempts: 2},
+		"negative tokens":             {AdapterAttempts: 1, InputTokens: &neg},
+		"bad amount":                  {AdapterAttempts: 1, Cost: runner.Cost{Amount: &bad, Currency: "USD", Source: runner.CostReported}},
+		"zero attempts with tokens":   {AdapterAttempts: 0, InputTokens: p64(1)},
+		"zero attempts with requests": {AdapterAttempts: 0, ProviderRequests: p64(1)},
+		"zero attempts with cost":     {AdapterAttempts: 0, Cost: runner.Cost{Amount: &cost, Currency: "USD", Source: runner.CostReported}},
+		"overflow":                    {AdapterAttempts: 1, InputTokens: p64(1)},
 	}
 	for name, u := range cases {
 		t.Run(name, func(t *testing.T) {
 			var a runner.Aggregate
-			switch name {
-			case "overflow":
+			if name == "overflow" {
 				if err := a.Add(runner.Usage{AdapterAttempts: 1, InputTokens: p64(math.MaxInt64)}); err != nil {
-					t.Fatal(err)
-				}
-			case "attempts overflow":
-				if err := a.Add(runner.Usage{AdapterAttempts: math.MaxInt64}); err != nil {
 					t.Fatal(err)
 				}
 			}
 			before := a
-			err := a.Add(u)
-			if !errors.Is(err, runner.ErrUsage) {
+			if err := a.Add(u); !errors.Is(err, runner.ErrUsage) {
 				t.Fatalf("err=%v", err)
 			}
 			if a.Attempts != before.Attempts || a.InputTokens != before.InputTokens || a.UnknownCostAttempts != before.UnknownCostAttempts {
 				t.Fatalf("aggregate changed on error: %+v vs %+v", a, before)
 			}
 		})
+	}
+}
+
+func TestAggregateZeroAttemptIdentity(t *testing.T) {
+	var a runner.Aggregate
+	// rejected before Generate
+	b := okBackend(`{"n":1}`)
+	r := baseReq()
+	r.Limits.MaxTotalTokens = 5
+	rej, err := runner.Run(context.Background(), b, r)
+	if err == nil || rej.Usage.AdapterAttempts != 0 || rej.Usage.ProviderRequests == nil || *rej.Usage.ProviderRequests != 0 {
+		t.Fatalf("%v %+v", err, rej.Usage)
+	}
+	// cancelled before Generate
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	pre, _ := runner.Run(ctx, b, baseReq())
+	for _, u := range []runner.Usage{rej.Usage, pre.Usage} {
+		if err := a.Add(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a.Attempts != 0 || a.ProviderRequests != (runner.Subtotal{}) || a.InputTokens != (runner.Subtotal{}) || a.OutputTokens != (runner.Subtotal{}) || a.CacheReadTokens != (runner.Subtotal{}) || a.ReasoningTokens != (runner.Subtotal{}) || a.UnknownCostAttempts != 0 {
+		t.Fatalf("zero-attempt results must be a no-op: %+v", a)
+	}
+	// real attempts: one known, one unknown
+	known, _ := runner.Run(context.Background(), okBackend(`{"n":1}`), baseReq())
+	unk, _ := runner.Run(context.Background(), &fakeBackend{prof: prof(), fn: func(context.Context, runner.Request) runner.Completion {
+		return runner.Completion{Status: runner.StatusUnknown, ErrorCode: runner.CodeUnknownOutcome}
+	}}, baseReq())
+	for _, u := range []runner.Usage{known.Usage, unk.Usage} {
+		if err := a.Add(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a.Attempts != 2 || a.InputTokens != (runner.Subtotal{Known: 3, UnknownAttempts: 1}) || a.UnknownCostAttempts != 2 {
+		t.Fatalf("%+v", a)
+	}
+}
+
+func TestStrictJSON(t *testing.T) {
+	ok := []string{
+		`{}`, ` {"a":1} `, "\t\r\n[1,2.5e3,-0,\"x\"]\n", `{"a":{"b":1},"c":{"b":2}}`, `{"a\u0062":1,"b2":2}`,
+		`"\ud83d\ude00"`, "\"\uFFFD\"", "\"\xef\xbf\xbd\"", `null`, `true`, `{"\u00e9":1,"x":1}`,
+	}
+	for _, in := range ok {
+		if err := runner.ValidateStrictJSON([]byte(in), 8); err != nil {
+			t.Errorf("%q: %v", in, err)
+		}
+	}
+	bad := []string{
+		``, ` `, `{`, `{"a":1,"a":2}`, `{"a":1,"\u0061":2}`, `{"x":{"a":1,"a":2}}`, `[{"a":1,"a":1}]`,
+		"\"\xff\"", "\"\xc3\"", `"\ud800"`, `"\udc00"`, `"\ud800x"`, `"\ud800\u0041"`, `"\ud800\ud800"`,
+		"\u00a0{}", "{}\u00a0", "\u00a0", "{} {}", `{"a":1}x`, `01`, `1.`, `[1,]`, `{"a":1,}`, "\"a\nb\"", `"\q"`, `"\u12G4"`,
+		`[[[[[[[[[1]]]]]]]]]`,
+	}
+	for _, in := range bad {
+		if err := runner.ValidateStrictJSON([]byte(in), 8); err == nil {
+			t.Errorf("%q accepted", in)
+		}
+	}
+}
+
+func TestStrictIngress(t *testing.T) {
+	cases := map[string]string{
+		"duplicate":    `{"n":1,"n":2}`,
+		"invalid utf8": "{\"n\":1,\"s\":\"\xff\"}",
+		"lone surr":    `{"n":1,"s":"\ud800"}`,
+		"nbsp":         "\u00a0{\"n\":1}",
+	}
+	for name, content := range cases {
+		res, _ := runner.Run(context.Background(), okBackend(content), baseReq())
+		if res.Status != runner.StatusFailed || res.ErrorCode != runner.CodeMalformedJSON || res.Payload != nil {
+			t.Errorf("%s: %+v", name, res)
+		}
+		if strings.Contains(res.Diagnostics.Detail, `"n"`) {
+			t.Errorf("%s: member name in detail", name)
+		}
+	}
+	// accepted: pair, escaped key, same name in different objects, literal U+FFFD
+	sch := []byte(`{"type":"object"}`)
+	req := baseReq()
+	req.Schema = sch
+	for _, content := range []string{`{"s":"\ud83d\ude00","\u006e":1}`, `{"a":{"x":1},"b":{"x":2}}`, "{\"s\":\"\uFFFD\"}"} {
+		res, _ := runner.Run(context.Background(), okBackend(content), req)
+		if res.Status != runner.StatusOK {
+			t.Errorf("%q: %+v", content, res)
+		}
+	}
+	// schema itself is strict
+	for _, sc := range []string{`{"type":"object","type":"string"}`, `{"properties":{"a":{},"a":{}}}`, "{\"title\":\"\xff\"}", `{"title":"\ud800"}`, "\u00a0{}"} {
+		r := baseReq()
+		r.Schema = []byte(sc)
+		if _, err := runner.Run(context.Background(), okBackend(`{}`), r); !errors.Is(err, runner.ErrInvalid) {
+			t.Errorf("schema %q: %v", sc, err)
+		}
+	}
+}
+
+func TestOutputBytesCap(t *testing.T) {
+	run := func(content string, cap int) runner.Result {
+		r := baseReq()
+		r.Schema = []byte(`{}`)
+		r.Limits.MaxOutputBytes = cap
+		res, err := runner.Run(context.Background(), okBackend(content), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	// cap / cap+1
+	if res := run(`"abc"`, 5); res.Status != runner.StatusOK {
+		t.Fatalf("%+v", res)
+	}
+	if res := run(`"abcd"`, 5); res.ErrorCode != runner.CodeOutputTooLarge {
+		t.Fatalf("%+v", res)
+	}
+	// ASCII whitespace counts toward the raw cap
+	if res := run(strings.Repeat(" ", 400)+`{}`, 300); res.ErrorCode != runner.CodeOutputTooLarge || res.Payload != nil || res.Usage.InputTokens == nil {
+		t.Fatalf("%+v", res)
+	}
+	if res := run(strings.Repeat(" ", 3)+`{}`, 5); res.Status != runner.StatusOK {
+		t.Fatalf("%+v", res)
+	}
+	// canonical expansion: literal U+2028 (3 bytes) becomes \u2028 (6 bytes)
+	if res := run("\"\u2028\"", 5); res.ErrorCode != runner.CodeOutputTooLarge || res.Payload != nil || res.Usage.InputTokens == nil {
+		t.Fatalf("raw 5 bytes, normalised 8 must exceed: %+v", res)
+	}
+	if res := run("\"\u2028\"", 8); res.Status != runner.StatusOK {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestSchemaPromptMode(t *testing.T) {
+	var got runner.Request
+	pp := prof()
+	pp.JSONSchemaMode, pp.SchemaFraming = runner.SchemaModePrompt, runner.SchemaFramingVersion
+	b := &fakeBackend{prof: pp, fn: func(_ context.Context, r runner.Request) runner.Completion {
+		got = r
+		return runner.Completion{Status: runner.StatusOK, Content: []byte(`{"n":1}`)}
+	}}
+	req := baseReq()
+	req.Schema = []byte(` { "type":"object", "required":["n"], "properties":{"n":{"type":"integer"}} } `)
+	res, err := runner.Run(context.Background(), b, req)
+	if err != nil || res.Status != runner.StatusOK {
+		t.Fatalf("%v %+v", err, res)
+	}
+	want := "do\n\nReturn exactly one JSON value that conforms to this JSON Schema:\n" + `{"properties":{"n":{"type":"integer"}},"required":["n"],"type":"object"}`
+	if got.Instructions != want {
+		t.Fatalf("got %q\nwant %q", got.Instructions, want)
+	}
+	// none/native leave instructions untouched
+	for _, m := range []string{runner.SchemaModeNone, runner.SchemaModeNative} {
+		p := prof()
+		p.JSONSchemaMode = m
+		b := &fakeBackend{prof: p, fn: func(_ context.Context, r runner.Request) runner.Completion {
+			got = r
+			return runner.Completion{Status: runner.StatusOK, Content: []byte(`{"n":1}`)}
+		}}
+		runner.Run(context.Background(), b, baseReq())
+		if got.Instructions != "do" {
+			t.Fatalf("%s: %q", m, got.Instructions)
+		}
+	}
+	// fingerprint differs per mode
+	fps := map[string]bool{}
+	for _, m := range []string{runner.SchemaModeNone, runner.SchemaModePrompt, runner.SchemaModeNative} {
+		p := prof()
+		p.JSONSchemaMode = m
+		if m == runner.SchemaModePrompt {
+			p.SchemaFraming = runner.SchemaFramingVersion
+		}
+		fp, err := runner.Fingerprint(baseReq(), p)
+		if err != nil || fps[fp] {
+			t.Fatalf("%s: %v dup=%v", m, err, fps[fp])
+		}
+		fps[fp] = true
+	}
+	// prompt mode without the framing version, or an unknown mode, is refused before any call
+	for _, p := range []runner.Profile{func() runner.Profile { p := prof(); p.JSONSchemaMode = runner.SchemaModePrompt; return p }(), func() runner.Profile { p := prof(); p.JSONSchemaMode = "x"; return p }()} {
+		b := &fakeBackend{prof: p, fn: func(context.Context, runner.Request) runner.Completion { return runner.Completion{} }}
+		if _, err := runner.Run(context.Background(), b, baseReq()); !errors.Is(err, runner.ErrInvalid) || b.calls != 0 {
+			t.Fatalf("%v calls=%d", err, b.calls)
+		}
 	}
 }

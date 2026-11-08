@@ -5,6 +5,6 @@
   "model_revision": "example-revision-placeholder",
   "temperature": 0,
   "max_output_tokens": 2048,
-  "supports_json_schema": false,
+  "schema_mode": "prompt",
   "api_key_env": ""
 }
