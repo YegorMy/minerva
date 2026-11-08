@@ -2,8 +2,21 @@ package model
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
+
+func hx(c string) string { return strings.Repeat(c, 64) }
+
+func testDescriptor(p ProjectionProfile, ev string, start, end int, src, lex string) ChunkDescriptor {
+	spans := []SpanRef{{EventID: ev, Revision: 1, PartIndex: 0, Start: start, End: end}}
+	return ChunkDescriptor{
+		DocumentID: IndexDocumentID(IndexDocument{
+			SourceSpans: spans, ProjectionProfileID: p.ID, LexicalSHA256: lex, SourceSHA256: src,
+		}),
+		SourceSpans: spans, SourceSHA256: src, LexicalSHA256: lex,
+	}
+}
 
 func testManifest() ChunkManifest {
 	p := ProjectionProfile{
@@ -15,9 +28,9 @@ func testManifest() ChunkManifest {
 	m := ChunkManifest{
 		Schema: ChunkManifestSchema, SpaceID: "space-1", Projection: p,
 		CorpusWatermark: 7, ControlWatermark: 3,
-		Chunks: []ChunkManifestEntry{
-			{DocumentID: "a1", SourceSpans: []SpanRef{{EventID: "e1", Revision: 1, PartIndex: 0, Start: 0, End: 10}}, SourceSHA256: "s1", LexicalSHA256: "l1"},
-			{DocumentID: "b2", SourceSpans: []SpanRef{{EventID: "e2", Revision: 2, PartIndex: 1, Start: 5, End: 20}}, SourceSHA256: "s2", LexicalSHA256: "l2"},
+		Chunks: []ChunkDescriptor{
+			testDescriptor(p, "e1", 0, 10, hx("a"), hx("b")),
+			testDescriptor(p, "e2", 5, 20, hx("c"), hx("d")),
 		},
 	}
 	m.SHA256 = ChunkManifestSHA256(m)
@@ -25,7 +38,7 @@ func testManifest() ChunkManifest {
 }
 
 func TestChunkManifestHashGolden(t *testing.T) {
-	const want = "3a5c7542c6b0c03ad48e3271698cd598a4a016081088a2e508432c9e0944b155"
+	const want = "bb13e927cc246d978785722a4b3409ade25bdba2ec84ac9617c9e3f0c5edfe0d"
 	if got := ChunkManifestSHA256(testManifest()); got != want {
 		t.Fatalf("golden hash changed: got %s", got)
 	}
@@ -35,30 +48,38 @@ func TestChunkManifestHashProperties(t *testing.T) {
 	base := testManifest()
 	h := ChunkManifestSHA256(base)
 
-	m := base
+	m := testManifest()
 	m.SHA256 = "ignored"
 	if ChunkManifestSHA256(m) != h {
 		t.Fatal("SHA256 field must be ignored")
 	}
 
+	m = testManifest()
+	m.Chunks[0], m.Chunks[1] = m.Chunks[1], m.Chunks[0]
+	first := m.Chunks[0].DocumentID
+	if ChunkManifestSHA256(m) != h {
+		t.Fatal("input order must not change the hash")
+	}
+	if m.Chunks[0].DocumentID != first {
+		t.Fatal("input mutated")
+	}
+
 	empty := ChunkManifest{Schema: ChunkManifestSchema, SpaceID: "s"}
 	empty2 := empty
-	empty2.Chunks = []ChunkManifestEntry{}
+	empty2.Chunks = []ChunkDescriptor{}
 	empty2.Projection.Stemmers = []string{}
 	if ChunkManifestSHA256(empty) != ChunkManifestSHA256(empty2) {
 		t.Fatal("nil vs empty Chunks/Stemmers must hash equal")
 	}
 
-	a := testManifest()
+	a, b := testManifest(), testManifest()
 	a.Chunks[0].SourceSpans = nil
-	b := testManifest()
 	b.Chunks[0].SourceSpans = []SpanRef{}
 	if ChunkManifestSHA256(a) != ChunkManifestSHA256(b) {
 		t.Fatal("nil vs empty SourceSpans must hash equal")
 	}
 
 	mutations := map[string]func(*ChunkManifest){
-		"reorder":    func(m *ChunkManifest) { m.Chunks[0], m.Chunks[1] = m.Chunks[1], m.Chunks[0] },
 		"space":      func(m *ChunkManifest) { m.SpaceID = "other" },
 		"corpus":     func(m *ChunkManifest) { m.CorpusWatermark++ },
 		"control":    func(m *ChunkManifest) { m.ControlWatermark++ },
@@ -67,6 +88,7 @@ func TestChunkManifestHashProperties(t *testing.T) {
 		"docid":      func(m *ChunkManifest) { m.Chunks[0].DocumentID = "a0" },
 		"source":     func(m *ChunkManifest) { m.Chunks[0].SourceSHA256 = "x" },
 		"lexical":    func(m *ChunkManifest) { m.Chunks[1].LexicalSHA256 = "x" },
+		"drop":       func(m *ChunkManifest) { m.Chunks = m.Chunks[:1] },
 	}
 	for name, mut := range mutations {
 		m := testManifest()
@@ -77,43 +99,55 @@ func TestChunkManifestHashProperties(t *testing.T) {
 	}
 }
 
-func TestValidateChunkManifest(t *testing.T) {
-	if err := ValidateChunkManifest(testManifest()); err != nil {
+func TestValidSHA256Hex(t *testing.T) {
+	for s, want := range map[string]bool{hx("a"): true, hx("0"): true, hx("A"): false, hx("g"): false, "": false, hx("a")[1:]: false, hx("a") + "a": false} {
+		if ValidSHA256Hex(s) != want {
+			t.Errorf("%q: want %v", s, want)
+		}
+	}
+}
+
+func TestChunkManifestValidate(t *testing.T) {
+	if err := testManifest().Validate(); err != nil {
 		t.Fatalf("valid manifest: %v", err)
+	}
+	u := testManifest()
+	u.SHA256 = ""
+	u.Chunks[0], u.Chunks[1] = u.Chunks[1], u.Chunks[0]
+	if err := u.Validate(); err != nil {
+		t.Fatalf("unsorted, unsealed manifest: %v", err)
 	}
 	e := testManifest()
 	e.Chunks = nil
 	e.SHA256 = ChunkManifestSHA256(e)
-	if err := ValidateChunkManifest(e); err != nil {
+	if err := e.Validate(); err != nil {
 		t.Fatalf("empty manifest: %v", err)
 	}
 
 	cases := map[string]func(*ChunkManifest){
-		"schema":        func(m *ChunkManifest) { m.Schema = "x" },
-		"space":         func(m *ChunkManifest) { m.SpaceID = "" },
-		"projection id": func(m *ChunkManifest) { m.Projection.ID = "" },
-		"projection bad": func(m *ChunkManifest) {
-			m.Projection.Name = "changed"
+		"schema":         func(m *ChunkManifest) { m.Schema = "x" },
+		"space":          func(m *ChunkManifest) { m.SpaceID = "" },
+		"projection id":  func(m *ChunkManifest) { m.Projection.ID = "" },
+		"projection bad": func(m *ChunkManifest) { m.Projection.Name = "changed" },
+		"projection inv": func(m *ChunkManifest) { m.Projection.Chunker = "" },
+		"corpus neg":     func(m *ChunkManifest) { m.CorpusWatermark = -1 },
+		"control neg":    func(m *ChunkManifest) { m.ControlWatermark = -1 },
+		"nil spans":      func(m *ChunkManifest) { m.Chunks[0].SourceSpans = nil },
+		"two spans": func(m *ChunkManifest) {
+			s := m.Chunks[0].SourceSpans[0]
+			m.Chunks[0].SourceSpans = []SpanRef{s, s}
 		},
-		"corpus neg":  func(m *ChunkManifest) { m.CorpusWatermark = -1 },
-		"control neg": func(m *ChunkManifest) { m.ControlWatermark = -1 },
-		"doc id":      func(m *ChunkManifest) { m.Chunks[0].DocumentID = "" },
-		"nil spans":   func(m *ChunkManifest) { m.Chunks[0].SourceSpans = nil },
-		"empty spans": func(m *ChunkManifest) { m.Chunks[0].SourceSpans = []SpanRef{} },
-		"source hash": func(m *ChunkManifest) { m.Chunks[0].SourceSHA256 = "" },
-		"lex hash":    func(m *ChunkManifest) { m.Chunks[1].LexicalSHA256 = "" },
-		"unsorted":    func(m *ChunkManifest) { m.Chunks[0], m.Chunks[1] = m.Chunks[1], m.Chunks[0] },
-		"duplicate":   func(m *ChunkManifest) { m.Chunks[1].DocumentID = m.Chunks[0].DocumentID },
+		"bad span":    func(m *ChunkManifest) { m.Chunks[0].SourceSpans[0].End = 0 },
+		"source hash": func(m *ChunkManifest) { m.Chunks[0].SourceSHA256 = hx("A") },
+		"lex hash":    func(m *ChunkManifest) { m.Chunks[1].LexicalSHA256 = "short" },
+		"doc id":      func(m *ChunkManifest) { m.Chunks[0].DocumentID = hx("f") },
+		"duplicate":   func(m *ChunkManifest) { m.Chunks[1] = m.Chunks[0] },
 		"sha":         func(m *ChunkManifest) { m.SHA256 = "bad" },
 	}
 	for name, mut := range cases {
 		m := testManifest()
 		mut(&m)
-		// re-seal where the case targets a field other than the hash, so the intended check fires
-		if name != "sha" && name != "projection bad" && name != "projection id" {
-			m.SHA256 = ChunkManifestSHA256(m)
-		}
-		err := ValidateChunkManifest(m)
+		err := m.Validate()
 		if !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: want ErrInvalid, got %v", name, err)
 		}

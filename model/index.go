@@ -301,7 +301,8 @@ type BuildRequest struct {
 	Kind           GenerationKind    `json:"kind"`
 	Projection     ProjectionProfile `json:"projection"`
 	ExpectedActive string            `json:"expected_active,omitempty"`
-	// ExpectedManifestSHA256 is the ChunkManifest.SHA256 the build must reproduce. Empty
+	// ExpectedManifestSHA256 is the ChunkManifest.SHA256 the build must reproduce; it must be
+	// lowercase 64-hex (see ValidSHA256Hex) and is validated before side effects. Empty
 	// keeps the M0b behaviour; when set, the builder recomputes the canonical manifest during
 	// the scan and refuses to publish (ErrConflict, previous active generation kept) on mismatch.
 	ExpectedManifestSHA256 string `json:"expected_manifest_sha256,omitempty"`
