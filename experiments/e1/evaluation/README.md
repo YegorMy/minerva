@@ -8,7 +8,11 @@ provide production memory jobs or an automatic semantic judge.
 Before any call, agree an `e1-g2/1` manifest. It pins all source exports, a separate
 question-only file, gold commitment, private blind-seed commitment, rubric, schedule,
 extraction freeze, public model profiles and settings bytes, price table and shared
-ledger. Model-bearing CLI commands verify both the binary SHA256 and its embedded
+ledger. The owner-selected extractor for A/B is gpt-6.1-terra high/prompt;
+the common A/B/C answerer is gpt-6-luna high/prompt. Load enforces these distinct
+roles and each model's tariff key. Manifest price_key is the answerer's key;
+extraction's key is in extraction_freeze. Both use one price table, ledger and
+budget ceiling. Model-bearing CLI commands verify both the binary SHA256 and its embedded
 clean VCS revision. Build the executable from that committed source without edits.
 `eval-inspect` only checks data/profile pins offline; it does not check the binary
 or server readiness. `evaluation.ValidateGold` is a separate private offline check.

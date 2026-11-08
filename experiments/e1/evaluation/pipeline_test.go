@@ -52,6 +52,7 @@ func TestAnswerBlindScorePipeline(t *testing.T) {
 	if _, err = answerexec.Run(context.Background(), opts); err != nil {
 		t.Fatal(err)
 	}
+	checkMixedModelLedger(t, l)
 	rows, err = ReviewResults(l, o.RunDir, receipt(t, o.RunDir))
 	if err != nil {
 		t.Fatal(err)

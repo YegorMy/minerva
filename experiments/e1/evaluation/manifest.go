@@ -28,6 +28,8 @@ import (
 
 const ManifestSchema = "e1-g2/1"
 const CasesSchema = "e1-evaluation-cases/1"
+const ExtractorModel = "gpt-6.1-terra"
+const AnswererModel = "gpt-6-luna"
 
 var ErrInvalid = errors.New("e1 evaluation: invalid or incompatible artifact")
 
@@ -92,7 +94,7 @@ type Manifest struct {
 	AnswerBackoffMS          []int                   `json:"answer_backoff_ms"`
 	ProtocolErrorPolicy      string                  `json:"protocol_error_policy"`
 	PriceTable               FilePin                 `json:"price_table"`
-	PriceKey                 string                  `json:"price_key"`
+	PriceKey                 string                  `json:"price_key"` // answerer tariff; extraction has its own frozen key
 	LedgerPath               string                  `json:"ledger_path"`
 	CeilingUSD               string                  `json:"ceiling_usd"`
 }
@@ -135,13 +137,13 @@ func readPin(base string, p FilePin, max int64) ([]byte, error) {
 }
 
 // RunnerProfile builds public HTTP profile metadata without reading credentials
-// or making requests. E1-synth uses the explicitly chosen OpenAI Luna profile.
+// or making requests. Load binds the two chosen models to their distinct roles.
 func RunnerProfile(raw []byte) (runner.Profile, error) {
 	s, err := runnerconfig.Parse(raw)
 	if err != nil {
 		return runner.Profile{}, err
 	}
-	if s.Provider != runnerconfig.ProviderOpenAICompatible || strings.TrimRight(s.BaseURL, "/") != "https://api.openai.com/v1" || s.Model != "gpt-6-luna" || s.ReasoningEffort != "high" || s.SchemaMode != runner.SchemaModePrompt {
+	if s.Provider != runnerconfig.ProviderOpenAICompatible || strings.TrimRight(s.BaseURL, "/") != "https://api.openai.com/v1" || (s.Model != ExtractorModel && s.Model != AnswererModel) || s.ReasoningEffort != "high" || s.SchemaMode != runner.SchemaModePrompt {
 		return runner.Profile{}, invalid()
 	}
 	b, err := runnerconfig.New(s, runnerconfig.Options{AllowHosted: true, LookupEnv: func(string) (string, bool) { return "profile-only-no-call", true }})
@@ -298,7 +300,7 @@ func Load(path string) (*Loaded, error) {
 		}
 	}
 	profile, err := RunnerProfile(l.Extract.Settings)
-	if err != nil || !reflect.DeepEqual(profile, m.ExtractionProfile) {
+	if err != nil || profile.Model != ExtractorModel || !reflect.DeepEqual(profile, m.ExtractionProfile) || l.Extract.PriceKey != "openai/"+profile.Model {
 		return nil, invalid()
 	}
 	l.AnswerSettings, err = readPin(l.Dir, m.AnswerSettings, 64<<10)
@@ -306,15 +308,19 @@ func Load(path string) (*Loaded, error) {
 		return nil, err
 	}
 	profile, err = RunnerProfile(l.AnswerSettings)
-	if err != nil || !reflect.DeepEqual(profile, m.AnswerProfile) {
+	if err != nil || profile.Model != AnswererModel || !reflect.DeepEqual(profile, m.AnswerProfile) || m.PriceKey != "openai/"+profile.Model {
 		return nil, invalid()
 	}
-	// The shared ledger and tariff are identical to extraction, not a fresh per-stage budget.
+	// Both roles share the same table, ledger and ceiling, but use model-bound
+	// tariff keys. The answerer must never be charged under the extractor's key.
 	l.PriceBytes, err = readPin(l.Dir, m.PriceTable, 1<<20)
 	if err != nil {
 		return nil, err
 	}
-	if m.PriceTable.SHA256 != l.Extract.PriceSHA256 || m.PriceKey != l.Extract.PriceKey || m.CeilingUSD != l.Extract.Budget.CeilingUSD || resolve(l.Dir, m.LedgerPath) != resolve(l.Extract.Dir, l.Extract.Budget.LedgerPath) {
+	if m.PriceTable.SHA256 != l.Extract.PriceSHA256 || m.CeilingUSD != l.Extract.Budget.CeilingUSD || resolve(l.Dir, m.LedgerPath) != resolve(l.Extract.Dir, l.Extract.Budget.LedgerPath) {
+		return nil, invalid()
+	}
+	if _, ok := l.Extract.PriceTable.Models[m.PriceKey]; !ok {
 		return nil, invalid()
 	}
 	l.Rubric, err = readPin(l.Dir, m.Rubric, 64<<10)
