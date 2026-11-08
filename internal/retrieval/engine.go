@@ -113,6 +113,9 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 	if err = policy.Authorize(ctx, nil, policy.Request{Auth: auth, SpaceID: req.SpaceID, Operation: policy.IndexRebuild}); err != nil {
 		return gen, err
 	}
+	if req.ExpectedManifestSHA256 != "" && !model.ValidSHA256Hex(req.ExpectedManifestSHA256) {
+		return gen, model.ErrInvalid
+	}
 	if req.Kind != model.GenerationLexical && req.Kind != model.GenerationVector {
 		return gen, model.ErrInvalid
 	}
@@ -166,6 +169,10 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 		}
 		gen.State, gen.FailReason = model.GenerationFailed, reason
 	}()
+	var collector *manifestCollector
+	if req.ExpectedManifestSHA256 != "" {
+		collector = newManifestCollector(req.SpaceID, projector.profile, gen.CorpusWatermark, gen.ControlWatermark)
+	}
 	seal := model.Seal{}
 	cur := model.SourceCursor{}
 	for {
@@ -193,6 +200,11 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 				raw := make([]string, 0, end-begin)
 				ids := make([]string, 0, end-begin)
 				for _, chunk := range chunks[begin:end] {
+					if collector != nil {
+						if err = collector.add(chunk.Document); err != nil {
+							return gen, err
+						}
+					}
 					docs = append(docs, chunk.Document)
 					raw = append(raw, chunk.Source)
 					ids = append(ids, chunk.Document.ID)
@@ -221,6 +233,15 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 			return gen, fmt.Errorf("non-progressing source cursor: %w", model.ErrInvalid)
 		}
 		cur = *batch.Next
+	}
+	if collector != nil {
+		manifest, manifestErr := collector.finish()
+		if manifestErr != nil {
+			return gen, manifestErr
+		}
+		if manifest.SHA256 != req.ExpectedManifestSHA256 {
+			return gen, fmt.Errorf("chunk manifest changed: %w", model.ErrConflict)
+		}
 	}
 	if err = e.store.PublishGeneration(ctx, auth, req.SpaceID, gen.ID, req.ExpectedActive, seal); err != nil {
 		return gen, err

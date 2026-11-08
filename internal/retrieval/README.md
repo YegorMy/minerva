@@ -75,3 +75,21 @@ counts. Exact FTS is live; a source change during a search is reported in covera
 `embed/fake` is only a deterministic contract adapter. Its results must never be
 reported as multilingual semantic retrieval quality. B3 quality evaluation needs
 a separately selected real embedding profile and a fixed corpus/chunk manifest.
+
+## Shared chunk manifest
+
+`Engine.Manifest` (public wrapper `Service.PlanEvidenceIndex`) performs a complete
+owner-authorized scan without registering profiles or creating generations. It
+uses the same projector as Build, checks every source epoch and rechecks the
+watermarks after EOF. The result contains a full projection profile and sorted
+chunk descriptors with exact spans and source/lexical hashes; it contains no text.
+The shared model helper fixes its canonical encoding and SHA-256.
+
+`BuildRequest.ExpectedManifestSHA256`, when nonempty, pins that exact source set,
+projection and epoch. Build computes the manifest from the documents it actually
+writes, compares before publishing, and retains the old active generation on
+mismatch. Invalid digest syntax fails before side effects. Manifest planning and
+pinned builds cap descriptors at 100,000 entries and 64 MiB of summed descriptor
+JSON bytes; they fail rather than skip excess entries. Ordinary unpinned M0b
+builds retain their existing limits. A failed pinned build may already have made
+embedding calls; provider work is not rolled back.
