@@ -360,7 +360,7 @@ func (e *engine) runTask(ctx context.Context, t task, ts *artifact.TaskState) er
 				"error_code": string(out.code), "http_status": out.http})
 		}
 		if backoff {
-			waits = trailingBackoffs(ts)
+			waits = countBackoffs(ts)
 			if remaining := e.cooldown(*resumed, ts.Started[used-1], waits-1); remaining > 0 {
 				if err := e.sleep(ctx, t, out, remaining); err != nil {
 					e.count(func(r *Report) { r.NotDispatched++ })
@@ -444,18 +444,17 @@ func outcomeOf(f artifact.AttemptFinished) outcome {
 	return o
 }
 
-// trailingBackoffs counts the consecutive final attempts of a task that called for a backoff.
-func trailingBackoffs(ts *artifact.TaskState) int {
+// countBackoffs counts all finished attempts of a task that called for a backoff: the live
+// loop and a resume both derive the wait ordinal from it, so an intervening non-backoff failure
+// does not reset the schedule.
+func countBackoffs(ts *artifact.TaskState) int {
 	n := 0
-	for i := len(ts.Started) - 1; i >= 0; i-- {
-		f, ok := ts.Finished[ts.Started[i].AttemptID]
-		if !ok {
-			break
+	for _, st := range ts.Started {
+		if f, ok := ts.Finished[st.AttemptID]; ok {
+			if _, b := classify(outcomeOf(f)); b {
+				n++
+			}
 		}
-		if _, b := classify(outcomeOf(f)); !b {
-			break
-		}
-		n++
 	}
 	return n
 }
