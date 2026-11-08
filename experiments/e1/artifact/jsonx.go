@@ -167,16 +167,28 @@ func SafeRel(p string) error {
 	return nil
 }
 
-// ReadFileLimited reads a regular file of at most max bytes. The limit is enforced on the
-// opened descriptor, not on a prior stat.
+// ReadFileLimited reads a regular file of at most max bytes. A symlink as the final path
+// component is refused (lstat plus O_NOFOLLOW); the limit is enforced on the opened
+// descriptor, not on a prior stat. For files inside a run or export directory use ReadInside,
+// which also refuses symlinked parent components.
 func ReadFileLimited(path string, max int64) ([]byte, error) {
-	f, err := os.Open(path)
+	if st, err := os.Lstat(path); err != nil {
+		return nil, err
+	} else if st.Mode()&os.ModeSymlink != 0 {
+		return nil, formatErr("symlinked file")
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 	return readLimited(f, max)
 }
+
+// ErrTooLarge is returned (wrapping ErrFormat) when a file exceeds its byte limit. The size
+// is checked on the opened descriptor before anything is read; a file that grows while being
+// read is cut off after max+1 bytes.
+var ErrTooLarge = fmt.Errorf("%w: file too large", ErrFormat)
 
 func readLimited(f *os.File, max int64) ([]byte, error) {
 	st, err := f.Stat()
@@ -186,12 +198,15 @@ func readLimited(f *os.File, max int64) ([]byte, error) {
 	if !st.Mode().IsRegular() {
 		return nil, formatErr("not a regular file")
 	}
+	if st.Size() > max {
+		return nil, fmt.Errorf("%w (limit %d bytes)", ErrTooLarge, max)
+	}
 	b, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(b)) > max {
-		return nil, formatErr("file exceeds %d bytes", max)
+		return nil, fmt.Errorf("%w (limit %d bytes)", ErrTooLarge, max)
 	}
 	return b, nil
 }
@@ -234,7 +249,7 @@ func WriteFileSync(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), DirMode); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, FileMode)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, FileMode)
 	if err != nil {
 		return err
 	}
