@@ -270,7 +270,7 @@ func TestResponseViolations(t *testing.T) {
 			if err == nil || s != nil || !errors.Is(err, model.ErrInvalid) {
 				t.Fatalf("want ErrInvalid, got %v %v", s, err)
 			}
-			strict := name == "malformed" || name == "duplicate key" || name == "trailing" || name == "not json"
+			strict := name == "malformed" || name == "huge score" || name == "duplicate key" || name == "trailing" || name == "not json"
 			if strings.Contains(err.Error(), canary) || (strict && u.TotalTokens != nil) || (!strict && ptr(u.TotalTokens) != 20) || ptr(u.Calls) != 1 {
 				t.Fatalf("err %q usage %+v", err, u)
 			}
@@ -426,7 +426,7 @@ func TestProfile(t *testing.T) {
 	}
 	if p.ID != model.RerankerProfileID(p) || p.ID == "" || p.PairBound != PairBound || p.Provider != "omlx" ||
 		p.Framing != "xlmr-pair/1" || p.Instruction != "" || p.ScoreConvention != "probability" ||
-		p.TruncationPolicy != "reject" || p.AdapterVersion != "rerank-omlx/1" || p.MaxPairTokens != 8192 {
+		p.TruncationPolicy != "reject" || p.AdapterVersion != "rerank-omlx/1;grouping=bytes-greedy/1" || p.MaxPairTokens != 8192 {
 		t.Fatalf("%+v", p)
 	}
 	r2, _ := New(cfg("http://127.0.0.1:2", 8192)) // base URL is not part of the profile
