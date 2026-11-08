@@ -288,7 +288,18 @@ func parse(res proc.Result, native bool) runner.Completion {
 			actual = k
 		}
 	}
+	pos := func(raw json.RawMessage) bool { n := count(raw); return n != nil && *n > 0 }
 	switch {
+	// Positive evidence of activity or a safety stop is rejected for every mode and stop_reason.
+	case pos(r.Usage.ServerTool.WebSearch) || pos(r.Usage.ServerTool.WebFetch) || pos(r.SubagentStats.Spawned):
+		c := fail(runner.CodeToolCall, "claude reported server tool or subagent activity")
+		c.ActualModel = actual
+		return c
+	case pos(r.SafetyStops):
+		// Safety stops are the model/provider declining to continue, so they map to refusal.
+		c := fail(runner.CodeRefusal, "claude reported safety stops")
+		c.ActualModel = actual
+		return c
 	case len(r.PermissionDenials) > 0 || (r.StopReason == "tool_use" && !(native && r.cleanStructuredToolUse())):
 		c := fail(runner.CodeToolCall, "tool use or permission request denied")
 		c.ActualModel = actual
