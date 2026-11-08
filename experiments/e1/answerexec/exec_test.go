@@ -770,3 +770,22 @@ func TestVerifiedResultsDetectsChangedSnapshot(t *testing.T) {
 		t.Fatal("different snapshot accepted")
 	}
 }
+
+func TestVerifiedResultsBindsStartedFingerprint(t *testing.T) {
+	e := setup(t)
+	e.opts.Tasks = e.opts.Tasks[:1]
+	if _, err := e.run(&fakeBackend{fn: e.good()}); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := readJournal(e.runDir, 1<<20)
+	var fp string
+	for _, ts := range st.tasks {
+		fp = ts.started[0].Fingerprint
+	}
+	jp := filepath.Join(e.runDir, JournalName)
+	j, _ := os.ReadFile(jp)
+	os.WriteFile(jp, []byte(strings.Replace(string(j), fp, strings.Repeat("0", 64), 1)), 0o600)
+	if _, err := VerifiedResults(e.opts); err == nil {
+		t.Fatal("a stored result whose started fingerprint differs from the recomputed one was verified")
+	}
+}
