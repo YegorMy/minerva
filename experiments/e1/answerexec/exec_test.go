@@ -267,6 +267,7 @@ func TestProtocolErrorsAreRecordedAndRetried(t *testing.T) {
 func crash(t *testing.T, e *env) {
 	t.Helper()
 	e.opts.Tasks = e.opts.Tasks[:1]
+	e.opts.Concurrency = 1 // execution policy is part of the run identity
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	be := &fakeBackend{fn: func(int, runner.Request) runner.Completion {
@@ -274,7 +275,7 @@ func crash(t *testing.T, e *env) {
 		return httpFail(500)
 	}}
 	o := e.opts
-	o.Backend, o.Concurrency = be, 1
+	o.Backend = be
 	Run(ctx, o)
 	st, err := readJournal(e.runDir, 1<<20)
 	if err != nil || len(st.tasks) != 1 {
@@ -787,5 +788,96 @@ func TestVerifiedResultsBindsStartedFingerprint(t *testing.T) {
 	os.WriteFile(jp, []byte(strings.Replace(string(j), fp, strings.Repeat("0", 64), 1)), 0o600)
 	if _, err := VerifiedResults(e.opts); err == nil {
 		t.Fatal("a stored result whose started fingerprint differs from the recomputed one was verified")
+	}
+}
+
+func TestJournalRowsBoundToPlanAndRun(t *testing.T) {
+	type mut struct {
+		field  string
+		to     any
+		inCost bool
+	}
+	for _, m := range []mut{
+		{"task_id", strings.Repeat("1", 64), false}, {"attempt_id", "a-forged", false}, {"case_id", "forged", false}, {"arm", "Z", false},
+		{"replicate_id", "r9", false}, {"fingerprint", strings.Repeat("2", 64), false}, {"payload_sha256", strings.Repeat("3", 64), false},
+		{"request_sha256", strings.Repeat("4", 64), false}, {"config_sha256", strings.Repeat("5", 64), false},
+		{"model", "forged-model", false}, {"provider", "forged", false}, {"price_table_sha256", strings.Repeat("6", 64), true},
+	} {
+		e := setup(t)
+		e.opts.Tasks = e.opts.Tasks[:1]
+		if _, err := e.run(&fakeBackend{fn: e.good()}); err != nil {
+			t.Fatal(err)
+		}
+		jp := filepath.Join(e.runDir, JournalName)
+		raw, _ := os.ReadFile(jp)
+		lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+		done := false
+		for i, l := range lines {
+			var row map[string]any
+			json.Unmarshal([]byte(l), &row)
+			target := row
+			if m.inCost {
+				c, _ := row["cost"].(map[string]any)
+				target = c
+			}
+			if _, ok := target[m.field]; ok && !done {
+				target[m.field] = m.to
+				b, _ := json.Marshal(row)
+				lines[i] = string(b)
+				done = true
+			}
+		}
+		if !done {
+			t.Fatalf("%s absent", m.field)
+		}
+		os.WriteFile(jp, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+		if _, err := VerifiedResults(e.opts); err == nil {
+			t.Errorf("%s: tampered row verified", m.field)
+		}
+		be := &fakeBackend{fn: e.good()}
+		if _, err := e.run(be); err == nil || be.Calls() != 0 {
+			t.Errorf("%s: resume accepted a tampered row (%v)", m.field, err)
+		}
+	}
+}
+
+func TestExecutionPolicyIsRunIdentity(t *testing.T) {
+	e := setup(t)
+	if _, err := e.run(&fakeBackend{fn: e.good()}); err != nil {
+		t.Fatal(err)
+	}
+	o := e.opts
+	o.Concurrency = 3
+	if _, err := VerifiedResults(o); err == nil {
+		t.Fatal("changed concurrency accepted")
+	}
+	o = e.opts
+	o.Backoff = nil // defaults are a different effective schedule than the test's
+	if _, err := VerifiedResults(o); err == nil {
+		t.Fatal("changed backoff accepted")
+	}
+}
+
+func TestTerminalRowPrecedesLedgerWrite(t *testing.T) {
+	e := setup(t)
+	e.opts.Tasks = e.opts.Tasks[:1]
+	// make the ledger unusable before the first settle: the attempt must still be terminal in the journal
+	be := &fakeBackend{fn: func(n int, r runner.Request) runner.Completion {
+		os.Rename(e.opts.LedgerPath, e.opts.LedgerPath+".saved")
+		os.Mkdir(e.opts.LedgerPath, 0o700)
+		return e.good()(n, r)
+	}}
+	_, err := e.run(be)
+	if err == nil {
+		t.Fatal("ledger failure ignored")
+	}
+	rs, rerr := Results(e.runDir)
+	if rerr != nil || rs[0].Status != StatusAccepted {
+		t.Fatalf("terminal row missing after ledger failure: %+v %v", rs, rerr)
+	}
+	// the reservation stays open in the saved ledger (conservative)
+	tot, _ := artifact.OpenLedger(e.opts.LedgerPath + ".saved").Totals()
+	if tot.OpenCount != 1 || tot.Settled != 0 {
+		t.Fatalf("%+v", tot)
 	}
 }

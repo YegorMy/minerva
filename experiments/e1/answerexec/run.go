@@ -27,7 +27,7 @@ type engine struct {
 	o               Options
 	run             RunFile
 	plan            Plan
-	byKey           map[string]Task
+	byKey           map[harness.CaseKey]Task
 	be              runner.Backend
 	profile         runner.Profile
 	table           *artifact.PriceTable
@@ -100,7 +100,7 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 	if err := bindPriceKey(o.PriceKey, settings); err != nil {
 		return nil, err
 	}
-	e := &engine{o: o, table: table, ceiling: ceiling, now: o.Now, byKey: map[string]Task{}}
+	e := &engine{o: o, table: table, ceiling: ceiling, now: o.Now, byKey: map[harness.CaseKey]Task{}}
 	if e.now == nil {
 		e.now = time.Now
 	}
@@ -131,7 +131,7 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 	e.rep.RunID = e.run.RunID
 	e.rep.Tasks = len(o.Tasks)
 	for _, t := range o.Tasks {
-		e.byKey[keyStr(t.Key)] = t
+		e.byKey[t.Key] = t
 	}
 
 	if e.jr, err = openJournal(o.RunDir); err != nil {
@@ -142,6 +142,11 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 	st, err := readJournal(o.RunDir, defaultLimits.JournalBytes)
 	if err != nil {
 		return nil, err
+	}
+	if st.torn == nil {
+		if err := checkJournal(e.run, e.plan, st); err != nil {
+			return nil, err
+		}
 	}
 	if err := e.resolveDangling(st); err != nil {
 		return nil, err
@@ -157,7 +162,7 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 			var r Result
 			err := fillResult(o.RunDir, defaultLimits, &r, ts)
 			if err == nil {
-				_, err = revalidate(o.RunDir, defaultLimits, e.profile, e.byKey[keyStr(pt.key())], tid, ts)
+				_, err = revalidate(o.RunDir, defaultLimits, e.profile, e.byKey[pt.key()], tid, ts)
 			}
 			if err != nil {
 				rep := e.rep
@@ -207,8 +212,6 @@ feed:
 	}
 	return &rep, ctx.Err()
 }
-
-func keyStr(k harness.CaseKey) string { return k.CaseID + "\x00" + k.Arm + "\x00" + k.ReplicateID }
 
 func lenientSettings(b []byte) (runnerconfig.Settings, error) {
 	var s runnerconfig.Settings
@@ -378,7 +381,7 @@ func (e *engine) runTask(ctx context.Context, pt PlanTask, tid string, ts *taskS
 			}
 		}
 	}
-	task := e.byKey[keyStr(pt.key())]
+	task := e.byKey[pt.key()]
 	for ; used < e.o.MaxAttempts; used++ {
 		if ctx.Err() != nil {
 			e.count(func(r *Report) { r.NotDispatched++ })
@@ -427,7 +430,10 @@ func (e *engine) attempt(ctx context.Context, task Task, pt PlanTask, tid string
 	if fp != pt.Fingerprint || prep.PayloadSHA256() != pt.PayloadSHA256 {
 		return outcome{}, fmt.Errorf("%w: prepared request differs from the plan", ErrPlanMismatch)
 	}
-	reqSHA, _ := artifact.HashArray("e1-answer-request/1", artifact.SHA256Hex([]byte(req.Instructions)), artifact.SHA256Hex([]byte(req.Input)), artifact.SHA256Hex(req.Schema))
+	reqSHA := requestSHA(req)
+	if reqSHA != pt.RequestSHA256 {
+		return outcome{}, fmt.Errorf("%w: prepared request differs from the plan", ErrPlanMismatch)
+	}
 	rid, err := artifact.ReservationID(e.run.RunID, aid)
 	if err != nil {
 		return outcome{}, err
@@ -486,11 +492,11 @@ func (e *engine) attempt(ctx context.Context, task Task, pt PlanTask, tid string
 	if runErr != nil && fin.ErrorClass == "" {
 		fin.Status, fin.ErrorClass = stFailed, string(runner.CodeInvalidRequest)
 	}
-	var acct error
-	fin.Cost, acct = e.settle(rid, result)
-	if err := e.jr.appendFinished(fin); err != nil { // the true outcome is durable first
+	fin.Cost = e.cost(result)
+	if err := e.jr.appendFinished(fin); err != nil { // the true outcome is durable before any ledger write
 		return outcome{}, err
 	}
+	acct := e.account(rid, result, fin.Cost)
 	e.count(func(r *Report) {
 		switch fin.Status {
 		case stAccepted:
@@ -512,9 +518,23 @@ func (e *engine) attempt(ctx context.Context, task Task, pt PlanTask, tid string
 	return outcomeOf(fin), nil
 }
 
-// settle closes the ledger entry of an attempt and returns its cost record. Unknown cost keeps
-// a metered reservation open; a confirmed zero provider requests releases it.
-func (e *engine) settle(rid string, r runner.Result) (artifact.CostRecord, error) {
+// cost is the pure cost record of an attempt: derived price, subscription marker or a
+// confirmed zero. Unknown cost is recorded as unknown, never as zero.
+func (e *engine) cost(r runner.Result) artifact.CostRecord {
+	if e.sub {
+		return e.unknownCost("subscription_billing")
+	}
+	if r.Usage.ProviderRequests != nil && *r.Usage.ProviderRequests == 0 {
+		z := artifact.Money(0).String()
+		return artifact.CostRecord{DerivedUSD: &z, PriceTableSHA256: e.run.PriceTableSHA256, BillableBuckets: &artifact.BillableBuckets{Tier: "standard"}}
+	}
+	return artifact.DeriveCost(e.table, e.run.PriceTableSHA256, e.o.PriceKey, r.Usage)
+}
+
+// account closes the ledger entry after the terminal row is durable: subscription usage,
+// release after a confirmed zero spend, settle at the known cost; unknown cost keeps the
+// metered reservation open. A crash before this leaves the reservation open (conservative).
+func (e *engine) account(rid string, r runner.Result, c artifact.CostRecord) error {
 	u := r.Usage
 	if e.sub {
 		var eq *artifact.Money
@@ -523,19 +543,15 @@ func (e *engine) settle(rid string, r runner.Result) (artifact.CostRecord, error
 				eq = &v
 			}
 		}
-		err := e.ledger.FinishSubscriptionCall(rid, artifact.SubscriptionUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CLIEquivalentUSD: eq})
-		return e.unknownCost("subscription_billing"), err
+		return e.ledger.FinishSubscriptionCall(rid, artifact.SubscriptionUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CLIEquivalentUSD: eq})
 	}
 	if u.ProviderRequests != nil && *u.ProviderRequests == 0 {
-		err := e.ledger.Release(rid)
-		z := artifact.Money(0).String()
-		return artifact.CostRecord{DerivedUSD: &z, PriceTableSHA256: e.run.PriceTableSHA256, BillableBuckets: &artifact.BillableBuckets{Tier: "standard"}}, err
+		return e.ledger.Release(rid)
 	}
-	c := artifact.DeriveCost(e.table, e.run.PriceTableSHA256, e.o.PriceKey, u)
 	if m, ok := c.Known(); ok {
-		return c, e.ledger.Settle(rid, m)
+		return e.ledger.Settle(rid, m) // includes ErrBoundBreach
 	}
-	return c, nil
+	return nil
 }
 
 var cliUSD = regexp.MustCompile(`cli_reported_usd_equivalent=([0-9]+(?:\.[0-9]+)?)`)
@@ -611,7 +627,15 @@ func deriveIdentity(o Options, profile runner.Profile) (identity, error) {
 	id.run = RunFile{Schema: RunSchema, FreezeSHA256: o.FreezeSHA256, Stage: o.Stage, PlanSHA256: artifact.SHA256Hex(id.planBytes),
 		SettingsSHA256: artifact.SHA256Hex(o.RunnerSettings), ProfileSHA256: pSHA, PriceTableSHA256: tableSHA, PriceKey: o.PriceKey,
 		InstructionsSHA256: artifact.SHA256Hex([]byte(instr)), SchemaSHA256: artifact.SHA256Hex(schema), LedgerPath: o.LedgerPath,
-		CeilingUSD: ceiling.String(), SubscriptionMaxCalls: o.SubscriptionMaxCalls, MaxAttempts: o.MaxAttempts, TimeoutMS: o.Timeout.Milliseconds()}
+		CeilingUSD: ceiling.String(), SubscriptionMaxCalls: o.SubscriptionMaxCalls, MaxAttempts: o.MaxAttempts, TimeoutMS: o.Timeout.Milliseconds(),
+		Concurrency: o.Concurrency}
+	sched := o.Backoff
+	if sched == nil {
+		sched = DefaultBackoff
+	}
+	for _, d := range sched {
+		id.run.BackoffMS = append(id.run.BackoffMS, d.Milliseconds())
+	}
 	h, _ := artifact.HashArray("e1-answer-run-id/1", id.run.FreezeSHA256, id.run.PlanSHA256, id.run.SettingsSHA256, id.run.ProfileSHA256,
 		id.run.PriceTableSHA256, id.run.PriceKey, id.run.Stage)
 	id.run.RunID = h[:32]

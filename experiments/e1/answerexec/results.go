@@ -64,6 +64,9 @@ func collect(runDir string, lim ResultsLimits, verify func(pt PlanTask, tid stri
 	if st.torn != nil {
 		return nil, run, plan, fmt.Errorf("%w: journal has a torn tail; resume the run to repair it", artifact.ErrFormat)
 	}
+	if err := checkJournal(run, plan, st); err != nil {
+		return nil, run, plan, err
+	}
 	out := make([]Result, 0, len(plan.Tasks))
 	seen := map[string]bool{}
 	for _, pt := range plan.Tasks {
@@ -279,12 +282,12 @@ func VerifiedResults(o Options) ([]Result, error) {
 	if artifact.SHA256Hex(stored) != artifact.SHA256Hex(id.planBytes) {
 		return nil, fmt.Errorf("%w: plan file differs: %w", ErrPlanMismatch, artifact.ErrFormat)
 	}
-	byKey := map[string]Task{}
+	byKey := map[harness.CaseKey]Task{}
 	for _, t := range o.Tasks {
-		byKey[keyStr(t.Key)] = t
+		byKey[t.Key] = t
 	}
 	rs, _, _, err := collect(o.RunDir, defaultLimits, func(pt PlanTask, tid string, ts *taskState, r *Result) error {
-		ans, err := revalidate(o.RunDir, defaultLimits, o.ExpectedProfile, byKey[keyStr(pt.key())], tid, ts)
+		ans, err := revalidate(o.RunDir, defaultLimits, o.ExpectedProfile, byKey[pt.key()], tid, ts)
 		if err != nil {
 			return err
 		}
