@@ -12,7 +12,6 @@
 package answerexec
 
 import (
-	"context"
 	"errors"
 	"time"
 
@@ -40,9 +39,6 @@ const (
 	DefaultTimeout     = 300 * time.Second
 	DefaultConcurrency = 2
 )
-
-// ErrNotImplemented marks checkpoint stubs.
-var ErrNotImplemented = errors.New("answerexec: not implemented")
 
 // ErrPlanMismatch is returned (wrapping artifact.ErrFormat) when an existing run directory
 // differs from the supplied plan, freeze, settings, profile, price or ledger policy.
@@ -124,14 +120,6 @@ type Report struct {
 	TornTail         *artifact.TornTail
 }
 
-// Run executes or resumes the plan. It writes the immutable run descriptor and plan on
-// first use, refuses any mismatch on resume (ErrPlanMismatch), resolves attempts left
-// dangling by a crash as unknown/unresolved_after_restart (their reservation is kept),
-// verifies every accepted answer before dispatching anything, and then runs the remaining
-// tasks with bounded concurrency. Ledger errors are fatal only after the model result is
-// durable. It returns the Report even when it returns an error.
-func Run(ctx context.Context, o Options) (*Report, error) { return nil, ErrNotImplemented }
-
 // Status is the terminal state of one planned Key (the frozen denominator).
 type Status string
 
@@ -159,19 +147,9 @@ type Result struct {
 	Cost            artifact.CostRecord
 }
 
-// Results reads a run directory read-only and returns one Result per planned Key, in plan
-// order. It verifies the descriptor, plan hash, journal and every accepted answer file
-// (bounded, symlink-free reads); any defect is an error, never a silently missing result.
-func Results(runDir string) ([]Result, error) { return nil, ErrNotImplemented }
-
 // ResultsLimits are per-file byte limits for Results.
 type ResultsLimits struct {
 	JournalBytes, PlanBytes, AnswerBytes int64
-}
-
-// ResultsWithLimits is Results with explicit limits (enforced before parsing).
-func ResultsWithLimits(runDir string, lim ResultsLimits) ([]Result, error) {
-	return nil, ErrNotImplemented
 }
 
 // Summary describes a run directory without any answer text.
@@ -191,6 +169,3 @@ type Summary struct {
 	AccountingErrors  int
 	RetryBackoffs     int
 }
-
-// Summarize builds a Summary from a run directory.
-func Summarize(runDir string) (*Summary, error) { return nil, ErrNotImplemented }
