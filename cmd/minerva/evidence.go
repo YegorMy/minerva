@@ -1,142 +1,40 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
-	"net"
-	"net/url"
-	"os"
-	"regexp"
 	"sync"
 	"time"
 
 	"aluna/minerva"
 	"aluna/minerva/embed"
-	"aluna/minerva/embed/openaicompat"
-	"aluna/minerva/embed/voyage"
+	"aluna/minerva/embed/config"
 	"aluna/minerva/model"
-)
-
-const maxEmbeddingConfig = 64 << 10
-
-var envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
-// embeddingConfig is the on-disk embedding profile. It holds public model metadata and an
-// environment variable NAME, never a key.
-type embeddingConfig struct {
-	Provider         string `json:"provider"`
-	BaseURL          string `json:"base_url"`
-	Model            string `json:"model"`
-	ModelRevision    string `json:"model_revision"`
-	Dimensions       int    `json:"dimensions"`
-	Normalized       bool   `json:"normalized"`
-	Tokenizer        string `json:"tokenizer"`
-	MaxTokens        int    `json:"max_tokens"`
-	MaxInputRunes    int    `json:"max_input_runes"`
-	TruncationTokens int    `json:"truncation_tokens"`
-	QueryPrep        string `json:"query_prep"`
-	DocumentPrep     string `json:"document_prep"`
-	APIKeyEnv        string `json:"api_key_env"`
-}
-
-const (
-	providerOpenAICompat = "openai-compatible"
-	providerVoyage       = "voyage"
 )
 
 // loadEmbedder reads and validates the config, applies the privacy guard and builds the
 // embedder. It performs no network call and never opens the data directory. purpose is
 // "build" or "search" and only shapes the refusal text.
 func loadEmbedder(path string, allowHosted bool, purpose string) (embed.Embedder, error) {
-	cfg, err := readEmbeddingConfig(path)
+	cfg, err := config.Read(path)
 	if err != nil {
 		return nil, err
 	}
-	if cfg.APIKeyEnv != "" && !envNamePattern.MatchString(cfg.APIKeyEnv) {
-		return nil, errors.New("embedding config: api_key_env must be an environment variable NAME")
-	}
-	hosted := false
-	switch cfg.Provider {
-	case providerVoyage:
-		hosted = true
-		if cfg.BaseURL != "" || cfg.ModelRevision != "" || cfg.Normalized || cfg.Tokenizer != "" || cfg.MaxTokens != 0 || cfg.MaxInputRunes != 0 || cfg.TruncationTokens != 0 || cfg.QueryPrep != "" || cfg.DocumentPrep != "" {
-			return nil, errors.New("embedding config: voyage accepts only provider, model, dimensions and api_key_env")
-		}
-	case providerOpenAICompat:
-		u, err := url.Parse(cfg.BaseURL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
-			return nil, errors.New("embedding config: base_url must be an http(s) URL without credentials")
-		}
-		hosted = !isLoopbackHost(u.Hostname())
-	default:
-		return nil, errors.New("embedding config: provider must be openai-compatible or voyage")
-	}
-	if hosted && !allowHosted {
+	e, err := config.New(cfg, config.Options{AllowHosted: allowHosted})
+	if errors.Is(err, config.ErrHosted) {
 		what := "the query text"
 		if purpose == "build" {
 			what = "the archive text (conversation content)"
 		}
 		return nil, fmt.Errorf("embedding config targets a remote service and would send %s off this machine; pass --allow-hosted only if you accept that", what)
 	}
-	if cfg.Provider == providerVoyage {
-		e, err := voyage.New(voyage.Config{Model: cfg.Model, Dimensions: cfg.Dimensions, APIKeyEnv: cfg.APIKeyEnv})
-		if err != nil {
-			return nil, errors.New("embedding config: invalid voyage settings or API key environment variable is unset")
-		}
-		return e, nil
-	}
-	e, err := openaicompat.New(openaicompat.Config{
-		BaseURL: cfg.BaseURL, Provider: providerOpenAICompat, Model: cfg.Model, ModelRevision: cfg.ModelRevision,
-		Dimensions: cfg.Dimensions, Normalized: cfg.Normalized, Tokenizer: cfg.Tokenizer, MaxTokens: cfg.MaxTokens,
-		QueryPrep: cfg.QueryPrep, DocumentPrep: cfg.DocumentPrep, MaxInputRunes: cfg.MaxInputRunes,
-		TruncationTokens: cfg.TruncationTokens, APIKeyEnv: cfg.APIKeyEnv,
-	})
 	if err != nil {
-		return nil, errors.New("embedding config: invalid openai-compatible settings or API key environment variable is unset")
+		return nil, err
 	}
 	return e, nil
-}
-
-func isLoopbackHost(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
-func readEmbeddingConfig(path string) (embeddingConfig, error) {
-	var cfg embeddingConfig
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return cfg, errors.New("embedding config must be a readable regular JSON file")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return cfg, errors.New("cannot open embedding config")
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, maxEmbeddingConfig+1))
-	if err != nil {
-		return cfg, errors.New("cannot read embedding config")
-	}
-	if len(b) > maxEmbeddingConfig {
-		return cfg, errors.New("embedding config exceeds 64 KiB")
-	}
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&cfg); err != nil {
-		return cfg, errors.New("invalid embedding config JSON; see evidence build --help")
-	}
-	if err := d.Decode(new(any)); err != io.EOF {
-		return cfg, errors.New("unexpected trailing embedding config JSON")
-	}
-	return cfg, nil
 }
 
 // usageEmbedder sums provider usage through the public Embedder contract. Input tokens are

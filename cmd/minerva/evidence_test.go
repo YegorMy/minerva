@@ -1,6 +1,7 @@
 package main
 
 import (
+	"aluna/minerva/embed/config"
 	"aluna/minerva/model"
 	"bytes"
 	"context"
@@ -274,7 +275,7 @@ func TestEvidenceBadInvocationsAndConfigs(t *testing.T) {
 
 func TestShippedExampleConfigsParse(t *testing.T) {
 	for _, name := range []string{"bge-m3-omlx.example.json", "voyage-4.example.json"} {
-		if _, err := readEmbeddingConfig(filepath.Join("..", "..", "testdata", "embedding", name)); err != nil {
+		if _, err := config.Read(filepath.Join("..", "..", "testdata", "embedding", name)); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
