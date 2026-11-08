@@ -11,7 +11,10 @@ import (
 	"os"
 	"os/signal"
 
+	"aluna/minerva/experiments/e1/artifact"
 	"aluna/minerva/experiments/e1/extract"
+	"aluna/minerva/experiments/e1/minervaexport"
+	"aluna/minerva/experiments/e1/segment"
 )
 
 const usage = `usage: minerva-e1 <command> [flags]   (try: minerva-e1 --help)
@@ -21,6 +24,7 @@ const rootHelp = `minerva-e1 - tooling for experiment E1 (memory record format):
 
 Usage:
   minerva-e1 export-json --in FILE --out DIR --snapshot-id ID [--suite e1-synth|e1-real]
+  minerva-e1 export-minerva --data DIR --conversations LIST.json --out DIR --snapshot-id ID [--segment-bytes N]
   minerva-e1 extract --export DIR --run DIR --freeze FILE --arm A|B [flags]
   minerva-e1 summary --run DIR
   minerva-e1 --help | -h        print this help (every command also accepts --help and -h)
@@ -48,6 +52,34 @@ One segment is written per conversation; its wire input follows the frozen input
 Files are created with mode 0600 and directories 0700. Output (stdout): a JSON object with
 the numbers of contexts and segments and the source snapshot hash. Example:
   minerva-e1 export-json --in conv-02.json --out /tmp/ex --snapshot-id synth-1
+`
+
+const exportMinervaHelp = `minerva-e1 export-minerva - build an e1-real export (segmentation/1) from an imported Minerva store.
+
+Usage:
+  minerva-e1 export-minerva --data DIR --conversations LIST.json --out DIR --snapshot-id ID [--segment-bytes 16384]
+
+Flags:
+  --data DIR            explicit Minerva data directory with imported ChatGPT conversations (required;
+                        no default is ever used). It is opened through Minerva's public API; use a
+                        copy if the store must not be touched by SQLite housekeeping
+  --conversations FILE  JSON array of Minerva conversation ids (required, no repeats)
+  --out DIR             new or empty output directory (required)
+  --snapshot-id ID      snapshot name stored in the manifest (required)
+  --segment-bytes N     wire-byte limit of one segment (default 16384)
+
+Only the current_node path is exported, in source order, with the original role and time:
+user/assistant text, string parts of multimodal_text and audio_transcription text. Thoughts,
+reasoning recaps, tool/system events and other non-text parts are left out and counted.
+Attachments are never put into the text; their number and types go to source-diagnostics.json
+(counts only, no text) next to export-manifest.json. The wire format is the frozen
+e1-opus-input-format/1; the cutting rules are segmentation/1 (its spec hash is printed).
+A conversation with no visible text (empty, attachment-only, no current path) is recorded in the
+sidecar with its status and is not exported. A part that cannot be cut so that one rune plus
+framing fits the limit is an error and nothing is written.
+
+Privacy: stdout carries counts and hashes only, never conversation text or titles.
+Stray arguments and unknown flags are rejected before any file is opened. No network, no model.
 `
 
 const extractHelp = `minerva-e1 extract - run or resume extraction of one arm over an export.
@@ -116,7 +148,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		_, err := io.WriteString(out, rootHelp)
 		return err
 	}
-	helps := map[string]string{"export-json": exportHelp, "extract": extractHelp, "summary": summaryHelp}
+	helps := map[string]string{"export-json": exportHelp, "export-minerva": exportMinervaHelp, "extract": extractHelp, "summary": summaryHelp}
 	if h, ok := helps[args[0]]; ok {
 		for _, a := range args[1:] {
 			if isHelp(a) {
@@ -143,6 +175,28 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			n += len(c.Segments)
 		}
 		return encode(out, map[string]any{"contexts": len(m.Contexts), "segments": n, "source_snapshot_sha256": m.SourceSnapshotSHA256})
+	case "export-minerva":
+		data, list := fs.String("data", "", ""), fs.String("conversations", "", "")
+		dir, snap := fs.String("out", "", ""), fs.String("snapshot-id", "", "")
+		segBytes := fs.Int("segment-bytes", segment.DefaultSegmentBytes, "")
+		if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 || *data == "" || *list == "" || *dir == "" || *snap == "" || *segBytes <= 0 {
+			return errors.New(usage)
+		}
+		raw, err := artifact.ReadFileLimited(*list, 16<<20)
+		if err != nil {
+			return err
+		}
+		var ids []string
+		if err := artifact.DecodeStrict(raw, &ids); err != nil {
+			return fmt.Errorf("conversation list: %w", err)
+		}
+		sum, err := minervaexport.Export(ctx, minervaexport.Options{DataDir: *data, Conversations: ids, OutDir: *dir,
+			SnapshotID: *snap, SegmentBytes: *segBytes,
+			InputFormat: artifact.InputFormat{ID: "e1-opus-input-format/1", SHA256: extract.FrozenInputFormatSHA256}})
+		if err != nil {
+			return err
+		}
+		return encode(out, sum)
 	case "extract":
 		exp, runDir, fz := fs.String("export", "", ""), fs.String("run", "", ""), fs.String("freeze", "", "")
 		arm, runID := fs.String("arm", "", ""), fs.String("run-id", "", "")
