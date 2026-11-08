@@ -79,6 +79,25 @@ absence search. Unknown strategies fail before route/provider calls. The
 concrete strategy is recorded in coverage and included in snapshot identity.
 Empty/auto and the corresponding explicit concrete strategy share that identity.
 
+`rerank-v1` and `dense-rerank-v1` are explicit opt-ins. The former unions dense
+top-K and lexical top-K; the latter never resolves or queries lexical. Both
+disable exact. `SearchProfile` pins K, the maximum unique spans, and both adapter
+profiles; its ID is included in the snapshot. Candidate spans are deduplicated
+without RRF selection and sorted by canonical span key before the model call.
+Only current, authorized canonical bytes may be submitted; prepared spans are
+filtered once more immediately before the call, and submitted spans again
+before emission. Score order is descending, ties by span key. All mandatory
+routes must succeed; missing configuration yields `route_unavailable`, while
+provider/protocol failure yields `route_failed`, both with empty hits. There is
+no refill, score threshold, partial success or implicit fallback. Ordinary
+candidate exhaustion is reported as a bounded slice, not a route error.
+Coverage separates pre-call drops from post-call filtering and retains provider
+usage on failure/cancellation. `DroppedStale` also covers a prepared span
+invalidated by the pre-call current filter when a fresh public read reports
+neither denial nor deletion. Output budget cuts are separate. The optional eval
+observer gets only a copied list of submitted refs, after the call and before
+the final current filter; it must not reenter the service.
+
 `dense-identifier-priority-v1` keeps dense ranking and may put one verified
 identifier span first. With no query identifiers it runs no lexical search and
 returns the dense order. Otherwise it queries at most 20 lexical candidates using
@@ -110,8 +129,9 @@ Use the public OpenSpan to open precisely the requested source revision.
 
 Provider/role filters and nonempty continuation are explicitly unsupported in
 M0b. Candidate/output exhaustion includes a reason and `m0b_single_page` as the
-absence-of-continuation explanation. Route failure preserves hits from other
-routes; empty partial/failed/budget-limited searches do not claim global absence.
+absence-of-continuation explanation. Hybrid route failure preserves hits from
+other routes; rerank requires all selected routes. Empty partial/failed/budget-limited
+searches do not claim global absence.
 Global corpus/control counters can conservatively mark another space's index as
 lagging. Pending document count remains unknown rather than inferred from commit
 counts. Exact FTS is live; a source change during a search is reported in coverage.

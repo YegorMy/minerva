@@ -11,6 +11,7 @@ import (
 	"aluna/minerva/embed"
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
+	"aluna/minerva/rerank"
 	"aluna/minerva/storage"
 )
 
@@ -24,9 +25,12 @@ type EvidenceReader interface {
 }
 
 type Engine struct {
-	store    storage.IndexStore
-	reader   EvidenceReader
-	embedder embed.Embedder
+	store             storage.IndexStore
+	reader            EvidenceReader
+	embedder          embed.Embedder
+	reranker          rerank.Reranker
+	searchProfile     model.SearchProfile
+	observeCandidates func([]model.SpanRef)
 }
 
 func New(store storage.IndexStore, reader EvidenceReader, embedder embed.Embedder) *Engine {

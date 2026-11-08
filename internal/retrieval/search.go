@@ -224,6 +224,9 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 		return out, model.ErrInvalid
 	}
 	out.Limits = model.AppliedLimits{MaxItems: req.MaxItems, MaxTokens: req.MaxTokens, Tokenizer: "utf8-bytes@1"}
+	if strategy == model.StrategyRerankV1 || strategy == model.StrategyDenseRerankV1 {
+		return e.searchReranked(ctx, auth, req, out)
+	}
 	// Resolve once and retain this generation for the query. Only confirmed
 	// absence permits auto to select hybrid; read/profile/provider failures do
 	// not turn a vector request into a different retrieval policy.

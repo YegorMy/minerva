@@ -256,14 +256,9 @@ const (
 	// canonical span key; then the existing current filter and the utf8-bytes@1 prefix budget apply.
 	// A missing route or reranker yields route_unavailable; a provider or protocol error or an
 	// oversized pair yields route_failed. Both return empty hits and never fall back to another ordering.
-	//
-	// DECLARED BUT NOT ENABLED: EffectiveStrategy and Concrete do not accept it yet; the search
-	// engine change that implements it will enable it.
 	StrategyRerankV1 SearchStrategy = "rerank-v1"
 	// StrategyDenseRerankV1 is StrategyRerankV1 with the dense top-K candidates only (ablation);
 	// the lexical route is not run. Same ordering, failure and no-fallback rules.
-	//
-	// DECLARED BUT NOT ENABLED: see StrategyRerankV1.
 	StrategyDenseRerankV1 SearchStrategy = "dense-rerank-v1"
 )
 
@@ -276,25 +271,22 @@ const RouteStatusDisabled = "disabled"
 // EffectiveStrategy validates s and resolves only the empty alias: empty returns StrategyAutoV1
 // and every known strategy (auto and concrete) returns itself. Unknown values return an error
 // wrapping ErrInvalid; callers must check before any route or provider call. Turning
-// StrategyAutoV1 into a concrete strategy is the engine's job. StrategyRerankV1 and
-// StrategyDenseRerankV1 are declared but not yet accepted; the engine change will enable them.
+// StrategyAutoV1 into a concrete strategy is the engine's job.
 func EffectiveStrategy(s SearchStrategy) (SearchStrategy, error) {
 	switch s {
 	case "":
 		return StrategyAutoV1, nil
-	case StrategyAutoV1, StrategyHybridRRFV1, StrategyDenseOnlyV1, StrategyDenseIdentifierPriorityV1:
+	case StrategyAutoV1, StrategyHybridRRFV1, StrategyDenseOnlyV1, StrategyDenseIdentifierPriorityV1, StrategyRerankV1, StrategyDenseRerankV1:
 		return s, nil
 	}
 	return "", fmt.Errorf("unknown search strategy: %w", ErrInvalid)
 }
 
-// Concrete reports whether s is a strategy that runs as-is: StrategyHybridRRFV1, StrategyDenseOnlyV1
-// or StrategyDenseIdentifierPriorityV1. It is false for StrategyAutoV1 and unknown values.
-// SearchCoverage.Strategy must always be Concrete. StrategyRerankV1 and StrategyDenseRerankV1
-// are not yet Concrete; the engine change will enable them.
+// Concrete reports whether s runs as-is. It is false for StrategyAutoV1 and unknown values.
+// SearchCoverage.Strategy must always be Concrete.
 func (s SearchStrategy) Concrete() bool {
 	switch s {
-	case StrategyHybridRRFV1, StrategyDenseOnlyV1, StrategyDenseIdentifierPriorityV1:
+	case StrategyHybridRRFV1, StrategyDenseOnlyV1, StrategyDenseIdentifierPriorityV1, StrategyRerankV1, StrategyDenseRerankV1:
 		return true
 	}
 	return false

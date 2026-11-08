@@ -281,13 +281,13 @@ func TestSearchCoverageJSONBackwardCompatible(t *testing.T) {
 	}
 }
 
-func TestRerankStrategiesNotEnabled(t *testing.T) {
+func TestRerankStrategiesEnabled(t *testing.T) {
 	for _, s := range []SearchStrategy{StrategyRerankV1, StrategyDenseRerankV1} {
-		if _, err := EffectiveStrategy(s); !errors.Is(err, ErrInvalid) {
-			t.Errorf("%q must not be accepted yet: %v", s, err)
+		if got, err := EffectiveStrategy(s); err != nil || got != s {
+			t.Errorf("%q must be accepted: %v", s, err)
 		}
-		if s.Concrete() {
-			t.Errorf("%q must not be Concrete yet", s)
+		if !s.Concrete() {
+			t.Errorf("%q must be Concrete", s)
 		}
 	}
 	if StrategyRerankV1 != "rerank-v1" || StrategyDenseRerankV1 != "dense-rerank-v1" {

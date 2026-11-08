@@ -20,6 +20,7 @@ import (
 	"aluna/minerva/internal/storage/sqlite"
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
+	"aluna/minerva/rerank"
 	"aluna/minerva/source"
 	"aluna/minerva/storage"
 )
@@ -33,8 +34,11 @@ type Service struct {
 var _ retrieval.EvidenceReader = (*Service)(nil)
 
 type config struct {
-	gate     policy.Gate
-	embedder embed.Embedder
+	gate              policy.Gate
+	embedder          embed.Embedder
+	reranker          rerank.Reranker
+	searchProfile     model.SearchProfile
+	observeCandidates func([]model.SpanRef)
 }
 type Option func(*config) error
 
@@ -63,6 +67,33 @@ func WithEmbedder(e embed.Embedder) Option {
 	}
 }
 
+// WithReranker binds a reranker and its fixed candidate policy to the configured
+// embedder. Both profile IDs must match. Validation finishes before storage is
+// opened, regardless of option order. Auto search does not select reranking.
+func WithReranker(r rerank.Reranker, p model.SearchProfile) Option {
+	return func(c *config) error {
+		if r == nil {
+			return fmt.Errorf("reranker must not be nil: %w", model.ErrInvalid)
+		}
+		c.reranker, c.searchProfile = r, p
+		return nil
+	}
+}
+
+// WithRerankObserver reports the exact authorized spans submitted to the
+// reranker, even if its call fails. No query or document text is exposed. The
+// observer runs synchronously after the call and before the final current check;
+// it must be concurrency safe and must not call back into this Service.
+func WithRerankObserver(observe func([]model.SpanRef)) Option {
+	return func(c *config) error {
+		if observe == nil {
+			return fmt.Errorf("rerank observer must not be nil: %w", model.ErrInvalid)
+		}
+		c.observeCandidates = observe
+		return nil
+	}
+}
+
 // Open uses the bundled SQLite/FTS5/blob implementation and all bundled adapters.
 func Open(ctx context.Context, dataDir string, options ...Option) (*Service, error) {
 	c := config{}
@@ -73,6 +104,13 @@ func Open(ctx context.Context, dataDir string, options ...Option) (*Service, err
 		if err := option(&c); err != nil {
 			return nil, err
 		}
+	}
+	if c.reranker != nil {
+		if err := retrieval.ValidateRerankBinding(c.embedder, c.reranker, c.searchProfile); err != nil {
+			return nil, err
+		}
+	} else if c.observeCandidates != nil {
+		return nil, fmt.Errorf("rerank observer requires reranker: %w", model.ErrInvalid)
 	}
 	if info, err := os.Lstat(dataDir); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		return nil, fmt.Errorf("data directory must not be a symlink")
@@ -92,6 +130,13 @@ func Open(ctx context.Context, dataDir string, options ...Option) (*Service, err
 	}
 	s.gate = c.gate
 	s.engine = retrieval.New(repo, s, c.embedder)
+	if c.reranker != nil {
+		s.engine, err = retrieval.NewWithReranker(repo, s, c.embedder, c.reranker, c.searchProfile, c.observeCandidates)
+		if err != nil {
+			repo.Close()
+			return nil, err
+		}
+	}
 	return s, nil
 }
 
@@ -144,11 +189,12 @@ func (s *Service) PlanEvidenceIndex(ctx context.Context, auth model.Auth, space 
 	return s.engine.Manifest(ctx, auth, space, projection)
 }
 
-// SearchEvidence fuses exact, lexical and vector routes. Hits carry span refs
+// SearchEvidence selects and ranks evidence routes. Hits carry span refs
 // and route provenance but no text; open quotes with OpenSpan. Provider and
 // Role filters and continuation are rejected in M0b. Output budgets count UTF-8
 // bytes (utf8-bytes@1). A failed or unavailable route is reported in Coverage
-// and does not hide hits from other routes.
+// and does not hide hits from other routes in hybrid search. Explicit rerank
+// strategies require every selected route and return empty hits on failure.
 func (s *Service) SearchEvidence(ctx context.Context, auth model.Auth, req model.SearchEvidenceRequest) (model.SearchEvidenceResult, error) {
 	if s.engine == nil {
 		return model.SearchEvidenceResult{}, fmt.Errorf("evidence index unavailable: %w", model.ErrInvalid)
