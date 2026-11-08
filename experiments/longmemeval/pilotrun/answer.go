@@ -167,8 +167,8 @@ func AnswerRowOf(k pilot.CellKey, v *TaskView, allow map[model.SpanRef]bool, max
 	default:
 		last := v.Attempts[len(v.Attempts)-1]
 		switch {
-		case !last.Finished:
-		case last.Status == runner.StatusUnknown:
+		case !last.Finished, last.Status == runner.StatusUnknown:
+			// A dispatched attempt without a recorded outcome may have cost money: never unrun.
 			r.State = pilot.StateUnknown
 		default:
 			r.State = pilot.StateFailed

@@ -529,8 +529,13 @@ func TestParsedNoIsNeverRetried(t *testing.T) {
 	}
 }
 
+// The shared gate is proven with barriers, not sleeps: two admitted calls are held inside the
+// backend at the same time, a third provably cannot enter (the slots are full), and it enters
+// only after one of the two is released.
 func TestGateBoundsActiveCallsAcrossExecutors(t *testing.T) {
 	var active, peak atomic.Int64
+	entered := make(chan struct{}, 64)
+	release := make(chan struct{}, 64)
 	be := &fakeBE{model: "gpt-6-luna", fn: func(n int, r runner.Request) runner.Completion {
 		a := active.Add(1)
 		for {
@@ -539,7 +544,8 @@ func TestGateBoundsActiveCallsAcrossExecutors(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(15 * time.Millisecond)
+		entered <- struct{}{}
+		<-release
 		active.Add(-1)
 		return lunaFn(n, r)
 	}}
@@ -569,8 +575,37 @@ func TestGateBoundsActiveCallsAcrossExecutors(t *testing.T) {
 			}
 		}()
 	}
+	waitEntered := func(what string) {
+		t.Helper()
+		select {
+		case <-entered:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("timeout waiting for %s", what)
+		}
+	}
+	waitEntered("first admitted call")
+	waitEntered("second admitted call")
+	if a := active.Load(); a != 2 {
+		t.Fatalf("two calls are held in the backend, active=%d", a)
+	}
+	// Both slots are held by the two in-flight calls: a third caller cannot be admitted.
+	dead, cancel := context.WithCancel(context.Background())
+	cancel()
+	if rel, err := gate.Acquire(dead); err == nil {
+		rel()
+		t.Fatal("a third call was admitted while two are active")
+	}
+	if len(entered) != 0 {
+		t.Fatal("a third call entered the backend while two were active")
+	}
+	release <- struct{}{} // free exactly one active call...
+	waitEntered("a third call after one release")
+	// ...then let everything finish.
+	for i := 0; i < 12; i++ {
+		release <- struct{}{}
+	}
 	wg.Wait()
-	if p := peak.Load(); p > 2 || p < 2 {
+	if p := peak.Load(); p != 2 {
 		t.Fatalf("peak active calls %d, want exactly the 2 shared slots", p)
 	}
 	if be.Calls() != 12 {

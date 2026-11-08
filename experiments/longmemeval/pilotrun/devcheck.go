@@ -38,8 +38,9 @@ func (e *Env) DevMeasurements() ([]pilot.DevCheckMeasurement, error) {
 				if f, ok := t.Finished[a.AttemptID]; ok {
 					m.LatencyMillis = f.ElapsedMS
 					m.InputTokens, m.OutputTokens, m.Reasoning = deref(f.RunnerUsage.InputTokens), deref(f.RunnerUsage.OutputTokens), deref(f.RunnerUsage.ReasoningTokens)
+					m.UsageKnown = f.RunnerUsage.InputTokens != nil && f.RunnerUsage.OutputTokens != nil
 					if c, ok := f.Cost.Known(); ok {
-						m.CostNano = pilot.NanoUSD(int64(c) / nanoToPico)
+						m.CostNano, m.CostKnown = pilot.NanoUSD(int64(c)/nanoToPico), true
 					}
 					m.State = stateOf(f.Status)
 				}
@@ -65,11 +66,17 @@ func (e *Env) DevMeasurements() ([]pilot.DevCheckMeasurement, error) {
 		if v := views[id]; v != nil {
 			for _, a := range v.Attempts {
 				m := pilot.DevCheckMeasurement{Key: key, Stage: pilot.StageAnswer, Attempt: a.N, RequestSHA256: v.Identity, LatencyMillis: a.ElapsedMS,
-					InputTokens: deref(a.In), OutputTokens: deref(a.Out), State: pilot.StateUnknown}
+					InputTokens: deref(a.In), OutputTokens: deref(a.Out), Reasoning: deref(a.Reasoning), State: pilot.StateUnknown,
+					UsageKnown: a.In != nil && a.Out != nil}
 				if a.Finished {
 					m.State = stateOf(a.Status)
 					if a.CostPico != nil {
-						m.CostNano = pilot.NanoUSD(*a.CostPico / nanoToPico)
+						m.CostNano, m.CostKnown = pilot.NanoUSD(*a.CostPico/nanoToPico), true
+					}
+					// A runner-ok envelope that the answer protocol rejected is a protocol failure of
+					// the technical check, not a successful call.
+					if a.Status == runner.StatusOK && !a.Accepted {
+						m.State = pilot.StateFailed
 					}
 				}
 				out = append(out, m)
@@ -88,7 +95,7 @@ func (e *Env) DevMeasurements() ([]pilot.DevCheckMeasurement, error) {
 		}
 		for _, a := range v.Attempts {
 			m := pilot.DevCheckMeasurement{Key: r.Key, Stage: pilot.StageJudge, Attempt: a.N, RequestSHA256: v.Identity, LatencyMillis: a.ElapsedMS,
-				InputTokens: deref(a.In), OutputTokens: deref(a.Out), State: stateOf(a.Status), Calls: 1}
+				InputTokens: deref(a.In), OutputTokens: deref(a.Out), State: stateOf(a.Status), Calls: 1, UsageKnown: a.In != nil && a.Out != nil}
 			switch {
 			case !a.Finished || a.Status == runner.StatusUnknown:
 				m.State, m.Outcome = pilot.StateUnknown, "unknown_outcome"

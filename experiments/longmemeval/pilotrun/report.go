@@ -154,7 +154,10 @@ func (e *Env) BuildReport() (*Report, error) {
 	for _, r := range rows {
 		answerByKey[r.Key] = r
 	}
-	jviews, _ := ReadTasks(e.judgeDir())
+	jviews, err := ReadTasks(e.judgeDir())
+	if err != nil {
+		return nil, fmt.Errorf("report: judge journal: %w", err)
+	}
 	jblind := map[pilot.CellKey]string{}
 	for _, r := range jrecs {
 		jblind[r.Key] = r.BlindID
@@ -235,11 +238,17 @@ func (e *Env) BuildReport() (*Report, error) {
 			cr.Pack.MeanUnits = float64(unitsSum) / float64(cr.Pack.Rows)
 		}
 		if c.Representation != pilot.Raw {
-			cr.Extraction = e.extractionStats(c)
+			if cr.Extraction, err = e.extractionStats(c); err != nil {
+				return nil, err
+			}
 		}
 		rep.Cells = append(rep.Cells, cr)
 	}
-	if t, err := e.Ledger.Totals(); err == nil {
+	t, err := e.Ledger.Totals()
+	if err != nil {
+		return nil, fmt.Errorf("report: ledger cannot be read or replayed: %w", err)
+	}
+	{
 		for _, st := range []string{"answer", "judge", "devcheck", "devcheck-judge"} {
 			rep.Stages = append(rep.Stages, stageUSD(t, st))
 		}
@@ -250,9 +259,11 @@ func (e *Env) BuildReport() (*Report, error) {
 		}
 		rep.Stages = dedupeStages(rep.Stages)
 	}
-	if s, err := e.loadStops(); err == nil {
-		rep.Stops = s.Stops
+	s, err := e.loadStops()
+	if err != nil {
+		return nil, fmt.Errorf("report: budget stops: %w", err)
 	}
+	rep.Stops = s.Stops
 	return rep, nil
 }
 
@@ -276,7 +287,7 @@ func dedupeStages(in []StageUSD) []StageUSD {
 }
 
 // extractionStats sums the E1 journals of a cell's per-case runs (tokens and latency only).
-func (e *Env) extractionStats(c pilot.Cell) StageStats {
+func (e *Env) extractionStats(c pilot.Cell) (StageStats, error) {
 	var s StageStats
 	for _, id := range e.Cases {
 		dir := e.extractDir(c, id)
@@ -285,7 +296,7 @@ func (e *Env) extractionStats(c pilot.Cell) StageStats {
 		}
 		st, err := artifact.ReadJournal(dir)
 		if err != nil {
-			continue
+			return s, fmt.Errorf("report: extraction journal of %s/%s: %w", cellName(c), id, err)
 		}
 		s.Rows++
 		for _, t := range st.Tasks {
@@ -303,7 +314,7 @@ func (e *Env) extractionStats(c pilot.Cell) StageStats {
 			}
 		}
 	}
-	return s
+	return s, nil
 }
 
 // WriteReport writes the JSON report and a short markdown summary into dir.

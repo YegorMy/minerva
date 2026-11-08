@@ -58,6 +58,7 @@ type jrec struct {
 	ElapsedMS   int64           `json:"elapsed_ms,omitempty"`
 	InTokens    *int64          `json:"input_tokens,omitempty"`
 	OutTokens   *int64          `json:"output_tokens,omitempty"`
+	Reasoning   *int64          `json:"reasoning_tokens,omitempty"`
 	CostPico    *int64          `json:"cost_pico_usd,omitempty"` // known metered cost of the attempt
 	Reason      string          `json:"reason,omitempty"`
 	At          string          `json:"at,omitempty"`
@@ -74,6 +75,7 @@ type AttemptView struct {
 	Accepted  bool
 	ElapsedMS int64
 	In, Out   *int64
+	Reasoning *int64
 	CostPico  *int64
 }
 
@@ -275,11 +277,15 @@ func (j *Journal) apply(r jrec) {
 		a := &t.Attempts[r.Attempt-1]
 		a.Finished, a.Status, a.ErrorCode, a.Payload, a.Accepted = true, runner.Status(r.Status), r.ErrorCode, r.Payload, r.Accepted
 		a.ElapsedMS, a.In, a.Out, a.CostPico = r.ElapsedMS, r.InTokens, r.OutTokens, r.CostPico
+		a.Reasoning = r.Reasoning
 		if r.Accepted {
 			t.Accepted = true
 		}
 	case "stop":
 		t.Stop = r.Reason
+		if t.Identity == "" {
+			t.Identity = r.Identity // a stop before any attempt still pins the request it stopped
+		}
 	}
 }
 
@@ -466,7 +472,7 @@ feed:
 			if v != nil && (v.Accepted || len(v.Attempts) >= t.MaxAttempts) {
 				continue
 			}
-			if err := j.append(jrec{Type: "stop", Task: t.ID, Reason: stopped}); err != nil {
+			if err := j.append(jrec{Type: "stop", Task: t.ID, Reason: stopped, Identity: t.Identity}); err != nil {
 				return rep, err
 			}
 			rep.Unexecuted = append(rep.Unexecuted, t.ID)
@@ -613,7 +619,7 @@ func (e *Exec) attempt(ctx context.Context, j *Journal, t CallTask, n int) (call
 	elapsed := time.Since(start).Milliseconds()
 
 	fin := jrec{Type: "finished", Task: t.ID, Attempt: n, AttemptID: aid, Status: string(result.Status), ErrorCode: string(result.ErrorCode),
-		ElapsedMS: elapsed, InTokens: result.Usage.InputTokens, OutTokens: result.Usage.OutputTokens}
+		ElapsedMS: elapsed, InTokens: result.Usage.InputTokens, OutTokens: result.Usage.OutputTokens, Reasoning: result.Usage.ReasoningTokens}
 	if runErr != nil && fin.ErrorCode == "" {
 		fin.Status, fin.ErrorCode = string(runner.StatusFailed), string(runner.CodeInvalidRequest)
 	}
