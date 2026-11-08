@@ -649,3 +649,42 @@ func TestRootLockAndCrashStagingRecovery(t *testing.T) {
 		t.Fatal("recovery did not finish cleanly")
 	}
 }
+
+func TestInaccessibleGenerationFailsClosed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires non-root permissions")
+	}
+	root := t.TempDir()
+	if err := importFixture(t, root); err != nil {
+		t.Fatal(err)
+	}
+	mapPath := filepath.Join(root, "private", PrivateMapFile)
+	before, err := os.ReadFile(mapPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mBefore, _ := os.ReadFile(filepath.Join(root, "public", ManifestFile))
+	pub := filepath.Join(root, PublicDir)
+	if err := os.Chmod(pub, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(pub, 0o700)
+	for _, rec := range []bool{false, true} {
+		err := ImportAll(context.Background(), ImportOptions{Items: fixtureItems(t), Secret: testSecret, Root: root,
+			Dataset: PinnedDataset, Recover: rec})
+		if err == nil {
+			t.Fatalf("recover=%v: inaccessible public dir accepted", rec)
+		}
+	}
+	after, rerr := os.ReadFile(mapPath)
+	if rerr != nil || !bytes.Equal(before, after) {
+		t.Fatalf("private map changed or vanished: %v", rerr)
+	}
+	os.Chmod(pub, 0o700)
+	if mAfter, _ := os.ReadFile(filepath.Join(root, "public", ManifestFile)); !bytes.Equal(mBefore, mAfter) {
+		t.Fatal("manifest changed")
+	}
+	if !exists(root, "public/cases") || !exists(root, "public/questions.jsonl") {
+		t.Fatal("data deleted")
+	}
+}

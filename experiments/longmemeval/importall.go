@@ -77,14 +77,20 @@ func ImportAll(ctx context.Context, o ImportOptions) error {
 	defer unlock()
 	pub, priv := filepath.Join(o.Root, PublicDir), filepath.Join(o.Root, PrivateDir)
 	targets := []string{filepath.Join(pub, "cases"), filepath.Join(pub, QuestionsFile), filepath.Join(pub, ManifestFile), filepath.Join(priv, PrivateMapFile)}
-	if _, err := os.Lstat(targets[2]); err == nil {
+	if has, err := present(targets[2]); err != nil {
+		return fmt.Errorf("cannot determine whether an import is committed: %w", err)
+	} else if has {
 		return fmt.Errorf("%s already exists (committed import); refusing to overwrite", targets[2])
 	}
 	// Under the root lock no other writer exists, so a staging dir or entries without a manifest
 	// are leftovers of an interrupted run.
 	stage := filepath.Join(o.Root, ".staging-import")
 	for _, t := range []string{stage, targets[0], targets[1], targets[3]} {
-		if _, err := os.Lstat(t); err == nil {
+		has, err := present(t)
+		if err != nil {
+			return fmt.Errorf("cannot inspect %s: %w", t, err)
+		}
+		if has {
 			if !o.Recover {
 				return fmt.Errorf("%s exists without a manifest: incomplete earlier import; inspect and rerun with recovery", t)
 			}
@@ -223,7 +229,9 @@ func lockRoot(root string) (func(), error) {
 // not exist. It reports whether the effect became visible; syncing is separate.
 func place(s pubStep) error {
 	if s.dir {
-		if _, err := os.Lstat(s.dst); err == nil {
+		if has, err := present(s.dst); err != nil {
+			return fmt.Errorf("cannot inspect %s: %w", s.dst, err)
+		} else if has {
 			return fmt.Errorf("%s appeared after preflight", s.dst)
 		}
 		return os.Rename(s.src, s.dst)
@@ -335,4 +343,17 @@ func checkPlanInput(p *PlanInput, items []RawItem) error {
 		return errors.New("plan binding hashes do not match the pilot/dev ids")
 	}
 	return nil
+}
+
+// present reports whether path exists. Only os.ErrNotExist means absent; every other error
+// (permissions, not a directory, I/O) is returned so callers fail closed before any cleanup.
+func present(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, os.ErrNotExist):
+		return false, nil
+	}
+	return false, err
 }
