@@ -83,8 +83,8 @@ func (s *Store) QueryLexical(ctx context.Context, auth model.Auth, space, gen, q
 	if _, err := s.queryGen(ctx, tx, space, gen, model.GenerationLexical); err != nil {
 		return page, err
 	}
-	// The generation filter is part of the scan, applied before ORDER BY and LIMIT.
-	rows, err := tx.QueryContext(ctx, "SELECT rowid FROM index_fts WHERE index_fts MATCH ? AND generation_id=? ORDER BY rank, rowid LIMIT ?", match, gen, k)
+	// Each generation has its own FTS table: scope and BM25 statistics are the generation's alone.
+	rows, err := tx.QueryContext(ctx, "SELECT rowid FROM "+ftsTable(gen)+" WHERE "+ftsTable(gen)+" MATCH ? ORDER BY rank, rowid LIMIT ?", match, k)
 	if err != nil {
 		return page, err
 	}
@@ -146,7 +146,9 @@ func (s *Store) QueryVectors(ctx context.Context, auth model.Auth, space, gen st
 	if err != nil {
 		return page, err
 	}
-	// vec0 allows only a single ORDER BY distance, so the (distance, doc rowid) tie-break is applied here.
+	// vec0 allows only a single ORDER BY distance, so the (distance, doc rowid) tie-break is applied
+	// here, after vec0 has chosen its k rows. Known limitation: ties at the k boundary are cut by
+	// vec0 before this tie-break, so which tied document survives is not guaranteed.
 	type nn struct {
 		id   int64
 		dist float64

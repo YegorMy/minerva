@@ -1,5 +1,5 @@
 -- M0b evidence index: watermarks, content-addressed profiles, per-space generations,
--- documents with exact source spans, and a lexical FTS projection.
+-- documents with exact source spans.
 CREATE TABLE watermarks (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
 INSERT INTO watermarks(name,value) VALUES('corpus',0),('control',0);
 CREATE TABLE projection_profiles (id TEXT PRIMARY KEY, spec TEXT NOT NULL);
@@ -27,6 +27,6 @@ CREATE TABLE index_document_spans (
 );
 CREATE INDEX index_document_spans_event ON index_document_spans(event_id);
 CREATE INDEX index_document_spans_doc ON index_document_spans(doc_rowid);
--- The FTS rowid equals index_documents.rowid so deletes and joins are by rowid.
-CREATE VIRTUAL TABLE index_fts USING fts5(lexical_text, doc_rowid UNINDEXED, generation_id UNINDEXED, tokenize='unicode61 remove_diacritics 0');
+-- Lexical text is indexed per generation in fts_g_<id> (FTS5, rowid = index_documents.rowid),
+-- created by BeginGeneration, so BM25 statistics never depend on other generations.
 PRAGMA user_version = 4;

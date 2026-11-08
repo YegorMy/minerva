@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"math"
 	"path/filepath"
 	"strings"
@@ -417,7 +418,7 @@ func TestDeletionPurgesReadyGenerations(t *testing.T) {
 	if n := count(t, f.s, "SELECT count(*) FROM index_document_spans WHERE event_id='a/e1'"); n != 0 {
 		t.Fatal("spans remain")
 	}
-	if n := count(t, f.s, "SELECT count(*) FROM index_fts WHERE index_fts MATCH 'alpha'"); n != 0 {
+	if n := count(t, f.s, "SELECT count(*) FROM "+ftsTable(lg.ID)+" WHERE "+ftsTable(lg.ID)+" MATCH 'alpha'"); n != 0 {
 		t.Fatal("fts remains")
 	}
 	if n := count(t, f.s, "SELECT count(*) FROM "+vecTable(vg.ID)); n != 1 {
@@ -650,8 +651,8 @@ func TestFailAndDeleteGeneration(t *testing.T) {
 	if n := count(t, f.s, "SELECT count(*) FROM index_documents WHERE generation_id=?", g.ID); n != 0 {
 		t.Fatal("docs remain")
 	}
-	if n := count(t, f.s, "SELECT count(*) FROM index_fts WHERE generation_id=?", g.ID); n != 0 {
-		t.Fatal("fts remains")
+	if n := count(t, f.s, "SELECT count(*) FROM sqlite_master WHERE name=?", ftsTable(g.ID)); n != 0 {
+		t.Fatal("fts table remains")
 	}
 	if n := count(t, f.s, "SELECT count(*) FROM sqlite_master WHERE name=?", vecTable(g.ID)); n != 0 {
 		t.Fatal("vec table not dropped")
@@ -730,4 +731,49 @@ func TestIndexPolicy(t *testing.T) {
 	is(t, err, model.ErrDenied, "other space query")
 	_, err = f.s.FilterCurrent(f.ctx, other, "a", nil)
 	is(t, err, model.ErrDenied, "other space filter")
+}
+
+func TestLexicalRanksIndependentOfOtherGenerations(t *testing.T) {
+	f := newFx(t)
+	ev := map[string][]string{"e1": {"cat dog"}, "e2": {"cat cat bird"}, "e3": {"fish"}}
+	for i := 0; i < 30; i++ {
+		ev[fmt.Sprintf("m%02d", i)] = []string{"cat"}
+	}
+	f.imp("a", "art", ev)
+	p := f.proj()
+	build := func(keys []string, active string) model.GenerationManifest {
+		g := f.begin("a", model.GenerationLexical, p.ID, "")
+		var docs []model.IndexDocument
+		for _, k := range keys {
+			docs = append(docs, f.doc("a", k, p.ID, ev[k][0], 1, ev[k][0]))
+		}
+		if err := f.s.PutDocuments(f.ctx, owner, "a", g.ID, docs); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.PublishGeneration(f.ctx, owner, "a", g.ID, active, seal(int64(len(docs)), 0)); err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	a := build([]string{"e1", "e2", "e3"}, "")
+	before, err := f.s.QueryLexical(f.ctx, owner, "a", a.ID, "cat dog", 10)
+	if err != nil || len(before.Hits) != 2 {
+		t.Fatalf("%+v %v", before, err)
+	}
+	keys := []string{"e1", "e2", "e3"}
+	for k := range ev {
+		if strings.HasPrefix(k, "m") {
+			keys = append(keys, k)
+		}
+	}
+	build(keys, a.ID)
+	after, err := f.s.QueryLexical(f.ctx, owner, "a", a.ID, "cat dog", 10)
+	if err != nil || len(after.Hits) != len(before.Hits) {
+		t.Fatalf("%+v %v", after, err)
+	}
+	for i := range before.Hits {
+		if before.Hits[i].DocID != after.Hits[i].DocID || before.Hits[i].Rank != after.Hits[i].Rank {
+			t.Fatalf("ranking changed at %d: %+v vs %+v", i, before.Hits[i], after.Hits[i])
+		}
+	}
 }
