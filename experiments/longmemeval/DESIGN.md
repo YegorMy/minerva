@@ -102,3 +102,11 @@ This commit: synthetic 2-question fixture (`testdata/synthetic.json`, typed nume
 - Public audit carries no evidence-derived field (`has_answer_turns`, answer sessions missing from the haystack are private-only).
 - Raw dataset bytes are checked for valid UTF-8 and for unpaired surrogate escapes before JSON decoding (the decoder would silently turn them into U+FFFD); genuine U+FFFD stays unchanged.
 - Help: `-h`/`--help`/`help` for the root and each command exit 0 with no file IO.
+
+## 12. Publication and recovery semantics (review round 3)
+
+- Locking: `ImportAll` takes an exclusive non-blocking `flock` on `<root>/.import.lock` before any check, cleanup or write, and holds it through publication and recovery. A second invocation is refused ("busy") and changes nothing. Under the lock, an orphan `.staging-import` or entries without a manifest are crash leftovers; they are removed only with `--recover`, and a committed import (manifest present) is never touched.
+- A publication step is visible from the moment its link/rename succeeds, before the directory sync, and is tracked for rollback from then on.
+- Failure before the marker (including a sync failure after a step's effect): every placed entry is removed in reverse; retry works.
+- Failure at the manifest step: the marker is removed first. If its removal is confirmed durable, the data is rolled back too. If the removal cannot be confirmed durable, the data is kept (marker absent, data present: recoverable with `--recover`) and the error wraps `ErrCommitUncertain`. If the marker cannot be removed at all, the committed tree stays complete and consistent and the error also wraps `ErrCommitUncertain`; data behind a visible marker is never deleted.
+- Consumers treat a tree without `public/manifest.json` as not imported.

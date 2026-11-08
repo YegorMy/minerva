@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"syscall"
 
 	"aluna/minerva/experiments/e1/artifact"
 	"aluna/minerva/experiments/e1/segment"
@@ -69,22 +70,29 @@ func ImportAll(ctx context.Context, o ImportOptions) error {
 	if len(o.Items) == 0 || len(o.Secret) < 16 || o.Root == "" {
 		return errors.New("items, secret (>=16 bytes) and root are required")
 	}
+	unlock, err := lockRoot(o.Root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	pub, priv := filepath.Join(o.Root, PublicDir), filepath.Join(o.Root, PrivateDir)
 	targets := []string{filepath.Join(pub, "cases"), filepath.Join(pub, QuestionsFile), filepath.Join(pub, ManifestFile), filepath.Join(priv, PrivateMapFile)}
 	if _, err := os.Lstat(targets[2]); err == nil {
 		return fmt.Errorf("%s already exists (committed import); refusing to overwrite", targets[2])
 	}
-	for _, t := range []string{targets[0], targets[1], targets[3]} {
+	// Under the root lock no other writer exists, so a staging dir or entries without a manifest
+	// are leftovers of an interrupted run.
+	stage := filepath.Join(o.Root, ".staging-import")
+	for _, t := range []string{stage, targets[0], targets[1], targets[3]} {
 		if _, err := os.Lstat(t); err == nil {
 			if !o.Recover {
-				return fmt.Errorf("%s exists without a manifest: incomplete publication; inspect and rerun with recovery", t)
+				return fmt.Errorf("%s exists without a manifest: incomplete earlier import; inspect and rerun with recovery", t)
 			}
 			if err := os.RemoveAll(t); err != nil {
 				return err
 			}
 		}
 	}
-	stage := filepath.Join(o.Root, ".staging-import")
 	if err := os.Mkdir(stage, 0o700); err != nil {
 		return fmt.Errorf("staging: %w", err)
 	}
@@ -176,40 +184,80 @@ type pubStep struct {
 	dir            bool
 }
 
-func syncDir(d string) error {
-	f, err := os.Open(d)
-	if err != nil {
-		return err
+// File-system seams; tests inject failures through them.
+var (
+	syncDir = func(d string) error {
+		f, err := os.Open(d)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		return f.Sync()
 	}
-	defer f.Close()
-	return f.Sync()
+	removeFile = os.Remove
+)
+
+// ErrCommitUncertain is wrapped when the manifest marker may be visible while durability of the
+// publication could not be confirmed. Data the marker points to is never deleted in that case.
+var ErrCommitUncertain = errors.New("commit uncertain")
+
+// lockRoot takes an exclusive, non-blocking lock on Root/.import.lock for the whole import,
+// recovery included. A second invocation is refused as busy without touching anything.
+func lockRoot(root string) (func(), error) {
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(root, ".import.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("another import or recovery holds %s (busy): %w", root, err)
+	}
+	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
 }
 
 // place moves one staged entry to a destination that must not exist: files via hard link (fails
-// if the destination appeared after preflight), directories via a rename onto a path that must not exist.
+// if the destination appeared after preflight), directories via a rename onto a path that must
+// not exist. It reports whether the effect became visible; syncing is separate.
 func place(s pubStep) error {
 	if s.dir {
-		// os.Rename refuses to replace a directory in Go, and rename(2) refuses a non-empty one;
-		// only an empty directory created in this instant could be replaced.
 		if _, err := os.Lstat(s.dst); err == nil {
 			return fmt.Errorf("%s appeared after preflight", s.dst)
 		}
-		if err := os.Rename(s.src, s.dst); err != nil {
-			return err
-		}
-	} else {
-		if err := os.Link(s.src, s.dst); err != nil {
-			return err
-		}
-		os.Remove(s.src)
+		return os.Rename(s.src, s.dst)
 	}
-	return syncDir(filepath.Dir(s.dst))
+	if err := os.Link(s.src, s.dst); err != nil {
+		return err
+	}
+	os.Remove(s.src)
+	return nil
+}
+
+func removeEntry(d pubStep) error {
+	if d.dir {
+		return os.RemoveAll(d.dst)
+	}
+	return removeFile(d.dst)
+}
+
+func rollback(done []pubStep) []error {
+	var errs []error
+	for k := len(done) - 1; k >= 0; k-- {
+		if e := removeEntry(done[k]); e != nil {
+			errs = append(errs, e)
+		}
+	}
+	return errs
 }
 
 // publish makes the import visible in a fixed order: private map, cases, questions and, last, the
-// public manifest, which is the commit marker (consumers must reject a tree without it). Any
-// failure rolls back every entry this call published, in reverse order, so no success manifest
-// can exist without all data; nothing created by someone else is touched or overwritten.
+// public manifest, the commit marker. A step counts as published the moment its link/rename
+// succeeded, before its directory sync. A failure before the marker rolls back every placed
+// entry in reverse. A failure at the marker step removes the marker first; data is deleted only
+// if that removal is confirmed durable, otherwise it is kept and the error says so. A marker
+// that cannot be removed leaves a consistent committed tree and returns ErrCommitUncertain.
 func publish(stage, pub, priv string) error {
 	for _, d := range []string{pub, priv} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -223,31 +271,34 @@ func publish(stage, pub, priv string) error {
 		{"manifest", filepath.Join(stage, PublicDir, ManifestFile), filepath.Join(pub, ManifestFile), false},
 	}
 	var done []pubStep
+	fail := func(s pubStep, err error) error {
+		if rerrs := rollback(done); len(rerrs) > 0 {
+			return fmt.Errorf("publish %s: %w (rollback incomplete: %v; rerun with recovery)", s.name, err, rerrs)
+		}
+		return fmt.Errorf("publish %s: %w (rolled back)", s.name, err)
+	}
 	for _, s := range steps {
-		err := publishHook(s.name)
-		if err == nil {
-			err = place(s)
+		if err := publishHook(s.name); err != nil {
+			return fail(s, err)
 		}
-		if err != nil {
-			var rerrs []error
-			for k := len(done) - 1; k >= 0; k-- {
-				d := done[k]
-				var e error
-				if d.dir {
-					e = os.RemoveAll(d.dst)
-				} else {
-					e = os.Remove(d.dst)
-				}
-				if e != nil {
-					rerrs = append(rerrs, e)
-				}
-			}
-			if len(rerrs) > 0 {
-				return fmt.Errorf("publish %s: %w (rollback incomplete: %v; rerun with recovery)", s.name, err, rerrs)
-			}
-			return fmt.Errorf("publish %s: %w (rolled back)", s.name, err)
+		if err := place(s); err != nil {
+			return fail(s, err)
 		}
-		done = append(done, s)
+		done = append(done, s) // visible from here on
+		if err := syncDir(filepath.Dir(s.dst)); err != nil {
+			if s.name != "manifest" {
+				return fail(s, err)
+			}
+			// The marker is visible. Take it down before touching any data.
+			if rmErr := removeEntry(s); rmErr != nil {
+				return fmt.Errorf("publish manifest: %w: marker is visible, data kept, sync failed: %v (remove failed: %v)", ErrCommitUncertain, err, rmErr)
+			}
+			done = done[:len(done)-1]
+			if syErr := syncDir(filepath.Dir(s.dst)); syErr != nil {
+				return fmt.Errorf("publish manifest: %w: marker removed but removal not confirmed durable (%v); data kept, rerun with recovery", ErrCommitUncertain, syErr)
+			}
+			return fail(s, err)
+		}
 	}
 	return nil
 }

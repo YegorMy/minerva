@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -158,8 +159,10 @@ func TestImportFailureLeavesNothing(t *testing.T) {
 		t.Fatal("empty turn accepted")
 	}
 	ents, _ := os.ReadDir(root)
-	if len(ents) != 0 {
-		t.Fatalf("partial output: %v", ents)
+	for _, e := range ents {
+		if e.Name() != ".import.lock" {
+			t.Fatalf("partial output: %v", ents)
+		}
 	}
 	if err := importFixture(t, root); err != nil {
 		t.Fatal(err)
@@ -493,5 +496,156 @@ func TestVerifyPlan(t *testing.T) {
 		if VerifyPlan(p, metas, "ds") == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+func exists(root, p string) bool { _, err := os.Lstat(filepath.Join(root, p)); return err == nil }
+
+func resetSeams() {
+	publishHook = func(string) error { return nil }
+	syncDir = func(d string) error {
+		f, err := os.Open(d)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		return f.Sync()
+	}
+	removeFile = os.Remove
+}
+
+func TestSyncFailureAfterEffectRollsBackBeforeMarker(t *testing.T) {
+	defer resetSeams()
+	for _, step := range []string{"private-map", "cases", "questions"} {
+		root := t.TempDir()
+		real := syncDir
+		syncDir = func(d string) error {
+			// fail right after the effect of this step became visible
+			switch step {
+			case "private-map":
+				if filepath.Base(d) == "private" {
+					return errors.New("injected sync failure")
+				}
+			case "cases":
+				if filepath.Base(d) == "public" && exists(root, "public/cases") && !exists(root, "public/questions.jsonl") {
+					return errors.New("injected sync failure")
+				}
+			case "questions":
+				if filepath.Base(d) == "public" && exists(root, "public/questions.jsonl") && !exists(root, "public/manifest.json") {
+					return errors.New("injected sync failure")
+				}
+			}
+			return real(d)
+		}
+		if err := importFixture(t, root); err == nil {
+			t.Fatalf("%s: sync failure ignored", step)
+		}
+		for _, p := range []string{"public/manifest.json", "public/questions.jsonl", "public/cases", "private/private-map.jsonl"} {
+			if exists(root, p) {
+				t.Errorf("%s: %s left after rollback", step, p)
+			}
+		}
+		syncDir = real
+		if err := importFixture(t, root); err != nil {
+			t.Fatalf("%s: retry: %v", step, err)
+		}
+	}
+}
+
+func TestManifestSyncFailure(t *testing.T) {
+	defer resetSeams()
+	real := syncDir
+	manifestSync := func(root string, failTimes int) {
+		n := 0
+		syncDir = func(d string) error {
+			if filepath.Base(d) == "public" && exists(root, "public/manifest.json") || n > 0 {
+				if n < failTimes {
+					n++
+					return errors.New("injected sync failure")
+				}
+			}
+			return real(d)
+		}
+	}
+	// 1. first sync fails, marker removal is confirmed: full rollback, retry works.
+	root := t.TempDir()
+	manifestSync(root, 1)
+	if err := importFixture(t, root); err == nil {
+		t.Fatal("accepted")
+	}
+	for _, p := range []string{"public/manifest.json", "public/questions.jsonl", "public/cases", "private/private-map.jsonl"} {
+		if exists(root, p) {
+			t.Errorf("full rollback left %s", p)
+		}
+	}
+	syncDir = real
+	if err := importFixture(t, root); err != nil {
+		t.Fatal(err)
+	}
+	// 2. marker removal cannot be confirmed durable: marker gone, data kept, recoverable.
+	root = t.TempDir()
+	manifestSync(root, 2)
+	err := importFixture(t, root)
+	if !errors.Is(err, ErrCommitUncertain) || exists(root, "public/manifest.json") || !exists(root, "public/cases") || !exists(root, "private/private-map.jsonl") {
+		t.Fatalf("durability-uncertain state wrong: %v", err)
+	}
+	syncDir = real
+	if importFixture(t, root) == nil {
+		t.Fatal("retry without recovery accepted")
+	}
+	o := ImportOptions{Items: fixtureItems(t), Secret: testSecret, Root: root, Dataset: PinnedDataset, Recover: true}
+	if err := ImportAll(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	// 3. the marker cannot be removed: committed tree stays complete, ErrCommitUncertain.
+	root = t.TempDir()
+	manifestSync(root, 1)
+	removeFile = func(p string) error {
+		if filepath.Base(p) == ManifestFile {
+			return errors.New("injected remove failure")
+		}
+		return os.Remove(p)
+	}
+	err = importFixture(t, root)
+	if !errors.Is(err, ErrCommitUncertain) {
+		t.Fatalf("err = %v", err)
+	}
+	for _, p := range []string{"public/manifest.json", "public/questions.jsonl", "public/cases", "private/private-map.jsonl"} {
+		if !exists(root, p) {
+			t.Errorf("committed data %s was deleted behind a visible marker", p)
+		}
+	}
+}
+
+func TestRootLockAndCrashStagingRecovery(t *testing.T) {
+	root := t.TempDir()
+	unlock, err := lockRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "public/cases"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	o := ImportOptions{Items: fixtureItems(t), Secret: testSecret, Root: root, Dataset: PinnedDataset, Recover: true}
+	if err := ImportAll(context.Background(), o); err == nil || !strings.Contains(err.Error(), "busy") {
+		t.Fatalf("held lock not honoured: %v", err)
+	}
+	if !exists(root, "public/cases") {
+		t.Fatal("a refused invocation modified the tree")
+	}
+	unlock()
+	if err := os.MkdirAll(filepath.Join(root, ".staging-import/public/cases"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	o.Recover = false
+	if ImportAll(context.Background(), o) == nil {
+		t.Fatal("crash leftovers accepted without recovery")
+	}
+	o.Recover = true
+	if err := ImportAll(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if exists(root, ".staging-import") || !exists(root, "public/manifest.json") {
+		t.Fatal("recovery did not finish cleanly")
 	}
 }
