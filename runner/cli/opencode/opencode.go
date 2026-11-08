@@ -58,7 +58,7 @@ func New(ctx context.Context, cfg Config) (*Backend, error) {
 	if !modelRE.MatchString(cfg.Model) {
 		return nil, fmt.Errorf("runner: opencode backend accepts only openai/* and anthropic/* model ids: %w", runner.ErrUnsupported)
 	}
-	if err := common.PinVersion(ctx, cfg.Config, ClientVersion); err != nil {
+	if err := common.PinVersionExact(ctx, cfg.Config, ClientVersion, "opencode v"+ClientVersion, ClientVersion); err != nil {
 		return nil, err
 	}
 	return &Backend{cfg: cfg, profile: common.BuildProfile(cfg.Config, common.Identity{

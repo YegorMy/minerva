@@ -351,3 +351,22 @@ func CheckVersion(ctx context.Context, bin, pinned string, passEnv []string) err
 	}
 	return nil
 }
+
+// CheckVersionExact runs "<bin> --version" and requires the whole trimmed output to equal one
+// of the accepted strings (no prefix or token matching).
+func CheckVersionExact(ctx context.Context, bin string, passEnv []string, accepted ...string) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	r := Run(ctx, Spec{Bin: bin, Args: []string{"--version"}, PassEnv: passEnv, StdoutCap: 4 << 10})
+	if r.Outcome != Exited || r.ExitCode != 0 {
+		return fmt.Errorf("version probe did not complete (%s, exit %d)", r.Outcome, r.ExitCode)
+	}
+	out := strings.TrimSpace(string(r.Stdout))
+	for _, a := range accepted {
+		if out == a {
+			return nil
+		}
+	}
+	obs, _ := ParseVersion(r.Stdout, "")
+	return fmt.Errorf("version mismatch: want one of %q, observed %q", accepted, obs)
+}

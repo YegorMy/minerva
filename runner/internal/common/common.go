@@ -79,6 +79,14 @@ func (c Config) Mode() string {
 	return runner.SchemaModePrompt
 }
 
+// PinVersionExact is PinVersion for clients whose --version output is matched as a whole.
+func PinVersionExact(ctx context.Context, c Config, pinned string, accepted ...string) error {
+	if err := proc.CheckVersionExact(ctx, c.Bin, c.PassEnv, accepted...); err != nil {
+		return fmt.Errorf("runner: unsupported CLI version (pinned %s): %s: %w", pinned, err.Error(), runner.ErrUnsupported)
+	}
+	return nil
+}
+
 // Identity names a backend's pinned client and isolation profile.
 type Identity struct {
 	Kind, Short, AdapterName, AdapterRev, Client, Isolation, SchemaMode string

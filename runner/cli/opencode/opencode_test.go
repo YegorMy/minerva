@@ -26,7 +26,7 @@ const okStream = `{"type":"step_start","part":{}}
 
 func newB(t *testing.T, onRun string, mut func(*opencode.Config)) (*opencode.Backend, clitest.Fake) {
 	t.Helper()
-	f := clitest.NewFake(t, "2.2.0", onRun)
+	f := clitest.NewFake(t, "opencode v2.2.0", onRun)
 	cfg := opencode.Config{Config: common.Config{Bin: f.Bin, Model: "openai/gpt-5.1", AllowHosted: true}}
 	if mut != nil {
 		mut(&cfg)
@@ -90,6 +90,16 @@ func TestConstruction(t *testing.T) {
 	f = clitest.NewFake(t, "2.2.0", "")
 	if _, err := opencode.New(context.Background(), opencode.Config{Config: common.Config{Bin: f.Bin, Model: "openai/gpt-5"}}); !errors.Is(err, runner.ErrHosted) {
 		t.Fatalf("%v", err)
+	}
+	for _, v := range []string{"opencode v2.2.0-beta", "opencode v2.2.01", "v2.2.0", "opencode v2.2.0 extra", "2.2.0-rc1"} {
+		bad := clitest.NewFake(t, v, "")
+		if _, err := opencode.New(context.Background(), opencode.Config{Config: common.Config{Bin: bad.Bin, Model: "openai/gpt-5", AllowHosted: true}}); !errors.Is(err, runner.ErrUnsupported) {
+			t.Fatalf("%q accepted: %v", v, err)
+		}
+	}
+	bare := clitest.NewFake(t, "2.2.0", "")
+	if _, err := opencode.New(context.Background(), opencode.Config{Config: common.Config{Bin: bare.Bin, Model: "openai/gpt-5", AllowHosted: true}}); err != nil {
+		t.Fatalf("bare form: %v", err)
 	}
 	for _, m := range []string{"google/gemini", "ollama/llama3", "gpt-5", "openai/", "openrouter/openai/gpt-5", "openai/gpt 5", "xai/grok"} {
 		if _, err := opencode.New(context.Background(), opencode.Config{Config: common.Config{Bin: f.Bin, Model: m, AllowHosted: true}}); !errors.Is(err, runner.ErrUnsupported) {
