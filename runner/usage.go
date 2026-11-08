@@ -32,6 +32,7 @@ type Usage struct {
 	InputTokens      *int64 `json:"input_tokens"`
 	OutputTokens     *int64 `json:"output_tokens"`
 	CacheReadTokens  *int64 `json:"cache_read_tokens"`
+	CacheWriteTokens *int64 `json:"cache_write_tokens"`
 	ReasoningTokens  *int64 `json:"reasoning_tokens"`
 	Cost             Cost   `json:"cost"`
 }
@@ -55,6 +56,7 @@ type Aggregate struct {
 	InputTokens      Subtotal `json:"input_tokens"`
 	OutputTokens     Subtotal `json:"output_tokens"`
 	CacheReadTokens  Subtotal `json:"cache_read_tokens"`
+	CacheWriteTokens Subtotal `json:"cache_write_tokens"`
 	ReasoningTokens  Subtotal `json:"reasoning_tokens"`
 	// UnknownCostAttempts counts attempts whose cost was not reported.
 	UnknownCostAttempts int64 `json:"unknown_cost_attempts"`
@@ -98,7 +100,7 @@ func (a *Aggregate) Add(u Usage) error {
 		return usageErr("Add takes the usage of a single Run (0 or 1 attempts)")
 	}
 	if u.AdapterAttempts == 0 {
-		for _, p := range []*int64{u.ProviderRequests, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.ReasoningTokens} {
+		for _, p := range []*int64{u.ProviderRequests, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.ReasoningTokens} {
 			if p != nil && *p != 0 {
 				return usageErr("non-zero usage without an attempt")
 			}
@@ -117,7 +119,7 @@ func (a *Aggregate) Add(u Usage) error {
 	for _, f := range []struct {
 		dst *Subtotal
 		v   *int64
-	}{{&n.ProviderRequests, u.ProviderRequests}, {&n.InputTokens, u.InputTokens}, {&n.OutputTokens, u.OutputTokens}, {&n.CacheReadTokens, u.CacheReadTokens}, {&n.ReasoningTokens, u.ReasoningTokens}} {
+	}{{&n.ProviderRequests, u.ProviderRequests}, {&n.InputTokens, u.InputTokens}, {&n.OutputTokens, u.OutputTokens}, {&n.CacheReadTokens, u.CacheReadTokens}, {&n.CacheWriteTokens, u.CacheWriteTokens}, {&n.ReasoningTokens, u.ReasoningTokens}} {
 		if *f.dst, err = addSub(*f.dst, f.v); err != nil {
 			return err
 		}
@@ -186,7 +188,7 @@ func (u Usage) sanitized() Usage {
 		return &v
 	}
 	u.ProviderRequests, u.InputTokens, u.OutputTokens = fix(u.ProviderRequests), fix(u.InputTokens), fix(u.OutputTokens)
-	u.CacheReadTokens, u.ReasoningTokens = fix(u.CacheReadTokens), fix(u.ReasoningTokens)
+	u.CacheReadTokens, u.CacheWriteTokens, u.ReasoningTokens = fix(u.CacheReadTokens), fix(u.CacheWriteTokens), fix(u.ReasoningTokens)
 	if u.Cost.Amount == nil || u.Cost.Source != CostReported || u.Cost.Currency == "" || !amountRE.MatchString(*u.Cost.Amount) {
 		u.Cost = Cost{Source: CostUnknown}
 	} else {

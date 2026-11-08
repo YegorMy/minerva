@@ -29,6 +29,8 @@ const (
 // ErrHosted is wrapped by New when settings target a remote service and Options.AllowHosted is false.
 var ErrHosted = runner.ErrHosted
 
+var effortRE = regexp.MustCompile(`^[a-z]{1,16}$`)
+
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Settings is the on-disk runner profile. It holds public model metadata and an environment
@@ -38,9 +40,11 @@ type Settings struct {
 	BaseURL         string   `json:"base_url"`
 	Model           string   `json:"model"`
 	ModelRevision   string   `json:"model_revision"`
-	Temperature     *float64 `json:"temperature"`
+	Temperature     *float64 `json:"temperature"` // optional: null/absent omits the parameter
 	MaxOutputTokens int      `json:"max_output_tokens"`
 	SchemaMode      string   `json:"schema_mode"`
+	TokenLimitParam string   `json:"token_limit_param"` // max_tokens (default) or max_completion_tokens
+	ReasoningEffort string   `json:"reasoning_effort"`  // optional, sent verbatim
 	APIKeyEnv       string   `json:"api_key_env"`
 }
 
@@ -112,8 +116,14 @@ func (s Settings) Validate() error {
 		if s.Model == "" || s.ModelRevision == "" {
 			return invalid("model and model_revision are required")
 		}
-		if s.Temperature == nil || math.IsNaN(*s.Temperature) || *s.Temperature < 0 || *s.Temperature > 2 {
-			return invalid("temperature is required and must be within 0..2")
+		if s.Temperature != nil && (math.IsNaN(*s.Temperature) || *s.Temperature < 0 || *s.Temperature > 2) {
+			return invalid("temperature must be within 0..2 when set")
+		}
+		if s.TokenLimitParam != "" && s.TokenLimitParam != openaicompat.TokenLimitMaxTokens && s.TokenLimitParam != openaicompat.TokenLimitMaxCompletionTokens {
+			return invalid("token_limit_param must be max_tokens or max_completion_tokens")
+		}
+		if s.ReasoningEffort != "" && !effortRE.MatchString(s.ReasoningEffort) {
+			return invalid("reasoning_effort must match ^[a-z]{1,16}$")
 		}
 		if s.SchemaMode != runner.SchemaModeNone && s.SchemaMode != runner.SchemaModePrompt && s.SchemaMode != runner.SchemaModeNative {
 			return invalid("schema_mode must be none, prompt or native")
@@ -166,7 +176,8 @@ func New(s Settings, o Options) (runner.Backend, error) {
 		return nil, fmt.Errorf("%w; pass AllowHosted to send text there", ErrHosted)
 	}
 	b, err := openaicompat.New(openaicompat.Config{
-		BaseURL: s.BaseURL, Model: s.Model, ModelRevision: s.ModelRevision, Temperature: *s.Temperature,
+		BaseURL: s.BaseURL, Model: s.Model, ModelRevision: s.ModelRevision, Temperature: s.Temperature,
+		TokenLimitParam: s.TokenLimitParam, ReasoningEffort: s.ReasoningEffort,
 		MaxOutputTokens: s.MaxOutputTokens, SchemaMode: s.SchemaMode,
 		APIKeyEnv: s.APIKeyEnv, LookupEnv: o.LookupEnv, HTTPClient: o.HTTPClient,
 	})

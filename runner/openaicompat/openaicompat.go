@@ -49,6 +49,10 @@ const (
 	// AdapterVersion changes when request or response handling changes semantically.
 	AdapterVersion = "openaicompat/1"
 
+	// Token-limit parameter names.
+	TokenLimitMaxTokens           = "max_tokens"
+	TokenLimitMaxCompletionTokens = "max_completion_tokens"
+
 	defaultMaxResponseBytes = 4 << 20
 	maxRequestBytes         = 3 << 20
 )
@@ -57,12 +61,14 @@ var _ runner.Backend = (*Backend)(nil)
 
 // Config configures a Backend.
 type Config struct {
-	BaseURL         string  // required, e.g. http://127.0.0.1:3999/v1
-	Model           string  // required
-	ModelRevision   string  // required exact checkpoint identity supplied by the caller
-	Temperature     float64 // 0..2
-	MaxOutputTokens int     // required, > 0; used when the request sets none
-	SchemaMode      string  // runner.SchemaModeNone (default), SchemaModePrompt or SchemaModeNative
+	BaseURL         string   // required, e.g. http://127.0.0.1:3999/v1
+	Model           string   // required
+	ModelRevision   string   // required exact checkpoint identity supplied by the caller
+	Temperature     *float64 // 0..2; nil omits the parameter (provider default)
+	TokenLimitParam string   // "max_tokens" (default) or "max_completion_tokens"
+	ReasoningEffort string   // optional, ^[a-z]{1,16}$, sent verbatim; the server validates the value
+	MaxOutputTokens int      // required, > 0; used when the request sets none
+	SchemaMode      string   // runner.SchemaModeNone (default), SchemaModePrompt or SchemaModeNative
 
 	APIKeyEnv  string                      // optional env var NAME holding a bearer key
 	LookupEnv  func(string) (string, bool) // default os.LookupEnv
@@ -101,8 +107,12 @@ func New(cfg Config) (*Backend, error) {
 		return nil, invalid("ModelRevision is required")
 	case cfg.MaxOutputTokens <= 0 || cfg.MaxOutputTokens > runner.MaxOutputTokensCap:
 		return nil, invalid("MaxOutputTokens must be positive and within the cap")
-	case !(cfg.Temperature >= 0 && cfg.Temperature <= 2):
+	case cfg.Temperature != nil && !(*cfg.Temperature >= 0 && *cfg.Temperature <= 2):
 		return nil, invalid("Temperature must be within 0..2")
+	case cfg.TokenLimitParam != "" && cfg.TokenLimitParam != TokenLimitMaxTokens && cfg.TokenLimitParam != TokenLimitMaxCompletionTokens:
+		return nil, invalid("TokenLimitParam must be max_tokens or max_completion_tokens")
+	case cfg.ReasoningEffort != "" && !effortRE.MatchString(cfg.ReasoningEffort):
+		return nil, invalid("ReasoningEffort must match ^[a-z]{1,16}$")
 	case cfg.SchemaMode != runner.SchemaModeNone && cfg.SchemaMode != runner.SchemaModePrompt && cfg.SchemaMode != runner.SchemaModeNative:
 		return nil, invalid("SchemaMode must be none, prompt or native")
 	case cfg.MaxResponseBytes < 0:
@@ -134,9 +144,19 @@ func New(cfg Config) (*Backend, error) {
 	if cfg.SchemaMode == runner.SchemaModePrompt {
 		framing = runner.SchemaFramingVersion
 	}
+	tlp := ""
+	if cfg.TokenLimitParam == TokenLimitMaxCompletionTokens {
+		tlp = cfg.TokenLimitParam // max_tokens stays empty: backward-compatible fingerprints
+	}
+	var temp *float64
+	if cfg.Temperature != nil {
+		t := *cfg.Temperature
+		temp = &t
+	}
 	b.profile = runner.Profile{
 		Kind: Kind, BaseURL: strings.TrimRight(cfg.BaseURL, "/"), Model: cfg.Model, ModelRevision: cfg.ModelRevision,
-		Temperature: cfg.Temperature, MaxOutputTokens: cfg.MaxOutputTokens, JSONSchemaMode: cfg.SchemaMode, SchemaFraming: framing, AdapterVersion: AdapterVersion,
+		Temperature: temp, MaxOutputTokens: cfg.MaxOutputTokens, JSONSchemaMode: cfg.SchemaMode, SchemaFraming: framing, AdapterVersion: AdapterVersion,
+		TokenLimitParam: tlp, ReasoningEffort: cfg.ReasoningEffort,
 	}
 	return b, nil
 }
@@ -159,11 +179,13 @@ type responseFormat struct {
 }
 
 type chatRequest struct {
-	Model          string          `json:"model"`
-	Messages       []message       `json:"messages"`
-	MaxTokens      int             `json:"max_tokens"`
-	Temperature    float64         `json:"temperature"`
-	ResponseFormat *responseFormat `json:"response_format,omitempty"`
+	Model               string          `json:"model"`
+	Messages            []message       `json:"messages"`
+	MaxTokens           int             `json:"max_tokens,omitempty"`
+	MaxCompletionTokens int             `json:"max_completion_tokens,omitempty"`
+	Temperature         *float64        `json:"temperature,omitempty"`
+	ReasoningEffort     string          `json:"reasoning_effort,omitempty"`
+	ResponseFormat      *responseFormat `json:"response_format,omitempty"`
 }
 
 type chatResponse struct {
@@ -179,6 +201,8 @@ type chatResponse struct {
 	} `json:"choices"`
 	Usage json.RawMessage `json:"usage"`
 }
+
+var effortRE = regexp.MustCompile(`^[a-z]{1,16}$`)
 
 var uintRE = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})$`)
 
@@ -226,8 +250,12 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 	cr := chatRequest{
 		Model:       b.profile.Model,
 		Messages:    []message{{"system", req.Instructions}, {"user", req.Input}},
-		MaxTokens:   maxTokens,
-		Temperature: b.profile.Temperature,
+		Temperature: b.profile.Temperature, ReasoningEffort: b.profile.ReasoningEffort,
+	}
+	if b.profile.TokenLimitParam == TokenLimitMaxCompletionTokens {
+		cr.MaxCompletionTokens = maxTokens
+	} else {
+		cr.MaxTokens = maxTokens
 	}
 	if b.native {
 		rf := &responseFormat{Type: "json_schema"}
@@ -296,6 +324,7 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 		used.InputTokens = intField(um["prompt_tokens"])
 		used.OutputTokens = intField(um["completion_tokens"])
 		used.CacheReadTokens = nested(um, "prompt_tokens_details", "cached_tokens")
+		used.CacheWriteTokens = nested(um, "prompt_tokens_details", "cache_write_tokens")
 		used.ReasoningTokens = nested(um, "completion_tokens_details", "reasoning_tokens")
 	}
 	ch := r.Choices[0]

@@ -205,7 +205,18 @@ Retries (network errors, 429, 500, 502, 503, 504) use exponential backoff from 5
 - `runner/openaicompat` - `POST {base_url}/chat/completions`, no redirects, bounded bodies, sanitized errors. The settings' `schema_mode` decides how the model sees the schema: `none` (only the common validation applies), `prompt` (Run appends a fixed, versioned framing plus the canonical schema to the system instructions) or `native` (`response_format` json_schema). Only `finish_reason: stop` counts as success. Model output, schemas and the provider envelope are parsed as strict JSON first (no duplicate members, no invalid UTF-8 or lone surrogates, JSON whitespace only); `MaxOutputBytes` bounds both the raw content and the normalised payload.
 - `runner/config` - strict settings file (`provider`, `base_url`, `model`, `model_revision`, `temperature`, `max_output_tokens`, `schema_mode`, `api_key_env`; see `testdata/runner/omlx-chat.example.json`). Non-loopback endpoints need `AllowHosted`, checked before any environment lookup.
 
-CLI backends (claude, codex, opencode) are not implemented yet; their provider names are rejected as unsupported. There is no CLI command for the runner yet. Tests use `httptest` only; behaviour against real providers is untested.
+Wire dialect fields (part of the profile and its fingerprint; omitted/empty keeps the old fingerprint): `temperature` is optional (absent or `null` = not sent, provider default); `token_limit_param` is `max_tokens` (default; oMLX) or `max_completion_tokens` (OpenAI reasoning models, which reject `max_tokens`) and exactly one is sent; `reasoning_effort` (`^[a-z]{1,16}$`) is passed verbatim and validated by the server. `usage.prompt_tokens_details.cache_write_tokens` is parsed into `Usage.CacheWriteTokens` (nil when absent). See `testdata/runner/openai-gpt6-luna.example.json` for a hosted profile.
+
+CLI backends (claude, codex, opencode) are not implemented yet; their provider names are rejected as unsupported.
+
+### Runner CLI
+
+```
+minerva runner run --config FILE --request FILE [--allow-hosted] [--timeout DUR]
+minerva runner smoke --config FILE [--allow-hosted] [--timeout DUR]
+```
+
+`run` takes one strict JSON request (`task_id`, `attempt_id`, `instructions`, `input`, optional `schema`, `limits{max_output_tokens,timeout_ms}`, `labels`), runs it through `runner.Run` and prints one JSON object (`status`, `error_code`, `profile`, `fingerprint`, `usage`, `actual_model`, `elapsed_ms`, `content_sha256`, `content`; content only when `ok`). It exits 1 unless the status is `ok`. `smoke` sends three fixed synthetic canaries (tiny enum schema, nested extraction-like schema, 17 + 25 arithmetic) and exits 0 only if all pass. Both send text to the configured endpoint: non-loopback endpoints need `--allow-hosted`, the key is read only from the env var named by `api_key_env`, and neither command opens a data directory. Example (local oMLX): `go run ./cmd/minerva runner smoke --config testdata/runner/omlx-chat.example.json`. Tests use `httptest` only; behaviour against real providers is untested.
 
 ## Reranker adapter (oMLX)
 

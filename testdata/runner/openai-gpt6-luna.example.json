@@ -1,0 +1,11 @@
+{
+  "provider": "openai-compatible",
+  "base_url": "https://api.openai.com/v1",
+  "model": "gpt-6-luna",
+  "model_revision": "alias:gpt-6-luna;no-dated-snapshot;audited-2026-11-08",
+  "token_limit_param": "max_completion_tokens",
+  "reasoning_effort": "low",
+  "max_output_tokens": 16000,
+  "schema_mode": "native",
+  "api_key_env": "OPENAI_API_KEY"
+}
