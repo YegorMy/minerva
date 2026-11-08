@@ -121,6 +121,7 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 		return out, err
 	}
 	cutReasons := []string{}
+	outputBudgetCut := false
 	finish := func(status, detail string) (model.SearchEvidenceResult, error) {
 		rc.Status, rc.Detail = status, detail
 		if status != model.RerankOK {
@@ -171,7 +172,7 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 			out.Status = "route_unavailable"
 		case len(out.Hits) > 0:
 			out.Status = "matches"
-		case len(cutReasons) > 0:
+		case outputBudgetCut:
 			out.Status = "budget_exhausted"
 		case lag:
 			out.Status = "partial_index"
@@ -296,7 +297,11 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 			if ctx.Err() != nil {
 				return out, ctx.Err()
 			}
-			addDrop(rc, candidateDrop(readErr))
+			drop := candidateDrop(readErr)
+			if readErr != nil && drop == "" {
+				return finish(model.RerankFailed, "canonical_recheck_failed")
+			}
+			addDrop(rc, drop)
 			continue
 		}
 		eligible[n], docs[n], spans[n] = eligible[i], docs[i], spans[i]
@@ -368,6 +373,7 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 		}
 		if len(out.Hits) == req.MaxItems {
 			cutReasons = append(cutReasons, "items")
+			outputBudgetCut = true
 			break
 		}
 		c := eligible[i]
@@ -375,6 +381,7 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 		b, _ := json.Marshal(hit)
 		if len(b) > req.MaxTokens-out.Limits.TokensEmitted {
 			cutReasons = append(cutReasons, "tokens")
+			outputBudgetCut = true
 			break
 		}
 		out.Hits = append(out.Hits, hit)

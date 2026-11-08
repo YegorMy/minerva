@@ -9,8 +9,49 @@ import (
 	"aluna/minerva"
 	"aluna/minerva/embed/fake"
 	"aluna/minerva/model"
+	"aluna/minerva/policy"
+	"aluna/minerva/rerank"
 	rrfake "aluna/minerva/rerank/fake"
 )
+
+type revokingReranker struct {
+	rerank.Reranker
+	revoke func()
+	calls  int
+}
+
+func (r *revokingReranker) Rerank(ctx context.Context, q string, docs []string) ([]float64, model.RerankUsage, error) {
+	r.calls++
+	scores, usage, err := r.Reranker.Rerank(ctx, q, docs)
+	r.revoke()
+	return scores, usage, err
+}
+
+func TestRootRerankReaderAndStoreShareHostGate(t *testing.T) {
+	deny := false
+	em := fake.New()
+	rr := &revokingReranker{Reranker: rrfake.New(), revoke: func() { deny = true }}
+	p := model.SearchProfile{EmbeddingProfileID: em.Profile().ID, RerankerProfileID: rr.Profile().ID, CandidatePolicy: model.CandidatePolicyDenseRerankV1, DenseTopK: 50, MaxPairs: 50}
+	s, auth := evidenceService(t, minerva.WithEmbedder(em), minerva.WithReranker(rr, p), minerva.WithPolicyGate(policy.GateFunc(func(_ context.Context, r policy.Request) error {
+		if deny && r.Operation == policy.SourceRead {
+			return model.ErrDenied
+		}
+		return nil
+	})))
+	ctx := context.Background()
+	if _, err := s.BuildEvidenceIndex(ctx, auth, model.BuildRequest{SpaceID: "personal", Kind: model.GenerationVector}); err != nil {
+		t.Fatal(err)
+	}
+	req := model.SearchEvidenceRequest{SpaceID: "personal", Query: "зимородок", Strategy: model.StrategyDenseRerankV1}
+	out, err := s.SearchEvidence(ctx, auth, req)
+	if err != nil || len(out.Hits) != 0 || rr.calls != 1 || out.Coverage.Rerank.PostFiltered != out.Coverage.Rerank.CandidatesSubmitted || out.Coverage.Rerank.PostFiltered == 0 {
+		t.Fatalf("post-call gate mismatch: %+v %v", out, err)
+	}
+	out, err = s.SearchEvidence(ctx, auth, req)
+	if err != nil || len(out.Hits) != 0 || rr.calls != 1 || out.Coverage.Rerank.DroppedDenied == 0 || out.Coverage.Rerank.CandidatesSubmitted != 0 {
+		t.Fatalf("pre-call gate mismatch: %+v %v", out, err)
+	}
+}
 
 func TestRootRerankBindingAndAutoUnchanged(t *testing.T) {
 	em, rr := fake.New(), rrfake.New()

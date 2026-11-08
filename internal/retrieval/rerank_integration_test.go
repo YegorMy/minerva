@@ -263,6 +263,18 @@ type preparationChangeReader struct {
 	afterSpan func()
 }
 
+type classificationErrorReader struct {
+	preparationChangeReader
+	changed *bool
+}
+
+func (r classificationErrorReader) OpenSource(ctx context.Context, auth model.Auth, ref model.SourceRef) (model.Event, error) {
+	if *r.changed {
+		return model.Event{}, errors.New("PRIVATE_TRANSIENT_READER_ERROR")
+	}
+	return r.EvidenceReader.OpenSource(ctx, auth, ref)
+}
+
 func (r preparationChangeReader) OpenSpan(ctx context.Context, auth model.Auth, span model.SpanRef) (model.SpanQuote, error) {
 	q, err := r.EvidenceReader.OpenSpan(ctx, auth, span)
 	if err == nil {
@@ -300,7 +312,17 @@ func TestRerankPreparationWindowAndSmallCandidateCap(t *testing.T) {
 	}
 	before := r.calls
 	out, err = e.Search(context.Background(), owner, req)
-	if err != nil || r.calls != before || len(out.Hits) != 0 || out.Coverage.Rerank.CandidatesSubmitted != 0 || out.Coverage.Rerank.DroppedDenied != 1 || out.Coverage.Rerank.Validate() != nil {
+	if err != nil || out.Status != "no_matches_in_searched_slice" || !out.Coverage.Truncated || r.calls != before || len(out.Hits) != 0 || out.Coverage.Rerank.CandidatesSubmitted != 0 || out.Coverage.Rerank.DroppedDenied != 1 || out.Coverage.Rerank.Validate() != nil {
 		t.Fatalf("prepared quote escaped policy gate: %+v %v", out, err)
+	}
+	deny = false
+	transient := classificationErrorReader{preparationChangeReader: reader, changed: &deny}
+	e, err = retrieval.NewWithReranker(h.store, transient, fake.New(), r, p, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = e.Search(context.Background(), owner, req)
+	if err != nil || out.Status != "route_failed" || out.Coverage.Rerank.Detail != "canonical_recheck_failed" || out.Coverage.Rerank.DroppedStale != 0 || out.Coverage.Rerank.DroppedDenied != 0 || len(out.Hits) != 0 || r.calls != before || out.Coverage.Rerank.Validate() != nil {
+		t.Fatalf("transient failure became stale count: %+v %v", out, err)
 	}
 }
