@@ -1,0 +1,427 @@
+// Package voyage implements embed.Embedder for the hosted Voyage AI embeddings
+// API (POST {BaseURL}/embeddings, model voyage-4).
+//
+// Privacy: every embedded text is sent to a hosted third-party service. Use
+// this adapter only on synthetic data unless the owner has approved a specific
+// subset of real data.
+//
+// Policy:
+//
+//   - Upstream-unpinned. The hosted model can change under the same name, so the
+//     profile's ModelRevision is the constant "upstream-unpinned". The profile ID
+//     therefore cannot detect a silent upstream change; re-embed and compare
+//     before trusting stored vectors across long periods.
+//   - No truncation. The request always sends truncation:false, and over-long
+//     input fails locally with model.ErrInvalid (MaxInputRunes, default 32000)
+//     before any request is sent.
+//   - No prefixes. The adapter sets Voyage's input_type from the embed kind
+//     ("query" or "document") and adds no text prefix; the profile's QueryPrep
+//     and DocumentPrep are empty.
+//   - No normalisation. Vectors are returned exactly as the server sent them
+//     (float32); Voyage embeddings are declared normalised in the profile.
+//   - Fail closed. The response must contain exactly one vector per input, with
+//     unique in-range indexes, the configured dimension, finite values, and (if
+//     the server names a model) the requested model.
+//   - Secrets stay out of errors: error text never contains input text, response
+//     bodies, URLs or the API key. Nothing is logged. The key is read from an
+//     environment variable (default VOYAGE_API_KEY) at New; error messages name
+//     only the variable.
+//
+// Usage: Calls counts successful HTTP requests. InputTokens sums
+// usage.total_tokens; if any batch does not report tokens, or the sum would
+// overflow int64, InputTokens is nil (unknown).
+// When Embed fails, the usage returned carries the successful call count and a
+// nil InputTokens.
+//
+// The adapter never follows redirects, so the bearer key is not forwarded.
+package voyage
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"aluna/minerva/embed"
+	"aluna/minerva/model"
+)
+
+const (
+	defaultBaseURL        = "https://api.voyageai.com/v1"
+	defaultAPIKeyEnv      = "VOYAGE_API_KEY"
+	defaultMaxInputRunes  = 32000
+	maxBatchInputsLimit   = 1000
+	ModelRevision         = "upstream-unpinned"
+	defaultMaxBatchInputs = 128
+	defaultMaxBatchBytes  = 512 << 10
+	defaultTimeout        = 60 * time.Second
+	defaultMaxRetries     = 3
+	defaultRetryBase      = 500 * time.Millisecond
+	maxBackoff            = 30 * time.Second
+	maxResponseBytes      = 64 << 20
+)
+
+var _ embed.Embedder = (*Embedder)(nil)
+
+// Config configures an Embedder. Zero values of optional fields select defaults.
+type Config struct {
+	BaseURL    string // default https://api.voyageai.com/v1; requests go to BaseURL + "/embeddings"
+	Model      string // required, e.g. "voyage-4"
+	Dimensions int    // required, > 0; sent as output_dimension
+
+	APIKeyEnv  string                      // env var NAME holding the key, default VOYAGE_API_KEY; its value must be non-empty
+	LookupEnv  func(string) (string, bool) // default os.LookupEnv
+	HTTPClient *http.Client                // optional
+
+	MaxInputRunes  int // default 32000
+	MaxBatchInputs int // default 128, at most 1000
+	MaxBatchBytes  int // default 512 KiB of UTF-8 text per request
+
+	Timeout        time.Duration // per HTTP attempt, default 60s
+	MaxRetries     int           // default 3 (0 selects the default; use a negative value for no retries)
+	RetryBaseDelay time.Duration // default 500ms; tests may shrink it
+}
+
+// Embedder is safe for concurrent use.
+type Embedder struct {
+	profile    model.EmbeddingProfile
+	endpoint   string
+	model      string
+	dims       int
+	maxRunes   int
+	maxInputs  int
+	maxBytes   int
+	timeout    time.Duration
+	maxRetries int
+	retryBase  time.Duration
+	apiKey     string
+	client     *http.Client
+}
+
+func invalid(format string, args ...any) error {
+	return fmt.Errorf("voyage: "+format+": %w", append(args, model.ErrInvalid)...)
+}
+
+// New validates cfg and returns an Embedder with a fixed profile.
+func New(cfg Config) (*Embedder, error) {
+	if cfg.BaseURL == "" {
+		cfg.BaseURL = defaultBaseURL
+	}
+	u, err := url.Parse(cfg.BaseURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return nil, invalid("BaseURL must be an http(s) URL without credentials, query or fragment")
+	}
+	switch {
+	case cfg.Model == "":
+		return nil, invalid("Model is required")
+	case cfg.Dimensions <= 0:
+		return nil, invalid("Dimensions must be positive")
+	case cfg.MaxInputRunes < 0 || cfg.MaxBatchInputs < 0 || cfg.MaxBatchBytes < 0 || cfg.Timeout < 0 || cfg.RetryBaseDelay < 0:
+		return nil, invalid("batch, input, timeout and delay limits must not be negative")
+	case cfg.MaxBatchInputs > maxBatchInputsLimit:
+		return nil, invalid("MaxBatchInputs must be at most %d", maxBatchInputsLimit)
+	}
+	e := &Embedder{
+		endpoint:   strings.TrimRight(cfg.BaseURL, "/") + "/embeddings",
+		model:      cfg.Model,
+		dims:       cfg.Dimensions,
+		maxRunes:   orInt(cfg.MaxInputRunes, defaultMaxInputRunes),
+		maxInputs:  orInt(cfg.MaxBatchInputs, defaultMaxBatchInputs),
+		maxBytes:   orInt(cfg.MaxBatchBytes, defaultMaxBatchBytes),
+		timeout:    cfg.Timeout,
+		maxRetries: cfg.MaxRetries,
+		retryBase:  cfg.RetryBaseDelay,
+	}
+	if e.timeout == 0 {
+		e.timeout = defaultTimeout
+	}
+	if e.retryBase == 0 {
+		e.retryBase = defaultRetryBase
+	}
+	switch {
+	case e.maxRetries == 0:
+		e.maxRetries = defaultMaxRetries
+	case e.maxRetries < 0:
+		e.maxRetries = 0
+	}
+	keyEnv := cfg.APIKeyEnv
+	if keyEnv == "" {
+		keyEnv = defaultAPIKeyEnv
+	}
+	lookup := cfg.LookupEnv
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	key, ok := lookup(keyEnv)
+	key = strings.TrimSpace(key)
+	if !ok || key == "" {
+		return nil, invalid("environment variable %s is not set or empty", keyEnv)
+	}
+	e.apiKey = key
+	client := http.Client{}
+	if cfg.HTTPClient != nil {
+		client = *cfg.HTTPClient
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	e.client = &client
+	p := model.EmbeddingProfile{
+		Provider: "voyage", Model: cfg.Model, ModelRevision: ModelRevision,
+		Dimensions: cfg.Dimensions, Metric: "cosine", Normalized: true,
+		Tokenizer: "voyage-upstream", MaxTokens: 32000,
+	}
+	p.ID = model.EmbeddingProfileID(p)
+	e.profile = p
+	return e, nil
+}
+
+func orInt(v, def int) int {
+	if v == 0 {
+		return def
+	}
+	return v
+}
+
+// Profile returns the profile fixed at New.
+func (e *Embedder) Profile() model.EmbeddingProfile { return e.profile }
+
+type request struct {
+	Input           []string `json:"input"`
+	Model           string   `json:"model"`
+	InputType       string   `json:"input_type"`
+	Truncation      bool     `json:"truncation"`
+	OutputDimension int      `json:"output_dimension"`
+	OutputDType     string   `json:"output_dtype"`
+}
+
+type response struct {
+	Data []struct {
+		Embedding []float64 `json:"embedding"`
+		Index     *int      `json:"index"`
+	} `json:"data"`
+	Model string `json:"model"`
+	Usage *struct {
+		TotalTokens *int64 `json:"total_tokens"`
+	} `json:"usage"`
+}
+
+// Embed validates every text, then embeds them in ordered batches.
+func (e *Embedder) Embed(ctx context.Context, kind string, texts []string) ([][]float32, model.Usage, error) {
+	var calls int64
+	usage := func(tokens *int64) model.Usage { c := calls; return model.Usage{Calls: &c, InputTokens: tokens} }
+	if err := ctx.Err(); err != nil {
+		return nil, usage(nil), err
+	}
+	if kind != embed.KindQuery && kind != embed.KindDocument {
+		return nil, usage(nil), invalid("unknown embedding kind")
+	}
+	for i, t := range texts {
+		switch {
+		case t == "":
+			return nil, usage(nil), invalid("text %d is empty", i)
+		case !utf8.ValidString(t):
+			return nil, usage(nil), invalid("text %d is not valid UTF-8", i)
+		case utf8.RuneCountInString(t) > e.maxRunes:
+			return nil, usage(nil), invalid("text %d exceeds the input limit", i)
+		}
+	}
+	if len(texts) == 0 {
+		zero := int64(0)
+		return [][]float32{}, usage(&zero), nil
+	}
+	out := make([][]float32, 0, len(texts))
+	var tokens int64
+	tokensKnown := true
+	overflow := false
+	for start := 0; start < len(texts); {
+		end, size := start, 0
+		for end < len(texts) && end-start < e.maxInputs && (end == start || size+len(texts[end]) <= e.maxBytes) {
+			size += len(texts[end])
+			end++
+		}
+		vecs, tok, err := e.embedBatch(ctx, kind, texts[start:end])
+		if err != nil {
+			if cerr := ctx.Err(); cerr != nil {
+				err = cerr
+			}
+			return nil, usage(nil), err
+		}
+		calls++
+		if tok == nil {
+			tokensKnown = false
+		} else {
+			if *tok > math.MaxInt64-tokens {
+				overflow = true
+			} else {
+				tokens += *tok
+			}
+		}
+		out = append(out, vecs...)
+		start = end
+	}
+	if !tokensKnown || overflow {
+		return out, usage(nil), nil
+	}
+	return out, usage(&tokens), nil
+}
+
+func (e *Embedder) embedBatch(ctx context.Context, kind string, batch []string) ([][]float32, *int64, error) {
+	body, err := json.Marshal(request{Input: batch, Model: e.model, InputType: kind, Truncation: false, OutputDimension: e.dims, OutputDType: "float"})
+	if err != nil {
+		return nil, nil, invalid("cannot encode request")
+	}
+	for attempt := 0; ; attempt++ {
+		raw, status, retryAfter, err := e.attempt(ctx, body)
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, nil, cerr
+		}
+		retryable := false
+		switch {
+		case err != nil:
+			retryable = true
+		case status == http.StatusOK:
+			return e.parse(raw, len(batch))
+		default:
+			retryable = status == 429 || status == 500 || status == 502 || status == 503 || status == 504
+		}
+		if !retryable {
+			return nil, nil, fmt.Errorf("voyage: HTTP %d (attempts: %d)", status, attempt+1)
+		}
+		if attempt >= e.maxRetries {
+			if err != nil {
+				return nil, nil, fmt.Errorf("voyage: request failed (attempts: %d)", attempt+1)
+			}
+			return nil, nil, fmt.Errorf("voyage: HTTP %d (attempts: %d)", status, attempt+1)
+		}
+		delay := e.backoff(attempt)
+		if retryAfter >= 0 {
+			delay = retryAfter
+		}
+		if err := sleep(ctx, delay); err != nil {
+			return nil, nil, err
+		}
+	}
+}
+
+// attempt performs one HTTP exchange. err is non-nil for transport failures;
+// retryAfter is -1 when absent.
+func (e *Embedder) attempt(ctx context.Context, body []byte) (raw []byte, status int, retryAfter time.Duration, err error) {
+	actx, cancel := context.WithTimeout(ctx, e.timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(actx, http.MethodPost, e.endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, 0, -1, errors.New("bad request")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	if e.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+e.apiKey)
+	}
+	resp, err := e.client.Do(req)
+	if err != nil {
+		return nil, 0, -1, errors.New("transport error")
+	}
+	defer resp.Body.Close()
+	retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
+	if resp.StatusCode != http.StatusOK {
+		io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+		return nil, resp.StatusCode, retryAfter, nil
+	}
+	raw, err = io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	if err != nil {
+		return nil, 0, -1, errors.New("read error")
+	}
+	return raw, resp.StatusCode, -1, nil
+}
+
+func parseRetryAfter(v string) time.Duration {
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n < 0 {
+		return -1
+	}
+	d := time.Duration(n) * time.Second
+	if n > int(maxBackoff/time.Second) {
+		d = maxBackoff
+	}
+	return d
+}
+
+func (e *Embedder) backoff(attempt int) time.Duration {
+	d := e.retryBase
+	for i := 0; i < attempt && d < maxBackoff; i++ {
+		d *= 2
+	}
+	if d > maxBackoff {
+		d = maxBackoff
+	}
+	return d
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func (e *Embedder) parse(raw []byte, n int) ([][]float32, *int64, error) {
+	if len(raw) > maxResponseBytes {
+		return nil, nil, invalid("response too large")
+	}
+	var r response
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return nil, nil, invalid("malformed response")
+	}
+	if r.Model != "" && r.Model != e.model {
+		return nil, nil, invalid("response model mismatch")
+	}
+	if len(r.Data) != n {
+		return nil, nil, invalid("response has %d vectors for %d inputs", len(r.Data), n)
+	}
+	vecs := make([][]float32, n)
+	for _, d := range r.Data {
+		if d.Index == nil || *d.Index < 0 || *d.Index >= n || vecs[*d.Index] != nil {
+			return nil, nil, invalid("response index missing, out of range or duplicated")
+		}
+		if len(d.Embedding) != e.dims {
+			return nil, nil, invalid("response vector has wrong dimension")
+		}
+		v := make([]float32, len(d.Embedding))
+		for i, x := range d.Embedding {
+			f := float32(x)
+			if math.IsNaN(float64(f)) || math.IsInf(float64(f), 0) {
+				return nil, nil, invalid("response vector has non-finite value")
+			}
+			v[i] = f
+		}
+		vecs[*d.Index] = v
+	}
+	var tok *int64
+	if r.Usage != nil {
+		tok = r.Usage.TotalTokens
+	}
+	if tok != nil {
+		if *tok < 0 {
+			return nil, nil, invalid("response reports negative token count")
+		}
+		v := *tok
+		tok = &v
+	}
+	return vecs, tok, nil
+}
