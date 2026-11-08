@@ -14,7 +14,7 @@ import (
 func searchable(e model.Event) string {
 	var b strings.Builder
 	for _, p := range e.Parts {
-		if p.Kind == "text" || p.Kind == "tool_result" {
+		if model.IndexablePartKind(p.Kind) {
 			b.WriteString(p.Text)
 			b.WriteByte('\n')
 		}

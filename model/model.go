@@ -43,6 +43,12 @@ type Conversation struct {
 	ActiveLeafEventID string `json:"active_leaf_event_id,omitempty"`
 }
 
+// IndexablePartKind reports whether parts of this kind carry canonical text that lexical search
+// and the evidence projector index. audio_transcription (ChatGPT adapter v2) counts like text.
+func IndexablePartKind(kind string) bool {
+	return kind == "text" || kind == "tool_result" || kind == "audio_transcription"
+}
+
 type Part struct {
 	SourceID string          `json:"source_part_id,omitempty"`
 	Kind     string          `json:"kind"`

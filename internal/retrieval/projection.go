@@ -22,7 +22,7 @@ const maxChunkBytes = 64 << 10
 // DefaultProjection pins every algorithm affecting lexical text or source bounds.
 // Byte windows deliberately do not pretend to be semantic sentences.
 func DefaultProjection() model.ProjectionProfile {
-	p := model.ProjectionProfile{Name: "ru-en-source", Version: "1",
+	p := model.ProjectionProfile{Name: "ru-en-source", Version: "2",
 		Tokenizer:  "unicode-word-ident@1;unicode=" + unicode.Version,
 		Normalizer: "nfc-lower@1;x-text=v0.39.0", Stemmers: []string{"snowball-ru@v0.10.0", "snowball-en@v0.10.0"},
 		Chunker: "utf8-window@1", Params: model.ProjectionParams{MaxChunkBytes: 1024, OverlapBytes: 128, KeepIdentifiers: true, KeepNegation: true}}
@@ -132,7 +132,7 @@ func (p *Projector) Chunks(ctx context.Context, source model.SourcePart) ([]Chun
 	}
 	chunks := []Chunk{}
 	for partIndex, part := range source.Parts {
-		if (part.Kind != "text" && part.Kind != "tool_result") || part.Text == "" {
+		if !model.IndexablePartKind(part.Kind) || part.Text == "" {
 			continue
 		}
 		if !utf8.ValidString(part.Text) {

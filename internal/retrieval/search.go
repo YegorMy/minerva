@@ -171,7 +171,7 @@ func (e *Engine) exact(ctx context.Context, auth model.Auth, req model.SearchEvi
 			return nil, false, model.ErrInvalid
 		}
 		for partIndex, part := range event.Parts {
-			if (part.Kind != "text" && part.Kind != "tool_result") || part.Text == "" {
+			if !model.IndexablePartKind(part.Kind) || part.Text == "" {
 				continue
 			}
 			if len(hits) >= candidateLimit {
