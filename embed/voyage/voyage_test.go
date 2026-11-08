@@ -362,7 +362,7 @@ func TestRetryAfterThenSuccess(t *testing.T) {
 	})
 	e := must(t, cfg(s.URL))
 	_, u, err := e.Embed(context.Background(), embed.KindQuery, []string{"a"})
-	if err != nil || n.Load() != 2 || *u.Calls != 2 || u.InputTokens == nil || *u.InputTokens != 1 {
+	if err != nil || n.Load() != 2 || *u.Calls != 2 || u.InputTokens != nil {
 		t.Fatalf("%v %d", err, n.Load())
 	}
 }

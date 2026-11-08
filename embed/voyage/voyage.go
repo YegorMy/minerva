@@ -28,14 +28,15 @@
 //     only the variable.
 //
 // Usage: Calls counts HTTP attempts, i.e. every request sent, whatever its
-// outcome (retries, 429/5xx responses, transport errors, responses that fail
-// validation). InputTokens sums usage.total_tokens of every 200 response that
-// parsed with a valid count. It is nil (unknown total consumption) if any
-// attempt ended in a transport error, a 5xx, or a 200 without a valid count or
-// that failed validation, or if the sum would overflow int64. A 429 (like any
-// other 4xx or 3xx) is assumed to have been rejected before processing and
-// counts as zero tokens. A negative reported count is ErrInvalid. When Embed
-// fails, Calls is the number of attempts so far and InputTokens is nil.
+// outcome (retries, error responses, transport errors, responses that fail
+// validation). InputTokens sums the reported usage.total_tokens of 200
+// responses that parsed with a valid count. It is known only when every
+// attempt was such a 200: a transport error, a 429 or any other non-200
+// status, or a 200 without a valid count or that failed validation makes it nil
+// (unknown total consumption), as does int64 overflow of the sum. No assumption
+// is made that a rejected request cost zero tokens. A negative reported count
+// is ErrInvalid. When Embed fails, Calls is the number of attempts so far and
+// InputTokens is nil.
 //
 // The adapter never follows redirects, so the bearer key is not forwarded.
 package voyage
@@ -267,11 +268,11 @@ func (e *Embedder) Embed(ctx context.Context, kind string, texts []string) ([][]
 
 // meter accounts HTTP attempts and token consumption. calls counts every
 // request sent with client.Do, whatever its outcome. tokens sums the counts of
-// 200 responses that parsed with a valid count; known turns false when any
-// attempt may have consumed tokens that are not reported (transport error, 5xx,
-// or a 200 without a valid count or that failed validation). A 429 or other
-// 4xx/3xx is assumed to have been rejected before processing and counts as zero
-// tokens.
+// 200 responses that parsed with a valid count. known stays true only while
+// every attempt was such a 200: any other outcome (transport error, 429, any
+// other non-200 status, or a 200 without a valid count or that failed
+// validation) makes total consumption unknown. No assumption is made that a
+// rejected request cost zero tokens.
 type meter struct {
 	calls    int64
 	tokens   int64
@@ -322,9 +323,7 @@ func (e *Embedder) embedBatch(ctx context.Context, m *meter, kind string, batch 
 			}
 			return vecs, tok, perr
 		default:
-			if status >= 500 {
-				m.known = false
-			}
+			m.known = false
 			retryable = status == 429 || status == 500 || status == 502 || status == 503 || status == 504
 		}
 		if cerr := ctx.Err(); cerr != nil {
