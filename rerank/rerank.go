@@ -17,7 +17,7 @@ type Reranker interface {
 	// Rerank returns exactly one finite score per input document, in input order.
 	// It never truncates: a pair that may exceed the profile bound is an error before any call.
 	// On cancellation it returns ctx.Err().
-	Rerank(ctx context.Context, query string, docs []string) ([]float64, model.Usage, error)
+	Rerank(ctx context.Context, query string, docs []string) ([]float64, model.RerankUsage, error)
 }
 
 // ValidateScores checks that scores has exactly n entries, all finite. Errors wrap model.ErrInvalid.

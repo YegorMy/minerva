@@ -1,5 +1,6 @@
 // Package fake provides a deterministic token-overlap reranker for contract tests. Its scores
 // are not relevance judgements of any model and must never be reported as retrieval quality.
+// Its token counts are UTF-8 bytes (a test convention) and are no cost or quality measurement.
 // No model, network or credentials are used.
 package fake
 
@@ -46,9 +47,9 @@ func tokens(s string) map[string]struct{} {
 }
 
 // Rerank scores each document as the share of distinct lowercase query tokens it contains.
-func (*Reranker) Rerank(ctx context.Context, query string, docs []string) ([]float64, model.Usage, error) {
+func (*Reranker) Rerank(ctx context.Context, query string, docs []string) ([]float64, model.RerankUsage, error) {
 	var calls, in int64
-	usage := model.Usage{Calls: &calls, InputTokens: &in}
+	usage := model.RerankUsage{Calls: &calls, TotalTokens: &in}
 	if err := ctx.Err(); err != nil {
 		return nil, usage, err
 	}
