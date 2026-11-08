@@ -684,3 +684,32 @@ func TestGoldenFingerprintUnchangedProfile(t *testing.T) {
 		t.Fatalf("fingerprint drifted: %v %s", err, got)
 	}
 }
+
+func TestDeadlineAfterDispatchIsUnknown(t *testing.T) {
+	unknown := &fakeBackend{prof: prof(), fn: func(ctx context.Context, _ runner.Request) runner.Completion {
+		<-ctx.Done()
+		return runner.Completion{Status: runner.StatusUnknown, ErrorCode: runner.CodeUnknownOutcome, Usage: runner.Usage{InputTokens: p64(3)}}
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	res, _ := runner.Run(ctx, unknown, baseReq())
+	if res.Status != runner.StatusUnknown || res.ErrorCode != runner.CodeUnknownOutcome || res.Diagnostics.Detail != "deadline exceeded after dispatch" || res.Payload != nil {
+		t.Fatalf("%+v", res)
+	}
+	// a backend that reports cancellation (not dispatched) stays cancelled on a deadline
+	cancelled := &fakeBackend{prof: prof(), fn: func(ctx context.Context, _ runner.Request) runner.Completion {
+		<-ctx.Done()
+		return runner.Completion{Status: runner.StatusCancelled, ErrorCode: runner.CodeCancelled, Usage: runner.Usage{ProviderRequests: p64(0)}}
+	}}
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel2()
+	if res, _ := runner.Run(ctx2, cancelled, baseReq()); res.Status != runner.StatusCancelled {
+		t.Fatalf("%+v", res)
+	}
+	// explicit cancel with an unknown completion stays cancelled
+	ctx3, cancel3 := context.WithCancel(context.Background())
+	go func() { time.Sleep(30 * time.Millisecond); cancel3() }()
+	if res, _ := runner.Run(ctx3, unknown, baseReq()); res.Status != runner.StatusCancelled {
+		t.Fatalf("%+v", res)
+	}
+}

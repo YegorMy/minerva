@@ -310,7 +310,9 @@ func TestCancelDuringServerDelay(t *testing.T) {
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel2()
 	res, _ = runner.Run(ctx2, b, req())
-	if res.Status != runner.StatusCancelled {
+	// a deadline after the request was written leaves the outcome unknown, not cancelled
+	if res.Status != runner.StatusUnknown || res.ErrorCode != runner.CodeUnknownOutcome || res.Diagnostics.Detail != "deadline exceeded after dispatch" ||
+		res.Usage.InputTokens != nil || res.Payload != nil {
 		t.Fatalf("%+v", res)
 	}
 }

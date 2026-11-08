@@ -235,3 +235,27 @@ func TestPromptMode(t *testing.T) {
 		t.Fatalf("%q", f.Argv(t))
 	}
 }
+
+func TestDeadlineAfterStartIsUnknownNotCancelled(t *testing.T) {
+	b, _ := newB(t, `sleep 300`, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	res, _ := runner.Run(ctx, b, req())
+	if res.Status != runner.StatusUnknown || res.ErrorCode != runner.CodeUnknownOutcome || res.Diagnostics.Detail != "deadline exceeded after dispatch" || res.Usage.InputTokens != nil {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestDeadlineBeforeStartIsCancelled(t *testing.T) {
+	b, f := newB(t, `sleep 300`, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+	defer cancel()
+	time.Sleep(5 * time.Millisecond)
+	res, _ := runner.Run(ctx, b, req())
+	if res.Status != runner.StatusCancelled {
+		t.Fatalf("%+v", res)
+	}
+	if _, err := os.Stat(f.ArgvFile); err == nil {
+		t.Fatal("process started")
+	}
+}
