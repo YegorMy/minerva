@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"aluna/minerva/model"
 	"aluna/minerva/runner"
 )
 
@@ -34,11 +35,11 @@ func TestIDGolden(t *testing.T) {
 		t.Fatalf("unit %s %s", u0, u12)
 	}
 	ss, err := SourceSnapshotSHA256([]SourceTuple{
-		{"e2", "r1", 0, sha("a")}, {"e1-1", "r2", 0, sha("b")}, {"e1-1", "r1", 0, sha("a")}, {"e1-1", "r1", 0, sha("a")}})
-	if err != nil || ss != "3ead24496d40992493dbf2e5981dd82d8b3f768c9e4023ec35d7d5e0bb20c87f" {
+		{"e2", 1, 0, sha("a")}, {"e1-1", 2, 0, sha("b")}, {"e1-1", 1, 0, sha("a")}, {"e1-1", 1, 0, sha("a")}})
+	if err != nil || ss != "3c0df2f2ca58b344d88f4acb9d82026367d88b7b7c6b281767f4159df3dcb48e" {
 		t.Fatalf("snapshot %s %v", ss, err)
 	}
-	if _, err := SourceSnapshotSHA256([]SourceTuple{{"e", "r", 0, sha("a")}, {"e", "r", 0, sha("b")}}); err == nil {
+	if _, err := SourceSnapshotSHA256([]SourceTuple{{"e", 1, 0, sha("a")}, {"e", 1, 0, sha("b")}}); err == nil {
 		t.Fatal("conflicting tuple accepted")
 	}
 	rid, _ := ReservationID("run1", "att1")
@@ -87,7 +88,7 @@ func testBuild() ExportBuild {
 	return ExportBuild{Suite: SuiteSynth, SnapshotID: "snap1", InputFormat: InputFormat{ID: "e1-input/1", SHA256: sha("d")},
 		Contexts: []ContextBuild{{ContextID: "ctx1", FamilyID: "fam1", Segments: []SegmentBuild{{
 			SegmentID: "seg1", WireInput: wire,
-			Aliases:   []Alias{{"e1#r1/0", "e1", "r1", 0, 0, 18, h1}, {"e2#r1/0", "e2", "r1", 0, 0, 11, h2}},
+			Aliases:   []Alias{{"e1#r1/0", "e1", 1, 0, 0, 18, h1}, {"e2#r1/0", "e2", 1, 0, 0, 11, h2}},
 			Canonical: map[string][]byte{h1: c1, h2: c2}}}}}}
 }
 
@@ -213,7 +214,7 @@ func writeBundle(t *testing.T, dir, task, att string, n int) AttemptFinished {
 		u, _ := UnitID(task, i)
 		recs = append(recs, Record{UnitID: u, TaskID: task, AttemptID: att, RecordIndex: i, Arm: "A", ReplicateID: "r0", SnapshotID: "s",
 			ContextID: "c", SegmentID: "seg1", Text: "t", Basis: "reported", RecordKind: "fact", Subject: "s", Attribution: "user",
-			Citations: []Citation{{"e1", "r1", 0, 0, 5}}})
+			Citations: []model.SpanRef{{EventID: "e1", Revision: 1, PartIndex: 0, Start: 0, End: 5}}})
 		prov = append(prov, Provenance{UnitID: u, AttemptID: att, CitationIndex: 0, OriginalSourceIndices: []int{0}, Alias: "a",
 			QuoteSHA256: SHA256Hex([]byte("q")), Quote: "q"})
 	}
@@ -369,7 +370,7 @@ func goodRecord() Record {
 	task := sha("a")
 	u, _ := UnitID(task, 0)
 	return Record{UnitID: u, TaskID: task, AttemptID: "a1", Arm: "A", ReplicateID: "r0", SnapshotID: "s", ContextID: "c", SegmentID: "seg",
-		Text: "t", Basis: "inferred", RecordKind: "fact", Subject: "s", Attribution: "user", Citations: []Citation{{"e", "r1", 0, 1, 3}}}
+		Text: "t", Basis: "inferred", RecordKind: "fact", Subject: "s", Attribution: "user", Citations: []model.SpanRef{{EventID: "e", Revision: 1, PartIndex: 0, Start: 1, End: 3}}}
 }
 
 func TestRecords(t *testing.T) {
@@ -405,8 +406,8 @@ func TestRecords(t *testing.T) {
 	mutate := map[string]string{
 		"sources field":    strings.Replace(string(b), `"citations"`, `"sources":[],"citations"`, 1),
 		"bad unit":         strings.Replace(string(b), r.UnitID, sha("0"), 1),
-		"dup citation":     strings.Replace(string(b), `"citations":[{"event_id":"e","revision":"r1","part":0,"byte_start":1,"byte_end":3}]`, `"citations":[{"event_id":"e","revision":"r1","part":0,"byte_start":1,"byte_end":3},{"event_id":"e","revision":"r1","part":0,"byte_start":1,"byte_end":3}]`, 1),
-		"empty range":      strings.Replace(string(b), `"byte_end":3`, `"byte_end":1`, 1),
+		"dup citation":     strings.Replace(string(b), `"citations":[{"event_id":"e","revision":1,"part_index":0,"utf8_start":1,"utf8_end":3}]`, `"citations":[{"event_id":"e","revision":1,"part_index":0,"utf8_start":1,"utf8_end":3},{"event_id":"e","revision":1,"part_index":0,"utf8_start":1,"utf8_end":3}]`, 1),
+		"empty range":      strings.Replace(string(b), `"utf8_end":3`, `"utf8_end":1`, 1),
 		"unknown flag":     strings.Replace(string(b), FlagInferenceSourceCount, "other", 1),
 		"bad basis":        strings.Replace(string(b), `"inferred"`, `"guessed"`, 1),
 		"missing nullable": strings.Replace(string(b), `"valid_from":null,`, ``, 1),
@@ -673,3 +674,65 @@ func TestCheckCeilingPure(t *testing.T) {
 }
 
 var _ = json.Marshal
+
+func TestLedgerSubscription(t *testing.T) {
+	l := OpenLedger(filepath.Join(t.TempDir(), "ledger.jsonl"))
+	ceil := MustMoney("1")
+	sub := func(id string) Reservation {
+		r := res(id, "w2", "0")
+		r.Provider, r.Model = "anthropic", "claude-haiku-5-5"
+		return r
+	}
+	if err := l.Reserve(res("m", "w2", "0.9"), ceil); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"s1", "s2"} {
+		if err := l.StartSubscriptionCall(sub(id), 3); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.StartSubscriptionCall(sub("s1"), 3); err == nil {
+		t.Fatal("duplicate call id accepted")
+	}
+	if err := l.StartSubscriptionCall(sub("s3"), 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.StartSubscriptionCall(sub("s4"), 3); !errors.Is(err, ErrCallCap) {
+		t.Fatalf("cap: %v", err)
+	}
+	r1, _ := ReservationID("run", "s1")
+	r2, _ := ReservationID("run", "s2")
+	eq := MustMoney("0.01")
+	if err := l.FinishSubscriptionCall(r1, SubscriptionUsage{InputTokens: i64(100), OutputTokens: i64(20), CLIEquivalentUSD: &eq}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.FinishSubscriptionCall(r1, SubscriptionUsage{}); err == nil {
+		t.Fatal("double finish")
+	}
+	if err := l.FinishSubscriptionCall(r2, SubscriptionUsage{}); err != nil {
+		t.Fatal(err)
+	}
+	tot, err := l.Totals()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := tot.Subscription
+	if s.Calls != 3 || s.InputTokens != 100 || s.OutputTokens != 20 || s.TokenUnknownCalls != 2 || s.CLIEquivalentKnown.String() != "0.01" || s.CLIEquivalentUnknownCalls != 2 {
+		t.Fatalf("%+v", s)
+	}
+	if tot.Settled != 0 || tot.Open.String() != "0.9" || tot.OpenCount != 1 {
+		t.Fatalf("subscription leaked into USD totals: %+v", tot)
+	}
+	if err := l.Reserve(res("m2", "w2", "0.100001"), ceil); !errors.Is(err, ErrCeiling) {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(l.Path)
+	if !strings.Contains(string(raw), `"billing":"subscription","amount_usd":null`) {
+		t.Fatalf("subscription rows must carry null money: %s", raw)
+	}
+	bad := strings.Replace(string(raw), `"amount_usd":null`, `"amount_usd":"0"`, 1)
+	os.WriteFile(l.Path, []byte(bad), 0o644)
+	if _, err := l.Totals(); err == nil {
+		t.Fatal("subscription row with USD accepted")
+	}
+}

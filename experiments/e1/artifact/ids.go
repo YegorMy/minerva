@@ -41,8 +41,8 @@ func UnitID(taskID string, recordIndex int) (string, error) {
 // SourceTuple declares one source part by content.
 type SourceTuple struct {
 	EventID             string
-	Revision            string
-	Part                int
+	Revision            int64
+	PartIndex           int
 	CanonicalTextSHA256 string
 }
 
@@ -60,20 +60,20 @@ func SourceSnapshotSHA256(tuples []SourceTuple) (string, error) {
 		if a.Revision != b.Revision {
 			return a.Revision < b.Revision
 		}
-		return a.Part < b.Part
+		return a.PartIndex < b.PartIndex
 	})
 	arr := make([]any, 0, len(ts))
 	for i, t := range ts {
 		if i > 0 {
 			p := ts[i-1]
-			if p.EventID == t.EventID && p.Revision == t.Revision && p.Part == t.Part {
+			if p.EventID == t.EventID && p.Revision == t.Revision && p.PartIndex == t.PartIndex {
 				if p.CanonicalTextSHA256 != t.CanonicalTextSHA256 {
 					return "", formatErr("conflicting source tuple content")
 				}
 				continue
 			}
 		}
-		arr = append(arr, []any{t.EventID, t.Revision, t.Part, t.CanonicalTextSHA256})
+		arr = append(arr, []any{t.EventID, t.Revision, t.PartIndex, t.CanonicalTextSHA256})
 	}
 	b, err := Marshal(arr)
 	if err != nil {

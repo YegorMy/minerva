@@ -63,8 +63,8 @@ type ExportManifest struct {
 type Alias struct {
 	Alias               string `json:"alias"`
 	EventID             string `json:"event_id"`
-	Revision            string `json:"revision"`
-	Part                int    `json:"part"`
+	Revision            int64  `json:"revision"`
+	PartIndex           int    `json:"part_index"`
 	SliceStart          int    `json:"slice_start"`
 	SliceEnd            int    `json:"slice_end"`
 	CanonicalTextSHA256 string `json:"canonical_text_sha256"`
@@ -72,9 +72,9 @@ type Alias struct {
 
 func (a Alias) validate() error {
 	switch {
-	case a.Alias == "" || a.EventID == "" || a.Revision == "":
+	case a.Alias == "" || a.EventID == "" || a.Revision <= 0:
 		return formatErr("alias, event_id and revision are required")
-	case a.Part < 0 || a.SliceStart < 0 || a.SliceEnd < a.SliceStart:
+	case a.PartIndex < 0 || a.SliceStart < 0 || a.SliceEnd < a.SliceStart:
 		return formatErr("bad part or slice")
 	case !IsSHA256(a.CanonicalTextSHA256):
 		return formatErr("bad canonical_text_sha256")
@@ -158,7 +158,7 @@ func ReadExport(dir string) (*Export, error) {
 				if a.SliceEnd > len(canon) {
 					return nil, formatErr("alias slice outside canonical text")
 				}
-				tuples = append(tuples, SourceTuple{a.EventID, a.Revision, a.Part, a.CanonicalTextSHA256})
+				tuples = append(tuples, SourceTuple{a.EventID, a.Revision, a.PartIndex, a.CanonicalTextSHA256})
 			}
 		}
 	}
@@ -309,7 +309,7 @@ func WriteExport(dir string, b ExportBuild) (ExportManifest, error) {
 					return m, formatErr("alias %q lacks matching canonical text", a.Alias)
 				}
 				canon[a.CanonicalTextSHA256] = cb
-				tuples = append(tuples, SourceTuple{a.EventID, a.Revision, a.Part, a.CanonicalTextSHA256})
+				tuples = append(tuples, SourceTuple{a.EventID, a.Revision, a.PartIndex, a.CanonicalTextSHA256})
 				l, err := JSONLine(a)
 				if err != nil {
 					return m, err

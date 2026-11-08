@@ -1,6 +1,7 @@
 package artifact
 
 import (
+	"aluna/minerva/model"
 	"fmt"
 	"regexp"
 	"time"
@@ -19,37 +20,28 @@ const (
 	ReasonCapExceeded        = "cap_exceeded"
 )
 
-// Citation is a resolved source reference: a byte range of an original source part.
-type Citation struct {
-	EventID   string `json:"event_id"`
-	Revision  string `json:"revision"`
-	Part      int    `json:"part"`
-	ByteStart int    `json:"byte_start"`
-	ByteEnd   int    `json:"byte_end"`
-}
-
 // Record is one admitted memory record. This is the explicit storage allowlist; the model's
 // quotes never appear here (see Provenance).
 type Record struct {
-	UnitID      string     `json:"unit_id"`
-	TaskID      string     `json:"task_id"`
-	AttemptID   string     `json:"attempt_id"`
-	RecordIndex int        `json:"record_index"`
-	Arm         string     `json:"arm"`
-	ReplicateID string     `json:"replicate_id"`
-	SnapshotID  string     `json:"snapshot_id"`
-	ContextID   string     `json:"context_id"`
-	SegmentID   string     `json:"segment_id"`
-	Text        string     `json:"text"`
-	Basis       string     `json:"basis"`
-	RecordKind  string     `json:"record_kind"`
-	Subject     string     `json:"subject"`
-	Attribution string     `json:"attribution"`
-	Scope       string     `json:"scope"`
-	ValidFrom   *string    `json:"valid_from"`
-	ValidTo     *string    `json:"valid_to"`
-	Citations   []Citation `json:"citations"`
-	Flags       []string   `json:"flags"`
+	UnitID      string          `json:"unit_id"`
+	TaskID      string          `json:"task_id"`
+	AttemptID   string          `json:"attempt_id"`
+	RecordIndex int             `json:"record_index"`
+	Arm         string          `json:"arm"`
+	ReplicateID string          `json:"replicate_id"`
+	SnapshotID  string          `json:"snapshot_id"`
+	ContextID   string          `json:"context_id"`
+	SegmentID   string          `json:"segment_id"`
+	Text        string          `json:"text"`
+	Basis       string          `json:"basis"`
+	RecordKind  string          `json:"record_kind"`
+	Subject     string          `json:"subject"`
+	Attribution string          `json:"attribution"`
+	Scope       string          `json:"scope"`
+	ValidFrom   *string         `json:"valid_from"`
+	ValidTo     *string         `json:"valid_to"`
+	Citations   []model.SpanRef `json:"citations"`
+	Flags       []string        `json:"flags"`
 }
 
 var (
@@ -91,9 +83,9 @@ func (r Record) Validate() error {
 	if len(r.Citations) == 0 {
 		return formatErr("record has no citations")
 	}
-	seen := map[Citation]bool{}
+	seen := map[model.SpanRef]bool{}
 	for _, c := range r.Citations {
-		if c.EventID == "" || c.Revision == "" || c.Part < 0 || c.ByteStart < 0 || c.ByteEnd <= c.ByteStart || seen[c] {
+		if c.ValidateShape() != nil || seen[c] {
 			return formatErr("bad or duplicate citation")
 		}
 		seen[c] = true

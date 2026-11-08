@@ -16,26 +16,40 @@ const (
 	LedgerReserve = "reserve"
 	LedgerSettle  = "settle"
 	LedgerRelease = "release"
-	maxLedger     = 256 << 20
+	// Subscription rows: no USD, never part of the USD ceiling. money stays unknown.
+	LedgerSubCall  = "subscription_call"
+	LedgerSubUsage = "subscription_usage"
+
+	BillingMetered      = "metered"
+	BillingSubscription = "subscription"
+	maxLedger           = 256 << 20
 )
 
 // ErrCeiling is returned by Reserve when settled + open + new would exceed the ceiling.
 var ErrCeiling = errors.New("e1 budget: ceiling would be exceeded")
 
+// ErrCallCap is returned by StartSubscriptionCall when the stage's call cap is reached.
+var ErrCallCap = errors.New("e1 budget: subscription call cap reached")
+
 // LedgerEntry is one ledger line. settle and release copy the identity fields of the
 // reservation they close; ceiling_usd is set on reserve rows only ("" otherwise).
 type LedgerEntry struct {
-	Schema        string `json:"schema"`
-	Type          string `json:"type"`
-	ReservationID string `json:"reservation_id"`
-	Stage         string `json:"stage"`
-	Provider      string `json:"provider"`
-	Model         string `json:"model"`
-	RunID         string `json:"run_id"`
-	AttemptID     string `json:"attempt_id"`
-	AmountUSD     string `json:"amount_usd"`
-	CeilingUSD    string `json:"ceiling_usd"`
-	At            string `json:"at"`
+	Schema        string  `json:"schema"`
+	Type          string  `json:"type"`
+	ReservationID string  `json:"reservation_id"`
+	Stage         string  `json:"stage"`
+	Provider      string  `json:"provider"`
+	Model         string  `json:"model"`
+	RunID         string  `json:"run_id"`
+	AttemptID     string  `json:"attempt_id"`
+	Billing       string  `json:"billing"`
+	AmountUSD     *string `json:"amount_usd"` // null on subscription rows: money is unknown, not zero
+	CeilingUSD    string  `json:"ceiling_usd"`
+	// Subscription usage (subscription_usage rows only; null = unknown).
+	InputTokens              *int64  `json:"input_tokens"`
+	OutputTokens             *int64  `json:"output_tokens"`
+	CLIReportedUSDEquivalent *string `json:"cli_reported_usd_equivalent"` // informational, never summed into USD totals
+	At                       string  `json:"at"`
 }
 
 // ReservationID derives the id of an attempt's reservation.
@@ -63,7 +77,23 @@ type Totals struct {
 	SettledCount int
 	ByProvider   map[string]ProviderTotals
 	ByStage      map[string]ProviderTotals
-	open         map[string]LedgerEntry
+	// Subscription usage, reported separately from USD.
+	Subscription      SubTotals
+	SubscriptionStage map[string]SubTotals
+	open              map[string]LedgerEntry
+	ids               map[string]bool // every reservation/call id ever used
+	subOpen           map[string]bool // subscription calls whose usage is still unknown
+}
+
+// SubTotals counts subscription calls; token and equivalent-USD subtotals cover only the
+// calls that reported them, UnknownCalls counts the rest.
+type SubTotals struct {
+	Calls                     int
+	InputTokens               int64
+	OutputTokens              int64
+	TokenUnknownCalls         int
+	CLIEquivalentKnown        Money
+	CLIEquivalentUnknownCalls int
 }
 
 // ProviderTotals are per-key subtotals.
@@ -140,15 +170,32 @@ func (l *Ledger) locked(fn func(f *os.File, t *Totals) error) error {
 }
 
 func replayLedger(lines [][]byte) (*Totals, error) {
-	t := &Totals{ByProvider: map[string]ProviderTotals{}, ByStage: map[string]ProviderTotals{}, open: map[string]LedgerEntry{}}
+	t := &Totals{ByProvider: map[string]ProviderTotals{}, ByStage: map[string]ProviderTotals{}, open: map[string]LedgerEntry{},
+		SubscriptionStage: map[string]SubTotals{}, subOpen: map[string]bool{}}
+	subEntries := map[string]LedgerEntry{}
+
 	seen := map[string]bool{}
+	t.ids = seen
 	for _, ln := range lines {
 		var e LedgerEntry
 		if err := DecodeStrict(ln, &e); err != nil {
 			return nil, err
 		}
-		amt, err := ParseMoney(e.AmountUSD)
-		if err != nil || e.Schema != LedgerSchema || e.ReservationID == "" || e.Stage == "" || e.Provider == "" || e.Model == "" {
+		if e.Schema != LedgerSchema || e.ReservationID == "" || e.Stage == "" || e.Provider == "" || e.Model == "" {
+			return nil, formatErr("bad ledger row")
+		}
+		if e.Billing == BillingSubscription {
+			if err := t.replaySub(e, seen, subEntries); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		var amt Money
+		var err error
+		if e.Billing != BillingMetered || e.AmountUSD == nil || e.InputTokens != nil || e.OutputTokens != nil || e.CLIReportedUSDEquivalent != nil {
+			return nil, formatErr("bad metered ledger row")
+		}
+		if amt, err = ParseMoney(*e.AmountUSD); err != nil {
 			return nil, formatErr("bad ledger row")
 		}
 		bump := func(open, settled Money) {
@@ -179,7 +226,7 @@ func replayLedger(lines [][]byte) (*Totals, error) {
 			if !ok {
 				return nil, formatErr("%s of a missing or closed reservation", e.Type)
 			}
-			rAmt, _ := ParseMoney(r.AmountUSD)
+			rAmt, _ := ParseMoney(*r.AmountUSD)
 			delete(t.open, e.ReservationID)
 			t.Open -= rAmt
 			t.OpenCount--
@@ -198,8 +245,60 @@ func replayLedger(lines [][]byte) (*Totals, error) {
 	return t, nil
 }
 
+func (t *Totals) replaySub(e LedgerEntry, seen map[string]bool, calls map[string]LedgerEntry) error {
+	if e.AmountUSD != nil || e.CeilingUSD != "" {
+		return formatErr("subscription row must not carry USD")
+	}
+	st := t.SubscriptionStage[e.Stage]
+	switch e.Type {
+	case LedgerSubCall:
+		if seen[e.ReservationID] || e.InputTokens != nil || e.OutputTokens != nil || e.CLIReportedUSDEquivalent != nil {
+			return formatErr("bad subscription call row")
+		}
+		seen[e.ReservationID] = true
+		calls[e.ReservationID] = e
+		t.subOpen[e.ReservationID] = true
+		for _, s := range []*SubTotals{&t.Subscription, &st} {
+			s.Calls++
+			s.TokenUnknownCalls++
+			s.CLIEquivalentUnknownCalls++
+		}
+	case LedgerSubUsage:
+		c, ok := calls[e.ReservationID]
+		if !ok || !t.subOpen[e.ReservationID] || c.Stage != e.Stage {
+			return formatErr("subscription usage without an open call")
+		}
+		delete(t.subOpen, e.ReservationID)
+		var eq Money
+		if e.CLIReportedUSDEquivalent != nil {
+			var err error
+			if eq, err = ParseMoney(*e.CLIReportedUSDEquivalent); err != nil {
+				return err
+			}
+		}
+		for _, s := range []*SubTotals{&t.Subscription, &st} {
+			if e.InputTokens != nil && e.OutputTokens != nil && *e.InputTokens >= 0 && *e.OutputTokens >= 0 {
+				s.TokenUnknownCalls--
+				s.InputTokens += *e.InputTokens
+				s.OutputTokens += *e.OutputTokens
+			}
+			if e.CLIReportedUSDEquivalent != nil {
+				s.CLIEquivalentUnknownCalls--
+				s.CLIEquivalentKnown += eq
+			}
+		}
+	default:
+		return formatErr("bad subscription row type")
+	}
+	t.SubscriptionStage[e.Stage] = st
+	return nil
+}
+
 func (l *Ledger) write(f *os.File, e LedgerEntry) error {
 	e.Schema, e.At = LedgerSchema, l.now()
+	if e.Billing == "" {
+		e.Billing = BillingMetered
+	}
 	line, err := JSONLine(e)
 	if err != nil {
 		return err
@@ -217,15 +316,76 @@ func (l *Ledger) Reserve(r Reservation, ceiling Money) error {
 		return formatErr("bad reservation")
 	}
 	return l.locked(func(f *os.File, t *Totals) error {
-		if _, dup := t.open[r.ReservationID]; dup {
-			return formatErr("reservation id already open")
+		if t.ids[r.ReservationID] {
+			return formatErr("reservation id already used")
 		}
 		if err := CheckCeiling(*t, r.Amount, ceiling); err != nil {
 			return err
 		}
 		return l.write(f, LedgerEntry{Type: LedgerReserve, ReservationID: r.ReservationID, Stage: r.Stage, Provider: r.Provider,
-			Model: r.Model, RunID: r.RunID, AttemptID: r.AttemptID, AmountUSD: r.Amount.String(), CeilingUSD: ceiling.String()})
+			Model: r.Model, RunID: r.RunID, AttemptID: r.AttemptID, AmountUSD: strp(r.Amount.String()), CeilingUSD: ceiling.String()})
 	})
+}
+
+func strp(s string) *string { return &s }
+
+// StartSubscriptionCall records one subscription-billed call before dispatch. It reserves no
+// USD and is outside the USD ceiling. maxCallsPerStage > 0 caps the number of calls recorded
+// for the stage (ErrCallCap when reached).
+func (l *Ledger) StartSubscriptionCall(r Reservation, maxCallsPerStage int) error {
+	if r.ReservationID == "" || r.Stage == "" || r.Provider == "" || r.Model == "" {
+		return formatErr("bad subscription call")
+	}
+	return l.locked(func(f *os.File, t *Totals) error {
+		if t.ids[r.ReservationID] {
+			return formatErr("reservation id already used")
+		}
+		if t.SubscriptionStage[r.Stage].Calls >= maxCallsPerStage && maxCallsPerStage > 0 {
+			return fmt.Errorf("%w: stage %s", ErrCallCap, r.Stage)
+		}
+		return l.write(f, LedgerEntry{Type: LedgerSubCall, Billing: BillingSubscription, ReservationID: r.ReservationID, Stage: r.Stage,
+			Provider: r.Provider, Model: r.Model, RunID: r.RunID, AttemptID: r.AttemptID})
+	})
+}
+
+// SubscriptionUsage is what is known after a subscription call; nil means unknown.
+type SubscriptionUsage struct {
+	InputTokens, OutputTokens *int64
+	CLIEquivalentUSD          *Money // informational API-equivalent estimate reported by the CLI
+}
+
+// FinishSubscriptionCall records the (partly unknown) usage of a started call, once.
+func (l *Ledger) FinishSubscriptionCall(reservationID string, u SubscriptionUsage) error {
+	return l.locked(func(f *os.File, t *Totals) error {
+		if !t.subOpen[reservationID] {
+			return formatErr("no open subscription call")
+		}
+		c, err := t.subCall(f, reservationID)
+		if err != nil {
+			return err
+		}
+		c.Type, c.InputTokens, c.OutputTokens = LedgerSubUsage, u.InputTokens, u.OutputTokens
+		if u.CLIEquivalentUSD != nil {
+			c.CLIReportedUSDEquivalent = strp(u.CLIEquivalentUSD.String())
+		}
+		return l.write(f, c)
+	})
+}
+
+// subCall finds the call row for an id (re-reading the file under the lock).
+func (t *Totals) subCall(f *os.File, id string) (LedgerEntry, error) {
+	raw, err := io.ReadAll(io.NewSectionReader(f, 0, maxLedger))
+	if err != nil {
+		return LedgerEntry{}, err
+	}
+	lines, _, _ := SplitLines(raw)
+	for _, ln := range lines {
+		var e LedgerEntry
+		if DecodeStrict(ln, &e) == nil && e.Type == LedgerSubCall && e.ReservationID == id {
+			return e, nil
+		}
+	}
+	return LedgerEntry{}, formatErr("subscription call not found")
 }
 
 func (l *Ledger) close(typ, id string, amount Money) error {
@@ -235,7 +395,7 @@ func (l *Ledger) close(typ, id string, amount Money) error {
 			return formatErr("no open reservation %s", id[:min(len(id), 12)])
 		}
 		e := r
-		e.Type, e.CeilingUSD, e.AmountUSD = typ, "", amount.String()
+		e.Type, e.CeilingUSD, e.AmountUSD = typ, "", strp(amount.String())
 		return l.write(f, e)
 	})
 }
