@@ -484,3 +484,22 @@ func TestTokenSumOverflowIsUnknown(t *testing.T) {
 		t.Fatalf("%v %+v", err, u)
 	}
 }
+
+func TestNullCoordinateRejected(t *testing.T) {
+	for name, body := range map[string]string{
+		"null": `{"data":[{"index":0,"embedding":[null,1,2]}]}`,
+		"tail": `{"data":[{"index":0,"embedding":[1,2,null]}]}`,
+	} {
+		s, _ := serve(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, body) })
+		if _, _, err := must(t, cfg(s.URL)).Embed(context.Background(), embed.KindQuery, []string{"a"}); !errors.Is(err, model.ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	s, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"data":[{"index":0,"embedding":[0,0,1]}]}`)
+	})
+	vecs, _, err := must(t, cfg(s.URL)).Embed(context.Background(), embed.KindQuery, []string{"a"})
+	if err != nil || vecs[0][0] != 0 || vecs[0][2] != 1 {
+		t.Fatalf("numeric zero must stay valid: %v", err)
+	}
+}

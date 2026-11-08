@@ -205,7 +205,7 @@ type request struct {
 
 type response struct {
 	Data []struct {
-		Embedding []float64 `json:"embedding"`
+		Embedding []*float64 `json:"embedding"`
 		Index     *int      `json:"index"`
 	} `json:"data"`
 	Model string `json:"model"`
@@ -404,7 +404,10 @@ func (e *Embedder) parse(raw []byte, n int) ([][]float32, *int64, error) {
 		}
 		v := make([]float32, len(d.Embedding))
 		for i, x := range d.Embedding {
-			f := float32(x)
+			if x == nil {
+				return nil, nil, invalid("response vector has null coordinate")
+			}
+			f := float32(*x)
 			if math.IsNaN(float64(f)) || math.IsInf(float64(f), 0) {
 				return nil, nil, invalid("response vector has non-finite value")
 			}
