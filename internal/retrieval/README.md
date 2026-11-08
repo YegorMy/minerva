@@ -15,6 +15,14 @@ bytes per window and 10000 chunks per event. Source scan is 32 events/4 MiB per
 batch. Oversized sources or excessive chunk counts fail the generation, retaining
 the previous active index. No hidden skipped-source completeness claim is made.
 
+Chunks accumulate in one pending buffer that spans events and scan pages, in exact
+scan order. It is written (`PutDocuments`) and, for vector builds, embedded in one
+request and stored (`PutVectors`) when the next chunk would exceed 256 chunks or
+1 MiB of summed chunk source bytes (a chunk above the byte cap is flushed alone),
+and once more at end of scan, before the manifest check and publication. A failed
+flush fails the generation; the previous active index is kept. The caps are fixed
+internal constants.
+
 The lexical projection applies NFC, Unicode lowercasing and pinned Russian and
 English Snowball stemmers. It drops no stop words or negation. Digit/underscore
 identifiers, camelCase and mixed Latin/Cyrillic words are preserved as single

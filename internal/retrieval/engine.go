@@ -101,6 +101,21 @@ func (e *Engine) embedded(ctx context.Context, p model.EmbeddingProfile, kind st
 	return vectors, nil
 }
 
+// Build flushes one pending buffer that spans events and scan pages: it is
+// written (and embedded, for vector builds) when the next chunk would exceed
+// either cap. A single chunk above the byte cap is flushed alone. No config surface.
+const (
+	buildBatchMaxChunks = 256
+	buildBatchMaxBytes  = 1 << 20
+)
+
+type buildBuffer struct {
+	docs  []model.IndexDocument
+	raw   []string
+	ids   []string
+	bytes int
+}
+
 // Build never publishes an incomplete or mixed-watermark scan. Model calls run
 // between short storage operations, never while holding a storage transaction.
 func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequest) (gen model.GenerationManifest, err error) {
@@ -175,6 +190,28 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 	}
 	seal := model.Seal{}
 	cur := model.SourceCursor{}
+	var pending buildBuffer
+	flush := func() error {
+		if len(pending.docs) == 0 {
+			return nil
+		}
+		if err := e.store.PutDocuments(ctx, auth, req.SpaceID, gen.ID, pending.docs); err != nil {
+			return err
+		}
+		seal.Documents += int64(len(pending.docs))
+		if req.Kind == model.GenerationVector {
+			vectors, err := e.embedded(ctx, embedding, embed.KindDocument, pending.raw)
+			if err != nil {
+				return err
+			}
+			if err = e.store.PutVectors(ctx, auth, req.SpaceID, gen.ID, pending.ids, vectors); err != nil {
+				return err
+			}
+			seal.Vectors += int64(len(vectors))
+		}
+		pending = buildBuffer{}
+		return nil
+	}
 	for {
 		batch, scanErr := e.store.ScanSources(ctx, auth, req.SpaceID, cur, model.ScanLimits{MaxItems: 32, MaxBytes: 4 << 20})
 		if scanErr != nil {
@@ -194,38 +231,27 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 			if chunkErr != nil {
 				return gen, chunkErr
 			}
-			for begin := 0; begin < len(chunks); begin += 32 {
-				end := min(begin+32, len(chunks))
-				docs := make([]model.IndexDocument, 0, end-begin)
-				raw := make([]string, 0, end-begin)
-				ids := make([]string, 0, end-begin)
-				for _, chunk := range chunks[begin:end] {
-					if collector != nil {
-						if err = collector.add(chunk.Document); err != nil {
-							return gen, err
-						}
-					}
-					docs = append(docs, chunk.Document)
-					raw = append(raw, chunk.Source)
-					ids = append(ids, chunk.Document.ID)
-				}
-				if err = e.store.PutDocuments(ctx, auth, req.SpaceID, gen.ID, docs); err != nil {
-					return gen, err
-				}
-				seal.Documents += int64(len(docs))
-				if req.Kind == model.GenerationVector {
-					vectors, embedErr := e.embedded(ctx, embedding, embed.KindDocument, raw)
-					if embedErr != nil {
-						return gen, embedErr
-					}
-					if err = e.store.PutVectors(ctx, auth, req.SpaceID, gen.ID, ids, vectors); err != nil {
+			for _, chunk := range chunks {
+				if collector != nil {
+					if err = collector.add(chunk.Document); err != nil {
 						return gen, err
 					}
-					seal.Vectors += int64(len(vectors))
 				}
+				if len(pending.docs) > 0 && (len(pending.docs)+1 > buildBatchMaxChunks || pending.bytes+len(chunk.Source) > buildBatchMaxBytes) {
+					if err = flush(); err != nil {
+						return gen, err
+					}
+				}
+				pending.docs = append(pending.docs, chunk.Document)
+				pending.raw = append(pending.raw, chunk.Source)
+				pending.ids = append(pending.ids, chunk.Document.ID)
+				pending.bytes += len(chunk.Source)
 			}
 		}
 		if batch.Next == nil {
+			if err = flush(); err != nil {
+				return gen, err
+			}
 			seal.ScanComplete = true
 			break
 		}
