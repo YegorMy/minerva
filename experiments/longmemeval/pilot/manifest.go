@@ -489,7 +489,7 @@ type DevCheckMeasurement struct {
 	LatencyMillis int64    `json:"latency_ms"`
 	State         RowState `json:"state"`
 	// Judge telemetry (StageJudge only; one measurement per call). Outcome is the protocol
-	// outcome of the call (parsed | unparsed | failed | stopped); Calls the number of
+	// outcome of the call (parsed | unparsed | failed | unknown_outcome | stopped); Calls the number of
 	// subscription calls it stands for. Neither carries a verdict or answer text.
 	Outcome string `json:"protocol_outcome,omitempty"`
 	Calls   int    `json:"subscription_calls,omitempty"`
@@ -507,13 +507,19 @@ func (d DevCheckMeasurement) Validate() error {
 		if d.CostNano != 0 {
 			return errors.New("dev measurement: the subscription judge has no USD cost")
 		}
+		// One measurement per attempt: a received response (parsed or unparsed) or a failed or
+		// unknown-outcome call is exactly one subscription call; a stop before dispatch is zero.
 		switch d.Outcome {
-		case "", "parsed", "unparsed", "failed", "stopped":
+		case "parsed", "unparsed", "failed", "unknown_outcome":
+			if d.Calls != 1 {
+				return fmt.Errorf("dev measurement: outcome %s means exactly one subscription call", d.Outcome)
+			}
+		case "stopped":
+			if d.Calls != 0 {
+				return errors.New("dev measurement: a stop before dispatch made no call")
+			}
 		default:
 			return fmt.Errorf("dev measurement: unknown protocol outcome %q", d.Outcome)
-		}
-		if d.Calls < 0 || d.Calls > JudgeMaxAttempts {
-			return errors.New("dev measurement: subscription call count out of range")
 		}
 	} else if d.Outcome != "" || d.Calls != 0 {
 		return errors.New("dev measurement: protocol outcome and call count are judge telemetry")

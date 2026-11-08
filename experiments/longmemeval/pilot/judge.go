@@ -241,6 +241,9 @@ func (j JudgeRecord) Validate() error {
 		if !j.FinalReceived || got != VerdictUnparsed || j.Verdict != VerdictUnparsed {
 			return fmt.Errorf("judge record %s: unparsed needs an unparsable final response", j.Key)
 		}
+		if j.StopReason != "" && j.StopReason != StopCallCap && j.StopReason != StopBudget {
+			return fmt.Errorf("judge record %s: a received unparsable response can only be stopped by call_cap or budget_stop", j.Key)
+		}
 		if exhausted := j.Attempts == j.AttemptLimit; exhausted == (j.StopReason != "") {
 			return fmt.Errorf("judge record %s: unparsed needs exactly the attempt limit %d, or a recorded stop reason", j.Key, j.AttemptLimit)
 		}
@@ -248,8 +251,8 @@ func (j JudgeRecord) Validate() error {
 		if j.StopReason != StopCallCap && j.StopReason != StopBudget {
 			return fmt.Errorf("judge record %s: budget_stopped needs a call_cap or budget_stop reason", j.Key)
 		}
-		if j.Attempts >= j.AttemptLimit || j.Verdict != "" || (j.Attempts > 0 && !j.FinalReceived) {
-			return fmt.Errorf("judge record %s: budget_stopped keeps received unparsable responses and stops before the limit", j.Key)
+		if j.Attempts >= j.AttemptLimit || j.Verdict != "" || (j.Attempts > 0 && (!j.FinalReceived || got != VerdictUnparsed)) {
+			return fmt.Errorf("judge record %s: budget_stopped keeps received unparsable responses, never overrides a parsed one, and stops before the limit", j.Key)
 		}
 	case StateFailed, StateUnknown:
 		if j.Attempts < 1 || j.FinalReceived || j.Verdict != "" {

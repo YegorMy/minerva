@@ -85,3 +85,44 @@ func TestDevJudgeTelemetry(t *testing.T) {
 		t.Error("judge telemetry on answer accepted")
 	}
 }
+
+func TestJudgeParsedFinalNeverStopped(t *testing.T) {
+	mk := func(raw string) JudgeRecord {
+		return JudgeRecord{Key: CellKey{Case: "c", Representation: Raw}, BlindID: "b", PromptID: PromptDefault, AttemptLimit: 3,
+			Attempts: 1, AttemptRefs: []string{"j"}, FinalReceived: true, RawResponse: raw}
+	}
+	for _, raw := range []string{"Yes", "No"} {
+		r := mk(raw)
+		r.State, r.StopReason = StateBudgetStopped, StopCallCap
+		if r.Validate() == nil {
+			t.Errorf("parsed %s accepted as stop", raw)
+		}
+	}
+	for _, reason := range []string{StopTransport, StopUnknown} {
+		r := mk("Maybe")
+		r.State, r.Verdict, r.StopReason = StateUnparsed, VerdictUnparsed, reason
+		if r.Validate() == nil {
+			t.Errorf("received unparsed with %s accepted", reason)
+		}
+	}
+	d := DevCheckMeasurement{Key: CellKey{Case: DevCaseID, Representation: Raw}, Stage: StageJudge, Attempt: 1, RequestSHA256: "r", Outcome: "parsed"}
+	if d.Validate() == nil {
+		t.Error("parsed with zero calls accepted")
+	}
+	d.Calls = 2
+	if d.Validate() == nil {
+		t.Error("two calls in one attempt accepted")
+	}
+	d.Outcome, d.Calls = "stopped", 1
+	if d.Validate() == nil {
+		t.Error("stop with a call accepted")
+	}
+	d.Calls = 0
+	if err := d.Validate(); err != nil {
+		t.Error(err)
+	}
+	d.Outcome, d.Calls = "unknown_outcome", 1
+	if err := d.Validate(); err != nil {
+		t.Error(err)
+	}
+}
