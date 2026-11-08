@@ -41,6 +41,18 @@ type ImportOptions struct {
 	Dataset         DatasetPin
 	SegmentBytes    int
 	AllowEmptyTurns bool // empty-turn policy omit-recorded; default is a hard error
+	// Recover removes leftovers of an incomplete publication (entries present without a manifest).
+	Recover bool
+	// Plan, when set, binds the import to an exact sample plan: the items must be exactly the
+	// pilot and dev ids, and the binding is recorded in the manifest.
+	Plan *PlanInput
+}
+
+// PlanInput is a verified sample plan as ImportAll needs it.
+type PlanInput struct {
+	Binding  PlanBinding
+	PilotIDs []string
+	DevIDs   []string
 }
 
 // ImportAll imports every item or nothing: all cases are built in a staging directory under Root
@@ -49,14 +61,27 @@ func ImportAll(ctx context.Context, o ImportOptions) error {
 	if o.SegmentBytes == 0 {
 		o.SegmentBytes = segment.DefaultSegmentBytes
 	}
+	if o.Plan != nil {
+		if err := checkPlanInput(o.Plan, o.Items); err != nil {
+			return err
+		}
+	}
 	if len(o.Items) == 0 || len(o.Secret) < 16 || o.Root == "" {
 		return errors.New("items, secret (>=16 bytes) and root are required")
 	}
 	pub, priv := filepath.Join(o.Root, PublicDir), filepath.Join(o.Root, PrivateDir)
 	targets := []string{filepath.Join(pub, "cases"), filepath.Join(pub, QuestionsFile), filepath.Join(pub, ManifestFile), filepath.Join(priv, PrivateMapFile)}
-	for _, t := range targets {
+	if _, err := os.Lstat(targets[2]); err == nil {
+		return fmt.Errorf("%s already exists (committed import); refusing to overwrite", targets[2])
+	}
+	for _, t := range []string{targets[0], targets[1], targets[3]} {
 		if _, err := os.Lstat(t); err == nil {
-			return fmt.Errorf("%s already exists; refusing to overwrite", t)
+			if !o.Recover {
+				return fmt.Errorf("%s exists without a manifest: incomplete publication; inspect and rerun with recovery", t)
+			}
+			if err := os.RemoveAll(t); err != nil {
+				return err
+			}
 		}
 	}
 	stage := filepath.Join(o.Root, ".staging-import")
@@ -94,6 +119,9 @@ func ImportAll(ctx context.Context, o ImportOptions) error {
 		IDScheme: OpaqueIDScheme, IDSecretSHA256: artifact.SHA256Hex(o.Secret), TimeNormal: TimeNormalization,
 		Segmentation: segment.SpecVersion, SegmentSpecSHA: segment.SpecSHA256(),
 		Framing: Framing{ID: FramingID, SHA256: FramingSHA256()}}
+	if o.Plan != nil {
+		m.Sample = o.Plan.Binding
+	}
 	pb, err := artifact.Marshal(m.Params)
 	if err != nil {
 		return err
@@ -133,25 +161,95 @@ func ImportAll(ctx context.Context, o ImportOptions) error {
 	if err := artifact.WriteFileSync(filepath.Join(stage, PrivateDir, PrivateMapFile), pbuf.Bytes()); err != nil {
 		return err
 	}
-	// Move into place (all targets were checked absent).
-	moves := [][2]string{
-		{filepath.Join(stage, PublicDir, "cases"), targets[0]},
-		{filepath.Join(stage, PublicDir, QuestionsFile), targets[1]},
-		{filepath.Join(stage, PublicDir, ManifestFile), targets[2]},
-		{filepath.Join(stage, PrivateDir, PrivateMapFile), targets[3]},
+	if err := publish(stage, pub, priv); err != nil {
+		return err
 	}
+	ok = true
+	return os.RemoveAll(stage)
+}
+
+// publishHook is called before every publication step; tests inject failures through it.
+var publishHook = func(step string) error { return nil }
+
+type pubStep struct {
+	name, src, dst string
+	dir            bool
+}
+
+func syncDir(d string) error {
+	f, err := os.Open(d)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+// place moves one staged entry to a destination that must not exist: files via hard link (fails
+// if the destination appeared after preflight), directories via a rename onto a path that must not exist.
+func place(s pubStep) error {
+	if s.dir {
+		// os.Rename refuses to replace a directory in Go, and rename(2) refuses a non-empty one;
+		// only an empty directory created in this instant could be replaced.
+		if _, err := os.Lstat(s.dst); err == nil {
+			return fmt.Errorf("%s appeared after preflight", s.dst)
+		}
+		if err := os.Rename(s.src, s.dst); err != nil {
+			return err
+		}
+	} else {
+		if err := os.Link(s.src, s.dst); err != nil {
+			return err
+		}
+		os.Remove(s.src)
+	}
+	return syncDir(filepath.Dir(s.dst))
+}
+
+// publish makes the import visible in a fixed order: private map, cases, questions and, last, the
+// public manifest, which is the commit marker (consumers must reject a tree without it). Any
+// failure rolls back every entry this call published, in reverse order, so no success manifest
+// can exist without all data; nothing created by someone else is touched or overwritten.
+func publish(stage, pub, priv string) error {
 	for _, d := range []string{pub, priv} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
 		}
 	}
-	for _, mv := range moves {
-		if err := os.Rename(mv[0], mv[1]); err != nil {
-			return err
-		}
+	steps := []pubStep{
+		{"private-map", filepath.Join(stage, PrivateDir, PrivateMapFile), filepath.Join(priv, PrivateMapFile), false},
+		{"cases", filepath.Join(stage, PublicDir, "cases"), filepath.Join(pub, "cases"), true},
+		{"questions", filepath.Join(stage, PublicDir, QuestionsFile), filepath.Join(pub, QuestionsFile), false},
+		{"manifest", filepath.Join(stage, PublicDir, ManifestFile), filepath.Join(pub, ManifestFile), false},
 	}
-	ok = true
-	return os.RemoveAll(stage)
+	var done []pubStep
+	for _, s := range steps {
+		err := publishHook(s.name)
+		if err == nil {
+			err = place(s)
+		}
+		if err != nil {
+			var rerrs []error
+			for k := len(done) - 1; k >= 0; k-- {
+				d := done[k]
+				var e error
+				if d.dir {
+					e = os.RemoveAll(d.dst)
+				} else {
+					e = os.Remove(d.dst)
+				}
+				if e != nil {
+					rerrs = append(rerrs, e)
+				}
+			}
+			if len(rerrs) > 0 {
+				return fmt.Errorf("publish %s: %w (rollback incomplete: %v; rerun with recovery)", s.name, err, rerrs)
+			}
+			return fmt.Errorf("publish %s: %w (rolled back)", s.name, err)
+		}
+		done = append(done, s)
+	}
+	return nil
 }
 
 func policy(allow bool) string {
@@ -159,4 +257,31 @@ func policy(allow bool) string {
 		return EmptyTurnOmit
 	}
 	return EmptyTurnError
+}
+
+func checkPlanInput(p *PlanInput, items []RawItem) error {
+	want := map[string]bool{}
+	for _, id := range append(append([]string{}, p.PilotIDs...), p.DevIDs...) {
+		want[id] = true
+	}
+	if len(want) != len(p.PilotIDs)+len(p.DevIDs) || len(items) != len(want) {
+		return errors.New("plan ids and import items differ in count")
+	}
+	for _, it := range items {
+		if !want[it.QuestionID] {
+			return errors.New("import item is not in the sample plan")
+		}
+	}
+	ph, err := ListSHA256(p.PilotIDs)
+	if err != nil {
+		return err
+	}
+	dh, err := ListSHA256(p.DevIDs)
+	if err != nil {
+		return err
+	}
+	if ph != p.Binding.PilotSHA256 || dh != p.Binding.DevSHA256 || p.Binding.PlanSHA256 == "" {
+		return errors.New("plan binding hashes do not match the pilot/dev ids")
+	}
+	return nil
 }

@@ -166,6 +166,7 @@ type Manifest struct {
 	Segmentation    string         `json:"segmentation"` // segment.SpecVersion
 	SegmentSpecSHA  string         `json:"segmentation_spec_sha256"`
 	Framing         Framing        `json:"framing"`
+	Sample          PlanBinding    `json:"sample_plan"` // exact plan this generation was imported for
 	Cases           []CaseBinding  `json:"cases"`
 	SampleIDs       []string       `json:"sample_case_ids"` // opaque case ids imported
 	SampleSHA256    string         `json:"sample_sha256"`   // hash of the sorted sample list
@@ -187,8 +188,8 @@ type Audit struct {
 	WeekdayMismatches        int            `json:"weekday_mismatches"`
 	UnorderedHaystacks       int            `json:"haystacks_not_sorted_by_date"`
 	SessionsMoved            int            `json:"sessions_moved_by_time_sort"` // sessions whose position changes under the stable time sort
-	AnswerSessionsMissing    int            `json:"answer_session_ids_not_in_haystack"`
-	HasAnswerTurns           int            `json:"has_answer_turns"`
+	AnswerSessionsMissing    int            `json:"answer_session_ids_not_in_haystack,omitempty"`
+	HasAnswerTurns           int            `json:"has_answer_turns,omitempty"`
 	ReplacementChars         int            `json:"turns_with_u_fffd"`
 	ErrorCount               int            `json:"error_count"`
 	SessionsAfterQuestion    int            `json:"sessions_after_question_date"`
@@ -298,4 +299,14 @@ The question date, when given, is the current time of the question in the same f
 func FramingSHA256() string {
 	h := sha256.Sum256([]byte(FramingText))
 	return hex.EncodeToString(h[:])
+}
+
+// PlanBinding ties an import generation to the exact sample plan file and its pilot/dev
+// partition (hashes of original id lists; no labels).
+type PlanBinding struct {
+	PlanSHA256   string `json:"plan_file_sha256"`
+	Seed         string `json:"seed"`
+	MethodSHA256 string `json:"method_sha256"`
+	PilotSHA256  string `json:"pilot_sha256"`
+	DevSHA256    string `json:"dev_sha256"`
 }

@@ -34,6 +34,12 @@ func StreamDataset(r io.Reader, fn func(index int, it RawItem) error) (string, e
 		if err := dec.Decode(&raw); err != nil {
 			return "", fmt.Errorf("item %d: %w", n, err)
 		}
+		if !utf8.Valid(raw) {
+			return "", fmt.Errorf("item %d: invalid UTF-8 in the raw dataset bytes", n)
+		}
+		if err := checkEscapes(raw); err != nil {
+			return "", fmt.Errorf("item %d: %w", n, err)
+		}
 		sd := json.NewDecoder(bytes.NewReader(raw))
 		sd.DisallowUnknownFields()
 		if err := sd.Decode(&it); err != nil {
@@ -301,6 +307,7 @@ func (u *Auditor) Finish(datasetSHA string) Audit {
 // original ids).
 func (a Audit) Public() Audit {
 	a.TypeCounts, a.AnswerTypes, a.AbstentionCount, a.Errors = nil, nil, 0, nil
+	a.HasAnswerTurns, a.AnswerSessionsMissing = 0, 0 // evidence-derived: private audit only
 	return a
 }
 
@@ -316,4 +323,60 @@ func MarshalIndented(v any) ([]byte, error) {
 	}
 	out.WriteByte('\n')
 	return out.Bytes(), nil
+}
+
+// checkEscapes rejects unpaired \uD800-\uDFFF escapes inside raw JSON, which encoding/json would
+// silently replace with U+FFFD. Backslashes occur only inside strings of valid JSON.
+func checkEscapes(raw []byte) error {
+	hex4 := func(i int) (int, bool) {
+		if i+4 > len(raw) {
+			return 0, false
+		}
+		v := 0
+		for _, c := range raw[i : i+4] {
+			switch {
+			case c >= '0' && c <= '9':
+				v = v<<4 | int(c-'0')
+			case c >= 'a' && c <= 'f':
+				v = v<<4 | int(c-'a'+10)
+			case c >= 'A' && c <= 'F':
+				v = v<<4 | int(c-'A'+10)
+			default:
+				return 0, false
+			}
+		}
+		return v, true
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '\\' {
+			continue
+		}
+		if i+1 >= len(raw) {
+			return errors.New("dangling escape")
+		}
+		if raw[i+1] != 'u' {
+			i++
+			continue
+		}
+		v, ok := hex4(i + 2)
+		if !ok {
+			return errors.New("malformed \\u escape")
+		}
+		switch {
+		case v >= 0xD800 && v <= 0xDBFF:
+			lo, ok := 0, false
+			if i+7 < len(raw) && raw[i+6] == '\\' && raw[i+7] == 'u' {
+				lo, ok = hex4(i + 8)
+			}
+			if !ok || lo < 0xDC00 || lo > 0xDFFF {
+				return errors.New("unpaired high surrogate escape")
+			}
+			i += 11
+		case v >= 0xDC00 && v <= 0xDFFF:
+			return errors.New("unpaired low surrogate escape")
+		default:
+			i += 5
+		}
+	}
+	return nil
 }

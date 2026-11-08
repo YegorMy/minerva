@@ -331,3 +331,167 @@ func TestStreamAuditSynthetic(t *testing.T) {
 		t.Fatal("unknown field accepted")
 	}
 }
+
+func TestPublishFailureInjectionAtEveryStep(t *testing.T) {
+	defer func() { publishHook = func(string) error { return nil } }()
+	for _, step := range []string{"private-map", "cases", "questions", "manifest"} {
+		root := t.TempDir()
+		publishHook = func(s string) error {
+			if s == step {
+				return fmt.Errorf("injected failure before %s", s)
+			}
+			return nil
+		}
+		if err := importFixture(t, root); err == nil || !strings.Contains(err.Error(), step) {
+			t.Fatalf("%s: err = %v", step, err)
+		}
+		for _, p := range []string{"public/manifest.json", "public/questions.jsonl", "public/cases", "private/private-map.jsonl", ".staging-import"} {
+			if _, err := os.Lstat(filepath.Join(root, p)); err == nil {
+				t.Errorf("%s: %s left behind after rollback", step, p)
+			}
+		}
+		publishHook = func(string) error { return nil }
+		if err := importFixture(t, root); err != nil { // retry after rollback succeeds
+			t.Fatalf("%s: retry: %v", step, err)
+		}
+	}
+}
+
+func TestPublishDoesNotOverwriteLateTarget(t *testing.T) {
+	defer func() { publishHook = func(string) error { return nil } }()
+	root := t.TempDir()
+	late := filepath.Join(root, "public", "questions.jsonl")
+	publishHook = func(s string) error {
+		if s == "questions" {
+			return os.WriteFile(late, []byte("someone else"), 0o600)
+		}
+		return nil
+	}
+	if err := importFixture(t, root); err == nil {
+		t.Fatal("late target accepted")
+	}
+	if b, _ := os.ReadFile(late); string(b) != "someone else" {
+		t.Fatal("late target was overwritten or removed")
+	}
+	if _, err := os.Stat(filepath.Join(root, "public", "manifest.json")); err == nil {
+		t.Fatal("manifest published")
+	}
+	if _, err := os.Stat(filepath.Join(root, "private", "private-map.jsonl")); err == nil {
+		t.Fatal("private map left behind")
+	}
+}
+
+func TestIncompletePublicationNeedsRecovery(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "public", "cases"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	o := ImportOptions{Items: fixtureItems(t), Secret: testSecret, Root: root, Dataset: PinnedDataset}
+	if err := ImportAll(context.Background(), o); err == nil {
+		t.Fatal("leftovers without manifest accepted")
+	}
+	o.Recover = true
+	if err := ImportAll(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStreamDatasetRawUTF8(t *testing.T) {
+	raw, _ := os.ReadFile("testdata/synthetic.json")
+	each := func(int, RawItem) error { return nil }
+	bad := bytes.Replace(raw, []byte("hello synthetic"), []byte("bad\xffutf8"), 1)
+	if _, err := StreamDataset(bytes.NewReader(bad), each); err == nil {
+		t.Fatal("raw 0xff accepted")
+	}
+	lone := bytes.Replace(raw, []byte("hello synthetic"), []byte(`lone \ud800 x`), 1)
+	if _, err := StreamDataset(bytes.NewReader(lone), each); err == nil {
+		t.Fatal("unpaired surrogate escape accepted")
+	}
+	lowOnly := bytes.Replace(raw, []byte("hello synthetic"), []byte(`lone \udc00 x`), 1)
+	if _, err := StreamDataset(bytes.NewReader(lowOnly), each); err == nil {
+		t.Fatal("unpaired low surrogate accepted")
+	}
+	// A pair, an escaped backslash before u, and a genuine U+FFFD (raw bytes) are all fine and exact.
+	ok := bytes.Replace(raw, []byte("hello synthetic"), []byte(`pair \ud83d\ude00 back\\ud800 real \ufffd`+"\xef\xbf\xbd"), 1)
+	var got string
+	if _, err := StreamDataset(bytes.NewReader(ok), func(i int, it RawItem) error {
+		if i == 0 {
+			got = it.HaystackSessions[0][0].Content
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(got, "\ufffd\ufffd") || !strings.Contains(got, "\U0001F600") {
+		t.Fatalf("content altered: %q", got)
+	}
+}
+
+func TestPublicAuditOmitsEvidenceFields(t *testing.T) {
+	a := Audit{HasAnswerTurns: 5, AnswerSessionsMissing: 2, AbstentionCount: 1, TypeCounts: map[string]int{"x": 1}}
+	b, _ := json.Marshal(a.Public())
+	for _, k := range []string{"has_answer_turns", "answer_session_ids_not_in_haystack", "type_counts", "abstention_count"} {
+		if bytes.Contains(b, []byte(k)) {
+			t.Errorf("public audit contains %s", k)
+		}
+	}
+	p, _ := json.Marshal(a)
+	if !bytes.Contains(p, []byte("has_answer_turns")) {
+		t.Error("private audit lost evidence fields")
+	}
+}
+
+func planMetas() []Meta {
+	types := []string{"a", "b", "c", "d", "e", "f"}
+	var metas []Meta
+	for _, ty := range types {
+		for i := 0; i < 10; i++ {
+			metas = append(metas, Meta{ID: fmt.Sprintf("%s-%d", ty, i), Type: ty})
+		}
+	}
+	for i := 0; i < 6; i++ {
+		metas = append(metas, Meta{ID: fmt.Sprintf("q-%d_abs", i), Type: "a", Abstention: true})
+	}
+	return metas
+}
+
+func TestVerifyPlan(t *testing.T) {
+	metas := planMetas()
+	good, err := Select(metas, PilotSeed, "ds")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyPlan(good, metas, "ds"); err != nil {
+		t.Fatal(err)
+	}
+	cp := func() SamplePlan {
+		p := good
+		p.PilotIDs, p.DevIDs = append([]string(nil), good.PilotIDs...), append([]string(nil), good.DevIDs...)
+		return p
+	}
+	bad := map[string]func(*SamplePlan){
+		"schema":      func(p *SamplePlan) { p.Schema = "wrong" },
+		"dataset":     func(p *SamplePlan) { p.DatasetSHA256 = strings.Repeat("0", 64) },
+		"method":      func(p *SamplePlan) { p.MethodSHA256 = strings.Repeat("0", 64) },
+		"stale pilot": func(p *SamplePlan) { p.PilotSHA256 = strings.Repeat("0", 64) },
+		"stale dev":   func(p *SamplePlan) { p.DevSHA256 = strings.Repeat("0", 64) },
+		"seed":        func(p *SamplePlan) { p.Seed = "other" },
+		"changed id": func(p *SamplePlan) {
+			p.PilotIDs[0] = "zzz-unlisted"
+			p.PilotSHA256, _ = ListSHA256(p.PilotIDs)
+		},
+		"pilot dev swap": func(p *SamplePlan) {
+			p.PilotIDs[0], p.DevIDs[0] = p.DevIDs[0], p.PilotIDs[0]
+			p.PilotSHA256, _ = ListSHA256(p.PilotIDs)
+			p.DevSHA256, _ = ListSHA256(p.DevIDs)
+		},
+		"quota": func(p *SamplePlan) { p.StratumTarget["a"]++ },
+	}
+	for name, f := range bad {
+		p := cp()
+		f(&p)
+		if VerifyPlan(p, metas, "ds") == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

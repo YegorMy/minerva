@@ -1,6 +1,7 @@
 package longmemeval
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -156,4 +157,49 @@ func Select(metas []Meta, seed, datasetSHA string) (SamplePlan, error) {
 		return plan, err
 	}
 	return plan, plan.Validate()
+}
+
+// VerifyPlan checks a decoded plan against the dataset: schema, dataset hash, seed, method hash,
+// list hashes and the full selection, recomputed from metadata only. Any difference is an error.
+func VerifyPlan(p SamplePlan, metas []Meta, datasetSHA string) error {
+	if p.Schema != SamplePlanSchema {
+		return fmt.Errorf("plan schema %q, want %q", p.Schema, SamplePlanSchema)
+	}
+	if p.DatasetSHA256 != datasetSHA {
+		return fmt.Errorf("plan dataset sha256 differs from the dataset")
+	}
+	if p.Seed != PilotSeed {
+		return fmt.Errorf("plan seed differs from the pinned seed")
+	}
+	if p.MethodSHA256 != artifact.SHA256Hex([]byte(SelectionSpec)) {
+		return fmt.Errorf("plan method sha256 differs from the selection spec")
+	}
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	for name, pair := range map[string]struct {
+		ids []string
+		sha string
+	}{"pilot": {p.PilotIDs, p.PilotSHA256}, "dev": {p.DevIDs, p.DevSHA256}} {
+		h, err := ListSHA256(pair.ids)
+		if err != nil || h != pair.sha {
+			return fmt.Errorf("%s list hash does not match its ids", name)
+		}
+	}
+	want, err := Select(metas, p.Seed, datasetSHA)
+	if err != nil {
+		return err
+	}
+	a, err := artifact.Marshal(want)
+	if err != nil {
+		return err
+	}
+	b, err := artifact.Marshal(p)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(a, b) {
+		return fmt.Errorf("plan differs from the selection recomputed from metadata (ids, quotas or partition)")
+	}
+	return nil
 }

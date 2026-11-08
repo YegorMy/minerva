@@ -1,6 +1,6 @@
 # LongMemEval-S (cleaned) importer: types/artifact checkpoint
 
-Status: checkpoint for review (branch `lme/import` from trunk d9e160e). Contract: RFC-013 Sol review sections 1-4 (binding) plus the T0022.M288 decisions. This commit contains this document and compiling Go types only. No importer logic, no model calls, no change to any existing package.
+Status: step 2 delivered (types, no-model audit, deterministic pilot/dev selection, per-case import with round-trip audit, `minerva-lme` CLI). Contract: RFC-013 Sol review sections 1-4 (binding) plus the T0022.M288 decisions. No model calls, no change to any existing package. Sections 1-9 are the original contract; section 10 and later describe what was built.
 
 ## 1. Scope and non-goals
 
@@ -23,10 +23,10 @@ Manifest pins: dataset repo `xiaowu0162/longmemeval-cleaned`, full revision comm
 
 ## 3. Opaque ids
 
-Scheme `lme-id/1`: `id = prefix + "_" + hex(HMAC-SHA256(secret, canonical-json([scheme, kind, question_id, session_id?])))[:N]` (N = 32 hex chars, in `Params`). `kind` is `case`, `session`, `space`. Properties:
+Scheme `lme-id/1`: `id = prefix + "_" + hex(HMAC-SHA256(secret, canonical-json([scheme, kind, question_id, haystack_ordinal, session_id])` for sessions (`[scheme, kind, question_id]` for case and space))[:N]` (N = 32 hex chars, in `Params`). `kind` is `case`, `session`, `space`. Properties:
 
 - The secret is a per-import 32 byte random value kept in the private directory; the manifest records only its sha256. Re-import with the same secret is byte-identical (determinism test); without the secret, ids cannot be linked to `_abs`, type or position, and cannot be brute-forced from the public dataset.
-- Session ids are scoped by `question_id`: the same original session id in two questions yields different opaque ids, so namespaces cannot collide or be linked, and no cross-question linkage exists in the model-visible side.
+- Session ids are scoped by `question_id` and the original haystack ordinal (so a session id repeated inside one question also gets distinct ids): the same original session id in two questions yields different opaque ids, so namespaces cannot collide or be linked, and no cross-question linkage exists in the model-visible side.
 - Case ids and the order of cases in Sources/Questions are in a seeded shuffled order (hash order), not dataset order, so ordinal position does not reveal type blocks.
 - Titles/labels given to the Minerva importer are the opaque ids or a fixed generic string; no free text from the dataset except turn content.
 
@@ -93,3 +93,12 @@ This commit: synthetic 2-question fixture (`testdata/synthetic.json`, typed nume
 - Per-case stores are throw-away temp dirs; the public export is the reusable product (retrieval stage rebuilds indexes from it).
 - Real-data findings that changed the plan: sessions of a question are NOT always date-sorted (the stable time sort is exercised); the dataset has a few turns with empty content. Empty turns are a hard error by default. Policy `omit-recorded` (flag `--allow-empty-turns`) keeps them in `sources.json` and the private map (`omitted_empty`) but omits them from the store/export, because Minerva does not index empty parts; it is counted in each `CaseBinding` and in `Params.empty_turn_policy`. Choosing the policy is an architect decision.
 - A U+FFFD already present in dataset text is valid UTF-8 and is carried unchanged (audit counts it).
+
+## 11. Review round 2 (T0022.M293) changes
+
+- Empty turns: `omit-recorded` is accepted strictly for `content == ""` (no trimming; a session with no content at all is still an error). The turn keeps its ordinal in `sources.json` and the private map (`omitted_empty`, empty event id, revision 0); it is absent from store and export; the count is per case in the manifest and the policy in `Params.empty_turn_policy`. Without `--allow-empty-turns` it is a hard error.
+- Plan binding: `import` verifies the plan file in full (strict decode, schema, dataset sha256 equals the input file, pinned seed, method hash, list hashes, and the whole selection recomputed from id/type/abstention only) before any secret or store write. The manifest records `sample_plan` (plan file sha256, seed, method, pilot and dev list hashes); `ImportAll` refuses items that differ from the plan ids.
+- Publication: order is private map, cases, questions, and last the public manifest, which is the commit marker. Files are placed with a no-replace hard link, the cases directory with a rename onto a path that must not exist. Any failure rolls back what this call placed, in reverse; entries placed by others are never touched. An interrupted run leaves entries without a manifest: consumers must treat a tree without `public/manifest.json` as not imported; a retry refuses until `--recover` removes those leftovers. Failure injection tests cover every step.
+- Public audit carries no evidence-derived field (`has_answer_turns`, answer sessions missing from the haystack are private-only).
+- Raw dataset bytes are checked for valid UTF-8 and for unpaired surrogate escapes before JSON decoding (the decoder would silently turn them into U+FFFD); genuine U+FFFD stays unchanged.
+- Help: `-h`/`--help`/`help` for the root and each command exit 0 with no file IO.
