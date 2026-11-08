@@ -22,6 +22,7 @@ type EmbeddingRunDetails struct {
 	InputTypePolicy  string `json:"input_type_policy"`
 	TruncationPolicy string `json:"truncation_policy"`
 	ServerVersion    string `json:"server_version,omitempty"`
+	MetadataSource   string `json:"metadata_source,omitempty"`
 }
 
 // RetrievalOptions selects a read-only query experiment on fresh synthetic

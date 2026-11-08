@@ -63,7 +63,7 @@ func TestEmbeddingConfigurationIsExplicitAndDoesNotStoreKey(t *testing.T) {
 	cfg := embeddingSettings{BaseURL: "http://127.0.0.1:3999/v1", Model: "bge-m3-mlx-fp16", ModelRevision: strings.Repeat("a", 40), WeightsSHA256: strings.Repeat("b", 64), ServerVersion: "0.7.2"}
 	write(cfg)
 	e, details, err := configuredEmbedder(eval.ProfileB3BGE, path)
-	if err != nil || e.Profile().Dimensions != 1024 || details.TruncationPolicy == "" {
+	if err != nil || e.Profile().Dimensions != 1024 || details.TruncationPolicy == "" || !strings.Contains(details.MetadataSource, "caller-declared") {
 		t.Fatal("bad pinned BGE config", err)
 	}
 	cfg.ServerVersion = "unknown"

@@ -95,7 +95,7 @@ func configuredEmbedder(profile, path string) (embed.Embedder, *eval.EmbeddingRu
 		}
 		revision := "hf:" + cfg.ModelRevision + ";weights:" + cfg.WeightsSHA256 + ";fp16;omlx:" + cfg.ServerVersion + ";usage-guard:8192-v1"
 		e, err := openaicompat.New(openaicompat.Config{BaseURL: cfg.BaseURL, Provider: "omlx-openai-compat@1", Model: cfg.Model, ModelRevision: revision, Dimensions: 1024, Normalized: true, Tokenizer: "xlm-roberta@" + cfg.ModelRevision, MaxTokens: 8192, MaxInputRunes: 4095, TruncationTokens: 8192, APIKeyEnv: cfg.APIKeyEnv})
-		return e, &eval.EmbeddingRunDetails{Adapter: "openaicompat@1", OutputDType: "float32-from-fp16", InputTypePolicy: "no-prefix", TruncationPolicy: "post-truncation-usage-strictly-below-8192", ServerVersion: cfg.ServerVersion}, err
+		return e, &eval.EmbeddingRunDetails{Adapter: "openaicompat@1", OutputDType: "float32-from-fp16", InputTypePolicy: "no-prefix", TruncationPolicy: "post-truncation-usage-strictly-below-8192", ServerVersion: cfg.ServerVersion, MetadataSource: "caller-declared; checkpoint, weights and server version are not remotely attested"}, err
 	}
 	if profile == eval.ProfileB3Voyage {
 		if cfg.Model != "voyage-4" || cfg.BaseURL != "" || cfg.ModelRevision != "" || cfg.WeightsSHA256 != "" || cfg.ServerVersion != "" {
