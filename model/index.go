@@ -248,6 +248,23 @@ const (
 	// identifier token of the query (as classified by the pinned projection). Queries without
 	// identifiers rank exactly as StrategyDenseOnlyV1.
 	StrategyDenseIdentifierPriorityV1 SearchStrategy = "dense-identifier-priority-v1"
+	// StrategyRerankV1 ranks by a reranker over a bounded candidate pool: dense top-K union
+	// lexical top-K, deduplicated by exact span, at most SearchProfile.MaxPairs candidates (agreed
+	// 50+50, max 100). Both routes and the reranker are mandatory. The current revision, tombstone
+	// and policy checks and the permitted canonical text read happen BEFORE any text is sent to the
+	// reranker and are repeated before hits are emitted. Order is score descending, ties broken by
+	// canonical span key; then the existing current filter and the utf8-bytes@1 prefix budget apply.
+	// A missing route or reranker yields route_unavailable; a provider or protocol error or an
+	// oversized pair yields route_failed. Both return empty hits and never fall back to another ordering.
+	//
+	// DECLARED BUT NOT ENABLED: EffectiveStrategy and Concrete do not accept it yet; the search
+	// engine change that implements it will enable it.
+	StrategyRerankV1 SearchStrategy = "rerank-v1"
+	// StrategyDenseRerankV1 is StrategyRerankV1 with the dense top-K candidates only (ablation);
+	// the lexical route is not run. Same ordering, failure and no-fallback rules.
+	//
+	// DECLARED BUT NOT ENABLED: see StrategyRerankV1.
+	StrategyDenseRerankV1 SearchStrategy = "dense-rerank-v1"
 )
 
 // RouteDetailNotSelected marks a route the selected strategy does not run.
@@ -259,7 +276,8 @@ const RouteStatusDisabled = "disabled"
 // EffectiveStrategy validates s and resolves only the empty alias: empty returns StrategyAutoV1
 // and every known strategy (auto and concrete) returns itself. Unknown values return an error
 // wrapping ErrInvalid; callers must check before any route or provider call. Turning
-// StrategyAutoV1 into a concrete strategy is the engine's job.
+// StrategyAutoV1 into a concrete strategy is the engine's job. StrategyRerankV1 and
+// StrategyDenseRerankV1 are declared but not yet accepted; the engine change will enable them.
 func EffectiveStrategy(s SearchStrategy) (SearchStrategy, error) {
 	switch s {
 	case "":
@@ -272,7 +290,8 @@ func EffectiveStrategy(s SearchStrategy) (SearchStrategy, error) {
 
 // Concrete reports whether s is a strategy that runs as-is: StrategyHybridRRFV1, StrategyDenseOnlyV1
 // or StrategyDenseIdentifierPriorityV1. It is false for StrategyAutoV1 and unknown values.
-// SearchCoverage.Strategy must always be Concrete.
+// SearchCoverage.Strategy must always be Concrete. StrategyRerankV1 and StrategyDenseRerankV1
+// are not yet Concrete; the engine change will enable them.
 func (s SearchStrategy) Concrete() bool {
 	switch s {
 	case StrategyHybridRRFV1, StrategyDenseOnlyV1, StrategyDenseIdentifierPriorityV1:
@@ -336,6 +355,10 @@ type SearchCoverage struct {
 	TruncationReason string          `json:"truncation_reason,omitempty"`
 	Continuation     string          `json:"continuation,omitempty"`
 	NoContinuation   string          `json:"no_continuation,omitempty"`
+	// SearchProfileID is the SearchProfile used, when the strategy needs one.
+	SearchProfileID string `json:"search_profile_id,omitempty"`
+	// Rerank reports the reranking stage; nil when the strategy does not rerank.
+	Rerank *RerankCoverage `json:"rerank,omitempty"`
 }
 
 // EvidenceHit carries no text: quotes are obtained through OpenSpan.
