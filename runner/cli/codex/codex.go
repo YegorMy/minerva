@@ -101,6 +101,7 @@ type event struct {
 	Usage *struct {
 		Input     json.RawMessage `json:"input_tokens"`
 		Cached    json.RawMessage `json:"cached_input_tokens"`
+		CacheWrit json.RawMessage `json:"cache_write_input_tokens"`
 		Output    json.RawMessage `json:"output_tokens"`
 		Reasoning json.RawMessage `json:"reasoning_output_tokens"`
 	} `json:"usage"`
@@ -162,7 +163,7 @@ func parse(res proc.Result) runner.Completion {
 		turns     int
 		pending   *string       // last agent message since the previous completed turn
 		afterTerm bool          // an item or new turn followed the last turn.completed
-		usageSum  [4]common.Sum // input, cached, output, reasoning
+		usageSum  [5]common.Sum // input, cached, output, reasoning, cache write
 		failedEv  bool
 		toolSeen  bool
 		bad       bool
@@ -208,9 +209,9 @@ func parse(res proc.Result) runner.Completion {
 			if pending != nil {
 				last, pending = pending, nil
 			}
-			var f [4]*int64
+			var f [5]*int64
 			if ev.Usage != nil {
-				f = [4]*int64{count(ev.Usage.Input), count(ev.Usage.Cached), count(ev.Usage.Output), count(ev.Usage.Reasoning)}
+				f = [5]*int64{count(ev.Usage.Input), count(ev.Usage.Cached), count(ev.Usage.Output), count(ev.Usage.Reasoning), count(ev.Usage.CacheWrit)}
 			}
 			for i := range f {
 				usageSum[i].Add(f[i])
@@ -226,11 +227,11 @@ func parse(res proc.Result) runner.Completion {
 	}
 	// Usage is summed over every completed turn; a turn without a field makes it unknown.
 	usage := runner.Usage{Cost: runner.Cost{Source: runner.CostUnknown},
-		InputTokens: usageSum[0].Ptr(), CacheReadTokens: usageSum[1].Ptr(), OutputTokens: usageSum[2].Ptr(), ReasoningTokens: usageSum[3].Ptr()}
+		InputTokens: usageSum[0].Ptr(), CacheReadTokens: usageSum[1].Ptr(), OutputTokens: usageSum[2].Ptr(), ReasoningTokens: usageSum[3].Ptr(), CacheWriteTokens: usageSum[4].Ptr()}
 	completed := turns > 0
 	if started != turns || afterTerm || pending != nil {
 		// An unfinished turn or trailing activity: never report usage as complete.
-		usage.InputTokens, usage.CacheReadTokens, usage.OutputTokens, usage.ReasoningTokens = nil, nil, nil, nil
+		usage.InputTokens, usage.CacheReadTokens, usage.CacheWriteTokens, usage.OutputTokens, usage.ReasoningTokens = nil, nil, nil, nil, nil
 		if !toolSeen && !failedEv && res.ExitCode == 0 {
 			return common.Fail(runner.CodeMalformedResponse, "stream ends with an unfinished turn or trailing events", usage)
 		}

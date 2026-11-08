@@ -124,7 +124,7 @@ func TestFailures(t *testing.T) {
 		{"garbage", `echo not-json`, runner.StatusFailed, runner.CodeMalformedResponse},
 		{"duplicate_member", echo(`{"type":"result","type":"result","subtype":"success","structured_output":{"a":1}}`), runner.StatusFailed, runner.CodeMalformedResponse},
 		{"trailing", echo(okJSON + "\n" + okJSON), runner.StatusFailed, runner.CodeMalformedResponse},
-		{"schema_violation", echo(`{"type":"result","subtype":"success","is_error":false,"structured_output":{"a":"x"}}`), runner.StatusFailed, runner.CodeSchemaViolation},
+		{"schema_violation", echo(`{"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","structured_output":{"a":"x"}}`), runner.StatusFailed, runner.CodeSchemaViolation},
 		{"exit1", `echo "PRIVATE conversation text" >&2; exit 3`, runner.StatusFailed, runner.CodeTransport},
 	}
 	for _, c := range cases {
@@ -220,7 +220,7 @@ func TestEnvAllowlist(t *testing.T) {
 }
 
 func TestPromptMode(t *testing.T) {
-	body := echo(`{"type":"result","subtype":"success","is_error":false,"result":"{\"a\":1}","usage":{"input_tokens":1,"output_tokens":1}}`)
+	body := echo(`{"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","result":"{\"a\":1}","usage":{"input_tokens":1,"output_tokens":1}}`)
 	b, f := newB(t, body, func(c *claude.Config) { c.SchemaMode = runner.SchemaModePrompt })
 	res, _ := runner.Run(context.Background(), b, req())
 	if res.Status != runner.StatusOK || string(res.Payload) != `{"a":1}` {

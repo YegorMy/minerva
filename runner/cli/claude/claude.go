@@ -82,10 +82,16 @@ func Argv(model, instructions, schema string) []string {
 }
 
 type resultObj struct {
-	Type              string                     `json:"type"`
-	Subtype           string                     `json:"subtype"`
-	IsError           bool                       `json:"is_error"`
-	StopReason        string                     `json:"stop_reason"`
+	Type           string          `json:"type"`
+	Subtype        string          `json:"subtype"`
+	IsError        bool            `json:"is_error"`
+	StopReason     string          `json:"stop_reason"`
+	TerminalReason string          `json:"terminal_reason"`
+	NumTurns       json.RawMessage `json:"num_turns"`
+	SafetyStops    json.RawMessage `json:"safety_stops"`
+	SubagentStats  struct {
+		Spawned json.RawMessage `json:"spawned"`
+	} `json:"subagent_stats"`
 	Result            string                     `json:"result"`
 	StructuredOutput  json.RawMessage            `json:"structured_output"`
 	TotalCostUSD      json.Number                `json:"total_cost_usd"`
@@ -96,6 +102,13 @@ type resultObj struct {
 		Output      json.RawMessage `json:"output_tokens"`
 		CacheRead   json.RawMessage `json:"cache_read_input_tokens"`
 		CacheCreate json.RawMessage `json:"cache_creation_input_tokens"`
+		Details     struct {
+			Thinking json.RawMessage `json:"thinking_tokens"`
+		} `json:"output_tokens_details"`
+		ServerTool struct {
+			WebSearch json.RawMessage `json:"web_search_requests"`
+			WebFetch  json.RawMessage `json:"web_fetch_requests"`
+		} `json:"server_tool_use"`
 	} `json:"usage"`
 }
 
@@ -121,6 +134,7 @@ func (r *resultObj) usageOf() runner.Usage {
 	in, out := count(r.Usage.Input), count(r.Usage.Output)
 	cr, cc := count(r.Usage.CacheRead), count(r.Usage.CacheCreate)
 	u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens = out, cr, cc
+	u.ReasoningTokens = count(r.Usage.Details.Thinking)
 	// The total prompt needs all three buckets; if any is unknown the total is unknown.
 	u.InputTokens = common.Total(in, cr, cc)
 	return u
@@ -231,6 +245,23 @@ func scan(stdout []byte) (*resultObj, verdict) {
 	return res, vOK
 }
 
+func isZero(raw json.RawMessage) bool {
+	n := count(raw)
+	return n != nil && *n == 0
+}
+
+// cleanStructuredToolUse reports whether a native-schema result that ends with
+// stop_reason "tool_use" is exactly the observed pinned form: Claude delivers the schema
+// answer through its internal structured-output tool (num_turns 2), with nothing else done.
+func (r *resultObj) cleanStructuredToolUse() bool {
+	turns := count(r.NumTurns)
+	t := bytes.TrimSpace(r.StructuredOutput)
+	return len(t) > 0 && t[0] == '{' && len(r.PermissionDenials) == 0 && r.Subtype == "success" &&
+		r.TerminalReason == "completed" && !r.IsError && turns != nil && *turns <= 2 &&
+		isZero(r.SubagentStats.Spawned) && isZero(r.Usage.ServerTool.WebSearch) &&
+		isZero(r.Usage.ServerTool.WebFetch) && isZero(r.SafetyStops)
+}
+
 func parse(res proc.Result, native bool) runner.Completion {
 	r, v := scan(res.Stdout)
 	if v == vTool {
@@ -258,7 +289,7 @@ func parse(res proc.Result, native bool) runner.Completion {
 		}
 	}
 	switch {
-	case len(r.PermissionDenials) > 0 || r.StopReason == "tool_use":
+	case len(r.PermissionDenials) > 0 || (r.StopReason == "tool_use" && !(native && r.cleanStructuredToolUse())):
 		c := fail(runner.CodeToolCall, "tool use or permission request denied")
 		c.ActualModel = actual
 		return c
@@ -286,10 +317,16 @@ func parse(res proc.Result, native bool) runner.Completion {
 	case r.StopReason == "max_tokens":
 		return fail(runner.CodeTruncated, "stop_reason=max_tokens")
 	}
+	if !native && r.StopReason != "end_turn" {
+		return fail(runner.CodeMalformedResponse, "prompt mode requires stop_reason end_turn")
+	}
+	if native && r.StopReason != "end_turn" && r.StopReason != "tool_use" {
+		return fail(runner.CodeMalformedResponse, "unexpected stop_reason")
+	}
 	content := []byte(r.Result)
 	if native {
 		content = r.StructuredOutput
-		if t := string(bytes.TrimSpace(content)); t == "" || t == "null" {
+		if t := bytes.TrimSpace(content); len(t) == 0 || t[0] != '{' {
 			return fail(runner.CodeMalformedResponse, "success without structured_output")
 		}
 	} else if strings.TrimSpace(r.Result) == "" {

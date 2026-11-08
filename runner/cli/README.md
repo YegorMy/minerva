@@ -86,3 +86,22 @@ loaded, nor that no transcript was written. Additionally, once per backend, with
 3. List (do not read) the CLI's session/transcript directory before and after; expect no new
    entries. For opencode also confirm the shared service was not contacted (`--standalone`).
 Any deviation means the profile is not confirmed for that CLI version.
+
+## Observed on real CLIs (owner smoke #3, scrubbed fixtures in `runner/testdata/cli/`)
+
+- **claude 2.1.319 (native `--json-schema`)**: one result object with `stop_reason:"tool_use"`,
+  `num_turns:2` and `structured_output`: the schema answer is delivered through an internal
+  structured-output tool. Accepted only when ALL of: `structured_output` is an object,
+  `permission_denials` empty, `subtype` success, `terminal_reason` completed, `is_error` false,
+  `num_turns` <= 2, `subagent_stats.spawned` 0, server web search/fetch counts 0, `safety_stops` 0.
+  The payload is `structured_output`, never `result`. Prompt mode requires `stop_reason:"end_turn"`.
+  Usage: input = `input_tokens` + cache creation + cache read (subsets reported separately),
+  reasoning from `output_tokens_details.thinking_tokens`.
+- **codex 0.164.0**: JSONL as modelled; `turn.completed.usage` also carries
+  `cache_write_input_tokens` (mapped to cache write). A tool-provoking prompt produced a
+  `command_execution` item and fails as `tool_call`.
+- **opencode 2.2.0: profile `opencode-2.2.0-denyall/1` is UNSUPPORTED.** The final step ends with
+  `step-start` and a finished `text` part but no `step-finish`, so there is no terminal marker and
+  no usage; the adapter fails closed (`malformed_response`). The model also saw a `skill` tool that
+  the deny-all config did not hide (calls errored, reported as `tool_call`). Do not use opencode
+  for real data until a terminal event is established and tools can be disabled.
