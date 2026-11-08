@@ -2,24 +2,27 @@ package longmemeval
 
 import "fmt"
 
-func validatePlan(p SamplePlan) error {
-	if len(p.PilotIDs) != PilotAnswerable+PilotAbstention {
-		return fmt.Errorf("pilot has %d ids, want %d", len(p.PilotIDs), PilotAnswerable+PilotAbstention)
+func checkIDs(name string, ids []string, want int, seen map[string]bool) error {
+	if len(ids) != want {
+		return fmt.Errorf("%s has %d ids, want %d", name, len(ids), want)
 	}
-	if len(p.DevIDs) != DevQuestions {
-		return fmt.Errorf("dev has %d ids, want %d", len(p.DevIDs), DevQuestions)
-	}
-	in := make(map[string]bool, len(p.PilotIDs))
-	for _, id := range p.PilotIDs {
-		if in[id] {
-			return fmt.Errorf("duplicate pilot id")
+	for _, id := range ids {
+		if id == "" {
+			return fmt.Errorf("%s has an empty id", name)
 		}
-		in[id] = true
-	}
-	for _, id := range p.DevIDs {
-		if in[id] {
-			return fmt.Errorf("dev id overlaps pilot")
+		if seen[id] {
+			return fmt.Errorf("%s has a duplicate id or overlaps another list", name)
 		}
+		seen[id] = true
 	}
 	return nil
+}
+
+// validatePlan rejects wrong sizes, empty ids, duplicates inside a list and pilot/dev overlap.
+func validatePlan(p SamplePlan) error {
+	seen := map[string]bool{}
+	if err := checkIDs("pilot", p.PilotIDs, PilotAnswerable+PilotAbstention, seen); err != nil {
+		return err
+	}
+	return checkIDs("dev", p.DevIDs, DevQuestions, seen)
 }

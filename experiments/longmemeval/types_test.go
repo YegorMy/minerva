@@ -3,6 +3,7 @@ package longmemeval
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"testing"
 )
@@ -77,5 +78,36 @@ func TestModelVisibleTypesHaveNoLabels(t *testing.T) {
 func TestSamplePlanValidate(t *testing.T) {
 	if (SamplePlan{}).Validate() == nil {
 		t.Fatal("empty plan must fail")
+	}
+}
+
+func ids(prefix string, n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("%s-%02d", prefix, i)
+	}
+	return out
+}
+
+func TestSamplePlanValidateNegative(t *testing.T) {
+	good := SamplePlan{PilotIDs: ids("p", 50), DevIDs: ids("d", 3)}
+	if err := good.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	dupPilot := append(ids("p", 49), "p-00")
+	emptyPilot := append(ids("p", 49), "")
+	for name, p := range map[string]SamplePlan{
+		"dev repeated": {PilotIDs: ids("p", 50), DevIDs: []string{"dev-a", "dev-a", "dev-a"}},
+		"dev two same": {PilotIDs: ids("p", 50), DevIDs: []string{"dev-a", "dev-b", "dev-a"}},
+		"dev empty":    {PilotIDs: ids("p", 50), DevIDs: []string{"d1", "d2", ""}},
+		"dev overlap":  {PilotIDs: ids("p", 50), DevIDs: []string{"d1", "d2", "p-03"}},
+		"pilot dup":    {PilotIDs: dupPilot, DevIDs: ids("d", 3)},
+		"pilot empty":  {PilotIDs: emptyPilot, DevIDs: ids("d", 3)},
+		"pilot short":  {PilotIDs: ids("p", 49), DevIDs: ids("d", 3)},
+		"dev short":    {PilotIDs: ids("p", 50), DevIDs: ids("d", 2)},
+	} {
+		if p.Validate() == nil {
+			t.Errorf("%s accepted", name)
+		}
 	}
 }

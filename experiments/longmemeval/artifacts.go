@@ -1,6 +1,10 @@
 package longmemeval
 
-import "encoding/json"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+)
 
 // Schema identifiers and fixed vocabulary of the importer outputs.
 const (
@@ -92,11 +96,26 @@ type PrivateRow struct {
 
 // PrivateSession maps an opaque session id back to its original id and evidence turns.
 type PrivateSession struct {
-	OpaqueID      string `json:"opaque_session_id"`
-	OriginalID    string `json:"original_session_id"`
-	Ordinal       int    `json:"session_ordinal"`
-	HasAnswerTurn []int  `json:"has_answer_turns,omitempty"` // turn ordinals flagged has_answer
-	IsAnswer      bool   `json:"is_answer_session"`
+	OpaqueID   string `json:"opaque_session_id"`
+	OriginalID string `json:"original_session_id"`
+	Ordinal    int    `json:"session_ordinal"`
+	IsAnswer   bool   `json:"is_answer_session"`
+	// ContextID is the e1-export context (Minerva conversation) id of this session.
+	ContextID string `json:"context_id"`
+	// Turns maps every turn ordinal to its canonical event/part, so recall at session and turn
+	// level needs neither the secret nor re-derivation.
+	Turns []TurnRef `json:"turns"`
+}
+
+// TurnRef is the reverse reference of one turn: ordinal -> canonical event and part. EventID is
+// the Minerva event id, Revision and PartIndex address the part (always revision 1, part 0 for
+// a one-part text turn; stored explicitly, not assumed). HasAnswer is the dataset flag.
+type TurnRef struct {
+	Ordinal   int    `json:"turn_ordinal"`
+	EventID   string `json:"event_id"`
+	Revision  int64  `json:"revision"`
+	PartIndex int    `json:"part_index"`
+	HasAnswer bool   `json:"has_answer"`
 }
 
 // ---- manifest ----
@@ -119,7 +138,7 @@ type Params struct {
 // ArtifactHash lists one output file of the import with its digest.
 type ArtifactHash struct {
 	Path   string `json:"path"`
-	Kind   string `json:"kind"` // "export" | "questions" | "private" | "audit"
+	Kind   string `json:"kind"` // "sources" | "export" | "questions" | "audit"
 	SHA256 string `json:"sha256"`
 }
 
@@ -136,6 +155,8 @@ type Manifest struct {
 	TimeNormal      string         `json:"time_normalization"`
 	Segmentation    string         `json:"segmentation"` // segment.SpecVersion
 	SegmentSpecSHA  string         `json:"segmentation_spec_sha256"`
+	Framing         Framing        `json:"framing"`
+	Cases           []CaseBinding  `json:"cases"`
 	SampleIDs       []string       `json:"sample_case_ids"` // opaque case ids imported
 	SampleSHA256    string         `json:"sample_sha256"`   // hash of the sorted sample list
 	Artifacts       []ArtifactHash `json:"artifacts"`
@@ -196,3 +217,67 @@ type SamplePlan struct {
 
 // Validate is a stub that checks sizes and pilot/dev disjointness.
 func (p SamplePlan) Validate() error { return validatePlan(p) }
+
+// ---- case binding and framing ----
+
+// Fixed Minerva identity inputs of every case. Minerva ids are sha256 over (space, provider,
+// origin, key), so with these constants and opaque keys every id is reproducible from public
+// bindings alone.
+const (
+	Provider       = "chatgpt"
+	Origin         = "lme"
+	SnapshotPrefix = "lme-snapshot/1:" // snapshot id = prefix + case id
+)
+
+// SessionKey is the conversation key given to Minerva for a session: the opaque session id.
+// TurnKey is the message (event) key of turn ordinal i inside a conversation: "m%04d".
+// Neither depends on the secret, a temp path or the output path.
+
+// ContextBinding ties one session (opaque id) to its e1-export context id.
+type ContextBinding struct {
+	SessionID      string `json:"session_id"`      // opaque; also the Minerva conversation key
+	SessionOrdinal int    `json:"session_ordinal"` // position in the original haystack
+	ContextID      string `json:"context_id"`      // app.ConversationID(space, Provider, Origin, SessionID)
+}
+
+// CaseBinding is the typed link case_id -> namespace_id -> sources/export path and hash ->
+// ordered context ids. Paths are relative to the public root. Contexts are in import order
+// (session time, then haystack ordinal) and QuestionRow.ContextIDs repeats exactly this list.
+type CaseBinding struct {
+	CaseID               string           `json:"case_id"`
+	NamespaceID          string           `json:"namespace_id"` // also the Minerva space id
+	SnapshotID           string           `json:"snapshot_id"`
+	SourcesPath          string           `json:"sources_path"`
+	SourcesSHA256        string           `json:"sources_sha256"`
+	ExportPath           string           `json:"export_path"`
+	ExportManifestSHA256 string           `json:"export_manifest_sha256"`
+	SourceSnapshotSHA256 string           `json:"source_snapshot_sha256"`
+	Segments             int              `json:"segments"`
+	Contexts             []ContextBinding `json:"contexts"`
+}
+
+// Framing pins the lme-framing/1 text. The e1 export format and frozen prompts cannot carry it,
+// so a future LME request wrapper must deliver exactly this text to the extractor and to the
+// answerer. It is metadata of the LME manifest, not a field of e1-export/1.
+type Framing struct {
+	ID     string `json:"id"`
+	SHA256 string `json:"sha256"`
+}
+
+// FramingID names the framing text.
+const FramingID = "lme-framing/1"
+
+// FramingText is the canonical lme-framing/1 text. Changing a byte changes FramingSHA256.
+const FramingText = `lme-framing/1
+Timestamps are floating wall-clock times of the form YYYY-MM-DDTHH:MM:00Z. The trailing Z is only a carrier: the real timezone is unknown and the value must not be read as UTC.
+A timestamp belongs to a whole conversation session and has minute precision. Turns have no time of their own; every turn of a session carries the session timestamp.
+The order of turns inside a session is the order of the events (turn ordinal). Sessions are ordered by timestamp, ties by their original order.
+A relative date inside a session ("yesterday", "last week") is relative to that session's timestamp.
+The question date, when given, is the current time of the question in the same floating wall-clock form.
+`
+
+// FramingSHA256 is the hash of FramingText.
+func FramingSHA256() string {
+	h := sha256.Sum256([]byte(FramingText))
+	return hex.EncodeToString(h[:])
+}
