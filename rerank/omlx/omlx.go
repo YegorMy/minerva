@@ -1,0 +1,433 @@
+// Package omlx implements rerank.Reranker for a local oMLX server (audited: 0.7.2) serving a
+// cross-encoder reranker such as BAAI/bge-reranker-v2-m3 over POST {BaseURL}/rerank.
+//
+// Wire format: request {model, query, documents, return_documents:false, max_length:L};
+// response {model, results:[{index, relevance_score}], usage:{total_tokens}}. Results arrive
+// sorted by score but carry the original index; the adapter returns scores in INPUT order.
+//
+// # Truncation proof (PairBound "omlx-0.7.2-usage-sum-below-max-length/1")
+//
+// The server silently truncates every (query, document) pair to
+// effective = min(max_length, tokenizer_limit) tokens; a truncated pair is exactly
+// `effective` tokens long, and usage.total_tokens is the SUM of the post-truncation pair
+// lengths. The adapter always sends max_length = L (MaxPairTokens) and requires
+// L <= TokenizerLimit, so effective == L. A request group is ACCEPTED only when the reported
+// usage.total_tokens is a valid non-negative integer strictly below L. Then every pair in the
+// group has length <= total < L, hence none reached the truncation length and none was
+// truncated. Otherwise:
+//
+//   - a group of more than one document is discarded (its scores are never used) and split
+//     into two halves, each re-requested recursively;
+//   - a single-document request with total >= L means that pair is (or may be) truncated, and
+//     Rerank fails with an error wrapping ErrOversizedPair and model.ErrInvalid that names only
+//     the document index;
+//   - missing, negative or non-integer usage means truncation cannot be verified: error
+//     wrapping model.ErrInvalid.
+//
+// The initial grouping is greedy by a byte-length estimate (efficiency only, never a proof).
+// The proof is verified only for the audited server behaviour; it is not a guarantee for other
+// servers.
+//
+// # Behaviour
+//
+// Empty documents, an empty query, invalid UTF-8 and over-cap query/documents are refused with
+// model.ErrInvalid before any request. There are no hidden retries: a failed request fails
+// Rerank. Redirects are not followed (so a bearer key is never forwarded). Response bodies are
+// bounded and must be strict JSON (runner.ValidateStrictJSON). Errors never contain query or
+// document text, response bodies, URLs or API keys. Nothing is logged.
+//
+// # Usage
+//
+// Calls counts every HTTP attempt, including discarded split groups and failures. TotalTokens
+// sums the reported totals of every 200 response with a valid count (discarded groups were
+// processed too); it is nil when any attempt lacked a valid count or did not complete, or on
+// overflow. InputTokens is always nil.
+package omlx
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"aluna/minerva/model"
+	"aluna/minerva/rerank"
+	"aluna/minerva/runner"
+)
+
+const (
+	// PairBound identifies the truncation proof method documented above.
+	PairBound = "omlx-0.7.2-usage-sum-below-max-length/1"
+	// AdapterVersion is recorded in the profile.
+	AdapterVersion = "rerank-omlx/1"
+	// DefaultFraming is the pair framing of XLM-R based cross-encoders.
+	DefaultFraming = "xlmr-pair/1"
+
+	defaultMaxQueryBytes    = 4096
+	defaultMaxDocBytes      = 8192
+	defaultTimeout          = 30 * time.Second
+	defaultMaxResponseBytes = 4 << 20
+	maxJSONDepth            = 16
+)
+
+// ErrOversizedPair is wrapped when a single (query, document) pair may exceed the token bound.
+var ErrOversizedPair = errors.New("omlx: pair may exceed the token bound")
+
+var _ rerank.Reranker = (*Reranker)(nil)
+
+// Config configures a Reranker. Zero values of optional fields select defaults.
+type Config struct {
+	BaseURL           string // required; requests go to BaseURL + "/rerank"
+	Model             string // required
+	ModelRevision     string // required
+	Tokenizer         string // required
+	TokenizerRevision string // required
+	TokenizerLimit    int    // required, > 0: the tokenizer's own model_max_length
+	MaxPairTokens     int    // required L, 0 < L <= TokenizerLimit; sent as max_length
+	MaxQueryBytes     int    // default 4096
+	MaxDocBytes       int    // default 8192
+	Framing           string // default "xlmr-pair/1"
+
+	Timeout          time.Duration // per HTTP request, default 30s
+	MaxResponseBytes int           // default 4 MiB
+
+	APIKeyEnv  string                      // optional env var NAME holding a bearer key
+	LookupEnv  func(string) (string, bool) // default os.LookupEnv
+	HTTPClient *http.Client                // optional
+}
+
+// Reranker is safe for concurrent use.
+type Reranker struct {
+	profile  model.RerankerProfile
+	endpoint string
+	model    string
+	limit    int64
+	maxQuery int
+	maxDoc   int
+	maxResp  int
+	timeout  time.Duration
+	apiKey   string
+	client   *http.Client
+}
+
+func invalid(format string, args ...any) error {
+	return fmt.Errorf("omlx: "+format+": %w", append(args, model.ErrInvalid)...)
+}
+
+// New validates cfg and returns a Reranker with a fixed, validated profile.
+func New(cfg Config) (*Reranker, error) {
+	u, err := url.Parse(cfg.BaseURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return nil, invalid("BaseURL must be an http(s) URL without credentials, query or fragment")
+	}
+	switch {
+	case cfg.Model == "":
+		return nil, invalid("Model is required")
+	case cfg.ModelRevision == "":
+		return nil, invalid("ModelRevision is required")
+	case cfg.Tokenizer == "":
+		return nil, invalid("Tokenizer is required")
+	case cfg.TokenizerRevision == "":
+		return nil, invalid("TokenizerRevision is required")
+	case cfg.TokenizerLimit <= 0:
+		return nil, invalid("TokenizerLimit must be positive")
+	case cfg.MaxPairTokens <= 0:
+		return nil, invalid("MaxPairTokens must be positive")
+	case cfg.MaxPairTokens > cfg.TokenizerLimit:
+		return nil, invalid("MaxPairTokens must not exceed TokenizerLimit")
+	case cfg.MaxQueryBytes < 0 || cfg.MaxDocBytes < 0 || cfg.Timeout < 0 || cfg.MaxResponseBytes < 0:
+		return nil, invalid("limits must not be negative")
+	case !utf8.ValidString(cfg.Framing):
+		return nil, invalid("Framing is not valid UTF-8")
+	}
+	r := &Reranker{
+		endpoint: strings.TrimRight(cfg.BaseURL, "/") + "/rerank",
+		model:    cfg.Model,
+		limit:    int64(cfg.MaxPairTokens),
+		maxQuery: orInt(cfg.MaxQueryBytes, defaultMaxQueryBytes),
+		maxDoc:   orInt(cfg.MaxDocBytes, defaultMaxDocBytes),
+		maxResp:  orInt(cfg.MaxResponseBytes, defaultMaxResponseBytes),
+		timeout:  cfg.Timeout,
+	}
+	if r.timeout == 0 {
+		r.timeout = defaultTimeout
+	}
+	if cfg.APIKeyEnv != "" {
+		lookup := cfg.LookupEnv
+		if lookup == nil {
+			lookup = os.LookupEnv
+		}
+		v, ok := lookup(cfg.APIKeyEnv)
+		v = strings.TrimSpace(v)
+		if !ok || v == "" {
+			return nil, invalid("environment variable %s is not set or empty", cfg.APIKeyEnv)
+		}
+		r.apiKey = v
+	}
+	client := http.Client{}
+	if cfg.HTTPClient != nil {
+		client = *cfg.HTTPClient
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	r.client = &client
+	framing := cfg.Framing
+	if framing == "" {
+		framing = DefaultFraming
+	}
+	p := model.RerankerProfile{
+		Provider: "omlx", Model: cfg.Model, ModelRevision: cfg.ModelRevision,
+		Tokenizer: cfg.Tokenizer, TokenizerRevision: cfg.TokenizerRevision,
+		MaxPairTokens: cfg.MaxPairTokens, PairBound: PairBound, Framing: framing,
+		Instruction: "", ScoreConvention: model.ScoreProbability,
+		TruncationPolicy: model.TruncationReject, AdapterVersion: AdapterVersion,
+	}
+	p.ID = model.RerankerProfileID(p)
+	if err := p.Validate(); err != nil {
+		return nil, err
+	}
+	r.profile = p
+	return r, nil
+}
+
+func orInt(v, def int) int {
+	if v == 0 {
+		return def
+	}
+	return v
+}
+
+// Profile returns the profile fixed at New.
+func (r *Reranker) Profile() model.RerankerProfile { return r.profile }
+
+type request struct {
+	Model           string   `json:"model"`
+	Query           string   `json:"query"`
+	Documents       []string `json:"documents"`
+	ReturnDocuments bool     `json:"return_documents"`
+	MaxLength       int64    `json:"max_length"`
+}
+
+type response struct {
+	Model   string `json:"model"`
+	Results []struct {
+		Index          *int     `json:"index"`
+		RelevanceScore *float64 `json:"relevance_score"`
+	} `json:"results"`
+	Usage *struct {
+		TotalTokens json.RawMessage `json:"total_tokens"`
+	} `json:"usage"`
+}
+
+// meter accounts HTTP attempts and token consumption (see the package documentation).
+type meter struct {
+	calls    int64
+	tokens   int64
+	known    bool
+	overflow bool
+}
+
+func (m *meter) add(tok int64) {
+	if tok > math.MaxInt64-m.tokens {
+		m.overflow = true
+		return
+	}
+	m.tokens += tok
+}
+
+func (m *meter) usage() model.RerankUsage {
+	c := m.calls
+	u := model.RerankUsage{Calls: &c}
+	if m.known && !m.overflow {
+		t := m.tokens
+		u.TotalTokens = &t
+	}
+	return u
+}
+
+// Rerank scores every document against query and returns the scores in input order.
+func (r *Reranker) Rerank(ctx context.Context, query string, docs []string) ([]float64, model.RerankUsage, error) {
+	m := &meter{known: true}
+	fail := func(err error) ([]float64, model.RerankUsage, error) {
+		if cerr := ctx.Err(); cerr != nil {
+			err = cerr
+		}
+		m.known = false
+		return nil, m.usage(), err
+	}
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
+	switch {
+	case len(docs) == 0:
+		return fail(invalid("no documents"))
+	case query == "":
+		return fail(invalid("query is empty"))
+	case !utf8.ValidString(query):
+		return fail(invalid("query is not valid UTF-8"))
+	case len(query) > r.maxQuery:
+		return fail(invalid("query exceeds the byte limit"))
+	}
+	for i, d := range docs {
+		switch {
+		case d == "":
+			return fail(invalid("document %d is empty", i))
+		case !utf8.ValidString(d):
+			return fail(invalid("document %d is not valid UTF-8", i))
+		case len(d) > r.maxDoc:
+			return fail(invalid("document %d exceeds the byte limit", i))
+		}
+	}
+	scores := make([]float64, len(docs))
+	// Greedy initial grouping by byte estimate, target below L/2. Efficiency only.
+	target := int(r.limit / 2)
+	var groups [][]int
+	var cur []int
+	sum := 0
+	for i, d := range docs {
+		est := len(query) + len(d)
+		if len(cur) > 0 && sum+est >= target {
+			groups = append(groups, cur)
+			cur, sum = nil, 0
+		}
+		cur = append(cur, i)
+		sum += est
+	}
+	groups = append(groups, cur)
+	for _, g := range groups {
+		if err := r.process(ctx, m, query, docs, g, scores); err != nil {
+			return fail(err)
+		}
+	}
+	if err := rerank.ValidateScores(len(docs), scores); err != nil {
+		return fail(err)
+	}
+	return scores, m.usage(), nil
+}
+
+// process requests group g (original document indexes), accepting it only when the usage
+// proves no pair was truncated, otherwise splitting it.
+func (r *Reranker) process(ctx context.Context, m *meter, query string, docs []string, g []int, scores []float64) error {
+	texts := make([]string, len(g))
+	for i, idx := range g {
+		texts[i] = docs[idx]
+	}
+	got, total, err := r.request(ctx, m, query, texts)
+	if err != nil {
+		return err
+	}
+	if total < 0 {
+		return invalid("cannot verify truncation")
+	}
+	if total >= r.limit {
+		if len(g) == 1 {
+			return fmt.Errorf("omlx: document %d: %w: %w", g[0], ErrOversizedPair, model.ErrInvalid)
+		}
+		mid := len(g) / 2
+		if err := r.process(ctx, m, query, docs, g[:mid], scores); err != nil {
+			return err
+		}
+		return r.process(ctx, m, query, docs, g[mid:], scores)
+	}
+	for i, idx := range g {
+		scores[idx] = got[i]
+	}
+	return nil
+}
+
+// request performs one HTTP exchange for one group and returns the scores in group order and
+// the verified usage total (-1 when absent or invalid).
+func (r *Reranker) request(ctx context.Context, m *meter, query string, texts []string) ([]float64, int64, error) {
+	body, err := json.Marshal(request{Model: r.model, Query: query, Documents: texts, ReturnDocuments: false, MaxLength: r.limit})
+	if err != nil {
+		m.known = false
+		return nil, 0, invalid("cannot encode request")
+	}
+	actx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(actx, http.MethodPost, r.endpoint, bytes.NewReader(body))
+	if err != nil {
+		m.known = false
+		return nil, 0, errors.New("omlx: bad request")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	if r.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+r.apiKey)
+	}
+	m.calls++
+	resp, err := r.client.Do(req)
+	if err != nil {
+		m.known = false
+		return nil, 0, errors.New("omlx: transport error")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		m.known = false
+		io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+		return nil, 0, fmt.Errorf("omlx: HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(r.maxResp)+1))
+	if err != nil {
+		m.known = false
+		return nil, 0, errors.New("omlx: read error")
+	}
+	got, total, err := r.parse(raw, len(texts))
+	if err != nil {
+		m.known = false
+		return nil, 0, err
+	}
+	if total < 0 {
+		m.known = false
+	} else {
+		m.add(total)
+	}
+	return got, total, nil
+}
+
+func (r *Reranker) parse(raw []byte, n int) ([]float64, int64, error) {
+	if len(raw) > r.maxResp {
+		return nil, 0, invalid("response too large")
+	}
+	if err := runner.ValidateStrictJSON(raw, maxJSONDepth); err != nil {
+		return nil, 0, invalid("response is not strict JSON")
+	}
+	var resp response
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, 0, invalid("malformed response")
+	}
+	if resp.Model != "" && resp.Model != r.model {
+		return nil, 0, invalid("response model mismatch")
+	}
+	if len(resp.Results) != n {
+		return nil, 0, invalid("response has %d results for %d documents", len(resp.Results), n)
+	}
+	scores := make([]float64, n)
+	seen := make([]bool, n)
+	for _, res := range resp.Results {
+		if res.Index == nil || *res.Index < 0 || *res.Index >= n || seen[*res.Index] {
+			return nil, 0, invalid("response index missing, out of range or duplicated")
+		}
+		if res.RelevanceScore == nil || math.IsNaN(*res.RelevanceScore) || math.IsInf(*res.RelevanceScore, 0) || *res.RelevanceScore < 0 || *res.RelevanceScore > 1 {
+			return nil, 0, invalid("response score missing, non-finite or outside [0,1]")
+		}
+		seen[*res.Index] = true
+		scores[*res.Index] = *res.RelevanceScore
+	}
+	total := int64(-1)
+	if resp.Usage != nil && len(resp.Usage.TotalTokens) > 0 {
+		if v, err := strconv.ParseInt(string(resp.Usage.TotalTokens), 10, 64); err == nil && v >= 0 {
+			total = v
+		}
+	}
+	return scores, total, nil
+}

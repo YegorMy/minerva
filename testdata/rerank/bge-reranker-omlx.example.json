@@ -1,0 +1,11 @@
+{
+  "provider": "omlx",
+  "base_url": "http://127.0.0.1:3999/v1",
+  "model": "BAAI-bge-reranker-v2-m3-mlx-fp16",
+  "model_revision": "hf:flaglow/BAAI-bge-reranker-v2-m3-mlx-fp16@a8ecc6ca754ba536838a57583dc09c63f287b049;omlx:0.7.2",
+  "tokenizer": "XLMRobertaTokenizer",
+  "tokenizer_revision": "tokenizer.json-sha256:5df1f55d60c9705a501ab9a75550728625740741fe4be308dac4806c16b7d51d",
+  "tokenizer_limit": 8192,
+  "max_pair_tokens": 8192,
+  "framing": "xlmr-pair/1"
+}

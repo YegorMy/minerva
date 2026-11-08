@@ -207,6 +207,12 @@ Retries (network errors, 429, 500, 502, 503, 504) use exponential backoff from 5
 
 CLI backends (claude, codex, opencode) are not implemented yet; their provider names are rejected as unsupported. There is no CLI command for the runner yet. Tests use `httptest` only; behaviour against real providers is untested.
 
+## Reranker adapter (oMLX)
+
+`rerank/omlx` implements `rerank.Reranker` for a local oMLX server (audited: 0.7.2) serving `BAAI/bge-reranker-v2-m3` over `POST {base_url}/rerank`; `rerank/config` reads a strict settings file (see `testdata/rerank/bge-reranker-omlx.example.json`; non-loopback endpoints need `AllowHosted`, checked before any environment lookup). The server silently truncates each (query, document) pair at `min(max_length, tokenizer_limit)` tokens, so the adapter always sends `max_length = max_pair_tokens`, accepts a request group only when `usage.total_tokens` is a valid integer strictly below it (then no pair was truncated), splits a failing group in halves, and rejects a single pair at or above the limit with an error naming only its index. Missing or invalid usage is an error ("cannot verify truncation"). There are no hidden retries and no redirects; scores come back in input order, each in [0,1]. `Usage.Calls` counts every HTTP attempt including discarded split groups; `TotalTokens` is the sum of valid reported totals and nil when any attempt failed or lacked a count. The proof is verified only for the pinned oMLX 0.7.2 behaviour. Tests use `httptest` with a simulated server only; real-server behaviour is untested here.
+
+There is no CLI command and no search integration yet. Voyage reranking is not implemented (the provider is rejected).
+
 ## Development
 
 ```sh
