@@ -13,7 +13,9 @@
 //   - Status ok means a payload that is exactly one JSON value, valid against the schema
 //     subset (see Schema). Refusals, truncation, tool calls, malformed or trailing JSON and
 //     oversize output are never ok. failed is a confirmed error or unusable result.
-//     cancelled means the attempt was stopped locally (ctx canceled or deadline); any late
+//     cancelled means the attempt was stopped locally (ctx canceled, or a deadline that fired
+//     before the request was dispatched); a deadline that fires after dispatch is unknown
+//     (the provider may have processed it). Any late
 //     payload is discarded, usage the backend actually reported is kept and is otherwise
 //     unknown. unknown means the request may have reached
 //     the provider but completion is not established.
@@ -393,9 +395,27 @@ func Run(ctx context.Context, b Backend, req Request) (Result, error) {
 	res.Backend.ActualModel, res.Backend.ServerVersion = clip(c.ActualModel), clip(c.ServerVersion)
 
 	if ctx.Err() != nil {
-		// Stopped locally: discard any late payload but keep accounting the backend reported.
-		res.Status, res.ErrorCode = StatusCancelled, CodeCancelled
-		res.Diagnostics = Diagnostics{}
+		// Never accept a payload that arrived after the context ended; usage is kept.
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			// Explicit cancellation: stopped locally.
+			res.Status, res.ErrorCode = StatusCancelled, CodeCancelled
+			res.Diagnostics = Diagnostics{}
+			return res, nil
+		}
+		// A deadline. Nothing was dispatched only if the backend says so (cancelled with no
+		// provider request); a confirmed failure keeps its code and HTTP diagnostics (the job
+		// layer needs them for retry decisions); anything else is not proof that nothing was
+		// sent, so the outcome is unknown.
+		switch {
+		case c.Status == StatusCancelled && c.ErrorCode == CodeCancelled && res.Usage.ProviderRequests != nil && *res.Usage.ProviderRequests == 0:
+			res.Status, res.ErrorCode = StatusCancelled, CodeCancelled
+			res.Diagnostics = Diagnostics{}
+		case c.Status == StatusFailed && c.ErrorCode.valid() && c.ErrorCode != CodeCancelled && c.ErrorCode != CodeUnknownOutcome:
+			res.Status, res.ErrorCode = StatusFailed, c.ErrorCode
+		default:
+			res.Status, res.ErrorCode = StatusUnknown, CodeUnknownOutcome
+			res.Diagnostics = Diagnostics{Detail: "deadline exceeded after dispatch"}
+		}
 		return res, nil
 	}
 	switch {
