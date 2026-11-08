@@ -159,3 +159,42 @@ func TestVersion(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestCaptureWritesStdoutAndRedactedMeta(t *testing.T) {
+	bin := clitest.Script(t, `cat >/dev/null; echo raw-output; echo secret-stderr-text >&2`)
+	dir := t.TempDir() + "/cap"
+	ctx := proc.WithCapture(context.Background(), dir, "plain_json")
+	r := proc.Run(ctx, proc.Spec{Bin: bin, Backend: "fake", Args: []string{"--system-prompt", "TOP SECRET PROMPT", "--model", "m"},
+		RedactFlags: []string{"--system-prompt"}, Stdin: []byte("the input")})
+	if r.ExitCode != 0 {
+		t.Fatal(r)
+	}
+	out, err := os.ReadFile(dir + "/plain_json.fake.stdout")
+	if err != nil || string(out) != "raw-output\n" {
+		t.Fatalf("%v %q", err, out)
+	}
+	meta, _ := os.ReadFile(dir + "/plain_json.fake.meta.json")
+	m := string(meta)
+	for _, bad := range []string{"TOP SECRET", "the input", "secret-stderr-text"} {
+		if strings.Contains(m, bad) {
+			t.Fatalf("meta leaks %q: %s", bad, m)
+		}
+	}
+	if !strings.Contains(m, `"sha256:`) || !strings.Contains(m, `"--model"`) || !strings.Contains(m, `"stderr_class"`) {
+		t.Fatal(m)
+	}
+	for _, f := range []string{dir, dir + "/plain_json.fake.stdout"} {
+		st, _ := os.Stat(f)
+		if st.Mode().Perm()&0o077 != 0 {
+			t.Fatalf("%s mode %v", f, st.Mode())
+		}
+	}
+}
+
+func TestNoCaptureByDefault(t *testing.T) {
+	dir := t.TempDir()
+	proc.Run(context.Background(), proc.Spec{Bin: clitest.Script(t, `echo x`), Backend: "fake"})
+	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+		t.Fatal("unexpected files")
+	}
+}

@@ -147,6 +147,7 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 		spec.Files = map[string][]byte{schemaFile: req.Schema}
 	}
 	spec.ArgsFunc = func(dir string) []string { return Argv(b.cfg.Model, dir, native) }
+	spec.Backend = "codex"
 	res := proc.Run(ctx, spec)
 	if c, handled := common.Abnormal(res); handled {
 		return c

@@ -129,6 +129,7 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 	}
 	spec := b.cfg.Spec(Argv(b.cfg.Model), Prompt(req.Instructions, req.Input))
 	spec.SetEnv = map[string]string{ConfigEnv: DenyAllConfig}
+	spec.Backend = "opencode"
 	res := proc.Run(ctx, spec)
 	if c, handled := common.Abnormal(res); handled {
 		return c

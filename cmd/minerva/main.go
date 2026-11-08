@@ -44,7 +44,7 @@ type commandOptions struct {
 	embeddingConfig, strategy                                   string
 	maxItems                                                    int
 	allowHosted, quotes                                         bool
-	configPath, requestPath                                     string
+	configPath, requestPath, captureDir                         string
 	timeout                                                     time.Duration
 }
 
@@ -82,6 +82,7 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 	case "runner run", "runner smoke":
 		f.StringVar(&o.configPath, "config", "", "runner settings JSON, at most 64 KiB (required)")
 		f.BoolVar(&o.allowHosted, "allow-hosted", false, "permit a non-loopback endpoint; sends the request/canary text to a remote service")
+		f.StringVar(&o.captureDir, "capture-dir", "", "SYNTHETIC SMOKE ONLY: write raw CLI stdout and redacted meta of each CLI process run into this directory (off by default)")
 		if name == "runner run" {
 			f.StringVar(&o.requestPath, "request", "", "request JSON file, at most 1 MiB (required)")
 			f.DurationVar(&o.timeout, "timeout", 0, "overall deadline, e.g. 90s (0: limits.timeout_ms, else 120s; the smaller one wins)")

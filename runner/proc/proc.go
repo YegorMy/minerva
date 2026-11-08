@@ -59,9 +59,13 @@ type Spec struct {
 	// SetEnv are explicit KEY=VALUE additions.
 	SetEnv map[string]string
 	// Timeout is an extra bound on top of the context; zero means context only.
-	Timeout   time.Duration
-	StdoutCap int           // zero selects DefaultStdoutCap
-	Grace     time.Duration // SIGTERM to SIGKILL; zero selects DefaultGrace
+	// Backend names the caller for capture file names; RedactFlags lists argv flags whose
+	// following value is replaced by its sha256 in capture meta (prompts, schemas).
+	Backend     string
+	RedactFlags []string
+	Timeout     time.Duration
+	StdoutCap   int           // zero selects DefaultStdoutCap
+	Grace       time.Duration // SIGTERM to SIGKILL; zero selects DefaultGrace
 }
 
 // StderrInfo is everything kept about stderr: never the text itself.
@@ -193,8 +197,20 @@ func notStarted(reason string) Result {
 	return Result{Outcome: NotStarted, ExitCode: -1, Reason: reason, Stderr: StderrInfo{Class: "empty"}}
 }
 
-// Run executes spec once. It never retries and never returns stderr text.
+// Run executes spec once. It never retries and never returns stderr text. If ctx carries
+// WithCapture, the raw stdout and a redacted meta file are written best-effort.
 func Run(ctx context.Context, spec Spec) Result {
+	start := time.Now()
+	var seenArgs []string
+	var seenWork string
+	res := run(ctx, spec, func(args []string, work string) { seenArgs, seenWork = args, work })
+	if c, ok := ctx.Value(captureKey{}).(capture); ok {
+		writeCapture(c, spec, seenArgs, seenWork, res, time.Since(start))
+	}
+	return res
+}
+
+func run(ctx context.Context, spec Spec, saw func([]string, string)) Result {
 	if !filepath.IsAbs(spec.Bin) {
 		return notStarted("binary path is not absolute")
 	}
@@ -226,6 +242,7 @@ func Run(ctx context.Context, spec Spec) Result {
 	if spec.ArgsFunc != nil {
 		args = spec.ArgsFunc(work)
 	}
+	saw(args, work)
 	grace := spec.Grace
 	if grace <= 0 {
 		grace = DefaultGrace

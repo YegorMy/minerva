@@ -143,7 +143,9 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 	if b.cfg.Native() {
 		schema = string(req.Schema)
 	}
-	res := proc.Run(ctx, b.cfg.Spec(Argv(b.cfg.Model, req.Instructions, schema), []byte(req.Input)))
+	spec := b.cfg.Spec(Argv(b.cfg.Model, req.Instructions, schema), []byte(req.Input))
+	spec.Backend, spec.RedactFlags = "claude", []string{"--system-prompt", "--json-schema"}
+	res := proc.Run(ctx, spec)
 	if c, handled := common.Abnormal(res); handled {
 		return c
 	}
