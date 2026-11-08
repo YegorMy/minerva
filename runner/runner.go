@@ -269,11 +269,40 @@ func Prepare(req Request) (Request, *Schema, error) {
 // The request is normalised first, so default limits equal their explicit values. A
 // replicate is the same fingerprint with a new AttemptID.
 func Fingerprint(req Request, p Profile) (string, error) {
-	req, s, err := Prepare(req)
+	req, s, p, _, err := resolve(req, p)
 	if err != nil {
 		return "", err
 	}
 	return fingerprint(req, s, p)
+}
+
+// resolve is the single validation/normalisation step shared by Fingerprint and Run. It
+// prepares the request, normalises the profile (an empty JSONSchemaMode means none; the
+// framing version must be set if and only if the mode is prompt; unknown modes are invalid),
+// and computes the Instructions the backend will receive (original text plus, in prompt
+// mode, the fixed framing and canonical schema), which must fit MaxInstructionsBytes.
+func resolve(req Request, p Profile) (Request, *Schema, Profile, string, error) {
+	if p.JSONSchemaMode == "" {
+		p.JSONSchemaMode = SchemaModeNone
+	}
+	req, s, err := Prepare(req)
+	if err != nil {
+		return req, nil, p, "", err
+	}
+	if p.Kind == "" || p.Model == "" {
+		return req, nil, p, "", invalid("backend profile lacks kind or model")
+	}
+	if !validSchemaMode(p) {
+		return req, nil, p, "", invalid("backend profile has an unknown schema mode or framing version")
+	}
+	instr := req.Instructions
+	if p.JSONSchemaMode == SchemaModePrompt {
+		instr += schemaFraming + string(s.Canonical())
+		if err := validText("effective Instructions", instr, MaxInstructionsBytes, false); err != nil {
+			return req, nil, p, "", err
+		}
+	}
+	return req, s, p, instr, nil
 }
 
 func fingerprint(req Request, s *Schema, p Profile) (string, error) {
@@ -299,7 +328,7 @@ func fingerprint(req Request, s *Schema, p Profile) (string, error) {
 
 func validSchemaMode(p Profile) bool {
 	switch p.JSONSchemaMode {
-	case "", SchemaModeNone, SchemaModeNative: // "" means none
+	case SchemaModeNone, SchemaModeNative:
 		return p.SchemaFraming == ""
 	case SchemaModePrompt:
 		return p.SchemaFraming == SchemaFramingVersion
@@ -323,23 +352,14 @@ func clip(s string) string {
 // or ErrUnsupported; the Result then has Status failed and zero attempts).
 func Run(ctx context.Context, b Backend, req Request) (Result, error) {
 	p := b.Profile()
-	if p.JSONSchemaMode == "" {
-		p.JSONSchemaMode = SchemaModeNone
-	}
 	res := Result{
 		TaskID: req.TaskID, AttemptID: req.AttemptID,
 		Backend: Identity{Kind: p.Kind, RequestedModel: p.Model, AdapterVersion: p.AdapterVersion},
 		Usage:   Usage{Cost: Cost{Source: CostUnknown}},
 	}
-	req, schema, err := Prepare(req)
+	req, schema, p, instr, err := resolve(req, p)
 	if err == nil {
-		if p.Kind == "" || p.Model == "" {
-			err = invalid("backend profile lacks kind or model")
-		} else if !validSchemaMode(p) {
-			err = invalid("backend profile has an unknown schema mode or framing version")
-		} else {
-			res.Fingerprint, err = fingerprint(req, schema, p)
-		}
+		res.Fingerprint, err = fingerprint(req, schema, p)
 	}
 	if err != nil {
 		zero := int64(0)
@@ -361,9 +381,7 @@ func Run(ctx context.Context, b Backend, req Request) (Result, error) {
 		return res, nil
 	}
 	sent := req
-	if p.JSONSchemaMode == SchemaModePrompt {
-		sent.Instructions = req.Instructions + schemaFraming + string(schema.Canonical())
-	}
+	sent.Instructions = instr
 	c := b.Generate(ctx, sent)
 	res.Usage = c.Usage.sanitized()
 	res.Usage.AdapterAttempts = 1

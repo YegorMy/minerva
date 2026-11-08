@@ -583,3 +583,87 @@ func TestSchemaPromptMode(t *testing.T) {
 		}
 	}
 }
+
+func TestFingerprintMatchesRun(t *testing.T) {
+	for _, mode := range []string{"", runner.SchemaModeNone, runner.SchemaModePrompt, runner.SchemaModeNative} {
+		p := prof()
+		p.JSONSchemaMode = mode
+		if mode == runner.SchemaModePrompt {
+			p.SchemaFraming = runner.SchemaFramingVersion
+		}
+		fp, err := runner.Fingerprint(baseReq(), p)
+		b := &fakeBackend{prof: p, fn: func(context.Context, runner.Request) runner.Completion {
+			return runner.Completion{Status: runner.StatusOK, Content: []byte(`{"n":1}`)}
+		}}
+		res, rerr := runner.Run(context.Background(), b, baseReq())
+		if err != nil || rerr != nil || fp != res.Fingerprint || fp == "" {
+			t.Fatalf("%q: %v %v %q vs %q", mode, err, rerr, fp, res.Fingerprint)
+		}
+	}
+	pe, pn := prof(), prof()
+	pe.JSONSchemaMode, pn.JSONSchemaMode = "", runner.SchemaModeNone
+	a, _ := runner.Fingerprint(baseReq(), pe)
+	b, _ := runner.Fingerprint(baseReq(), pn)
+	if a != b {
+		t.Fatal("empty and none must hash identically")
+	}
+	// Fingerprint rejects what Run rejects.
+	bad := prof()
+	bad.JSONSchemaMode = "x"
+	if _, err := runner.Fingerprint(baseReq(), bad); !errors.Is(err, runner.ErrInvalid) {
+		t.Fatal(err)
+	}
+	bad = prof()
+	bad.SchemaFraming = runner.SchemaFramingVersion // framing without prompt mode
+	if _, err := runner.Fingerprint(baseReq(), bad); !errors.Is(err, runner.ErrInvalid) {
+		t.Fatal(err)
+	}
+}
+
+func TestEffectiveInstructionsBound(t *testing.T) {
+	pp := prof()
+	pp.JSONSchemaMode, pp.SchemaFraming = runner.SchemaModePrompt, runner.SchemaFramingVersion
+	// A schema whose canonical form needs escaping/expansion: the title is ignored by
+	// validation but kept in the canonical bytes; "<" and U+2028 are encoded verbatim by the
+	// canonical encoder (no HTML escaping), so measure rather than assume.
+	schema := []byte(`{"type":"object","title":"< >"}`)
+	probe := baseReq()
+	probe.Schema = schema
+	probe.Instructions = ""
+	var emptyLen int
+	b := &fakeBackend{prof: pp, fn: func(_ context.Context, r runner.Request) runner.Completion {
+		emptyLen = len(r.Instructions)
+		return runner.Completion{Status: runner.StatusOK, Content: []byte(`{}`)}
+	}}
+	if _, err := runner.Run(context.Background(), b, probe); err != nil {
+		t.Fatal(err)
+	}
+	room := runner.MaxInstructionsBytes - emptyLen
+	if room <= 0 {
+		t.Fatal("no room")
+	}
+	run := func(n int) (runner.Result, error, int) {
+		r := baseReq()
+		r.Schema = schema
+		r.Instructions = strings.Repeat("a", n)
+		b := &fakeBackend{prof: pp, fn: func(context.Context, runner.Request) runner.Completion {
+			return runner.Completion{Status: runner.StatusOK, Content: []byte(`{}`)}
+		}}
+		res, err := runner.Run(context.Background(), b, r)
+		return res, err, b.calls
+	}
+	if res, err, calls := run(room); err != nil || res.Status != runner.StatusOK || calls != 1 {
+		t.Fatalf("cap: %v %+v", err, res)
+	}
+	res, err, calls := run(room + 1)
+	if !errors.Is(err, runner.ErrInvalid) || calls != 0 || res.Status != runner.StatusFailed || res.ErrorCode != runner.CodeInvalidRequest ||
+		res.Usage.AdapterAttempts != 0 || res.Usage.ProviderRequests == nil || *res.Usage.ProviderRequests != 0 {
+		t.Fatalf("cap+1: %v calls=%d %+v", err, calls, res)
+	}
+	r := baseReq()
+	r.Schema = schema
+	r.Instructions = strings.Repeat("a", room+1)
+	if _, err := runner.Fingerprint(r, pp); !errors.Is(err, runner.ErrInvalid) {
+		t.Fatalf("Fingerprint must reject too: %v", err)
+	}
+}
