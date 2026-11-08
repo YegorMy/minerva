@@ -138,8 +138,11 @@ func (s Settings) Validate() error {
 	return nil
 }
 
-// Hosted reports whether the settings may send text to a non-local service. It is true for
-// voyage, for any non-loopback host and for invalid or unknown settings.
+// Hosted classifies the endpoint only: it reports whether the settings may send text to a
+// non-local service. It is true for voyage, an unknown or empty provider, and a base_url that
+// is malformed, not http(s), carries userinfo or names a non-loopback host. It does not check
+// overall shape validity (for example a missing Model); that is Validate's job, and New runs
+// Validate before this guard.
 func (s Settings) Hosted() bool {
 	if s.Provider != ProviderOpenAICompatible {
 		return true
