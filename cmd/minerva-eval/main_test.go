@@ -18,6 +18,9 @@ func TestHelpAndInvalidInvocationWithoutSideEffects(t *testing.T) {
 	}{
 		{"help", []string{"--help"}, 0}, {"short", []string{"-h"}, 0},
 		{"unknown", []string{"--private-secret-value"}, 2}, {"missing", nil, 2},
+		{"profile", []string{"--profile", "private-secret-value"}, 2},
+		{"empty-profile", []string{"--profile", ""}, 2},
+		{"help-profile", []string{"--profile", "private-secret-value", "--help"}, 0},
 		{"malformed", []string{"--silent=bad"}, 2}, {"positional", []string{"extra"}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -35,7 +38,7 @@ func TestHelpAndInvalidInvocationWithoutSideEffects(t *testing.T) {
 			if err != nil || len(entries) != 0 {
 				t.Fatal("help or invalid invocation mutated files")
 			}
-			if tc.code == 0 && (!strings.Contains(out.String(), "16 MiB") || !strings.Contains(out.String(), "--silent")) {
+			if tc.code == 0 && (!strings.Contains(out.String(), "16 MiB") || !strings.Contains(out.String(), "--silent") || !strings.Contains(out.String(), "B3-contract")) {
 				t.Fatal("incomplete help")
 			}
 			if strings.Contains(stderr.String(), "private-secret-value") {
@@ -46,9 +49,15 @@ func TestHelpAndInvalidInvocationWithoutSideEffects(t *testing.T) {
 }
 
 func TestSyntheticCLIReportAndSilentJSON(t *testing.T) {
+	for _, profile := range []string{"B0", "B1", "B3-contract"} {
+		t.Run(profile, func(t *testing.T) { testSyntheticCLIReport(t, profile) })
+	}
+}
+
+func testSyntheticCLIReport(t *testing.T, profile string) {
 	output := filepath.Join(t.TempDir(), "report")
 	var out, stderr bytes.Buffer
-	args := []string{"--suite", "../../testdata/eval/m0a/manifest.json", "--output", output, "--silent", "--revision", "test"}
+	args := []string{"--suite", "../../testdata/eval/m0a/manifest.json", "--output", output, "--silent", "--revision", "test", "--profile", profile}
 	if code := run(context.Background(), args, &out, &stderr); code != 0 {
 		t.Fatalf("code=%d: %s", code, stderr.String())
 	}

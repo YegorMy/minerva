@@ -13,6 +13,8 @@ import (
 )
 
 type Options struct {
+	// Profile is B0 (default), B1 or B3-contract; no remote provider is invoked.
+	Profile      string
 	CodeRevision string
 	// Observe runs synchronously after each case; it must not mutate the suite.
 	Observe func(Result)
@@ -25,14 +27,21 @@ var owner = model.Auth{Principal: "synthetic-eval", Owner: true, Writable: true}
 // Contract failures and infrastructure errors remain visible in the report;
 // a literal-search miss is a measurement, not a failed contract.
 func Run(ctx context.Context, suite *Suite, opts Options) Report {
+	profile := opts.Profile
+	if profile == "" {
+		profile = ProfileB0
+	}
 	report := newReport(suite, opts.CodeRevision)
+	report.setProfile(profile)
 	for _, c := range suite.Cases {
 		r := Result{CaseID: c.ID, FamilyID: c.Family, Split: c.Split, Kind: c.Kind, Language: c.Language,
 			Outcome: "passed", Checks: []Check{}, Limitations: []string{}}
 		start := time.Now()
 		if ctx.Err() != nil {
 			r.Outcome, r.ErrorCode = "not_run", "cancelled"
-		} else if err := runCase(ctx, suite, c, &r); err != nil {
+		} else if !ValidProfile(profile) {
+			r.Outcome, r.ErrorCode = "error", "unsupported_profile"
+		} else if err := runCase(ctx, suite, c, profile, &r); err != nil {
 			r.Outcome, r.ErrorCode = "error", err.Error() // internal, fixed stage codes only
 			if ctx.Err() != nil {
 				r.ErrorCode = "cancelled"
@@ -61,15 +70,17 @@ func (r *Result) check(name string, pass bool) {
 type environment struct {
 	root, data string
 	service    *minerva.Service
+	profile    string
+	active     map[model.GenerationKind]string
 }
 
-func newEnvironment(ctx context.Context) (*environment, error) {
+func newEnvironment(ctx context.Context, profile string) (*environment, error) {
 	root, err := os.MkdirTemp("", "minerva-eval-")
 	if err != nil {
 		return nil, errors.New("temp_create")
 	}
-	e := &environment{root: root, data: filepath.Join(root, "store")}
-	e.service, err = minerva.Open(ctx, e.data)
+	e := &environment{root: root, data: filepath.Join(root, "store"), profile: profile, active: map[model.GenerationKind]string{}}
+	e.service, err = e.open(ctx, e.data)
 	if err != nil {
 		_ = os.RemoveAll(root)
 		return nil, errors.New("store_open")
@@ -107,12 +118,8 @@ func lookup(ctx context.Context, s *minerva.Service, c Corpus, key SourceKey) (m
 		ConversationExternalID: key.Conversation, EventExternalID: key.Event})
 }
 
-func search(ctx context.Context, e *environment, c Corpus, query string, limit int) (model.SearchPage, error) {
-	return e.service.SearchSources(ctx, owner, model.SearchQuery{Text: query, SpaceID: c.Spec.Space, Provider: c.Spec.Provider, Limit: limit})
-}
-
-func runCase(ctx context.Context, suite *Suite, c Case, r *Result) (err error) {
-	e, err := newEnvironment(ctx)
+func runCase(ctx context.Context, suite *Suite, c Case, profile string, r *Result) (err error) {
+	e, err := newEnvironment(ctx, profile)
 	if err != nil {
 		return err
 	}
@@ -124,6 +131,11 @@ func runCase(ctx context.Context, suite *Suite, c Case, r *Result) (err error) {
 	corpus := suite.Corpora[c.Corpus]
 	if err := e.importCorpus(ctx, corpus); err != nil {
 		return errors.New("corpus_import")
+	}
+	if c.Kind == "search" || c.Kind == "lifecycle" || c.Kind == "isolation" {
+		if err := e.buildIndexes(ctx, corpus, "local", r); err != nil {
+			return err
+		}
 	}
 	switch c.Kind {
 	case "search":
@@ -147,6 +159,12 @@ func measureSearch(ctx context.Context, e *environment, corpus Corpus, c Case, l
 		return errors.New("search")
 	}
 	r.SearchStatus, r.Route, r.Truncated = page.Status, page.Route, page.Truncated
+	if page.Evidence != nil {
+		r.Evidence = page.Evidence
+		if err := checkEvidenceSearch(ctx, e, corpus, c.Query, limit, page, r); err != nil {
+			return err
+		}
+	}
 	r.check("reported_route", page.Route != "")
 	r.check("reported_status", page.Status != "")
 	r.check("item_limit", len(page.Results) <= limit)
@@ -165,7 +183,7 @@ func measureSearch(ctx context.Context, e *environment, corpus Corpus, c Case, l
 		returned[hit.Ref] = true
 	}
 	if c.NoMatch {
-		absence := len(page.Results) == 0 && !page.Truncated && page.Status == "no_matches_in_searched_scope"
+		absence := len(page.Results) == 0 && !page.Truncated && (page.Status == "no_matches_in_searched_scope" || page.Status == "no_matches_in_searched_slice")
 		r.Metrics.CorrectAbsence = &absence
 	} else {
 		hit, complete := false, false
@@ -186,6 +204,11 @@ func measureSearch(ctx context.Context, e *environment, corpus Corpus, c Case, l
 		r.Metrics.Hit, r.Metrics.CompleteSupport = &hit, &complete
 	}
 	r.Outcome = "measured"
+	if e.profile == ProfileB3Contract {
+		r.Metrics = Metrics{}
+		r.Outcome = "passed"
+		r.Limitations = append(r.Limitations, "Fake embeddings: retrieval quality, including absence, is not measured.")
+	}
 	return nil
 }
 
@@ -279,7 +302,7 @@ func checkSpan(ctx context.Context, e *environment, corpus Corpus, suite *Suite,
 			return errors.New("store_close")
 		}
 		e.service = nil
-		e.service, err = minerva.Open(ctx, e.data)
+		e.service, err = e.open(ctx, e.data)
 		if err != nil {
 			return errors.New("store_reopen")
 		}
@@ -354,6 +377,9 @@ func checkLifecycle(ctx context.Context, e *environment, corpus Corpus, c Case, 
 	if err := e.service.RebuildIndex(ctx, owner); err != nil {
 		return errors.New("rebuild")
 	}
+	if err := e.buildIndexes(ctx, corpus, "local-after-delete", r); err != nil {
+		return err
+	}
 	if err := checkDeleted("rebuild"); err != nil {
 		return err
 	}
@@ -362,7 +388,7 @@ func checkLifecycle(ctx context.Context, e *environment, corpus Corpus, c Case, 
 		return errors.New("store_close")
 	}
 	e.service = nil
-	e.service, err = minerva.Open(ctx, e.data)
+	e.service, err = e.open(ctx, e.data)
 	if err != nil {
 		return errors.New("store_reopen")
 	}
@@ -377,7 +403,7 @@ func checkLifecycle(ctx context.Context, e *environment, corpus Corpus, c Case, 
 		return errors.New("store_close")
 	}
 	e.service = nil
-	e.service, err = minerva.Open(ctx, restored)
+	e.service, err = e.open(ctx, restored)
 	if err != nil {
 		return errors.New("restored_open")
 	}
@@ -385,7 +411,7 @@ func checkLifecycle(ctx context.Context, e *environment, corpus Corpus, c Case, 
 }
 
 func checkIsolation(ctx context.Context, e *environment, corpus, other Corpus, c Case, limit int, r *Result) (err error) {
-	b, err := newEnvironment(ctx)
+	b, err := newEnvironment(ctx, e.profile)
 	if err != nil {
 		return err
 	}
@@ -396,6 +422,9 @@ func checkIsolation(ctx context.Context, e *environment, corpus, other Corpus, c
 	}()
 	if err := b.importCorpus(ctx, other); err != nil {
 		return errors.New("other_import")
+	}
+	if err := b.buildIndexes(ctx, other, "foreign", r); err != nil {
+		return err
 	}
 	// Deliberately identical provider identities exercise instance separation;
 	// IDs need not differ across stores. Neither a global cache nor a search in B
@@ -411,6 +440,10 @@ func checkIsolation(ctx context.Context, e *environment, corpus, other Corpus, c
 		if err != nil {
 			return errors.New("local_search")
 		}
+		// KNN may return unrelated local candidates. Absence applies only to
+		// literal/lexical routes; every vector span was checked by search.
+		foreign.Results = literalResults(foreign)
+		local.Results = literalResults(local)
 		r.check(fmt.Sprintf("round_%d_other_contains", round), len(foreign.Results) > 0)
 		r.check(fmt.Sprintf("round_%d_local_absent", round), len(local.Results) == 0 && !local.Truncated)
 		for _, hit := range foreign.Results {

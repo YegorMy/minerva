@@ -14,15 +14,17 @@ import (
 	"aluna/minerva/eval"
 )
 
-const help = `Usage: minerva-eval --suite MANIFEST --output NEW_DIRECTORY [--revision SHA] [--silent]
+const help = `Usage: minerva-eval --suite MANIFEST --output NEW_DIRECTORY [--profile B0|B1|B3-contract] [--revision SHA] [--silent]
 
-Run the Minerva M0a source contracts and the B0 literal FTS baseline.
+Run synthetic source contracts and a selected retrieval profile.
 
 Flags:
   --suite PATH      Required synthetic suite manifest. Relative corpus/case paths
                     are confined to its directory; corpus SHA-256 values must match.
   --output PATH     Required new report directory (parent must exist).
                     Existing paths are refused; reports contain IDs, not quotes.
+  --profile VALUE   B0 (default): literal FTS; B1: literal + normalized lexical;
+                    B3-contract: lexical + deterministic fake vectors, no quality score.
   --revision VALUE  Code revision recorded in the report; default: build VCS
                     metadata, or "unknown". An explicit value is caller-supplied.
   --silent          Suppress per-case progress on stderr (default: false).
@@ -35,14 +37,17 @@ Outputs: manifest.json, cases.jsonl, report.md in the new private directory;
 one JSON summary on stdout, progress/errors on stderr. A write failure may leave
 an incomplete report directory. Exit 0: completed contracts and measurements;
 1: failed/incomplete contract or execution/write error; 2: invalid invocation/suite.
-B0 misses remain measurements and do not make the command fail.
+B0/B1 misses remain measurements and do not make the command fail. B3-contract
+reports contract checks only; fake vectors do not measure semantic retrieval.
 
 Limits: synthetic ChatGPT JSON only; no models or network; 32 corpora maximum,
 16 MiB per corpus, 4 MiB per metadata file, 1000 cases, 1..100 search results.
 Each case creates and removes its own temporary stores. Lifecycle cases delete,
 rebuild and restore only those stores. No existing database path is accepted.
 Do not mark private exports as synthetic. This runner cannot detect personal data.
-M0a measures source behavior only, not multilingual recall or answering quality.
+B1/B3-contract use an 8192-unit budget: UTF-8 bytes of serialized hit objects,
+excluding the envelope, not model tokens. B0 emits events; B1/B3 emit exact spans.
+This is not a token-matched comparison or a multilingual/answering benchmark.
 `
 
 func main() {
@@ -78,6 +83,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	suitePath := fs.String("suite", "", "")
 	output := fs.String("output", "", "")
 	revision := fs.String("revision", buildRevision(), "")
+	profile := fs.String("profile", eval.ProfileB0, "")
 	silent := fs.Bool("silent", false, "")
 	var showHelp bool
 	fs.BoolVar(&showHelp, "help", false, "")
@@ -94,6 +100,10 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "--suite and --output are required; use --help")
 		return 2
 	}
+	if !eval.ValidProfile(*profile) {
+		fmt.Fprintln(errOut, "unsupported profile; use --help")
+		return 2
+	}
 	if _, err := os.Lstat(*output); !os.IsNotExist(err) {
 		fmt.Fprintln(errOut, "output must be a new writable path")
 		return 2
@@ -106,7 +116,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		}
 		return 2
 	}
-	opts := eval.Options{CodeRevision: *revision}
+	opts := eval.Options{CodeRevision: *revision, Profile: *profile}
 	if !*silent {
 		completed := 0
 		opts.Observe = func(r eval.Result) {

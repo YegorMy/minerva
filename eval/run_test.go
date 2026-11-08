@@ -97,3 +97,79 @@ func TestCancellationReportsUnrunCases(t *testing.T) {
 		}
 	}
 }
+
+func TestM0bPublicAPIProfiles(t *testing.T) {
+	for _, profile := range []string{ProfileB1, ProfileB3Contract} {
+		t.Run(profile, func(t *testing.T) {
+			report := Run(context.Background(), loadedSuite(t), Options{Profile: profile, CodeRevision: "test"})
+			if report.Failed() {
+				t.Fatal(report.Markdown(), report.Cases)
+			}
+			if report.Manifest.Profile != profile || report.Manifest.MaxTokens == nil || *report.Manifest.MaxTokens != evidenceBudget || report.Manifest.ProviderUsage != nil {
+				t.Fatalf("manifest: %+v", report.Manifest)
+			}
+			for _, c := range report.Cases {
+				if c.Kind == "search" || c.Kind == "lifecycle" || c.Kind == "isolation" {
+					if len(c.Builds) == 0 {
+						t.Fatalf("%s did not build an index", c.CaseID)
+					}
+				}
+				if c.Kind != "search" {
+					continue
+				}
+				if c.Evidence == nil || len(c.Evidence.Coverage.Routes) != 3 {
+					t.Fatalf("missing evidence: %+v", c)
+				}
+				if profile == ProfileB3Contract {
+					if c.Metrics.Hit != nil || c.Metrics.CompleteSupport != nil || c.Metrics.CorrectAbsence != nil || c.Outcome != "passed" {
+						t.Fatalf("fake claimed quality: %+v", c)
+					}
+					continue
+				}
+				if c.CaseID == "B0-morphology" {
+					lexical := false
+					for _, h := range c.Evidence.Hits {
+						for _, route := range h.Routes {
+							lexical = lexical || route == "lexical"
+						}
+					}
+					if !lexical || c.Metrics.CompleteSupport == nil || !*c.Metrics.CompleteSupport {
+						t.Fatalf("morphology not retrieved: %+v", c)
+					}
+				}
+				if c.CaseID == "B0-cross-language" && (c.Metrics.Hit == nil || *c.Metrics.Hit) {
+					t.Fatalf("lexical cross-language claim: %+v", c)
+				}
+			}
+		})
+	}
+}
+
+func TestEvidenceProfilesKeepIndependentGoldChecks(t *testing.T) {
+	for _, profile := range []string{ProfileB1, ProfileB3Contract} {
+		s := loadedSuite(t)
+		for _, c := range s.Cases {
+			if c.Kind == "lifecycle" {
+				c.Quote.Text = strings.Repeat("x", len(c.Quote.Text))
+				s.Cases = []Case{c}
+				break
+			}
+		}
+		r := Run(context.Background(), s, Options{Profile: profile})
+		if !r.Failed() || r.Cases[0].Outcome != "failed" {
+			t.Fatalf("%s: bad gold passed: %+v", profile, r.Cases)
+		}
+	}
+}
+
+func TestUnknownProfileIsNotSilentlyB0(t *testing.T) {
+	r := Run(context.Background(), loadedSuite(t), Options{Profile: "unknown"})
+	if !r.Failed() {
+		t.Fatal("unknown profile succeeded")
+	}
+	for _, c := range r.Cases {
+		if c.ErrorCode != "unsupported_profile" {
+			t.Fatalf("%+v", c)
+		}
+	}
+}

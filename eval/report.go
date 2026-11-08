@@ -28,22 +28,29 @@ type ReturnedSource struct {
 	Ref    model.SourceRef `json:"ref"`
 }
 
+type IndexBuild struct {
+	Instance   string                   `json:"instance"`
+	Generation model.GenerationManifest `json:"generation"`
+}
+
 type Result struct {
-	CaseID       string           `json:"case_id"`
-	FamilyID     string           `json:"family_id"`
-	Split        string           `json:"split"`
-	Kind         string           `json:"kind"`
-	Language     string           `json:"query_language,omitempty"`
-	Outcome      string           `json:"outcome"` // passed|failed|measured|not_run|error
-	ErrorCode    string           `json:"error_code,omitempty"`
-	Checks       []Check          `json:"checks"`
-	SearchStatus string           `json:"search_status,omitempty"`
-	Route        string           `json:"route,omitempty"`
-	Truncated    bool             `json:"truncated"`
-	Returned     []ReturnedSource `json:"returned,omitempty"`
-	Metrics      Metrics          `json:"metrics"`
-	ElapsedMS    float64          `json:"elapsed_ms"`
-	Limitations  []string         `json:"limitations"`
+	Builds       []IndexBuild                `json:"builds,omitempty"`
+	Evidence     *model.SearchEvidenceResult `json:"evidence,omitempty"`
+	CaseID       string                      `json:"case_id"`
+	FamilyID     string                      `json:"family_id"`
+	Split        string                      `json:"split"`
+	Kind         string                      `json:"kind"`
+	Language     string                      `json:"query_language,omitempty"`
+	Outcome      string                      `json:"outcome"` // passed|failed|measured|not_run|error
+	ErrorCode    string                      `json:"error_code,omitempty"`
+	Checks       []Check                     `json:"checks"`
+	SearchStatus string                      `json:"search_status,omitempty"`
+	Route        string                      `json:"route,omitempty"`
+	Truncated    bool                        `json:"truncated"`
+	Returned     []ReturnedSource            `json:"returned,omitempty"`
+	Metrics      Metrics                     `json:"metrics"`
+	ElapsedMS    float64                     `json:"elapsed_ms"`
+	Limitations  []string                    `json:"limitations"`
 }
 
 type RunManifest struct {
@@ -92,12 +99,12 @@ func (r Report) Failed() bool {
 
 func (r Report) Markdown() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Minerva M0a evaluation\n\nSuite: `%s`. Profile: `%s`.\n\n", r.Manifest.SuiteID, r.Manifest.Profile)
+	fmt.Fprintf(&b, "# Minerva synthetic evaluation\n\nSuite: `%s`. Profile: `%s`.\n\n", r.Manifest.SuiteID, r.Manifest.Profile)
 	status := "Completed"
 	if r.Failed() {
 		status = "Contract failures or incomplete checks"
 	}
-	fmt.Fprintf(&b, "Result: **%s**. B0 misses are measurements, not contract passes.\n\n", status)
+	fmt.Fprintf(&b, "Result: **%s**. Retrieval misses are measurements, not contract passes.\n\n", status)
 	b.WriteString("| Case | Kind | Outcome | Checks passed | Hit | Complete support | Correct absence |\n|---|---|---|---|---|---|---|\n")
 	for _, c := range r.Cases {
 		passed := 0
@@ -129,7 +136,11 @@ func (r Report) Markdown() string {
 			}
 		}
 	}
-	fmt.Fprintf(&b, "\nMeasured B0 cases: hit %d/%d; complete support %d/%d; correct absence %d/%d.\n", hits, hitCases, complete, hitCases, absent, absenceCases)
+	if r.Manifest.Profile == ProfileB3Contract {
+		b.WriteString("\nRetrieval quality is unmeasured: this profile uses contract-only fake embeddings.\n")
+	} else {
+		fmt.Fprintf(&b, "\nMeasured source-retrieval cases: hit %d/%d; complete support %d/%d; correct absence %d/%d.\n", hits, hitCases, complete, hitCases, absent, absenceCases)
+	}
 	b.WriteString("\nLimits and unmeasured work:\n\n")
 	for _, l := range r.Manifest.Limitations {
 		fmt.Fprintf(&b, "- %s\n", l)
