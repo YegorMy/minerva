@@ -77,7 +77,9 @@ func OpenReader(ctx context.Context, dataDir string) (*Reader, error) {
 func (r *Reader) Close() error { return r.svc.Close() }
 
 func visibleRole(role string) bool { return role == "user" || role == "assistant" }
-func visibleKind(kind string) bool { return kind == "text" || kind == "multimodal_text" }
+func visibleKind(kind string) bool {
+	return kind == "text" || kind == "multimodal_text" || kind == "audio_transcription"
+}
 
 // ReadContext returns the visible parts of the current_node path of one conversation, in
 // source order, and the diagnostics of everything left out.
@@ -128,13 +130,10 @@ func (r *Reader) ReadContext(ctx context.Context, conversationID string) ([]segm
 			tm = &s
 		}
 		for pi, p := range ev.Parts {
-			text, ok, err := visibleText(p)
-			if err != nil {
-				return nil, d, fmt.Errorf("conversation %s: %w", conversationID, err)
-			}
+			text, ok := visibleText(p)
 			switch {
 			case ok && text != "":
-				parts = append(parts, segment.Part{EventID: ev.ID, Revision: ev.Revision, PartIndex: pi, Role: ev.Role, Time: tm, Text: []byte(text)})
+				parts = append(parts, segment.Part{EventID: ev.ID, Revision: ev.Revision, PartIndex: pi, Role: ev.Role, Speaker: authorName(ev.Raw), Time: tm, Text: []byte(text)})
 				d.VisibleParts++
 				d.VisibleBytes += len(text)
 			case ok:
@@ -157,21 +156,26 @@ func (r *Reader) ReadContext(ctx context.Context, conversationID string) ([]segm
 	return parts, d, nil
 }
 
-// visibleText returns the canonical text of a text or audio_transcription part.
-func visibleText(p model.Part) (string, bool, error) {
-	switch p.Kind {
-	case "text":
-		return p.Text, true, nil
-	case "audio_transcription":
-		var o struct {
-			Text *string `json:"text"`
-		}
-		if err := json.Unmarshal(p.Raw, &o); err != nil || o.Text == nil {
-			return "", false, nil
-		}
-		return *o.Text, true, nil
+// visibleText returns the canonical Part.Text of a text or audio_transcription part. The
+// ChatGPT adapter (version 2) stores transcripts there, so spans resolve through OpenSpan.
+func visibleText(p model.Part) (string, bool) {
+	if p.Kind == "text" || p.Kind == "audio_transcription" {
+		return p.Text, true
 	}
-	return "", false, nil
+	return "", false
+}
+
+// authorName returns author.name of the source message when present.
+func authorName(raw json.RawMessage) *string {
+	var m struct {
+		Author struct {
+			Name *string `json:"name"`
+		} `json:"author"`
+	}
+	if json.Unmarshal(raw, &m) != nil || m.Author.Name == nil || *m.Author.Name == "" {
+		return nil
+	}
+	return m.Author.Name
 }
 
 func countMetadataAttachments(d *Diagnostics, raw json.RawMessage) {

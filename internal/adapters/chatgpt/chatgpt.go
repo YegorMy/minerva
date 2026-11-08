@@ -18,6 +18,12 @@ import (
 	"aluna/minerva/source"
 )
 
+// Adapter version history (Manifest.Version, part of the import run identity):
+//
+//	"1" nested audio_transcription parts were stored with empty Part.Text (text only in Raw).
+//	"2" nested audio_transcription parts store the transcript string as Part.Text. Re-importing
+//	    an export first imported by version 1 creates new revisions for the events that
+//	    contain such parts; other events are unchanged.
 type Adapter struct{}
 
 func New() source.Adapter   { return &Adapter{} }
@@ -163,7 +169,7 @@ func (e *elements) next(ctx context.Context) (json.RawMessage, int, error) {
 func (e *elements) close() error { return e.f.Close() }
 
 func (*Adapter) Inspect(ctx context.Context, s source.Snapshot) (source.Manifest, error) {
-	m := source.Manifest{Adapter: "chatgpt", Version: "1", Warnings: []source.Diagnostic{}}
+	m := source.Manifest{Adapter: "chatgpt", Version: "2", Warnings: []source.Diagnostic{}}
 	files := selectFiles(s)
 	progress := source.StartInspection(ctx, files)
 	for _, f := range files {
@@ -544,6 +550,15 @@ func buildParts(content json.RawMessage) ([]model.Part, bool) {
 					k := str(o["content_type"])
 					if k == "" {
 						k = "object"
+					}
+					// Version 2: a nested audio transcript is canonical text (Part.Text), so
+					// SpanRefs address it like any other text; the part kind stays.
+					if k == "audio_transcription" {
+						var tr string
+						if json.Unmarshal(o["text"], &tr) == nil && o["text"] != nil {
+							parts = append(parts, model.Part{Kind: k, Text: tr, Raw: append(json.RawMessage(nil), it...)})
+							continue
+						}
 					}
 					parts = append(parts, model.Part{Kind: k, Raw: append(json.RawMessage(nil), it...)})
 					continue

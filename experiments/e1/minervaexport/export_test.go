@@ -242,3 +242,39 @@ func walk(t *testing.T, root string) []string {
 	})
 	return out
 }
+
+func TestEveryAliasResolvesThroughOpenSpan(t *testing.T) {
+	data := store(t)
+	out := filepath.Join(t.TempDir(), "o")
+	run(t, data, out, []string{cid("main")}, 2048)
+	ex, err := artifact.ReadExport(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rd, err := OpenReader(context.Background(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rd.Close()
+	n := 0
+	for _, s := range ex.Manifest.Contexts[0].Segments {
+		als, err := ex.Aliases(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range als {
+			whole, err := ex.Canonical(a.CanonicalTextSHA256)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q, err := rd.svc.OpenSpan(context.Background(), owner, model.SpanRef{EventID: a.EventID, Revision: a.Revision, PartIndex: a.PartIndex, Start: a.SliceStart, End: a.SliceEnd})
+			if err != nil || q.Text != string(whole[a.SliceStart:a.SliceEnd]) {
+				t.Fatalf("alias %s does not resolve: %v", a.Alias, err)
+			}
+			n++
+		}
+	}
+	if n < 10 {
+		t.Fatalf("only %d aliases checked", n)
+	}
+}

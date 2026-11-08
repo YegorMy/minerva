@@ -271,7 +271,7 @@ func Verify(contextID string, parts []Part, r Result) error {
 				return fmt.Errorf("segmentation: duplicate or mismatching alias in segment %d", si)
 			}
 			seen[e.Alias] = true
-			if e.PartPos < last || e.PartPos >= len(parts) {
+			if e.PartPos < 0 || e.PartPos < last || e.PartPos >= len(parts) {
 				return errors.New("segmentation: parts out of order")
 			}
 			last = e.PartPos

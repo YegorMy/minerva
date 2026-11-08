@@ -330,3 +330,22 @@ func TestTrailingDataRejected(t *testing.T) {
 		t.Fatalf("trailing whitespace rejected: %v", err)
 	}
 }
+
+func TestNestedAudioTranscriptIsCanonicalText(t *testing.T) {
+	content := `{"content_type":"multimodal_text","parts":[{"content_type":"audio_transcription","text":"sagte \"hallo\" é","direction":"in"},"plain",{"content_type":"audio_transcription","direction":"out"},{"content_type":"image_asset_pointer","asset_pointer":"x"}]}`
+	conv := `[{"conversation_id":"c","current_node":"n1","mapping":{"n1":{"id":"n1","parent":null,"children":[],"message":` +
+		`{"id":"m1","author":{"role":"assistant"},"create_time":5,"content":` + content + `}}}}]`
+	_, evs, ws := kinds(collect(t, snap(t, map[string]string{"conversations.json": conv})))
+	if len(evs) != 1 || len(ws) != 0 {
+		t.Fatalf("%d events %v", len(evs), ws)
+	}
+	p := evs[0].Parts
+	if len(p) != 4 || p[0].Kind != "audio_transcription" || p[0].Text != "sagte \"hallo\" é" || len(p[0].Raw) == 0 ||
+		p[1].Kind != "text" || p[2].Kind != "audio_transcription" || p[2].Text != "" || p[3].Text != "" || evs[0].Role != "assistant" {
+		t.Fatalf("%+v", p)
+	}
+	m, err := New().Inspect(context.Background(), snap(t, map[string]string{"conversations.json": conv}))
+	if err != nil || m.Version != "2" {
+		t.Fatalf("%v %q", err, m.Version)
+	}
+}
