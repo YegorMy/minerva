@@ -28,6 +28,12 @@ const (
 // ErrCeiling is returned by Reserve when settled + open + new would exceed the ceiling.
 var ErrCeiling = errors.New("e1 budget: ceiling would be exceeded")
 
+// ErrBoundBreach is returned by Settle when the actual cost exceeded its reservation (the
+// worst-case bound was wrong; the truth is still recorded) and by Reserve while any breach
+// exists: admission stops until a human reviews the ledger, so the ceiling is never claimed
+// to hold after its bounds failed.
+var ErrBoundBreach = errors.New("e1 budget: a settled cost exceeded its reservation")
+
 // ErrCallCap is returned by StartSubscriptionCall when the stage's call cap is reached.
 var ErrCallCap = errors.New("e1 budget: subscription call cap reached")
 
@@ -75,6 +81,8 @@ type Totals struct {
 	Open         Money
 	OpenCount    int
 	SettledCount int
+	BreachCount  int   // settles above their reservation
+	BreachExcess Money // total excess over the reservations
 	ByProvider   map[string]ProviderTotals
 	ByStage      map[string]ProviderTotals
 	// Subscription usage, reported separately from USD.
@@ -138,7 +146,7 @@ func (l *Ledger) now() string {
 }
 
 func (l *Ledger) locked(fn func(f *os.File, t *Totals) error) error {
-	f, err := os.OpenFile(l.Path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o644)
+	f, err := os.OpenFile(l.Path, os.O_RDWR|os.O_APPEND|os.O_CREATE, FileMode)
 	if err != nil {
 		return err
 	}
@@ -236,6 +244,10 @@ func replayLedger(lines [][]byte) (*Totals, error) {
 					return nil, err
 				}
 				t.SettledCount++
+				if amt > rAmt {
+					t.BreachCount++
+					t.BreachExcess += amt - rAmt
+				}
 				bump(0, amt)
 			}
 		default:
@@ -319,6 +331,9 @@ func (l *Ledger) Reserve(r Reservation, ceiling Money) error {
 		if t.ids[r.ReservationID] {
 			return formatErr("reservation id already used")
 		}
+		if t.BreachCount > 0 {
+			return ErrBoundBreach
+		}
 		if err := CheckCeiling(*t, r.Amount, ceiling); err != nil {
 			return err
 		}
@@ -400,10 +415,26 @@ func (l *Ledger) close(typ, id string, amount Money) error {
 	})
 }
 
-// Settle replaces an open reservation by its actual known cost (it may exceed the
-// reservation if the bound was wrong; the truth is recorded).
+// Settle replaces an open reservation by its actual known cost. If it exceeds the
+// reservation the truth is recorded and ErrBoundBreach is returned; later Reserve calls fail.
 func (l *Ledger) Settle(reservationID string, actual Money) error {
-	return l.close(LedgerSettle, reservationID, actual)
+	var breach bool
+	err := l.locked(func(f *os.File, t *Totals) error {
+		r, ok := t.open[reservationID]
+		if !ok {
+			return formatErr("no open reservation")
+		}
+		if reserved, err := ParseMoney(*r.AmountUSD); err == nil && actual > reserved {
+			breach = true
+		}
+		e := r
+		e.Type, e.CeilingUSD, e.AmountUSD = LedgerSettle, "", strp(actual.String())
+		return l.write(f, e)
+	})
+	if err == nil && breach {
+		return ErrBoundBreach
+	}
+	return err
 }
 
 // Release drops an open reservation after a confirmed zero spend (no provider request was

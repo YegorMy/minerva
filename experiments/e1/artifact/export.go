@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"unicode/utf8"
 )
 
 // Export constants.
@@ -38,6 +39,7 @@ type ExportSegment struct {
 	WireInputSHA256 string `json:"wire_input_sha256"`
 	InputBytes      int64  `json:"input_bytes"`
 	AliasesPath     string `json:"aliases_path"`
+	AliasesSHA256   string `json:"aliases_sha256"`
 }
 
 // ExportContext groups segments of one context; family_id links contexts for repeats.
@@ -104,7 +106,7 @@ func (m ExportManifest) Validate() error {
 		ctxs[c.ContextID] = true
 		for _, s := range c.Segments {
 			if s.SegmentID == "" || segs[s.SegmentID] || s.InputBytes <= 0 || !IsSHA256(s.WireInputSHA256) ||
-				SafeRel(s.WireInputPath) != nil || SafeRel(s.AliasesPath) != nil {
+				SafeRel(s.WireInputPath) != nil || SafeRel(s.AliasesPath) != nil || !IsSHA256(s.AliasesSHA256) {
 				return formatErr("bad or duplicate segment")
 			}
 			segs[s.SegmentID] = true
@@ -150,14 +152,10 @@ func ReadExport(dir string) (*Export, error) {
 			if err != nil {
 				return nil, err
 			}
+			if err := validateSegment(wire, c.ContextID, als, ex.Canonical); err != nil {
+				return nil, fmt.Errorf("segment %q: %w", s.SegmentID, err)
+			}
 			for _, a := range als {
-				canon, err := ex.Canonical(a.CanonicalTextSHA256)
-				if err != nil {
-					return nil, err
-				}
-				if a.SliceEnd > len(canon) {
-					return nil, formatErr("alias slice outside canonical text")
-				}
 				tuples = append(tuples, SourceTuple{a.EventID, a.Revision, a.PartIndex, a.CanonicalTextSHA256})
 			}
 		}
@@ -186,7 +184,7 @@ func (e *Export) Segment(id string) (ExportContext, ExportSegment, bool) {
 
 // WireInput reads the segment's wire input bytes and verifies their hash.
 func (e *Export) WireInput(s ExportSegment) ([]byte, error) {
-	b, err := ReadFileLimited(filepath.Join(e.Dir, filepath.FromSlash(s.WireInputPath)), maxWireInput)
+	b, err := ReadInside(e.Dir, s.WireInputPath, maxWireInput)
 	if err != nil {
 		return nil, err
 	}
@@ -198,9 +196,12 @@ func (e *Export) WireInput(s ExportSegment) ([]byte, error) {
 
 // Aliases reads the segment's alias file (JSONL of Alias).
 func (e *Export) Aliases(s ExportSegment) ([]Alias, error) {
-	b, err := ReadFileLimited(filepath.Join(e.Dir, filepath.FromSlash(s.AliasesPath)), maxAliasesFile)
+	b, err := ReadInside(e.Dir, s.AliasesPath, maxAliasesFile)
 	if err != nil {
 		return nil, err
+	}
+	if SHA256Hex(b) != s.AliasesSHA256 {
+		return nil, formatErr("aliases file hash mismatch")
 	}
 	var out []Alias
 	seen := map[string]bool{}
@@ -227,14 +228,60 @@ func (e *Export) Canonical(sha string) ([]byte, error) {
 	if !IsSHA256(sha) {
 		return nil, formatErr("bad canonical hash")
 	}
-	b, err := ReadFileLimited(filepath.Join(e.Dir, "canonical", sha+".txt"), maxCanonical)
+	b, err := ReadInside(e.Dir, "canonical/"+sha+".txt", maxCanonical)
 	if err != nil {
 		return nil, err
 	}
 	if SHA256Hex(b) != sha {
 		return nil, formatErr("canonical text hash mismatch")
 	}
+	if !utf8.Valid(b) {
+		return nil, formatErr("canonical text is not valid UTF-8")
+	}
 	return b, nil
+}
+
+// validateSegment checks that a wire input and its aliases describe each other exactly: the
+// wire decodes strictly, belongs to the context, has unique event ids, every wire event is an
+// issued alias and every alias appears in the wire once, and each event's text equals the
+// canonical bytes of its slice, which lie on rune boundaries of valid UTF-8.
+func validateSegment(wire []byte, contextID string, als []Alias, canon func(string) ([]byte, error)) error {
+	var w WireConversation
+	if err := DecodeStrict(wire, &w); err != nil {
+		return err
+	}
+	if w.ContextID != contextID || w.ConversationID == "" || len(w.Events) != len(als) {
+		return formatErr("wire context or event count differs from the aliases")
+	}
+	byAlias := make(map[string]Alias, len(als))
+	for _, a := range als {
+		if err := a.validate(); err != nil {
+			return err
+		}
+		byAlias[a.Alias] = a
+	}
+	seen := map[string]bool{}
+	for _, ev := range w.Events {
+		a, ok := byAlias[ev.EventID]
+		if !ok || seen[ev.EventID] {
+			return formatErr("wire event is not an issued alias or is repeated")
+		}
+		seen[ev.EventID] = true
+		whole, err := canon(a.CanonicalTextSHA256)
+		if err != nil {
+			return err
+		}
+		if a.SliceEnd > len(whole) {
+			return formatErr("alias slice outside canonical text")
+		}
+		if (a.SliceStart < len(whole) && !utf8.RuneStart(whole[a.SliceStart])) || (a.SliceEnd < len(whole) && !utf8.RuneStart(whole[a.SliceEnd])) {
+			return formatErr("alias slice is not on rune boundaries")
+		}
+		if ev.Text != string(whole[a.SliceStart:a.SliceEnd]) {
+			return formatErr("wire text differs from the canonical slice")
+		}
+	}
+	return nil
 }
 
 // WireEvent is one event in the wire input (user message).
@@ -297,6 +344,13 @@ func WriteExport(dir string, b ExportBuild) (ExportManifest, error) {
 			id := SHA256Hex([]byte(s.SegmentID))
 			seg := ExportSegment{SegmentID: s.SegmentID, WireInputPath: "wire/" + id + ".json",
 				WireInputSHA256: SHA256Hex(s.WireInput), InputBytes: int64(len(s.WireInput)), AliasesPath: "aliases/" + id + ".jsonl"}
+			canonOf := func(sha string) ([]byte, error) {
+				cb, ok := s.Canonical[sha]
+				if !ok || SHA256Hex(cb) != sha || !utf8.Valid(cb) {
+					return nil, formatErr("missing, mismatching or non-UTF-8 canonical text")
+				}
+				return cb, nil
+			}
 			als := append([]Alias(nil), s.Aliases...)
 			sort.SliceStable(als, func(i, j int) bool { return als[i].Alias < als[j].Alias })
 			var lines []byte
@@ -315,6 +369,10 @@ func WriteExport(dir string, b ExportBuild) (ExportManifest, error) {
 					return m, err
 				}
 				lines = append(lines, l...)
+			}
+			seg.AliasesSHA256 = SHA256Hex(lines)
+			if err := validateSegment(s.WireInput, c.ContextID, als, canonOf); err != nil {
+				return m, fmt.Errorf("segment %q: %w", s.SegmentID, err)
 			}
 			if err := WriteFileSync(filepath.Join(dir, seg.WireInputPath), s.WireInput); err != nil {
 				return m, err

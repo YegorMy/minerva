@@ -247,7 +247,7 @@ func TestHappyPath(t *testing.T) {
 	var found bool
 	for _, id := range st.Order {
 		ts := st.Tasks[id]
-		b, err := artifact.LoadAttemptBundle(e.runDir, ts.Finished[ts.Accepted])
+		b, err := st.LoadAccepted(e.runDir, id)
 		if err != nil {
 			t.Fatal(err)
 		}

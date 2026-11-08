@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 
 	"aluna/minerva/runner"
 )
@@ -51,8 +52,9 @@ func SHA256Hex(b []byte) string {
 }
 
 // HashArray is the full sha256 over the compact UTF-8 JSON array of items (no LF). Every
-// composite ID is built this way, never by delimiter concatenation. Go always escapes
-// U+2028 and U+2029 in JSON strings; IDs must not rely on those characters.
+// composite ID is built this way, never by delimiter concatenation. The encoding is exactly
+// Marshal's: Go always escapes U+2028 and U+2029 as \u2028/\u2029 (and invalid UTF-8 as
+// U+FFFD), so independent implementations must do the same.
 func HashArray(items ...any) (string, error) {
 	b, err := Marshal(items)
 	if err != nil {
@@ -63,8 +65,9 @@ func HashArray(items ...any) (string, error) {
 
 // DecodeStrict decodes exactly one JSON value into v (a pointer to a struct). It rejects
 // duplicate keys, invalid UTF-8, trailing data, unknown fields, case-variant keys and
-// missing fields: the input must be semantically identical to the re-encoding of the
-// decoded value, so every struct field must be present with its exact name.
+// missing fields: the decoded structure of the input must equal that of the re-encoding of
+// the decoded value, so every struct field must be present with its exact name. Whitespace
+// and key order are NOT significant; the stored bytes are what hashes commit to.
 // Fields tagged omitempty are optional.
 func DecodeStrict(b []byte, v any) error {
 	if err := decodeKnown(b, v); err != nil {
@@ -164,28 +167,74 @@ func SafeRel(p string) error {
 	return nil
 }
 
-// ReadFileLimited reads a regular file of at most max bytes.
+// ReadFileLimited reads a regular file of at most max bytes. The limit is enforced on the
+// opened descriptor, not on a prior stat.
 func ReadFileLimited(path string, max int64) ([]byte, error) {
-	st, err := os.Stat(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return readLimited(f, max)
+}
+
+func readLimited(f *os.File, max int64) ([]byte, error) {
+	st, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
 	if !st.Mode().IsRegular() {
 		return nil, formatErr("not a regular file")
 	}
-	if st.Size() > max {
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > max {
 		return nil, formatErr("file exceeds %d bytes", max)
 	}
-	return os.ReadFile(path)
+	return b, nil
 }
 
-// WriteFileSync writes data to path (created exclusively, mode 0644), fsyncs the file and its
-// directory. It refuses to overwrite.
+// ReadInside reads root/rel (rel validated by SafeRel) refusing any symlink on the way: every
+// component below root is lstat'ed, and the final open uses O_NOFOLLOW. The size limit is
+// enforced on the opened descriptor.
+func ReadInside(root, rel string, max int64) ([]byte, error) {
+	if err := SafeRel(rel); err != nil {
+		return nil, err
+	}
+	cur := root
+	for _, el := range strings.Split(rel, "/") {
+		cur = filepath.Join(cur, el)
+		st, err := os.Lstat(cur)
+		if err != nil {
+			return nil, err
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			return nil, formatErr("symlink inside an artifact directory")
+		}
+	}
+	f, err := os.OpenFile(cur, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return readLimited(f, max)
+}
+
+// Private modes for experiment artifacts.
+const (
+	DirMode  = 0o700
+	FileMode = 0o600
+)
+
+// WriteFileSync writes data to path (created exclusively, mode 0600, directories 0700), fsyncs
+// the file and its directory. It refuses to overwrite.
 func WriteFileSync(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), DirMode); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, FileMode)
 	if err != nil {
 		return err
 	}

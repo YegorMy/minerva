@@ -135,10 +135,13 @@ func unknownCost(sha, reason string, rep *string) CostRecord {
 	return CostRecord{ProviderReportedUSD: rep, PriceTableSHA256: sha, UnknownReason: &reason}
 }
 
-// DeriveCost prices a Runner usage. Provider semantics come from the key prefix:
-// "openai/": cached input is a subset of input and reasoning a subset of output, so neither
-// is added again; "anthropic/": input excludes cache reads and writes, which are priced
-// separately. Anything the usage does not report stays unknown: no zero is invented.
+// DeriveCost prices a Runner usage. Usage semantics are common to all adapters:
+// InputTokens is the TOTAL prompt including cache reads and writes, and ReasoningTokens is a
+// subset of OutputTokens. Uncached input = InputTokens - CacheRead - CacheWrite, priced at the
+// input rate; cache reads at the cached rate; cache writes at the write rate. Nothing is ever
+// added on top of the total. A needed term that is null (or an inconsistent subtraction)
+// makes the cost unknown; no zero is invented. The one exception: "openai/" has no cache-write
+// bucket, so a null CacheWriteTokens is not needed there; a positive one needs a rate.
 func DeriveCost(t *PriceTable, tableSHA, key string, u runner.Usage) CostRecord {
 	var reported *string
 	if u.Cost.Amount != nil && u.Cost.Source == runner.CostReported && u.Cost.Currency == "USD" {
@@ -151,42 +154,28 @@ func DeriveCost(t *PriceTable, tableSHA, key string, u runner.Usage) CostRecord 
 	if !ok {
 		return unknownCost(tableSHA, "model_not_in_price_table", reported)
 	}
+	if !strings.HasPrefix(key, "openai/") && !strings.HasPrefix(key, "anthropic/") {
+		return unknownCost(tableSHA, "provider_semantics_unknown", reported)
+	}
 	if u.InputTokens == nil || u.OutputTokens == nil {
 		return unknownCost(tableSHA, "input_or_output_tokens_unknown", reported)
 	}
-	in, out := *u.InputTokens, *u.OutputTokens
-	var read, write int64
-	if u.CacheReadTokens != nil {
-		read = *u.CacheReadTokens
+	if u.CacheReadTokens == nil {
+		return unknownCost(tableSHA, "cache_read_tokens_unknown", reported)
 	}
+	var write int64
 	if u.CacheWriteTokens != nil {
 		write = *u.CacheWriteTokens
+	} else if !strings.HasPrefix(key, "openai/") {
+		return unknownCost(tableSHA, "cache_write_tokens_unknown", reported)
 	}
-	var bb BillableBuckets
-	var prompt int64
-	switch {
-	case strings.HasPrefix(key, "openai/"):
-		if u.CacheReadTokens == nil {
-			return unknownCost(tableSHA, "cache_read_tokens_unknown", reported)
-		}
-		if write > 0 {
-			return unknownCost(tableSHA, "cache_write_semantics_unsupported", reported)
-		}
-		if read > in {
-			return unknownCost(tableSHA, "cached_tokens_exceed_input", reported)
-		}
-		prompt = in
-		bb = BillableBuckets{InputTokens: in - read, CachedInputTokens: read, OutputTokens: out}
-	case strings.HasPrefix(key, "anthropic/"):
-		if u.CacheReadTokens == nil {
-			return unknownCost(tableSHA, "cache_read_tokens_unknown", reported)
-		}
-		prompt = in + read + write
-		bb = BillableBuckets{InputTokens: in, CachedInputTokens: read, CacheWriteTokens: write, OutputTokens: out}
-	default:
-		return unknownCost(tableSHA, "provider_semantics_unknown", reported)
+	in, out, read := *u.InputTokens, *u.OutputTokens, *u.CacheReadTokens
+	uncached := in - read - write
+	if uncached < 0 || read < 0 || write < 0 {
+		return unknownCost(tableSHA, "cache_tokens_exceed_input", reported)
 	}
-	tr := m.tier(prompt)
+	bb := BillableBuckets{InputTokens: uncached, CachedInputTokens: read, CacheWriteTokens: write, OutputTokens: out}
+	tr := m.tier(in)
 	bb.Tier = tr.name
 	var writeRate *Rate
 	if write > 0 {
@@ -195,7 +184,7 @@ func DeriveCost(t *PriceTable, tableSHA, key string, u runner.Usage) CostRecord 
 			writeRate = tr.w5m
 		case tr.w1h != nil && tr.w5m == nil:
 			writeRate = tr.w1h
-		case tr.w5m != nil && *tr.w5m == *tr.w1h:
+		case tr.w5m != nil && tr.w1h != nil && *tr.w5m == *tr.w1h:
 			writeRate = tr.w5m
 		default:
 			return unknownCost(tableSHA, "cache_write_rate_missing_or_ambiguous", reported)
@@ -205,18 +194,7 @@ func DeriveCost(t *PriceTable, tableSHA, key string, u runner.Usage) CostRecord 
 		return unknownCost(tableSHA, "cached_input_rate_missing", reported)
 	}
 	total := Money(0)
-	add := func(r *Rate, n int64) error {
-		if n == 0 {
-			return nil
-		}
-		c, err := r.Cost(n)
-		if err == nil {
-			total, err = total.Add(c)
-		}
-		return err
-	}
-	in0, out0 := tr.input, tr.output
-	zero := Rate(0)
+	in0, out0, zero := tr.input, tr.output, Rate(0)
 	cached := tr.cached
 	if cached == nil {
 		cached = &zero
@@ -227,8 +205,12 @@ func DeriveCost(t *PriceTable, tableSHA, key string, u runner.Usage) CostRecord 
 	for _, p := range []struct {
 		r *Rate
 		n int64
-	}{{&in0, bb.InputTokens}, {cached, bb.CachedInputTokens}, {writeRate, bb.CacheWriteTokens}, {&out0, bb.OutputTokens}} {
-		if add(p.r, p.n) != nil {
+	}{{&in0, bb.InputTokens}, {cached, read}, {writeRate, write}, {&out0, out}} {
+		c, err := p.r.Cost(p.n)
+		if err == nil {
+			total, err = total.Add(c)
+		}
+		if err != nil {
 			return unknownCost(tableSHA, "cost_overflow", reported)
 		}
 	}

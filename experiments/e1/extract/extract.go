@@ -149,13 +149,11 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 	e.run = want
 	e.rep.RunID = runID
 
-	if e.rep.TornTail, err = artifact.RepairTornTail(o.RunDir); err != nil {
-		return nil, err
-	}
-	if e.journal, err = artifact.OpenJournal(o.RunDir); err != nil {
+	if e.journal, err = artifact.OpenJournal(o.RunDir); err != nil { // repairs a torn tail under the lock
 		return nil, err
 	}
 	defer e.journal.Close()
+	e.rep.TornTail = e.journal.Repaired
 	st, err := artifact.ReadJournal(o.RunDir)
 	if err != nil {
 		return nil, err
@@ -393,9 +391,13 @@ func (e *engine) attempt(ctx context.Context, t task, wire []byte, n int) (runne
 			return "", false, err
 		}
 	}
-	fin.Cost = e.settle(rid, result)
+	var breach error
+	fin.Cost, breach = e.settle(rid, result)
 	if err := e.journal.AppendFinished(fin); err != nil {
 		return "", false, err
+	}
+	if breach != nil {
+		return "", false, breach
 	}
 	e.count(func(r *Report) {
 		switch fin.Status {
@@ -414,7 +416,7 @@ func (e *engine) attempt(ctx context.Context, t task, wire []byte, n int) (runne
 
 // settle closes the ledger entry for an attempt and returns its cost record. Unknown cost
 // keeps the metered reservation open; a confirmed zero provider requests releases it.
-func (e *engine) settle(rid string, r runner.Result) artifact.CostRecord {
+func (e *engine) settle(rid string, r runner.Result) (artifact.CostRecord, error) {
 	u := r.Usage
 	if e.sub {
 		var eq *artifact.Money
@@ -424,19 +426,21 @@ func (e *engine) settle(rid string, r runner.Result) artifact.CostRecord {
 			}
 		}
 		_ = e.ledger.FinishSubscriptionCall(rid, artifact.SubscriptionUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CLIEquivalentUSD: eq})
-		return unknownCost(e.fz, "subscription_billing")
+		return unknownCost(e.fz, "subscription_billing"), nil
 	}
 	if u.ProviderRequests != nil && *u.ProviderRequests == 0 {
 		_ = e.ledger.Release(rid)
 		z := artifact.Money(0).String()
 		return artifact.CostRecord{DerivedUSD: &z, PriceTableSHA256: e.fz.PriceSHA256,
-			BillableBuckets: &artifact.BillableBuckets{Tier: "standard"}}
+			BillableBuckets: &artifact.BillableBuckets{Tier: "standard"}}, nil
 	}
 	c := artifact.DeriveCost(e.fz.PriceTable, e.fz.PriceSHA256, e.fz.PriceKey, u)
 	if m, ok := c.Known(); ok {
-		_ = e.ledger.Settle(rid, m)
+		if err := e.ledger.Settle(rid, m); errors.Is(err, artifact.ErrBoundBreach) {
+			return c, err // fatal: the worst-case bound was wrong
+		}
 	}
-	return c
+	return c, nil
 }
 
 // publish admits the response and writes output, records and provenance (fsynced) before the

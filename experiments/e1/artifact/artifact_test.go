@@ -269,13 +269,13 @@ func TestJournalReplayAndBundle(t *testing.T) {
 	if st.Tasks[task].Accepted != "a2" || len(st.Tasks[task].Started) != 2 || len(st.Dangling()) != 1 || st.Dangling()[0].AttemptID != "b1" {
 		t.Fatalf("%+v", st)
 	}
-	b, err := LoadAttemptBundle(dir, st.Tasks[task].Finished["a2"])
+	b, err := st.LoadAccepted(dir, task)
 	if err != nil || len(b.Records) != 2 || len(b.Provenance) != 2 {
 		t.Fatal(err)
 	}
 	// tamper a published file
 	os.WriteFile(filepath.Join(dir, "attempts/a2/records.jsonl"), []byte("x\n"), 0o644)
-	if _, err := LoadAttemptBundle(dir, st.Tasks[task].Finished["a2"]); err == nil {
+	if _, err := st.LoadAccepted(dir, task); err == nil {
 		t.Fatal("tampered bundle accepted")
 	}
 	// ref outside the attempt dir
@@ -283,7 +283,7 @@ func TestJournalReplayAndBundle(t *testing.T) {
 	r := *ok.Result
 	r.RecordsRef = "attempts/other/records.jsonl"
 	bad.Result = &r
-	if _, err := LoadAttemptBundle(dir, bad); err == nil {
+	if _, err := LoadAttemptBundle(dir, st.Attempts["a2"], bad); err == nil {
 		t.Fatal("foreign ref accepted")
 	}
 }
@@ -344,21 +344,26 @@ func TestJournalTornTail(t *testing.T) {
 	if err != nil || st.Torn == nil || st.Torn.Length != len(frag) || st.Torn.Offset != int64(len(good)) || len(st.Dangling()) != 1 {
 		t.Fatalf("%+v %v", st, err)
 	}
-	tt, err := RepairTornTail(dir)
-	if err != nil || tt == nil {
-		t.Fatal(err)
+	j2, err := OpenJournal(dir)
+	if err != nil || j2.Repaired == nil || j2.Repaired.Length != len(frag) || j2.Repaired.SHA256 != SHA256Hex([]byte(frag)) {
+		t.Fatalf("%+v %v", j2, err)
 	}
 	after, _ := os.ReadFile(p)
 	if string(after) != string(good) {
 		t.Fatal("not truncated to the last full line")
 	}
+	if err := j2.AppendStarted(started(task, "a2")); err != nil { // appends continue through the same handle
+		t.Fatal(err)
+	}
+	j2.Close()
 	diag, _ := os.ReadFile(filepath.Join(dir, DiagName))
 	if !strings.Contains(string(diag), "journal_tail_repaired") || strings.Contains(string(diag), "attempt_fin") {
 		t.Fatalf("diag %s", diag)
 	}
-	if tt2, err := RepairTornTail(dir); err != nil || tt2 != nil {
-		t.Fatal("second repair should be a no-op")
+	if j3, err := OpenJournal(dir); err != nil || j3.Repaired != nil {
+		t.Fatal("second open should repair nothing")
 	}
+	os.WriteFile(p, good, 0o600)
 	// complete-but-invalid last line is an error, not a torn tail
 	os.WriteFile(p, append(good, "{bad}\n"...), 0o644)
 	if _, err := ReadJournal(dir); err == nil {
@@ -370,7 +375,7 @@ func goodRecord() Record {
 	task := sha("a")
 	u, _ := UnitID(task, 0)
 	return Record{UnitID: u, TaskID: task, AttemptID: "a1", Arm: "A", ReplicateID: "r0", SnapshotID: "s", ContextID: "c", SegmentID: "seg",
-		Text: "t", Basis: "inferred", RecordKind: "fact", Subject: "s", Attribution: "user", Citations: []model.SpanRef{{EventID: "e", Revision: 1, PartIndex: 0, Start: 1, End: 3}}}
+		Text: "t", Basis: "inferred", RecordKind: "fact", Subject: "s", Attribution: "user", Citations: []model.SpanRef{{EventID: "e", Revision: 1, PartIndex: 0, Start: 1, End: 3}}, Flags: []string{FlagInferenceSourceCount}}
 }
 
 func TestRecords(t *testing.T) {
@@ -391,7 +396,6 @@ func TestRecords(t *testing.T) {
 			t.Errorf("%q accepted", d)
 		}
 	}
-	r.Flags = []string{FlagInferenceSourceCount}
 	b, err := EncodeRecords([]Record{r})
 	if err != nil {
 		t.Fatal(err)
@@ -513,8 +517,8 @@ func TestPriceTableAndCost(t *testing.T) {
 	if m, _ := c.Known(); c.ProviderReportedUSD == nil || m.String() != "0.0002" || c.DerivedUSD == nil {
 		t.Fatalf("%+v", c)
 	}
-	// anthropic: cache read/write separate from input
-	ua := runner.Usage{AdapterAttempts: 1, InputTokens: i64(1000), CacheReadTokens: i64(1000), CacheWriteTokens: i64(0), OutputTokens: i64(1000)}
+	// anthropic: InputTokens is the total including cache read/write
+	ua := runner.Usage{AdapterAttempts: 1, InputTokens: i64(2000), CacheReadTokens: i64(1000), CacheWriteTokens: i64(0), OutputTokens: i64(1000)}
 	c = DeriveCost(pt, h, "anthropic/claude-haiku-5-5", ua) // 1000*.10+1000*.01+1000*.50 = 610 -> 0.00061
 	if c.DerivedUSD == nil || *c.DerivedUSD != "0.00061" {
 		t.Fatalf("%+v", c)

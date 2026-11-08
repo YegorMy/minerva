@@ -93,7 +93,7 @@ func Summarize(runDir string) (*Summary, error) {
 					s.RejectedByReason[r.ReasonCode]++
 				}
 				if t.Accepted == f.AttemptID {
-					if _, err := artifact.LoadAttemptBundle(runDir, f); err != nil {
+					if _, err := artifact.LoadAttemptBundle(runDir, a, f); err != nil {
 						s.BundleErrors++
 					}
 				}

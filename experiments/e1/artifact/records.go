@@ -83,17 +83,36 @@ func (r Record) Validate() error {
 	if len(r.Citations) == 0 {
 		return formatErr("record has no citations")
 	}
-	seen := map[model.SpanRef]bool{}
+	// Identity of a citation is its five canonical fields; PartSHA256 is a diagnostic.
+	type spanKey struct {
+		event      string
+		rev        int64
+		part, a, b int
+	}
+	type evKey struct {
+		event string
+		rev   int64
+	}
+	seen := map[spanKey]bool{}
+	events := map[evKey]bool{}
 	for _, c := range r.Citations {
-		if c.ValidateShape() != nil || seen[c] {
+		k := spanKey{c.EventID, c.Revision, c.PartIndex, c.Start, c.End}
+		if c.ValidateShape() != nil || seen[k] || (c.PartSHA256 != "" && !IsSHA256(c.PartSHA256)) {
 			return formatErr("bad or duplicate citation")
 		}
-		seen[c] = true
+		seen[k] = true
+		events[evKey{c.EventID, c.Revision}] = true
 	}
+	needFlag := r.Basis == "inferred" && len(events) < 2
+	have := false
 	for _, f := range r.Flags {
-		if f != FlagInferenceSourceCount {
-			return formatErr("unknown flag")
+		if f != FlagInferenceSourceCount || have {
+			return formatErr("unknown or repeated flag")
 		}
+		have = true
+	}
+	if needFlag != have {
+		return formatErr("inference flag does not match the distinct source events")
 	}
 	return nil
 }

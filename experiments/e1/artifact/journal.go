@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -127,19 +128,24 @@ func (f AttemptFinished) Validate() error {
 }
 
 // Journal is the single append-only writer of journal.jsonl. It holds an exclusive flock for
-// its lifetime, so a second process cannot write the same run.
+// its lifetime, so a second writer process cannot write the same run.
 type Journal struct {
 	mu sync.Mutex
 	f  *os.File
+	// Repaired describes a torn last line that OpenJournal truncated under the lock, or nil.
+	Repaired *TornTail
 }
 
 // OpenJournal opens (creating) the journal for append and takes the exclusive lock without
-// blocking; a second writer gets an error.
+// blocking; a second writer gets an error. Only after owning the lock does it read the file:
+// an incomplete last line (a crash during append) is truncated away and recorded in
+// diagnostics.jsonl (offset, length and sha256 of the bytes actually removed, never the
+// bytes), so a stale view can never truncate another writer's acknowledged rows.
 func OpenJournal(runDir string) (*Journal, error) {
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
+	if err := os.MkdirAll(runDir, DirMode); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(runDir, JournalName), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	f, err := os.OpenFile(filepath.Join(runDir, JournalName), os.O_RDWR|os.O_APPEND|os.O_CREATE, FileMode)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +153,50 @@ func OpenJournal(runDir string) (*Journal, error) {
 		f.Close()
 		return nil, fmt.Errorf("e1 journal: another process holds the run: %w", err)
 	}
-	return &Journal{f: f}, nil
+	j := &Journal{f: f}
+	raw, err := readLimited(f, maxJournal)
+	if err == nil {
+		// readLimited reads from the current offset (0 for a fresh descriptor).
+		_, torn, serr := SplitLines(raw)
+		if serr == nil && len(torn) > 0 {
+			err = j.repair(runDir, int64(len(raw)-len(torn)), torn)
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return j, nil
+}
+
+func (j *Journal) repair(runDir string, offset int64, torn []byte) error {
+	tt := TornTail{Offset: offset, Length: len(torn), SHA256: SHA256Hex(torn)}
+	diag, err := JSONLine(struct {
+		Schema string   `json:"schema"`
+		Type   string   `json:"type"`
+		File   string   `json:"file"`
+		Torn   TornTail `json:"torn_tail"`
+	}{JournalSchema, "journal_tail_repaired", JournalName, tt})
+	if err != nil {
+		return err
+	}
+	df, err := os.OpenFile(filepath.Join(runDir, DiagName), os.O_WRONLY|os.O_APPEND|os.O_CREATE, FileMode)
+	if err != nil {
+		return err
+	}
+	_, werr := df.Write(diag)
+	if werr == nil {
+		werr = df.Sync()
+	}
+	df.Close()
+	if werr != nil {
+		return werr
+	}
+	if err := j.f.Truncate(offset); err != nil {
+		return err
+	}
+	j.Repaired = &tt
+	return j.f.Sync()
 }
 
 // Close releases the lock.
@@ -303,50 +352,6 @@ func ReadJournal(runDir string) (*JournalState, error) {
 	return st, nil
 }
 
-// RepairTornTail truncates a torn last line off the journal and appends a diagnostic row
-// (offset, length, sha256 of the discarded bytes; never the bytes) to diagnostics.jsonl.
-// It must be called by the run's writer before OpenJournal-based appends. It returns nil when
-// the journal has no torn tail.
-func RepairTornTail(runDir string) (*TornTail, error) {
-	st, err := ReadJournal(runDir)
-	if err != nil || st.Torn == nil {
-		return nil, err
-	}
-	diag, err := JSONLine(struct {
-		Schema string   `json:"schema"`
-		Type   string   `json:"type"`
-		File   string   `json:"file"`
-		Torn   TornTail `json:"torn_tail"`
-	}{JournalSchema, "journal_tail_repaired", JournalName, *st.Torn})
-	if err != nil {
-		return nil, err
-	}
-	df, err := os.OpenFile(filepath.Join(runDir, DiagName), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
-	if err != nil {
-		return nil, err
-	}
-	_, werr := df.Write(diag)
-	if werr == nil {
-		werr = df.Sync()
-	}
-	df.Close()
-	if werr != nil {
-		return nil, werr
-	}
-	jf, err := os.OpenFile(filepath.Join(runDir, JournalName), os.O_WRONLY, 0o644)
-	if err != nil {
-		return nil, err
-	}
-	defer jf.Close()
-	if err := syscall.Flock(int(jf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return nil, fmt.Errorf("e1 journal: another process holds the run: %w", err)
-	}
-	if err := jf.Truncate(st.Torn.Offset); err != nil {
-		return nil, err
-	}
-	return st.Torn, jf.Sync()
-}
-
 // AttemptBundle is the verified file set of an ok attempt.
 type AttemptBundle struct {
 	Output     []byte
@@ -354,20 +359,30 @@ type AttemptBundle struct {
 	Provenance []Provenance
 }
 
-// LoadAttemptBundle reads an ok attempt's files, checks refs live under the attempt's own
-// directory, verifies each sha256, strictly parses records and provenance and checks that the
-// row's counts match. Anything less than a complete verified set is an error.
-func LoadAttemptBundle(runDir string, f AttemptFinished) (*AttemptBundle, error) {
-	if f.Status != runner.StatusOK || f.Result == nil {
-		return nil, formatErr("attempt is not ok")
+// LoadAttemptBundle returns the verified file set of an ok attempt, or an error. It requires
+// the replayed start row (the identity of the task), checks all refs live under the attempt's
+// own directory without symlinks, verifies each sha256, strictly parses records and
+// provenance and joins them: every record belongs to the started task, arm, replicate,
+// segment and attempt, and every citation of every record has exactly one provenance row
+// (and there are no others), so a missing or empty provenance file is never a complete bundle.
+// Semantic support of the citations is not judged here.
+func LoadAttemptBundle(runDir string, s AttemptStarted, f AttemptFinished) (*AttemptBundle, error) {
+	if err := s.Validate(); err != nil {
+		return nil, err
+	}
+	if err := f.Validate(); err != nil {
+		return nil, err
+	}
+	if f.Status != runner.StatusOK || f.Result == nil || s.AttemptID != f.AttemptID {
+		return nil, formatErr("attempt is not an ok attempt of this start row")
 	}
 	r := f.Result
 	prefix := AttemptDir(f.AttemptID) + "/"
 	read := func(ref, sha string) ([]byte, error) {
-		if len(ref) <= len(prefix) || ref[:len(prefix)] != prefix {
+		if !strings.HasPrefix(ref, prefix) || len(ref) == len(prefix) {
 			return nil, formatErr("result ref outside the attempt directory")
 		}
-		b, err := ReadFileLimited(filepath.Join(runDir, filepath.FromSlash(ref)), 256<<20)
+		b, err := ReadInside(runDir, ref, 256<<20)
 		if err != nil {
 			return nil, err
 		}
@@ -397,23 +412,42 @@ func LoadAttemptBundle(runDir string, f AttemptFinished) (*AttemptBundle, error)
 		return nil, err
 	}
 	flagged := 0
-	units := map[string]bool{}
+	want := map[string]int{} // "unit/citation_index" -> expected once
 	for _, rec := range recs {
-		if rec.AttemptID != f.AttemptID {
-			return nil, formatErr("record belongs to another attempt")
+		if rec.AttemptID != f.AttemptID || rec.TaskID != s.TaskID || rec.Arm != s.Arm || rec.ReplicateID != s.ReplicateID || rec.SegmentID != s.SegmentID {
+			return nil, formatErr("record is not bound to the started task and attempt")
 		}
-		units[rec.UnitID] = true
 		if len(rec.Flags) > 0 {
 			flagged++
+		}
+		for i := range rec.Citations {
+			want[fmt.Sprintf("%s/%d", rec.UnitID, i)] = 0
 		}
 	}
 	if len(recs) != r.Admitted || flagged != r.Flagged {
 		return nil, formatErr("record counts differ from the journal row")
 	}
 	for _, p := range prov {
-		if p.AttemptID != f.AttemptID || !units[p.UnitID] {
-			return nil, formatErr("provenance row without a record")
+		k := fmt.Sprintf("%s/%d", p.UnitID, p.CitationIndex)
+		n, ok := want[k]
+		if p.AttemptID != f.AttemptID || !ok || n != 0 {
+			return nil, formatErr("provenance row without a matching citation")
+		}
+		want[k] = 1
+	}
+	for _, n := range want {
+		if n != 1 {
+			return nil, formatErr("citation without a provenance row")
 		}
 	}
 	return &AttemptBundle{Output: bytes.Clone(out), Records: recs, Provenance: prov}, nil
+}
+
+// LoadAccepted loads the verified bundle of a task's accepted attempt.
+func (s *JournalState) LoadAccepted(runDir, taskID string) (*AttemptBundle, error) {
+	t := s.Tasks[taskID]
+	if t == nil || t.Accepted == "" {
+		return nil, formatErr("task has no accepted attempt")
+	}
+	return LoadAttemptBundle(runDir, s.Attempts[t.Accepted], t.Finished[t.Accepted])
 }
