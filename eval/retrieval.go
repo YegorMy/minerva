@@ -9,11 +9,15 @@ import (
 
 	"aluna/minerva/embed"
 	"aluna/minerva/embed/fake"
+	"aluna/minerva/internal/retrieval"
 	"aluna/minerva/model"
+	"aluna/minerva/rerank"
+	rrfake "aluna/minerva/rerank/fake"
 )
 
 const ProfileB3BGE = "B3-bge"
 const ProfileB3Voyage = "B3-voyage"
+const ProfileB3Qwen = "B3-qwen"
 
 // EmbeddingRunDetails records the selected provider's request/output policy.
 type EmbeddingRunDetails struct {
@@ -35,6 +39,8 @@ type RetrievalOptions struct {
 	Strategy          model.SearchStrategy
 	CodeRevision      string
 	Embedder          embed.Embedder
+	Reranker          rerank.Reranker
+	SearchProfile     *model.SearchProfile
 	ExpectedManifests map[string]string
 	Observe           func(Result)
 }
@@ -49,7 +55,7 @@ type CorpusIndex struct {
 }
 
 func ValidRetrievalProfile(p string) bool {
-	return p == ProfileB1 || p == ProfileB3Contract || p == ProfileB3BGE || p == ProfileB3Voyage
+	return p == ProfileB1 || p == ProfileB3Contract || p == ProfileB3BGE || p == ProfileB3Voyage || p == ProfileB3Qwen
 }
 
 // usageMeter measures only what the adapter reports. Calls include retries when
@@ -171,7 +177,7 @@ func RunRetrieval(ctx context.Context, suite *Suite, opts RetrievalOptions) Repo
 			}
 		}
 	}
-	real := opts.Profile == ProfileB3BGE || opts.Profile == ProfileB3Voyage
+	real := opts.Profile == ProfileB3BGE || opts.Profile == ProfileB3Voyage || opts.Profile == ProfileB3Qwen
 	if real && opts.Embedder == nil {
 		return failAll("embedder_required")
 	}
@@ -201,6 +207,38 @@ func RunRetrieval(ctx context.Context, suite *Suite, opts RetrievalOptions) Repo
 		profile.ID = model.EmbeddingProfileID(profile)
 		r.Manifest.Embedding = &profile
 		meter = &usageMeter{Embedder: base, usage: knownZeroUsage()}
+	}
+	var rm *rerankMeter
+	var sp *model.SearchProfile
+	if rerankStrategy(strategy) {
+		rr := opts.Reranker
+		if opts.Profile == ProfileB3Contract && rr == nil {
+			rr = rrfake.New()
+		}
+		if rr == nil || base == nil {
+			return failAll("reranker_required")
+		}
+		rp := rr.Profile()
+		if rp.Validate() != nil || (real && rp.Provider == "fake") || (opts.Profile == ProfileB3Contract && rp.Provider != "fake") {
+			return failAll("invalid_reranker_profile")
+		}
+		rp.ID = model.RerankerProfileID(rp)
+		p := CandidateSearchProfile(base.Profile(), rp, strategy)
+		if opts.SearchProfile != nil {
+			p = *opts.SearchProfile
+		} else if real {
+			return failAll("search_profile_required")
+		}
+		if p.CandidatePolicy != string(strategy) || retrieval.ValidateRerankBinding(base, rr, p) != nil {
+			return failAll("invalid_search_profile")
+		}
+		p.ID = model.SearchProfileID(p)
+		sp = &p
+		r.Manifest.Reranker, r.Manifest.SearchProfile = &rp, &p
+		rm = &rerankMeter{Reranker: rr, usage: knownZeroRerankUsage()}
+		r.Manifest.Limitations = append(r.Manifest.Limitations, "Selected reranker receives canonical authorized candidate text and the query; any selected route failure yields no hits. Candidate support uses the submitted pool before output budget, with no source metadata or gold supplied to either model.")
+	} else if opts.Reranker != nil || opts.SearchProfile != nil {
+		return failAll("unselected_reranker_configuration")
 	}
 	for _, spec := range suite.Manifest.Corpora {
 		var indices []int
@@ -233,7 +271,11 @@ func RunRetrieval(ctx context.Context, suite *Suite, opts RetrievalOptions) Repo
 			memo = &queryMemo{Embedder: emb}
 			emb = memo
 		}
-		e, err := newEnvironmentWithEmbedder(ctx, opts.Profile, emb)
+		var rr rerank.Reranker
+		if rm != nil {
+			rr = rm
+		}
+		e, err := newEnvironmentWithReranker(ctx, opts.Profile, emb, rr, sp)
 		if err != nil {
 			setError("store_open")
 			continue
@@ -271,8 +313,19 @@ func RunRetrieval(ctx context.Context, suite *Suite, opts RetrievalOptions) Repo
 					memo.reset()
 				}
 				result.Outcome = "passed"
+				e.candidates = nil
 				err := measureSearch(ctx, e, corpus, c, suite.Manifest.Limit, result)
 				result.ElapsedMS = float64(time.Since(start).Microseconds()) / 1000
+				if err == nil {
+					err = measureRankMetrics(ctx, e, corpus, c, suite.Manifest.Limit, result)
+				}
+				if rm != nil {
+					result.RerankDiagnostic = rm.take()
+					result.RerankDiagnostic.Candidates = len(e.candidates)
+					if err == nil {
+						err = measureCandidateSupport(ctx, e, corpus, c, result.RerankDiagnostic)
+					}
+				}
 				if err == nil && strategy == model.StrategyDenseIdentifierPriorityV1 {
 					err = measurePriorityDiagnostic(ctx, e, corpus, c, suite.Manifest.Limit, result)
 				}
@@ -325,6 +378,15 @@ func RunRetrieval(ctx context.Context, suite *Suite, opts RetrievalOptions) Repo
 		}
 	}
 	r.Manifest.ProviderUsage = total
+	if rm != nil {
+		total := knownZeroRerankUsage()
+		for _, c := range r.Cases {
+			if c.RerankDiagnostic != nil {
+				addRerankUsage(&total, c.RerankDiagnostic.Usage)
+			}
+		}
+		r.Manifest.RerankUsage = &total
+	}
 	return r
 }
 

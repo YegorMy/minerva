@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"aluna/minerva"
@@ -47,13 +48,16 @@ func (r *Report) setProfile(p string) {
 }
 
 func (e *environment) open(ctx context.Context, dir string) (*minerva.Service, error) {
+	var opts []minerva.Option
 	if e.embedder != nil {
-		return minerva.Open(ctx, dir, minerva.WithEmbedder(e.embedder))
+		opts = append(opts, minerva.WithEmbedder(e.embedder))
+	} else if e.profile == ProfileB3Contract {
+		opts = append(opts, minerva.WithEmbedder(fake.New()))
 	}
-	if e.profile == ProfileB3Contract {
-		return minerva.Open(ctx, dir, minerva.WithEmbedder(fake.New()))
+	if e.reranker != nil && e.searchProfile != nil {
+		opts = append(opts, minerva.WithReranker(e.reranker, *e.searchProfile), minerva.WithRerankObserver(func(spans []model.SpanRef) { e.candidates = spans }))
 	}
-	return minerva.Open(ctx, dir)
+	return minerva.Open(ctx, dir, opts...)
 }
 
 func (e *environment) buildIndexes(ctx context.Context, c Corpus, instance string, r *Result) error {
@@ -84,6 +88,7 @@ func (e *environment) buildIndexes(ctx context.Context, c Corpus, instance strin
 type searchPage struct {
 	model.SearchPage
 	Evidence *model.SearchEvidenceResult
+	SearchMS float64
 }
 
 func search(ctx context.Context, e *environment, c Corpus, query string, limit int) (searchPage, error) {
@@ -96,15 +101,19 @@ func search(ctx context.Context, e *environment, c Corpus, query string, limit i
 		req.LexicalGeneration = e.active[model.GenerationLexical]
 		req.VectorGeneration = e.active[model.GenerationVector]
 	}
+	start := time.Now()
 	evidence, err := e.service.SearchEvidence(ctx, owner, req)
+	searchMS := float64(time.Since(start).Microseconds()) / 1000
 	if err != nil {
-		return searchPage{}, err
+		return searchPage{Evidence: &evidence, SearchMS: searchMS}, err
 	}
-	page := searchPage{SearchPage: model.SearchPage{Status: evidence.Status, Route: "evidence-rrf-v1", Truncated: evidence.Coverage.Truncated}, Evidence: &evidence}
+	page := searchPage{SearchPage: model.SearchPage{Status: evidence.Status, Route: "evidence-rrf-v1", Truncated: evidence.Coverage.Truncated}, Evidence: &evidence, SearchMS: searchMS}
 	if evidence.Coverage.Strategy == model.StrategyDenseOnlyV1 {
 		page.Route = "evidence-dense-only-v1"
 	} else if evidence.Coverage.Strategy == model.StrategyDenseIdentifierPriorityV1 {
 		page.Route = "evidence-dense-identifier-priority-v1"
+	} else if rerankStrategy(evidence.Coverage.Strategy) {
+		page.Route = "evidence-" + string(evidence.Coverage.Strategy)
 	}
 	for _, hit := range evidence.Hits {
 		for _, span := range hit.Spans {
@@ -169,6 +178,14 @@ func checkEvidenceSearch(ctx context.Context, e *environment, c Corpus, query st
 		return errors.New("invalid_search_strategy")
 	}
 	r.check("effective_strategy", p.Coverage.Strategy == strategy)
+	if rerankStrategy(strategy) {
+		rc := p.Coverage.Rerank
+		if rc == nil || rc.Validate() != nil || rc.Status != model.RerankOK {
+			return errors.New("rerank_incomplete")
+		}
+		r.check("rerank_profile_binding", e.searchProfile != nil && p.Coverage.SearchProfileID == e.searchProfile.ID && rc.ProfileID == e.searchProfile.RerankerProfileID)
+		r.check("rerank_candidate_accounting", rc.CandidatesSubmitted == len(e.candidates))
+	}
 	r.check("evidence_snapshot", p.Coverage.Snapshot != "")
 	r.check("budget_identity", p.Limits.Tokenizer == "utf8-bytes@1" && p.Limits.MaxTokens == evidenceBudget && p.Limits.MaxItems == limit)
 	bytes := 0
@@ -179,7 +196,7 @@ func checkEvidenceSearch(ctx context.Context, e *environment, c Corpus, query st
 		}
 		bytes += len(b)
 		r.check("rank_and_provenance", h.Rank == i+1 && len(h.Routes) > 0 && len(h.Spans) == 1)
-		if strategy == model.StrategyDenseOnlyV1 {
+		if strategy == model.StrategyDenseOnlyV1 || strategy == model.StrategyDenseRerankV1 {
 			r.check("dense_only_provenance", slices.Equal(h.Routes, []string{"vector"}))
 		}
 	}
@@ -195,12 +212,16 @@ func checkEvidenceSearch(ctx context.Context, e *environment, c Corpus, query st
 			}
 			found = true
 			idDisabled := strategy == model.StrategyDenseIdentifierPriorityV1 && (kind == "exact" || (kind == "lexical" && route.Status == model.RouteStatusDisabled))
-			if (strategy == model.StrategyDenseOnlyV1 && kind != "vector") || idDisabled {
+			rrDisabled := rerankStrategy(strategy) && (kind == "exact" || (kind == "lexical" && strategy == model.StrategyDenseRerankV1))
+			if (strategy == model.StrategyDenseOnlyV1 && kind != "vector") || idDisabled || rrDisabled {
 				r.check("route_disabled_"+kind, route.Status == model.RouteStatusDisabled && route.Detail == model.RouteDetailNotSelected && route.GenerationID == "" && route.ProfileID == "")
 			} else if kind == "vector" && e.profile == ProfileB1 {
 				r.check("vector_unavailable", route.Status == "unavailable")
 			} else {
 				ready := route.Status == "ok"
+				if rerankStrategy(strategy) && route.Status == "partial" {
+					ready = route.Detail == "candidate_limit" && slices.Contains(strings.Split(p.Coverage.TruncationReason, ","), kind+"_candidates")
+				}
 				if strategy == model.StrategyDenseIdentifierPriorityV1 && kind == "lexical" && route.Status == "partial" {
 					ready = route.Detail == "candidate_limit" && slices.Contains(strings.Split(p.Coverage.TruncationReason, ","), "identifier_candidates")
 				}

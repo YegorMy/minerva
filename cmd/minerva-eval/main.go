@@ -21,8 +21,9 @@ Run synthetic source contracts or a paired retrieval experiment.
 
 Retrieval syntax:
   minerva-eval --retrieval --suite MANIFEST --profile B1 --output NEW_DIRECTORY
-  minerva-eval --retrieval --suite MANIFEST --profile B3-bge|B3-voyage
+  minerva-eval --retrieval --suite MANIFEST --profile B3-bge|B3-qwen|B3-voyage
     --embedding-config SETTINGS.json --chunks BASELINE/indexes.json --output NEW_DIRECTORY
+    [--strategy rerank-v1|dense-rerank-v1 --reranker-config RERANKER.json]
 
 Flags:
   --suite PATH      Required synthetic suite manifest. Relative corpus/case paths
@@ -34,7 +35,8 @@ Flags:
   --retrieval       Search-only mode: build each corpus once, then query pinned
                     generations. Requires exact gold spans; default: false.
   --strategy VALUE  Only with --retrieval: hybrid-rrf-v1 (default), dense-only-v1,
-                    or dense-identifier-priority-v1. auto-v1 is refused: the
+                    dense-identifier-priority-v1, rerank-v1 or dense-rerank-v1.
+                    auto-v1 is refused: the
                     evaluation default is fixed across index availability.
                     Dense strategies require B3
                     and have no lexical fallback if vector is unavailable.
@@ -43,9 +45,18 @@ Flags:
                     and source checks. Token conjunction is not whole-ID equality.
                     A dense-only reference reuses the query vector for diagnostics;
                     its latency is separate. Selected-route failures fail the run.
+                    Rerank uses dense top 50 union lexical top 50 (max 100 unique
+                    spans); dense-rerank uses only dense top 50. Exact is disabled.
+                    Canonical/current/policy checks precede model input and output.
+                    Scores sort descending, ties by span key; no fallback or threshold.
   --embedding-config PATH
-                    Required for real B3-bge/B3-voyage; strict JSON, max 64 KiB.
+                    Required for real B3-bge/B3-qwen/B3-voyage; strict JSON, max 64 KiB.
                     Contains public model metadata and api_key_env NAME, no key.
+  --reranker-config PATH
+                    Required for real rerank strategies; max 64 KiB. Audited BGE
+                    via loopback oMLX 0.7.2 only. Sends canonical candidate text
+                    and queries there. No hosted override. B3-contract uses a fake
+                    reranker and rejects this flag. Other strategies reject it.
   --chunks PATH     Baseline indexes.json, required for real B3 profiles, optional
                     for B1/B3-contract retrieval; max 128 MiB. Every digest must match.
   --revision VALUE  Code revision recorded in the report; default: build VCS
@@ -56,6 +67,7 @@ Flags:
 Example (from the minerva module):
   go run ./cmd/minerva-eval --suite testdata/eval/m0a/manifest.json --output /tmp/minerva-m0a-run
   go run ./cmd/minerva-eval --retrieval --profile B3-contract --strategy dense-only-v1 --suite testdata/eval/m0c/manifest.json --output /tmp/minerva-dense-contract
+  go run ./cmd/minerva-eval --retrieval --profile B3-contract --strategy rerank-v1 --suite testdata/eval/m0c/manifest.json --output /tmp/minerva-rerank-contract
 
 Outputs: manifest.json, cases.jsonl, report.md in the new private directory;
 one JSON summary on stdout, progress/errors on stderr. A write failure may leave
@@ -73,7 +85,7 @@ Do not mark private exports as synthetic. This runner cannot detect personal dat
 B1/B3 profiles use an 8192-unit budget: UTF-8 bytes of serialized hit objects,
 excluding the envelope, not model tokens. B0 emits events; B1/B3 emit exact spans.
 This is not an answering benchmark. Shared retrieval adds indexes.json containing
-complete source chunk manifests. B3-bge calls a loopback oMLX server; B3-voyage
+complete source chunk manifests. B3-bge/B3-qwen call a loopback oMLX server; B3-voyage
 sends corpus chunks and queries to Voyage. No private database path is accepted.
 Do not point this runner at private exports or relabel them synthetic.
 
@@ -81,6 +93,15 @@ BGE settings: base_url, model, model_revision (40-hex HF revision), weights_sha2
 (64-hex), server_version="0.7.2", optional api_key_env. It uses dense 1024/cosine,
 fp16, no prefixes, 4095-rune resource cap, and the verified usage guard <8192.
 The checkpoint metadata is caller-supplied, not remotely attested.
+Qwen settings: same fields; only the audited Qwen3-Embedding-8B-4bit-DWQ checkpoint
+and weights from testdata/eval/m0c/qwen-omlx.example.json. Native 4096/cosine,
+fixed conversation-retrieval instruction on queries, documents unprefixed,
+8192-rune resource cap (after preparation), verified usage guard <40960.
+Rerank settings: testdata/rerank/bge-reranker-omlx.example.json. Pair guard uses
+post-call usage with deterministic splitting: <=2N-1 RPCs, no partial success.
+Full adapter latency and usage (including discarded requests) are reported
+separately from embeddings; candidate support is measured before output budgets.
+Fake profiles never report quality. No cross-model score calibration is implied.
 Voyage settings: model="voyage-4", optional api_key_env (default VOYAGE_API_KEY).
 The official HTTPS endpoint, 1024/float output, query/document input_type and
 truncation=false are fixed. Upstream weights are unpinned. Real runs require
@@ -124,6 +145,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	profile := fs.String("profile", eval.ProfileB0, "")
 	silent := fs.Bool("silent", false, "")
 	shared := fs.Bool("retrieval", false, "")
+	rerankerConfig := fs.String("reranker-config", "", "")
 	embeddingConfig := fs.String("embedding-config", "", "")
 	chunksPath := fs.String("chunks", "", "")
 	strategyFlag := fs.String("strategy", "", "")
@@ -142,7 +164,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "--suite and --output are required; use --help")
 		return 2
 	}
-	real := *profile == eval.ProfileB3BGE || *profile == eval.ProfileB3Voyage
+	real := *profile == eval.ProfileB3BGE || *profile == eval.ProfileB3Voyage || *profile == eval.ProfileB3Qwen
 	valid := eval.ValidProfile(*profile)
 	if *shared {
 		valid = eval.ValidRetrievalProfile(*profile)
@@ -157,6 +179,11 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	}
 	if !strategy.Concrete() || (!*shared && *strategyFlag != "") || (*profile == eval.ProfileB1 && strategy != model.StrategyHybridRRFV1) {
 		fmt.Fprintln(errOut, "unsupported strategy for selected mode/profile; use --help")
+		return 2
+	}
+	reranking := strategy == model.StrategyRerankV1 || strategy == model.StrategyDenseRerankV1
+	if (reranking && real && *rerankerConfig == "") || (*rerankerConfig != "" && (!*shared || !real || !reranking)) {
+		fmt.Fprintln(errOut, "reranker configuration requires a real retrieval rerank strategy; use --help")
 		return 2
 	}
 	if _, err := os.Lstat(*output); !os.IsNotExist(err) {
@@ -204,6 +231,15 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			if err != nil {
 				fmt.Fprintln(errOut, "cannot configure embedding provider; check public settings and key environment variable")
 				return 2
+			}
+			if reranking {
+				ro.Reranker, err = configuredReranker(*rerankerConfig)
+				if err != nil {
+					fmt.Fprintln(errOut, "cannot configure local reranker; check pinned public settings and key environment variable")
+					return 2
+				}
+				p := eval.CandidateSearchProfile(ro.Embedder.Profile(), ro.Reranker.Profile(), strategy)
+				ro.SearchProfile = &p
 			}
 		}
 		report = eval.RunRetrieval(ctx, suite, ro)

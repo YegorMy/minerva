@@ -11,6 +11,7 @@ import (
 	"aluna/minerva"
 	"aluna/minerva/embed"
 	"aluna/minerva/model"
+	"aluna/minerva/rerank"
 )
 
 type Options struct {
@@ -76,6 +77,9 @@ type environment struct {
 	embedder        embed.Embedder
 	sharedRetrieval bool
 	strategy        model.SearchStrategy
+	reranker        rerank.Reranker
+	searchProfile   *model.SearchProfile
+	candidates      []model.SpanRef
 }
 
 func newEnvironment(ctx context.Context, profile string) (*environment, error) {
@@ -83,11 +87,15 @@ func newEnvironment(ctx context.Context, profile string) (*environment, error) {
 }
 
 func newEnvironmentWithEmbedder(ctx context.Context, profile string, emb embed.Embedder) (*environment, error) {
+	return newEnvironmentWithReranker(ctx, profile, emb, nil, nil)
+}
+
+func newEnvironmentWithReranker(ctx context.Context, profile string, emb embed.Embedder, rr rerank.Reranker, sp *model.SearchProfile) (*environment, error) {
 	root, err := os.MkdirTemp("", "minerva-eval-")
 	if err != nil {
 		return nil, errors.New("temp_create")
 	}
-	e := &environment{root: root, data: filepath.Join(root, "store"), profile: profile, active: map[model.GenerationKind]string{}, embedder: emb, strategy: model.StrategyHybridRRFV1}
+	e := &environment{root: root, data: filepath.Join(root, "store"), profile: profile, active: map[model.GenerationKind]string{}, embedder: emb, strategy: model.StrategyHybridRRFV1, reranker: rr, searchProfile: sp}
 	e.service, err = e.open(ctx, e.data)
 	if err != nil {
 		_ = os.RemoveAll(root)
@@ -163,6 +171,10 @@ func runCase(ctx context.Context, suite *Suite, c Case, profile string, r *Resul
 
 func measureSearch(ctx context.Context, e *environment, corpus Corpus, c Case, limit int, r *Result) error {
 	page, err := search(ctx, e, corpus, c.Query, limit)
+	r.Evidence = page.Evidence
+	if page.Evidence != nil {
+		r.SearchMS = &page.SearchMS
+	}
 	if err != nil {
 		return errors.New("search")
 	}

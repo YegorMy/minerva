@@ -16,7 +16,13 @@ import (
 	"aluna/minerva/embed/voyage"
 	"aluna/minerva/eval"
 	"aluna/minerva/model"
+	"aluna/minerva/rerank"
+	rrconfig "aluna/minerva/rerank/config"
 )
+
+const qwenQueryPrep = "Instruct: Given a query, retrieve relevant passages from conversation history that answer the query.\nQuery: "
+const qwenRevision = "885642d6b98742ea03b77a1673579c92ca961efd"
+const qwenWeights = "c0a6f22bbf4ce303bd3c333841bbcf5b8ebd3669495a457326a0515ad0fe0e46"
 
 // Configuration contains public model metadata and env-var NAMES, never keys.
 // The BGE profile is deliberately limited to the server contract we verified.
@@ -81,17 +87,25 @@ func configuredEmbedder(profile, path string) (embed.Embedder, *eval.EmbeddingRu
 	if cfg.APIKeyEnv != "" && !regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`).MatchString(cfg.APIKeyEnv) {
 		return nil, nil, errors.New("invalid key environment name")
 	}
-	if profile == eval.ProfileB3BGE {
+	if profile == eval.ProfileB3BGE || profile == eval.ProfileB3Qwen {
 		u, err := url.Parse(cfg.BaseURL)
 		if err != nil {
 			return nil, nil, errors.New("invalid local endpoint")
 		}
 		ip := net.ParseIP(u.Hostname())
 		if u.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback()) {
-			return nil, nil, errors.New("BGE endpoint must be loopback")
+			return nil, nil, errors.New("local embedding endpoint must be loopback")
 		}
 		if cfg.ServerVersion != "0.7.2" || !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(cfg.ModelRevision) || !model.ValidSHA256Hex(cfg.WeightsSHA256) {
-			return nil, nil, errors.New("BGE requires pinned checkpoint, weights and verified oMLX 0.7.2")
+			return nil, nil, errors.New("local profile requires pinned checkpoint, weights and verified oMLX 0.7.2")
+		}
+		if profile == eval.ProfileB3Qwen {
+			if cfg.Model != "Qwen3-Embedding-8B-4bit-DWQ" || cfg.ModelRevision != qwenRevision || cfg.WeightsSHA256 != qwenWeights {
+				return nil, nil, errors.New("Qwen requires the audited Qwen3-Embedding-8B-4bit-DWQ checkpoint and weights")
+			}
+			rev := "hf:mlx-community/Qwen3-Embedding-8B-4bit-DWQ@" + qwenRevision + ";weights:" + qwenWeights + ";4bit-DWQ-group64;omlx:0.7.2;usage-guard:40960-v1;input-runes:8192"
+			e, err := openaicompat.New(openaicompat.Config{BaseURL: cfg.BaseURL, Provider: "omlx-openai-compat@1", Model: cfg.Model, ModelRevision: rev, Dimensions: 4096, Normalized: true, Tokenizer: "qwen3@" + qwenRevision, MaxTokens: 40960, MaxInputRunes: 8192, TruncationTokens: 40960, QueryPrep: qwenQueryPrep, APIKeyEnv: cfg.APIKeyEnv})
+			return e, &eval.EmbeddingRunDetails{Adapter: "openaicompat@1", OutputDType: "float32-from-4bit-DWQ", InputTypePolicy: "fixed-instruction-query-only;documents-unprefixed;lasttoken-EOS", TruncationPolicy: "post-truncation-usage-strictly-below-40960", ServerVersion: cfg.ServerVersion, MetadataSource: "caller-declared; checkpoint, weights and server version are not remotely attested"}, err
 		}
 		revision := "hf:" + cfg.ModelRevision + ";weights:" + cfg.WeightsSHA256 + ";fp16;omlx:" + cfg.ServerVersion + ";usage-guard:8192-v1"
 		e, err := openaicompat.New(openaicompat.Config{BaseURL: cfg.BaseURL, Provider: "omlx-openai-compat@1", Model: cfg.Model, ModelRevision: revision, Dimensions: 1024, Normalized: true, Tokenizer: "xlm-roberta@" + cfg.ModelRevision, MaxTokens: 8192, MaxInputRunes: 4095, TruncationTokens: 8192, APIKeyEnv: cfg.APIKeyEnv})
@@ -105,6 +119,16 @@ func configuredEmbedder(profile, path string) (embed.Embedder, *eval.EmbeddingRu
 		return e, &eval.EmbeddingRunDetails{Adapter: "voyage@1", OutputDType: "float32", InputTypePolicy: "query-or-document-by-kind", TruncationPolicy: "server-truncation-false"}, err
 	}
 	return nil, nil, errors.New("profile does not accept an embedding configuration")
+}
+
+func configuredReranker(path string) (rerank.Reranker, error) {
+	s, err := rrconfig.Read(path)
+	if err != nil {
+		return nil, err
+	}
+	// This experiment admits only the audited local adapter. It deliberately
+	// offers no hosted override for candidate source-text transmission.
+	return rrconfig.New(s, rrconfig.Options{})
 }
 
 func writableReportParent(path string) error {

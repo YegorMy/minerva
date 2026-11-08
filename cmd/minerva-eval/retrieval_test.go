@@ -59,6 +59,53 @@ func TestSharedCLIAndExpectedManifestRoundTrip(t *testing.T) {
 	}
 }
 
+func TestRerankContractCLIAndQwenProfile(t *testing.T) {
+	for _, strategy := range []string{"rerank-v1", "dense-rerank-v1"} {
+		dir := filepath.Join(t.TempDir(), "rerank")
+		var out, stderr bytes.Buffer
+		args := []string{"--retrieval", "--profile", "B3-contract", "--strategy", strategy, "--suite", "../../testdata/eval/m0c/manifest.json", "--output", dir, "--silent"}
+		if code := run(context.Background(), args, &out, &stderr); code != 0 {
+			t.Fatalf("%d %s", code, stderr.String())
+		}
+		b, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var manifest eval.RunManifest
+		if json.Unmarshal(b, &manifest) != nil || manifest.Reranker == nil || manifest.Reranker.Provider != "fake" || manifest.SearchProfile == nil || manifest.SearchProfile.CandidatePolicy != strategy || manifest.RerankUsage == nil {
+			t.Fatalf("rerank manifest: %s", b)
+		}
+	}
+	e, details, err := configuredEmbedder(eval.ProfileB3Qwen, "../../testdata/eval/m0c/qwen-omlx.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := e.Profile()
+	if p.ID != "2afd74df745806cb952db777481bb1e5742a9352940ee392a4b637fc754f9810" {
+		t.Fatal("Qwen preregistered profile identity drift", p.ID)
+	}
+	if p.Validate() != nil || p.Dimensions != 4096 || p.MaxTokens != 40960 || p.QueryPrep != qwenQueryPrep || p.DocumentPrep != "" || !strings.Contains(p.ModelRevision, qwenWeights) || details.OutputDType != "float32-from-4bit-DWQ" {
+		t.Fatalf("Qwen profile %+v %+v", p, details)
+	}
+	for _, bad := range []embeddingSettings{
+		{BaseURL: "http://external.invalid/v1", Model: p.Model, ModelRevision: qwenRevision, WeightsSHA256: qwenWeights, ServerVersion: "0.7.2"},
+		{BaseURL: "http://127.0.0.1:1/v1", Model: p.Model, ModelRevision: strings.Repeat("0", 40), WeightsSHA256: qwenWeights, ServerVersion: "0.7.2"},
+	} {
+		path := filepath.Join(t.TempDir(), "bad.json")
+		b, _ := json.Marshal(bad)
+		if err := os.WriteFile(path, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := configuredEmbedder(eval.ProfileB3Qwen, path); err == nil {
+			t.Fatal("unaudited Qwen configuration accepted")
+		}
+	}
+	rr, err := configuredReranker("../../testdata/rerank/bge-reranker-omlx.example.json")
+	if err != nil || rr.Profile().ID != "9fb994eb1bedbffdc900f64f1c4284eb2b575d5e13edb7c444e6c9ffc1f1c068" {
+		t.Fatal("reranker freeze identity drift", err)
+	}
+}
+
 func TestEmbeddingConfigurationIsExplicitAndDoesNotStoreKey(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")

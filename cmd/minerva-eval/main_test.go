@@ -34,6 +34,14 @@ func TestHelpAndInvalidInvocationWithoutSideEffects(t *testing.T) {
 		{"unknown-strategy", []string{"--retrieval", "--profile", "B3-contract", "--strategy", "private-secret-value"}, 2},
 		{"strategy-help", []string{"--strategy", "dense-only-v1", "--help"}, 0},
 		{"strategy-short-help", []string{"--strategy", "dense-only-v1", "-h"}, 0},
+		{"rerank-help", []string{"--strategy", "rerank-v1", "--reranker-config", "absent", "--help"}, 0},
+		{"rerank-short-help", []string{"--strategy", "dense-rerank-v1", "--reranker-config", "absent", "-h"}, 0},
+		{"qwen-help", []string{"--profile", "B3-qwen", "--embedding-config", "absent", "--help"}, 0},
+		{"qwen-short-help", []string{"--profile", "B3-qwen", "-h"}, 0},
+		{"rerank-with-B1", []string{"--retrieval", "--profile", "B1", "--strategy", "rerank-v1"}, 2},
+		{"reranker-on-contract", []string{"--retrieval", "--profile", "B3-contract", "--strategy", "rerank-v1", "--reranker-config", "absent"}, 2},
+		{"reranker-unselected", []string{"--retrieval", "--profile", "B3-voyage", "--strategy", "dense-only-v1", "--embedding-config", "absent", "--chunks", "absent", "--reranker-config", "absent"}, 2},
+		{"reranker-missing", []string{"--retrieval", "--profile", "B3-voyage", "--strategy", "rerank-v1", "--embedding-config", "absent", "--chunks", "absent"}, 2},
 		{"unknown", []string{"--private-secret-value"}, 2}, {"missing", nil, 2},
 		{"profile", []string{"--profile", "private-secret-value"}, 2},
 		{"empty-profile", []string{"--profile", ""}, 2},
@@ -66,6 +74,9 @@ func TestHelpAndInvalidInvocationWithoutSideEffects(t *testing.T) {
 			}
 			if tc.code == 0 && !strings.Contains(out.String(), "auto-v1 is refused") {
 				t.Fatal("help omitted fixed evaluation strategy policy")
+			}
+			if tc.code == 0 && (!strings.Contains(out.String(), "--reranker-config") || !strings.Contains(out.String(), "B3-qwen") || !strings.Contains(out.String(), "canonical candidate text")) {
+				t.Fatal("help omitted reranker/Qwen policy")
 			}
 		})
 	}

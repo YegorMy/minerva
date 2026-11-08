@@ -1,0 +1,7 @@
+{
+  "base_url": "http://127.0.0.1:3999/v1",
+  "model": "Qwen3-Embedding-8B-4bit-DWQ",
+  "model_revision": "885642d6b98742ea03b77a1673579c92ca961efd",
+  "weights_sha256": "c0a6f22bbf4ce303bd3c333841bbcf5b8ebd3669495a457326a0515ad0fe0e46",
+  "server_version": "0.7.2"
+}

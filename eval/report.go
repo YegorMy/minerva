@@ -35,6 +35,9 @@ type IndexBuild struct {
 }
 
 type Result struct {
+	RankMetrics        map[int]Metrics             `json:"rank_metrics,omitempty"`
+	SearchMS           *float64                    `json:"search_ms,omitempty"`
+	RerankDiagnostic   *RerankDiagnostic           `json:"rerank,omitempty"`
 	PriorityDiagnostic *PriorityDiagnostic         `json:"identifier_priority,omitempty"`
 	AbsentSupport      bool                        `json:"absent_support,omitempty"`
 	EmptyResponse      *bool                       `json:"empty_response,omitempty"`
@@ -61,6 +64,9 @@ type Result struct {
 }
 
 type RunManifest struct {
+	Reranker        *model.RerankerProfile  `json:"reranker_profile,omitempty"`
+	SearchProfile   *model.SearchProfile    `json:"search_profile,omitempty"`
+	RerankUsage     *model.RerankUsage      `json:"rerank_usage,omitempty"`
 	Strategy        model.SearchStrategy    `json:"strategy,omitempty"`
 	ProviderDetails *EmbeddingRunDetails    `json:"provider_details,omitempty"`
 	Mode            string                  `json:"mode,omitempty"`
@@ -170,6 +176,9 @@ func (r Report) Markdown() string {
 	}
 	if r.Manifest.Strategy == model.StrategyDenseIdentifierPriorityV1 {
 		writePriorityMarkdown(&b, r.Cases)
+	}
+	if rerankStrategy(r.Manifest.Strategy) && r.Manifest.Profile != ProfileB3Contract {
+		writeRerankMarkdown(&b, r.Cases)
 	}
 	b.WriteString("\nLimits and unmeasured work:\n\n")
 	for _, l := range r.Manifest.Limitations {
