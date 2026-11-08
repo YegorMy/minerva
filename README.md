@@ -120,6 +120,14 @@ the leaf is left unset and an `active_leaf_unknown` warning is reported. Content
 shapes the importer does not understand are kept as raw parts with an
 `unsupported_content` warning. The export format is unversioned and may change.
 
+Voice messages: since importer version 2, the transcript of an `audio_transcription`
+part is stored as that part's canonical text, so it can be searched, projected and
+cited like typed text.
+
+**Migrating a store imported with the earlier importer:**
+1. Re-import the same export. Events with transcripts get a new revision carrying the text. Earlier revisions stay readable, and other events are unchanged.
+2. Rebuild the lexical index with `index rebuild`, then rebuild evidence with `evidence build`. Projection version 2 has a new profile ID, so stores still on the old lexical or evidence profile are refused until they are rebuilt.
+
 ### Search your ChatGPT export semantically
 
 After importing, build the evidence index and search it from the terminal. The
