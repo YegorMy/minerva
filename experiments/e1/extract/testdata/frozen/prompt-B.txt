@@ -1,0 +1,2 @@
+Granularity: NARRATIVE records.
+Each record covers one coherent exchange or topic thread: group the claims that belong together (what was discussed, who said what, conditions, outcome and dates) into one short self-contained paragraph. A conversation often yields two to five such records, but that is only typical: never drop an independent detail to stay within any number; start another record instead. Do not merge unrelated threads into one record.

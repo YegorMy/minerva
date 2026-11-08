@@ -1,0 +1,622 @@
+package extract
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"aluna/minerva/experiments/e1/artifact"
+	"aluna/minerva/model"
+	"aluna/minerva/runner"
+)
+
+type fakeBackend struct {
+	mu    sync.Mutex
+	calls int
+	kind  string
+	fn    func(n int, input string) runner.Completion
+}
+
+func (f *fakeBackend) Profile() runner.Profile {
+	k := f.kind
+	if k == "" {
+		k = "openai-compatible"
+	}
+	return runner.Profile{Kind: k, BaseURL: "http://127.0.0.1:9", Model: "gpt-6-luna", ModelRevision: "r", JSONSchemaMode: runner.SchemaModeNone,
+		MaxOutputTokens: 1000, AdapterVersion: "fake"}
+}
+
+func (f *fakeBackend) Generate(_ context.Context, req runner.Request) runner.Completion {
+	f.mu.Lock()
+	f.calls++
+	n := f.calls
+	f.mu.Unlock()
+	return f.fn(n, req.Input)
+}
+
+func (f *fakeBackend) Calls() int { f.mu.Lock(); defer f.mu.Unlock(); return f.calls }
+
+func i64p(v int64) *int64 { return &v }
+
+type src struct {
+	EventID string `json:"event_id"`
+	Quote   string `json:"quote"`
+}
+
+type rec struct {
+	Text        string  `json:"text"`
+	Basis       string  `json:"basis"`
+	RecordKind  string  `json:"record_kind"`
+	Subject     string  `json:"subject"`
+	Attribution string  `json:"attribution"`
+	Scope       string  `json:"scope"`
+	ValidFrom   *string `json:"valid_from"`
+	ValidTo     *string `json:"valid_to"`
+	Sources     []src   `json:"sources"`
+}
+
+func mk(basis string, from *string, ss ...src) rec {
+	return rec{Text: "t", Basis: basis, RecordKind: "fact", Subject: "s", Attribution: "user", Sources: ss, ValidFrom: from}
+}
+
+func okUsage() runner.Usage {
+	return runner.Usage{ProviderRequests: i64p(1), InputTokens: i64p(1000), OutputTokens: i64p(200), CacheReadTokens: i64p(0), ReasoningTokens: i64p(0)}
+}
+
+func respond(recs ...rec) runner.Completion {
+	b, _ := json.Marshal(map[string]any{"records": recs})
+	return runner.Completion{Status: runner.StatusOK, Content: b, Usage: okUsage(), ActualModel: "gpt-6-luna-x"}
+}
+
+// smart answers both test conversations deterministically.
+func smart(_ int, input string) runner.Completion {
+	if strings.Contains(input, `"conv-11"`) {
+		return respond(mk("reported", nil, src{"e01#1/0", "orchard-core"}))
+	}
+	bad := "2026-02-30"
+	return respond(
+		mk("reported", nil, src{"e05#1/0", "I use pnpm everywhere"}),
+		mk("inferred", nil, src{"e05#1/0", "No Yarn"}, src{"e05#1/0", "firm rule"}),
+		mk("inferred", nil, src{"e05#1/0", "No Yarn"}, src{"e03#1/0", "Bundle size isn't a concern"}),
+		mk("reported", nil, src{"e05#1/0", "text that is not there"}),
+		mk("reported", &bad, src{"e05#1/0", "No Yarn"}),
+		mk("reported", nil, src{"e05#1/0", "pnpm"}, src{"e05#1/0", "pnpm"}),
+	)
+}
+
+type env struct {
+	dir, exportDir, runDir, freezePath string
+	fz                                 Freeze
+}
+
+func copyFile(t *testing.T, from, to string) {
+	t.Helper()
+	b, err := os.ReadFile(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(to, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func fileRef(t *testing.T, dir, rel string) FileRef {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return FileRef{Path: rel, SHA256: artifact.SHA256Hex(b)}
+}
+
+const settingsJSON = `{"provider":"openai-compatible","base_url":"http://127.0.0.1:9","model":"gpt-6-luna","model_revision":"r","temperature":null,"max_output_tokens":1000,"schema_mode":"none","token_limit_param":"","reasoning_effort":"","api_key_env":""}`
+
+func setup(t *testing.T, mut func(*Freeze)) *env {
+	t.Helper()
+	d := t.TempDir()
+	e := &env{dir: d, exportDir: filepath.Join(d, "export"), runDir: filepath.Join(d, "run")}
+	for _, f := range []string{"common.txt", "prompt-A.txt", "prompt-B.txt", "schema.json", "input-format.md"} {
+		copyFile(t, filepath.Join("testdata", "frozen", f), filepath.Join(d, "frozen", f))
+	}
+	copyFile(t, "testdata/price-table.json", filepath.Join(d, "price-table.json"))
+	if err := os.WriteFile(filepath.Join(d, "settings.json"), []byte(settingsJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// export from both test conversations as one list
+	var list []json.RawMessage
+	for _, n := range []string{"conv-02", "conv-11"} {
+		b, _ := os.ReadFile("testdata/" + n + ".json")
+		if n == "conv-11" { // both synthetic sets use e01..: give the second distinct source events
+			var c map[string]any
+			json.Unmarshal(b, &c)
+			for _, ev := range c["events"].([]any) {
+				m := ev.(map[string]any)
+				m["event"] = "k" + m["event"].(string)
+			}
+			b, _ = json.Marshal(c)
+		}
+		list = append(list, b)
+	}
+	lb, _ := json.Marshal(list)
+	in := filepath.Join(d, "convs.json")
+	os.WriteFile(in, lb, 0o644)
+	if _, err := ExportJSON(ExportJSONOptions{InPath: in, OutDir: e.exportDir, SnapshotID: "snap1"}); err != nil {
+		t.Fatal(err)
+	}
+	e.fz = Freeze{Schema: FreezeSchema, Stage: "w2", PriceKey: "openai/gpt-6-luna", BackendProfileID: "luna-1",
+		RunnerSettings: fileRef(t, d, "settings.json"),
+		Prompts:        Prompts{Common: fileRef(t, d, "frozen/common.txt"), ArmA: fileRef(t, d, "frozen/prompt-A.txt"), ArmB: fileRef(t, d, "frozen/prompt-B.txt")},
+		ResponseSchema: fileRef(t, d, "frozen/schema.json"), InputFormat: fileRef(t, d, "frozen/input-format.md"),
+		AttemptPolicy: AttemptPolicy{MaxAttemptsPerTask: 2}, Limits: CallLimits{TimeoutMS: 5000, MaxOutputTokens: 1000},
+		Replication: []Replication{}, PriceTable: fileRef(t, d, "price-table.json"),
+		Budget: Budget{LedgerPath: "ledger.jsonl", CeilingUSD: "1"}}
+	if mut != nil {
+		mut(&e.fz)
+	}
+	e.writeFreeze(t)
+	return e
+}
+
+func (e *env) writeFreeze(t *testing.T) {
+	t.Helper()
+	b, err := artifact.Marshal(e.fz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.freezePath = filepath.Join(e.dir, "freeze.json")
+	if err := os.WriteFile(e.freezePath, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *env) opts(be runner.Backend) Options {
+	return Options{ExportDir: e.exportDir, RunDir: e.runDir, FreezePath: e.freezePath, Arm: "A", Backend: be, Concurrency: 2}
+}
+
+func (e *env) ledger() *artifact.Ledger {
+	return artifact.OpenLedger(filepath.Join(e.dir, "ledger.jsonl"))
+}
+
+func TestExportJSONWireMatchesFrozenInput(t *testing.T) {
+	for _, n := range []string{"conv-02", "conv-11"} {
+		out := filepath.Join(t.TempDir(), "ex")
+		if _, err := ExportJSON(ExportJSONOptions{InPath: "testdata/" + n + ".json", OutDir: out, SnapshotID: "s"}); err != nil {
+			t.Fatal(err)
+		}
+		ex, err := artifact.ReadExport(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seg := ex.Manifest.Contexts[0].Segments[0]
+		got, _ := ex.WireInput(seg)
+		want, _ := os.ReadFile("testdata/" + n + ".input.txt")
+		if string(got) != string(want) {
+			t.Fatalf("%s: wire bytes differ", n)
+		}
+		als, _ := ex.Aliases(seg)
+		if als[0].EventID != "e01" || als[0].Revision != 1 || als[0].Alias != "e01#1/0" {
+			t.Fatalf("%+v", als[0])
+		}
+	}
+	if _, err := ExportJSON(ExportJSONOptions{InPath: "testdata/conv-02.json", OutDir: t.TempDir() + "/x", SnapshotID: ""}); err == nil {
+		t.Fatal("empty snapshot id accepted")
+	}
+}
+
+func TestHappyPath(t *testing.T) {
+	e := setup(t, nil)
+	be := &fakeBackend{fn: smart}
+	rep, err := Run(context.Background(), e.opts(be))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Tasks != 2 || rep.OK != 2 || be.Calls() != 2 {
+		t.Fatalf("%+v", rep)
+	}
+	s, err := Summarize(e.runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Admitted != 5 || s.RejectedByReason["citation_unresolved"] != 1 || s.RejectedByReason["invalid_date"] != 1 || s.Flagged != 1 ||
+		s.AcceptedTasks != 2 || s.BundleErrors != 0 || s.ByStatus["ok"] != 2 {
+		t.Fatalf("%+v", s)
+	}
+	if s.InputTokens.Known != 2000 || s.Providers["openai"].UnknownCost != 0 || s.TotalKnownUSD == "0" {
+		t.Fatalf("%+v", s)
+	}
+	sb, _ := json.Marshal(s)
+	if strings.Contains(string(sb), "pnpm") || strings.Contains(string(sb), "orchard") {
+		t.Fatal("summary leaks record text")
+	}
+	// ledger: settled, nothing open
+	tot, _ := e.ledger().Totals()
+	if tot.OpenCount != 0 || tot.SettledCount != 2 || tot.Settled == 0 {
+		t.Fatalf("%+v", tot)
+	}
+	// records: offsets resolve to the quote, flags and indices as designed
+	ex, _ := artifact.ReadExport(e.exportDir)
+	st, _ := artifact.ReadJournal(e.runDir)
+	var found bool
+	for _, id := range st.Order {
+		ts := st.Tasks[id]
+		b, err := artifact.LoadAttemptBundle(e.runDir, ts.Finished[ts.Accepted])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ts.Started[0].SegmentID != "conv-02" {
+			continue
+		}
+		found = true
+		var idx []int
+		for _, r := range b.Records {
+			idx = append(idx, r.RecordIndex)
+		}
+		if len(idx) != 4 || idx[0] != 0 || idx[1] != 1 || idx[2] != 2 || idx[3] != 5 {
+			t.Fatalf("record indices %v", idx)
+		}
+		r0 := b.Records[0]
+		c := r0.Citations[0]
+		_, seg, _ := ex.Segment("conv-02")
+		als, _ := ex.Aliases(seg)
+		var canon []byte
+		for _, a := range als {
+			if a.EventID == c.EventID {
+				canon, _ = ex.Canonical(a.CanonicalTextSHA256)
+			}
+		}
+		if string(canon[c.Start:c.End]) != "I use pnpm everywhere" || c.Revision != 1 || c.PartIndex != 0 {
+			t.Fatalf("%+v", c)
+		}
+		if len(b.Records[1].Flags) != 1 || b.Records[1].Flags[0] != artifact.FlagInferenceSourceCount || len(b.Records[2].Flags) != 0 {
+			t.Fatalf("flags %+v %+v", b.Records[1].Flags, b.Records[2].Flags)
+		}
+		last := b.Records[3]
+		if len(last.Citations) != 1 {
+			t.Fatalf("duplicate citations not collapsed: %+v", last.Citations)
+		}
+		var pv artifact.Provenance
+		for _, p := range b.Provenance {
+			if p.UnitID == last.UnitID {
+				pv = p
+			}
+		}
+		if pv.DuplicateCount != 1 || len(pv.OriginalSourceIndices) != 2 || pv.ExtraMatchCount < 1 {
+			t.Fatalf("%+v", pv)
+		}
+	}
+	if !found {
+		t.Fatal("conv-02 task missing")
+	}
+	// second invocation does nothing
+	be2 := &fakeBackend{fn: smart}
+	rep, err = Run(context.Background(), e.opts(be2))
+	if err != nil || be2.Calls() != 0 || rep.AlreadyAccepted != 2 {
+		t.Fatalf("%+v %v", rep, err)
+	}
+}
+
+func TestReplicateIsNotResume(t *testing.T) {
+	e := setup(t, nil)
+	be := &fakeBackend{fn: smart}
+	if _, err := Run(context.Background(), e.opts(be)); err != nil {
+		t.Fatal(err)
+	}
+	// a different replication schedule is a different run descriptor: refused on this directory
+	e.fz.Replication = []Replication{{SegmentID: "conv-11", ReplicateIDs: []string{"r0", "r1"}}}
+	e.writeFreeze(t)
+	if _, err := Run(context.Background(), e.opts(be)); err == nil {
+		t.Fatal("changed freeze accepted on an existing run")
+	}
+	// in a fresh run directory the schedule creates a separate task per replicate
+	e2 := setup(t, func(f *Freeze) {
+		f.Replication = []Replication{{SegmentID: "conv-11", ReplicateIDs: []string{"r0", "r1"}}}
+	})
+	be2 := &fakeBackend{fn: smart}
+	rep, err := Run(context.Background(), e2.opts(be2))
+	if err != nil || rep.Tasks != 3 || be2.Calls() != 3 {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	if rep, err = Run(context.Background(), e2.opts(be2)); err != nil || be2.Calls() != 3 || rep.AlreadyAccepted != 3 {
+		t.Fatalf("%+v %v", rep, err)
+	}
+}
+
+// crashAfterFailure leaves a journal with a failed attempt and a dangling started row.
+func crashAfterFailure(t *testing.T, e *env) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	be := &fakeBackend{fn: func(n int, _ string) runner.Completion {
+		cancel() // stop the run after the first call, as a crash would
+		return runner.Completion{Status: runner.StatusFailed, ErrorCode: runner.CodeTransport, Usage: runner.Usage{ProviderRequests: i64p(1)}}
+	}}
+	o := e.opts(be)
+	o.Concurrency = 1
+	Run(ctx, o)
+	st, err := artifact.ReadJournal(e.runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := st.Tasks[st.Order[0]].Started[0]
+	aid, _ := artifact.HashArray("e1-attempt/1", first.TaskID, 1)
+	second := first
+	second.AttemptID = aid
+	j, err := artifact.OpenJournal(e.runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.AppendStarted(second); err != nil {
+		t.Fatal(err)
+	}
+	j.Close()
+}
+
+func TestResumeDanglingBecomesUnknownAndConsumesAttempt(t *testing.T) {
+	// 3 attempts allowed: failed, dangling->unknown, then a fresh ok.
+	e := setup(t, func(f *Freeze) { f.AttemptPolicy.MaxAttemptsPerTask = 3 })
+	crashAfterFailure(t, e)
+	be := &fakeBackend{fn: smart}
+	rep, err := Run(context.Background(), e.opts(be))
+	if err != nil || rep.ResolvedDangling != 1 || rep.OK != 2 {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	st, _ := artifact.ReadJournal(e.runDir)
+	var statuses []string
+	var task *artifact.TaskState
+	for _, id := range st.Order {
+		if len(st.Tasks[id].Started) == 3 {
+			task = st.Tasks[id]
+		}
+	}
+	if task == nil {
+		t.Fatal("no task with 3 attempts")
+	}
+	for _, a := range task.Started {
+		f := task.Finished[a.AttemptID]
+		statuses = append(statuses, string(f.Status)+"/"+f.Detail)
+	}
+	if strings.Join(statuses, ",") != "cancelled/,unknown/unresolved_after_restart,ok/" {
+		t.Fatalf("%v", statuses)
+	}
+	if f := task.Finished[task.Started[1].AttemptID]; f.ErrorCode != "unknown_outcome" || f.Cost.UnknownReason == nil {
+		t.Fatalf("%+v", f)
+	}
+	if st.Torn != nil || len(st.Dangling()) != 0 {
+		t.Fatal("journal not clean")
+	}
+}
+
+func TestResumeUnknownExhaustsAttemptBudget(t *testing.T) {
+	e := setup(t, nil) // 2 attempts: failed + unknown use both
+	crashAfterFailure(t, e)
+	be := &fakeBackend{fn: smart}
+	o := e.opts(be)
+	rep, err := Run(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Exhausted != 1 || rep.ResolvedDangling != 1 {
+		t.Fatalf("%+v", rep)
+	}
+	s, _ := Summarize(e.runDir)
+	if s.AcceptedTasks != 1 { // only the other segment
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestLedgerCeilingBlocksDispatch(t *testing.T) {
+	e := setup(t, func(f *Freeze) { f.Budget.CeilingUSD = "0.0001" })
+	be := &fakeBackend{fn: smart}
+	rep, err := Run(context.Background(), e.opts(be))
+	if !errors.Is(err, artifact.ErrCeiling) || be.Calls() != 0 || !rep.BudgetBlocked {
+		t.Fatalf("%+v %v calls=%d", rep, err, be.Calls())
+	}
+	st, _ := artifact.ReadJournal(e.runDir)
+	if len(st.Order) != 0 {
+		t.Fatal("attempt_started written without a reservation")
+	}
+}
+
+func TestOtherStagesShareTheCeiling(t *testing.T) {
+	e := setup(t, nil)
+	l := e.ledger()
+	rid, _ := artifact.ReservationID("other", "x")
+	if err := l.Reserve(artifact.Reservation{ReservationID: rid, Stage: "w1b", Provider: "openai", Model: "m", Amount: artifact.MustMoney("0.99999")}, artifact.MustMoney("1")); err != nil {
+		t.Fatal(err)
+	}
+	be := &fakeBackend{fn: smart}
+	if _, err := Run(context.Background(), e.opts(be)); !errors.Is(err, artifact.ErrCeiling) || be.Calls() != 0 {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestTornJournalTailRepaired(t *testing.T) {
+	e := setup(t, nil)
+	if _, err := Run(context.Background(), e.opts(&fakeBackend{fn: smart})); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := os.OpenFile(filepath.Join(e.runDir, artifact.JournalName), os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(`{"schema":"e1-extraction-journal/2","type":"attempt_st`)
+	f.Close()
+	be := &fakeBackend{fn: smart}
+	rep, err := Run(context.Background(), e.opts(be))
+	if err != nil || rep.TornTail == nil || be.Calls() != 0 || rep.AlreadyAccepted != 2 {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	if _, err := os.Stat(filepath.Join(e.runDir, artifact.DiagName)); err != nil {
+		t.Fatal("no diagnostics written")
+	}
+}
+
+func TestRunMismatchRefused(t *testing.T) {
+	e := setup(t, nil)
+	if _, err := Run(context.Background(), e.opts(&fakeBackend{fn: smart})); err != nil {
+		t.Fatal(err)
+	}
+	e.fz.AttemptPolicy.MaxAttemptsPerTask = 5
+	e.writeFreeze(t)
+	be := &fakeBackend{fn: smart}
+	if _, err := Run(context.Background(), e.opts(be)); err == nil || be.Calls() != 0 {
+		t.Fatalf("freeze change accepted: %v", err)
+	}
+	// arm switch on the same directory is refused too
+	e2 := setup(t, nil)
+	Run(context.Background(), e2.opts(&fakeBackend{fn: smart}))
+	o := e2.opts(&fakeBackend{fn: smart})
+	o.Arm = "B"
+	if _, err := Run(context.Background(), o); err == nil {
+		t.Fatal("arm change accepted")
+	}
+}
+
+func TestFreezeRejectsUnfrozenInputsAndHosted(t *testing.T) {
+	e := setup(t, nil)
+	p := filepath.Join(e.dir, "frozen", "prompt-A.txt")
+	os.WriteFile(p, []byte("changed"), 0o644)
+	if _, err := LoadFreeze(e.freezePath); err == nil {
+		t.Fatal("changed prompt accepted")
+	}
+	e = setup(t, nil)
+	hosted := strings.Replace(settingsJSON, "http://127.0.0.1:9", "https://api.example.com/v1", 1)
+	os.WriteFile(filepath.Join(e.dir, "settings.json"), []byte(hosted), 0o644)
+	e.fz.RunnerSettings = fileRef(t, e.dir, "settings.json")
+	e.writeFreeze(t)
+	o := e.opts(nil)
+	if _, err := Run(context.Background(), o); !errors.Is(err, runner.ErrHosted) {
+		t.Fatalf("hosted guard: %v", err)
+	}
+	// a freeze that pins a different hash than the frozen one is refused even if self-consistent
+	e = setup(t, nil)
+	os.WriteFile(filepath.Join(e.dir, "frozen", "common.txt"), []byte("x"), 0o644)
+	e.fz.Prompts.Common = fileRef(t, e.dir, "frozen/common.txt")
+	e.writeFreeze(t)
+	if _, err := LoadFreeze(e.freezePath); err == nil {
+		t.Fatal("non-frozen common prompt accepted")
+	}
+}
+
+func TestSubscriptionBackend(t *testing.T) {
+	e := setup(t, func(f *Freeze) { f.PriceKey = "anthropic/claude-haiku-5-5"; f.Budget.SubscriptionMaxCallsPerStage = 1 })
+	be := &fakeBackend{kind: "claude-cli", fn: func(n int, in string) runner.Completion {
+		c := smart(n, in)
+		c.Diagnostics.Detail = "cli_reported_usd_equivalent=0.0123"
+		return c
+	}}
+	o := e.opts(be)
+	o.Concurrency = 1
+	rep, err := Run(context.Background(), o)
+	if !errors.Is(err, artifact.ErrCallCap) || !rep.BudgetBlocked {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	tot, _ := e.ledger().Totals()
+	if tot.Subscription.Calls != 1 || tot.Settled != 0 || tot.OpenCount != 0 || tot.Subscription.InputTokens != 1000 || tot.Subscription.CLIEquivalentKnown.String() != "0.0123" {
+		t.Fatalf("%+v", tot)
+	}
+	st, _ := artifact.ReadJournal(e.runDir)
+	for _, id := range st.Order {
+		for _, f := range st.Tasks[id].Finished {
+			if f.Cost.UnknownReason == nil || *f.Cost.UnknownReason != "subscription_billing" || f.Cost.DerivedUSD != nil {
+				t.Fatalf("%+v", f.Cost)
+			}
+		}
+	}
+	s, _ := Summarize(e.runDir)
+	if s.Providers["anthropic"].SubscriptionCalls != 1 || s.TotalUnknownCostAtt != 0 {
+		t.Fatalf("%+v", s.Providers)
+	}
+}
+
+func TestFailuresAndUnknownKeepReservation(t *testing.T) {
+	e := setup(t, nil)
+	be := &fakeBackend{fn: func(n int, _ string) runner.Completion {
+		return runner.Completion{Status: runner.StatusUnknown, ErrorCode: runner.CodeUnknownOutcome} // usage unknown
+	}}
+	rep, err := Run(context.Background(), e.opts(be))
+	if err != nil || rep.Unknown != 4 || rep.Exhausted != 2 {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	tot, _ := e.ledger().Totals()
+	if tot.OpenCount != 4 || tot.Settled != 0 {
+		t.Fatalf("unknown outcomes must keep their reservation: %+v", tot)
+	}
+	s, _ := Summarize(e.runDir)
+	if s.TotalUnknownCostAtt != 4 || s.ByErrorCode["unknown_outcome"] != 4 {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestSchemaViolationIsAWholeAttemptFailure(t *testing.T) {
+	e := setup(t, func(f *Freeze) { f.AttemptPolicy.MaxAttemptsPerTask = 1 })
+	be := &fakeBackend{fn: func(int, string) runner.Completion {
+		return runner.Completion{Status: runner.StatusOK, Content: []byte(`{"records":[{"text":"x"}]}`), Usage: okUsage()}
+	}}
+	rep, err := Run(context.Background(), e.opts(be))
+	if err != nil || rep.Failed != 2 {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	s, _ := Summarize(e.runDir)
+	if s.Admitted != 0 || s.ByErrorCode["schema_violation"] != 2 {
+		t.Fatalf("%+v", s)
+	}
+	// cost still derived and settled: the call was made
+	tot, _ := e.ledger().Totals()
+	if tot.SettledCount != 2 || tot.OpenCount != 0 {
+		t.Fatalf("%+v", tot)
+	}
+}
+
+func TestAdmitEdgeCases(t *testing.T) {
+	text := []byte("xx aaaa é yy")
+	h := artifact.SHA256Hex(text)
+	aliases := map[string]artifact.Alias{
+		"w1": {Alias: "w1", EventID: "e1", Revision: 3, PartIndex: 2, SliceStart: 3, SliceEnd: len(text) - 3, CanonicalTextSHA256: h},
+		"w2": {Alias: "w2", EventID: "e2", Revision: 1, PartIndex: 0, SliceStart: 0, SliceEnd: 2, CanonicalTextSHA256: h},
+	}
+	canon := func(string) ([]byte, error) { return text, nil }
+	meta := TaskMeta{TaskID: strings.Repeat("a", 64), AttemptID: "a1", Arm: "A", ReplicateID: "r0", SnapshotID: "s", ContextID: "c", SegmentID: "g"}
+	pay := func(rs ...rec) []byte { b, _ := json.Marshal(map[string]any{"records": rs}); return b }
+
+	// overlapping matches: first is used, the rest counted
+	adm, err := Admit(pay(mk("reported", nil, src{"w1", "aa"})), meta, aliases, canon)
+	if err != nil || len(adm.Records) != 1 {
+		t.Fatal(err)
+	}
+	c := adm.Records[0].Citations[0]
+	if c != (model.SpanRef{EventID: "e1", Revision: 3, PartIndex: 2, Start: 3, End: 5}) || adm.Provenance[0].ExtraMatchCount != 2 {
+		t.Fatalf("%+v %+v", c, adm.Provenance[0])
+	}
+	// multibyte quote: offsets are bytes
+	adm, _ = Admit(pay(mk("reported", nil, src{"w1", "é"})), meta, aliases, canon)
+	if c := adm.Records[0].Citations[0]; string(text[c.Start:c.End]) != "é" || c.End-c.Start != 2 {
+		t.Fatalf("%+v", c)
+	}
+	// a quote outside the alias slice does not resolve (w2 slice is "xx")
+	adm, _ = Admit(pay(mk("reported", nil, src{"w2", "aaaa"}), mk("reported", nil, src{"nope", "xx"}), mk("reported", nil, src{"w2", "xx"}, src{"w1", "zzz"})), meta, aliases, canon)
+	if len(adm.Records) != 0 || len(adm.Rejected) != 3 || adm.Rejected[2].Index != 2 || adm.Rejected[0].ReasonCode != artifact.ReasonCitationUnresolved {
+		t.Fatalf("%+v", adm)
+	}
+	// inferred: two distinct events are fine, same event twice (even different revisions of nothing) flags
+	adm, _ = Admit(pay(mk("inferred", nil, src{"w1", "aa"}, src{"w2", "xx"}), mk("inferred", nil, src{"w1", "aa"}, src{"w1", "é"})), meta, aliases, canon)
+	if len(adm.Records) != 2 || len(adm.Records[0].Flags) != 0 || len(adm.Records[1].Flags) != 1 || adm.Flagged != 1 {
+		t.Fatalf("%+v", adm)
+	}
+	// dates
+	for from, ok := range map[string]bool{"2026-03-02": true, "2026-03-02T10:00:00Z": true, "2026-02-29": false, "tomorrow": false} {
+		f := from
+		adm, _ = Admit(pay(mk("reported", &f, src{"w1", "aa"})), meta, aliases, canon)
+		if (len(adm.Records) == 1) != ok {
+			t.Errorf("%s: admitted=%d", from, len(adm.Records))
+		}
+		if !ok && adm.Rejected[0].ReasonCode != artifact.ReasonInvalidDate {
+			t.Errorf("%s: %+v", from, adm.Rejected)
+		}
+	}
+}
