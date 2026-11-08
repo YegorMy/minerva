@@ -154,6 +154,15 @@ quote, err := svc.OpenSpan(ctx, auth, res.Hits[0].Spans[0]) // hits carry refs, 
 
 An empty `Projection` selects the pinned default. Exact, lexical and vector routes are fused; an unavailable or failed route is reported in `Coverage.Routes` and does not hide other routes' hits. Without `WithEmbedder` (and with `minerva.New`, which has no embedder) vector builds fail and the vector route is unavailable. M0b limits: no `Provider`/`Role` filters, no continuation, output budget counts UTF-8 bytes (`utf8-bytes@1`). See `internal/retrieval/README.md`.
 
+### Embedding adapters
+
+Two stdlib-only `embed.Embedder` implementations. Both reject over-long input locally (never truncate), add no prefixes (retrieval applies `QueryPrep`/`DocumentPrep`), return vectors unaltered, never follow redirects, and keep input text, response bodies and key values out of errors. API keys are read from a named environment variable at `New`; errors name the variable only.
+
+- `embed/openaicompat` - any OpenAI-compatible `POST {BaseURL}/embeddings` server (first target: a local oMLX serving `bge-m3-mlx-fp16`, e.g. `BaseURL: "http://127.0.0.1:3999/v1"`). Required config: `BaseURL`, `Provider`, `Model`, `ModelRevision` (exact checkpoint identity), `Dimensions`, `Tokenizer`, `MaxTokens`, `MaxInputRunes`; optional `Normalized`, `QueryPrep`, `DocumentPrep`, `MaxBatchInputs` (64), `MaxBatchBytes` (256 KiB), `Timeout` (60s), `MaxRetries` (2), `APIKeyEnv`. Neither `truncation` nor `dimensions` is sent: oMLX 0.7.2 silently truncates by default and embeds past the model's position limit with `truncation:false`, so `MaxInputRunes` is the only safe guard.
+- `embed/voyage` - hosted Voyage AI (`voyage-4`). Config: `Model`, `Dimensions` (sent as `output_dimension`), optional `BaseURL`, `APIKeyEnv` (default `VOYAGE_API_KEY`, required), `MaxInputRunes` (32000), `MaxBatchInputs` (128, max 1000), `MaxBatchBytes` (512 KiB), `Timeout`, `MaxRetries` (3). Sends `input_type` from the embed kind and `truncation:false`. The profile revision is the constant `upstream-unpinned` because the hosted model can change under the same name. **Voyage sends text to a hosted service: use it only on synthetic data unless the owner approves a specific subset.**
+
+Retries (network errors, 429, 500, 502, 503, 504) use exponential backoff from 500ms capped at 30s and honour `Retry-After`; cancellation returns `ctx.Err()`. `Usage.InputTokens` is nil whenever any batch reports no token count.
+
 ## Development
 
 ```sh
