@@ -37,7 +37,11 @@ func TestParse(t *testing.T) {
 		{"array", `[]`, runner.ErrInvalid},
 		{"empty", ``, runner.ErrInvalid},
 		{"oversize", good + strings.Repeat(" ", config.MaxFileBytes), runner.ErrInvalid},
-		{"no temperature", strings.Replace(good, `"temperature":0,`, ``, 1), runner.ErrInvalid},
+		{"no temperature", strings.Replace(good, `"temperature":0,`, ``, 1), nil},
+		{"null temperature", strings.Replace(good, `"temperature":0`, `"temperature":null`, 1), nil},
+		{"max_completion_tokens", strings.Replace(good, `"temperature":0,`, `"token_limit_param":"max_completion_tokens","reasoning_effort":"low",`, 1), nil},
+		{"bad token param", strings.Replace(good, `"temperature":0,`, `"token_limit_param":"max_output",`, 1), runner.ErrInvalid},
+		{"bad effort", strings.Replace(good, `"temperature":0,`, `"reasoning_effort":"Low!",`, 1), runner.ErrInvalid},
 		{"temperature high", strings.Replace(good, `"temperature":0`, `"temperature":2.5`, 1), runner.ErrInvalid},
 		{"no schema mode", strings.Replace(good, `"schema_mode":"native",`, ``, 1), runner.ErrInvalid},
 		{"bad schema mode", strings.Replace(good, `"native"`, `"yes"`, 1), runner.ErrInvalid},
@@ -99,5 +103,23 @@ func TestNewMissingKeyIsSanitized(t *testing.T) {
 	_, err := config.New(s, config.Options{LookupEnv: func(string) (string, bool) { return "", false }})
 	if !errors.Is(err, runner.ErrInvalid) {
 		t.Fatal(err)
+	}
+}
+
+func TestOpenAIExampleFile(t *testing.T) {
+	s, err := config.Read("../../testdata/runner/openai-gpt6-luna.example.json")
+	if err != nil || !s.Hosted() || s.Temperature != nil {
+		t.Fatalf("%v %+v", err, s)
+	}
+	if _, err := config.New(s, config.Options{LookupEnv: func(string) (string, bool) { return "k", true }}); !errors.Is(err, runner.ErrHosted) {
+		t.Fatal(err)
+	}
+	b, err := config.New(s, config.Options{AllowHosted: true, LookupEnv: func(string) (string, bool) { return "k", true }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := b.Profile()
+	if p.TokenLimitParam != "max_completion_tokens" || p.ReasoningEffort != "low" || p.Temperature != nil {
+		t.Fatalf("%+v", p)
 	}
 }

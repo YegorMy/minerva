@@ -126,13 +126,17 @@ type Request struct {
 
 // Profile is the backend's full semantic identity; every field is part of the fingerprint.
 type Profile struct {
-	Kind            string  `json:"kind"`
-	BaseURL         string  `json:"base_url"`
-	Model           string  `json:"model"`
-	ModelRevision   string  `json:"model_revision"`
-	Temperature     float64 `json:"temperature"`
-	MaxOutputTokens int     `json:"max_output_tokens"`
-	JSONSchemaMode  string  `json:"json_schema_mode"` // SchemaModeNone, SchemaModePrompt or SchemaModeNative
+	Kind            string   `json:"kind"`
+	BaseURL         string   `json:"base_url"`
+	Model           string   `json:"model"`
+	ModelRevision   string   `json:"model_revision"`
+	Temperature     *float64 `json:"temperature"` // nil: not sent, provider default
+	MaxOutputTokens int      `json:"max_output_tokens"`
+	JSONSchemaMode  string   `json:"json_schema_mode"` // SchemaModeNone, SchemaModePrompt or SchemaModeNative
+	// TokenLimitParam is "max_completion_tokens"; empty means max_tokens (kept empty so
+	// fingerprints of older profiles do not change). ReasoningEffort is passed verbatim.
+	TokenLimitParam string `json:"token_limit_param,omitempty"`
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 	// SchemaFraming is SchemaFramingVersion when JSONSchemaMode is SchemaModePrompt, else "".
 	SchemaFraming  string `json:"schema_framing"`
 	AdapterVersion string `json:"adapter_version"`
