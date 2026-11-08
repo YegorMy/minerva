@@ -514,9 +514,9 @@ func bindPriceKey(key string, s runnerconfig.Settings) error {
 		if u, err := url.Parse(s.BaseURL); err == nil && u.Hostname() == "api.openai.com" {
 			provider = "openai"
 		}
-	case "claude", "claude-cli":
+	case runnerconfig.ProviderClaudeCLI:
 		provider = "anthropic"
-	case "codex", "codex-cli":
+	case runnerconfig.ProviderCodexCLI:
 		provider = "openai"
 	}
 	if provider == "" || s.Model == "" {
