@@ -491,3 +491,6 @@ func (t Totals) OpenReservations() []string {
 	sort.Strings(ids)
 	return ids
 }
+
+// UsedID reports whether a reservation or subscription call id was ever recorded (open or closed).
+func (t Totals) UsedID(id string) bool { return t.ids[id] }

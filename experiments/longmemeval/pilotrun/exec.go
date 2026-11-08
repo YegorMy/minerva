@@ -1,7 +1,6 @@
 package pilotrun
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -115,30 +114,35 @@ func OpenJournal(dir string) (*Journal, error) {
 	}
 	j := &Journal{lock: lk, tasks: map[string]*TaskView{}}
 	path := filepath.Join(dir, journalName)
+	needNL := false
 	if b, err := os.ReadFile(path); err == nil {
-		good := 0
-		sc := bufio.NewScanner(bytes.NewReader(b))
-		sc.Buffer(make([]byte, 1<<20), 64<<20)
-		for sc.Scan() {
-			var r jrec
-			if json.Unmarshal(sc.Bytes(), &r) != nil {
-				j.Torn = true
-				break
-			}
-			good += len(sc.Bytes()) + 1
-			j.apply(r)
+		good, torn, noNL, rerr := j.replay(b)
+		if rerr != nil {
+			lk.Close()
+			return nil, fmt.Errorf("pilotrun: journal %s is corrupt (left untouched): %w", path, rerr)
 		}
-		if good < len(b) {
+		if torn {
 			j.Torn = true
 			if err := os.Truncate(path, int64(good)); err != nil {
+				lk.Close()
 				return nil, err
 			}
 		}
+		needNL = noNL
 	} else if !os.IsNotExist(err) {
+		lk.Close()
 		return nil, err
 	}
 	if j.f, err = os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err != nil {
 		return nil, err
+	}
+	if needNL { // a complete final record without its newline: terminate it before any append
+		if _, err := j.f.Write([]byte{'\n'}); err != nil {
+			return nil, err
+		}
+		if err := j.f.Sync(); err != nil {
+			return nil, err
+		}
 	}
 	for _, id := range append([]string(nil), j.order...) {
 		for _, a := range j.tasks[id].Attempts {
@@ -162,6 +166,91 @@ func (j *Journal) Close() error {
 	return err
 }
 
+// replay parses a whole journal strictly. Only an incomplete FINAL line (no newline, not valid
+// JSON) is a repairable torn tail; a malformed or inconsistent complete line anywhere is
+// corruption and fails closed. A valid final record without a newline is kept (noNL).
+func (j *Journal) replay(b []byte) (good int, torn, noNL bool, err error) {
+	pos, line := 0, 0
+	for pos < len(b) {
+		line++
+		i := bytes.IndexByte(b[pos:], '\n')
+		if i < 0 {
+			var r jrec
+			if json.Unmarshal(b[pos:], &r) != nil {
+				return pos, true, false, nil
+			}
+			if err := j.applyStrict(r); err != nil {
+				return 0, false, false, fmt.Errorf("line %d: %w", line, err)
+			}
+			return len(b), false, true, nil
+		}
+		var r jrec
+		if err := json.Unmarshal(b[pos:pos+i], &r); err != nil {
+			return 0, false, false, fmt.Errorf("line %d: malformed record: %v", line, err)
+		}
+		if err := j.applyStrict(r); err != nil {
+			return 0, false, false, fmt.Errorf("line %d: %w", line, err)
+		}
+		pos += i + 1
+	}
+	return pos, false, false, nil
+}
+
+// applyStrict validates the event transition and applies the record.
+func (j *Journal) applyStrict(r jrec) error {
+	if err := j.check(r); err != nil {
+		return err
+	}
+	j.apply(r)
+	return nil
+}
+
+func (j *Journal) check(r jrec) error {
+	if r.Task == "" {
+		return errors.New("record without task")
+	}
+	t := j.tasks[r.Task]
+	switch r.Type {
+	case "intent", "started":
+		if r.Attempt < 1 {
+			return fmt.Errorf("%s of task %s without attempt number", r.Type, r.Task)
+		}
+		if t != nil && len(t.Attempts) >= r.Attempt && r.Type == "started" {
+			a := t.Attempts[r.Attempt-1]
+			if a.Finished || (r.AttemptID != "" && a.Ref != "" && a.Ref != r.AttemptID) {
+				return fmt.Errorf("started of task %s attempt %d does not match its intent", r.Task, r.Attempt)
+			}
+			return nil
+		}
+		n := 0
+		if t != nil {
+			n = len(t.Attempts)
+			if n > 0 && !t.Attempts[n-1].Finished {
+				return fmt.Errorf("task %s attempt %d begins while attempt %d is unfinished", r.Task, r.Attempt, n)
+			}
+		}
+		if r.Attempt != n+1 {
+			return fmt.Errorf("task %s attempt %d out of sequence (have %d)", r.Task, r.Attempt, n)
+		}
+	case "finished":
+		if t == nil || r.Attempt < 1 || r.Attempt > len(t.Attempts) {
+			return fmt.Errorf("finished of unknown attempt %s/%d", r.Task, r.Attempt)
+		}
+		a := t.Attempts[r.Attempt-1]
+		if a.Finished || (r.AttemptID != "" && a.Ref != r.AttemptID) {
+			return fmt.Errorf("finished of task %s attempt %d is duplicate or not bound to its attempt", r.Task, r.Attempt)
+		}
+	case "void":
+		if t == nil || len(t.Attempts) == 0 || len(t.Attempts) != r.Attempt || t.Attempts[r.Attempt-1].Finished {
+			return fmt.Errorf("void of task %s attempt %d is not the open last attempt", r.Task, r.Attempt)
+		}
+	case "stop":
+	default:
+		return fmt.Errorf("unknown record type %q", r.Type)
+	}
+	return nil
+}
+
 func (j *Journal) apply(r jrec) {
 	t := j.tasks[r.Task]
 	if t == nil {
@@ -170,20 +259,24 @@ func (j *Journal) apply(r jrec) {
 		j.order = append(j.order, r.Task)
 	}
 	switch r.Type {
-	case "started":
+	case "intent":
 		t.Identity = r.Identity
 		t.Stop = ""
 		t.Attempts = append(t.Attempts, AttemptView{N: r.Attempt, Ref: r.AttemptID})
+	case "started":
+		t.Identity = r.Identity
+		t.Stop = ""
+		if len(t.Attempts) < r.Attempt {
+			t.Attempts = append(t.Attempts, AttemptView{N: r.Attempt, Ref: r.AttemptID})
+		}
+	case "void":
+		t.Attempts = t.Attempts[:len(t.Attempts)-1]
 	case "finished":
-		for i := range t.Attempts {
-			if t.Attempts[i].N == r.Attempt {
-				a := &t.Attempts[i]
-				a.Finished, a.Status, a.ErrorCode, a.Payload, a.Accepted = true, runner.Status(r.Status), r.ErrorCode, r.Payload, r.Accepted
-				a.ElapsedMS, a.In, a.Out, a.CostPico = r.ElapsedMS, r.InTokens, r.OutTokens, r.CostPico
-				if r.Accepted {
-					t.Accepted = true
-				}
-			}
+		a := &t.Attempts[r.Attempt-1]
+		a.Finished, a.Status, a.ErrorCode, a.Payload, a.Accepted = true, runner.Status(r.Status), r.ErrorCode, r.Payload, r.Accepted
+		a.ElapsedMS, a.In, a.Out, a.CostPico = r.ElapsedMS, r.InTokens, r.OutTokens, r.CostPico
+		if r.Accepted {
+			t.Accepted = true
 		}
 	case "stop":
 		t.Stop = r.Reason
@@ -193,6 +286,9 @@ func (j *Journal) apply(r jrec) {
 func (j *Journal) append(r jrec) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if err := j.check(r); err != nil {
+		return err
+	}
 	r.At = time.Now().UTC().Format(time.RFC3339)
 	b, err := json.Marshal(r)
 	if err != nil {
@@ -456,16 +552,43 @@ func (e *Exec) attempt(ctx context.Context, j *Journal, t CallTask, n int) (call
 		return false, false, false, "", err
 	}
 	res := artifact.Reservation{ReservationID: rid, Stage: e.Stage, Provider: e.Provider, Model: e.Model, RunID: e.RunID, AttemptID: aid}
+	// A reservation that already exists without a journal attempt is a crash between reserve and
+	// started (or an intent-less legacy journal): keep the hold/call counted, consume this attempt
+	// as an explicit unknown outcome and never re-dispatch it.
+	tot, terr := e.Ledger.Totals()
+	if terr != nil {
+		return false, false, false, "", terr
+	}
+	if tot.UsedID(rid) {
+		for _, rec := range []jrec{
+			{Type: "intent", Task: t.ID, Attempt: n, AttemptID: aid, Identity: t.Identity, Fingerprint: fp},
+			{Type: "finished", Task: t.ID, Attempt: n, AttemptID: aid, Status: string(runner.StatusUnknown), ErrorCode: string(runner.CodeUnknownOutcome)},
+		} {
+			if err := j.append(rec); err != nil {
+				return false, false, false, "", err
+			}
+		}
+		return true, false, false, "", nil
+	}
+	// Durable intent BEFORE the ledger reservation: a crash in between leaves an attempt that
+	// reopening turns into an unknown outcome instead of a dead "reservation id already used".
+	if err := j.append(jrec{Type: "intent", Task: t.ID, Attempt: n, AttemptID: aid, Identity: t.Identity, Fingerprint: fp}); err != nil {
+		return false, false, false, "", err
+	}
+	voidIntent := func() error { return j.append(jrec{Type: "void", Task: t.ID, Attempt: n, AttemptID: aid}) }
 	if e.sub() {
 		if err := e.Ledger.StartSubscriptionCall(res, e.MaxCalls); err != nil {
 			if errors.Is(err, artifact.ErrCallCap) {
-				return false, false, false, StopReasonCallCap, nil
+				return false, false, false, StopReasonCallCap, voidIntent()
 			}
 			return false, false, false, "", err
 		}
 	} else {
 		in := int64(len(req.Instructions) + len(req.Input) + len(req.Schema) + 1024)
 		if res.Amount, err = e.Price.WorstCase(e.PriceKey, in, int64(req.Limits.MaxOutputTokens)); err != nil {
+			if verr := voidIntent(); verr != nil {
+				return false, false, false, "", verr
+			}
 			return false, false, false, "", err
 		}
 		if e.StageCap > 0 {
@@ -475,7 +598,7 @@ func (e *Exec) attempt(ctx context.Context, j *Journal, t CallTask, n int) (call
 		}
 		if err != nil {
 			if errors.Is(err, artifact.ErrCeiling) {
-				return false, false, false, StopReasonBudget, nil
+				return false, false, false, StopReasonBudget, voidIntent()
 			}
 			return false, false, false, "", err
 		}
@@ -541,14 +664,8 @@ func ReadTasks(dir string) (map[string]*TaskView, error) {
 	if err != nil {
 		return nil, err
 	}
-	sc := bufio.NewScanner(bytes.NewReader(b))
-	sc.Buffer(make([]byte, 1<<20), 64<<20)
-	for sc.Scan() {
-		var r jrec
-		if json.Unmarshal(sc.Bytes(), &r) != nil {
-			break
-		}
-		j.apply(r)
+	if _, _, _, err := j.replay(b); err != nil {
+		return nil, fmt.Errorf("pilotrun: journal %s is corrupt: %w", dir, err)
 	}
 	return j.tasks, nil
 }
