@@ -629,3 +629,22 @@ func TestNewErrUnsupportedSentinel(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRuntimeSegmentExact(t *testing.T) {
+	good := []string{"r;omlx:0.7.2", "omlx:0.7.2", "a;omlx:0.7.2;b"}
+	bad := []string{"r;omlx:0.7.20", "r;omlx:0.7.2-custom", "r;omlx:0.7.2;omlx:0.7.2", "r;omlx:0.7.2;omlx:0.8.0", "r", "r;xomlx:0.7.2", "r;omlx:", "r;OMLX:0.7.2"}
+	for _, rev := range good {
+		c := cfg("http://127.0.0.1:1", 100)
+		c.ModelRevision = rev
+		if _, err := New(c); err != nil {
+			t.Fatalf("%q: %v", rev, err)
+		}
+	}
+	for _, rev := range bad {
+		c := cfg("http://127.0.0.1:1", 100)
+		c.ModelRevision = rev
+		if _, err := New(c); !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("%q: %v", rev, err)
+		}
+	}
+}

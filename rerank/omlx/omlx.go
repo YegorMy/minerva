@@ -114,9 +114,9 @@ var audited = []struct {
 	tokenizerRevision string
 	framing           string
 	tokenizerLimit    int
-	runtimeMarker     string // must appear in ModelRevision
+	runtime           string // the one "omlx:" segment of ModelRevision, exactly
 }{
-	{"tokenizer.json-sha256:5df1f55d60c9705a501ab9a75550728625740741fe4be308dac4806c16b7d51d", "xlmr-pair/1", 8192, ";omlx:0.7.2"},
+	{"tokenizer.json-sha256:5df1f55d60c9705a501ab9a75550728625740741fe4be308dac4806c16b7d51d", "xlmr-pair/1", 8192, "omlx:0.7.2"},
 }
 
 var _ rerank.Reranker = (*Reranker)(nil)
@@ -190,7 +190,7 @@ func New(cfg Config) (*Reranker, error) {
 	}
 	supported := false
 	for _, a := range audited {
-		if a.tokenizerRevision == cfg.TokenizerRevision && a.framing == framing && strings.Contains(cfg.ModelRevision, a.runtimeMarker) {
+		if a.tokenizerRevision == cfg.TokenizerRevision && a.framing == framing && runtimeSegment(cfg.ModelRevision) == a.runtime {
 			if cfg.TokenizerLimit != a.tokenizerLimit {
 				return nil, fmt.Errorf("omlx: TokenizerLimit must equal the audited limit %d: %w: %w", a.tokenizerLimit, ErrUnsupported, model.ErrInvalid)
 			}
@@ -243,6 +243,21 @@ func New(cfg Config) (*Reranker, error) {
 	}
 	r.profile = p
 	return r, nil
+}
+
+// runtimeSegment splits revision on ';' and returns the single segment starting with "omlx:".
+// It returns "" when there is none or more than one (repeated or conflicting runtimes).
+func runtimeSegment(revision string) string {
+	found := ""
+	for _, seg := range strings.Split(revision, ";") {
+		if strings.HasPrefix(seg, "omlx:") {
+			if found != "" {
+				return ""
+			}
+			found = seg
+		}
+	}
+	return found
 }
 
 func orInt(v, def int) int {

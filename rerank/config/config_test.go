@@ -142,3 +142,19 @@ func TestNewRejectsUnauditedCombos(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeSegmentExact(t *testing.T) {
+	for rev, want := range map[string]bool{
+		"r;omlx:0.7.2": true, "r;omlx:0.7.20": false, "r;omlx:0.7.2-custom": false,
+		"r;omlx:0.7.2;omlx:0.7.2": false, "r;omlx:0.7.2;omlx:0.8.0": false, "r": false,
+	} {
+		s, err := Parse([]byte(strings.Replace(ok, "r;omlx:0.7.2", rev, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = New(s, Options{})
+		if (err == nil) != want {
+			t.Fatalf("%q: %v", rev, err)
+		}
+	}
+}
