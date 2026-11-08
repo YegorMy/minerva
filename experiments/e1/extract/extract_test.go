@@ -769,12 +769,12 @@ func TestBindPriceKeyRoutes(t *testing.T) {
 		{"openai/m", cs("openai-compatible", "https://api.openai.com/v1", "n"), false},
 		{"anthropic/m", cs("openai-compatible", "https://api.openai.com/v1", "m"), false},
 		{"openai/m", cs("openai-compatible", "http://127.0.0.1:1/v1", "m"), false}, // unknown endpoint: strict
-		{"anthropic/m", cs("claude", "", "m"), false}, // plain names are not valid providers
+		{"anthropic/m", cs("claude", "", "m"), false},                              // plain names are not valid providers
 		{"anthropic/m", cs("claude-cli", "", "m"), true},
 		{"openai/m", cs("codex", "", "m"), false},
 		{"openai/m", cs("opencode-cli", "", "m"), false},
 		{"openai/m", cs("codex-cli", "", "m"), true},
-			} {
+	} {
 		if err := bindPriceKey(c.key, c.s); (err == nil) != c.ok {
 			t.Errorf("%s %+v: %v", c.key, c.s, err)
 		}
