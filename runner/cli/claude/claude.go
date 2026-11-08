@@ -158,6 +158,9 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 }
 
 func decode(stdout []byte) (*resultObj, bool) {
+	if runner.ValidateStrictJSON(bytes.TrimSpace(stdout), 32) != nil {
+		return nil, false
+	}
 	dec := json.NewDecoder(bytes.NewReader(stdout))
 	dec.UseNumber()
 	var raw json.RawMessage

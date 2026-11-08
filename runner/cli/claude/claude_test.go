@@ -122,6 +122,7 @@ func TestFailures(t *testing.T) {
 		{"refusal", echo(`{"type":"result","subtype":"success","is_error":false,"stop_reason":"refusal"}`), runner.StatusFailed, runner.CodeRefusal},
 		{"no_structured", echo(`{"type":"result","subtype":"success","is_error":false,"result":"text"}`), runner.StatusFailed, runner.CodeMalformedResponse},
 		{"garbage", `echo not-json`, runner.StatusFailed, runner.CodeMalformedResponse},
+		{"duplicate_member", echo(`{"type":"result","type":"result","subtype":"success","structured_output":{"a":1}}`), runner.StatusFailed, runner.CodeMalformedResponse},
 		{"trailing", echo(okJSON + "\n" + okJSON), runner.StatusFailed, runner.CodeMalformedResponse},
 		{"schema_violation", echo(`{"type":"result","subtype":"success","is_error":false,"structured_output":{"a":"x"}}`), runner.StatusFailed, runner.CodeSchemaViolation},
 		{"exit1", `echo "PRIVATE conversation text" >&2; exit 3`, runner.StatusFailed, runner.CodeTransport},

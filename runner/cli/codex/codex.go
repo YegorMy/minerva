@@ -166,6 +166,10 @@ func parse(res proc.Result) runner.Completion {
 			continue
 		}
 		var ev event
+		if runner.ValidateStrictJSON(line, 32) != nil {
+			bad = true
+			continue
+		}
 		if err := json.Unmarshal(line, &ev); err != nil {
 			bad = true
 			continue
