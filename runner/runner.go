@@ -395,16 +395,27 @@ func Run(ctx context.Context, b Backend, req Request) (Result, error) {
 	res.Backend.ActualModel, res.Backend.ServerVersion = clip(c.ActualModel), clip(c.ServerVersion)
 
 	if ctx.Err() != nil {
-		// Stopped locally: discard any late payload but keep accounting the backend reported.
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) && (c.Status == StatusUnknown || c.Status == StatusOK) {
-			// The deadline fired after the backend had dispatched the request: the provider may
-			// have processed it, so the outcome is not established (not "cancelled").
-			res.Status, res.ErrorCode = StatusUnknown, CodeUnknownOutcome
-			res.Diagnostics = Diagnostics{Detail: "deadline exceeded after dispatch"}
+		// Never accept a payload that arrived after the context ended; usage is kept.
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			// Explicit cancellation: stopped locally.
+			res.Status, res.ErrorCode = StatusCancelled, CodeCancelled
+			res.Diagnostics = Diagnostics{}
 			return res, nil
 		}
-		res.Status, res.ErrorCode = StatusCancelled, CodeCancelled
-		res.Diagnostics = Diagnostics{}
+		// A deadline. Nothing was dispatched only if the backend says so (cancelled with no
+		// provider request); a confirmed failure keeps its code and HTTP diagnostics (the job
+		// layer needs them for retry decisions); anything else is not proof that nothing was
+		// sent, so the outcome is unknown.
+		switch {
+		case c.Status == StatusCancelled && c.ErrorCode == CodeCancelled && (c.Usage.ProviderRequests == nil || *c.Usage.ProviderRequests == 0):
+			res.Status, res.ErrorCode = StatusCancelled, CodeCancelled
+			res.Diagnostics = Diagnostics{}
+		case c.Status == StatusFailed && c.ErrorCode.valid() && c.ErrorCode != CodeCancelled && c.ErrorCode != CodeUnknownOutcome:
+			res.Status, res.ErrorCode = StatusFailed, c.ErrorCode
+		default:
+			res.Status, res.ErrorCode = StatusUnknown, CodeUnknownOutcome
+			res.Diagnostics = Diagnostics{Detail: "deadline exceeded after dispatch"}
+		}
 		return res, nil
 	}
 	switch {

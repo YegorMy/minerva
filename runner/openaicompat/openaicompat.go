@@ -311,9 +311,10 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
-		if ctx.Err() != nil {
+		if ctx.Err() != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return stopped(ctx, true)
 		}
+		// A confirmed non-2xx stays a failure even if the deadline passed meanwhile.
 		c := fail(runner.CodeHTTPStatus, "non-2xx response", runner.Usage{ProviderRequests: count(1)})
 		c.Diagnostics.HTTPStatus = resp.StatusCode
 		return c
