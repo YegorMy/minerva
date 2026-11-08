@@ -86,8 +86,10 @@ func (f *fake) start(t *testing.T) *fake {
 	return f
 }
 
+const auditedTokRev = "tokenizer.json-sha256:5df1f55d60c9705a501ab9a75550728625740741fe4be308dac4806c16b7d51d"
+
 func cfg(url string, limit int) Config {
-	return Config{BaseURL: url + "/v1", Model: "m", ModelRevision: "r", Tokenizer: "t", TokenizerRevision: "tr", TokenizerLimit: limit, MaxPairTokens: limit}
+	return Config{BaseURL: url + "/v1", Model: "m", ModelRevision: "r;omlx:0.7.2", Tokenizer: "t", TokenizerRevision: auditedTokRev, TokenizerLimit: 8192, MaxPairTokens: limit}
 }
 
 func mk(t *testing.T, f *fake, limit int) *Reranker {
@@ -256,6 +258,12 @@ func TestResponseViolations(t *testing.T) {
 		"missing score":   res(it(0, "0.5"), `{"index":1}`),
 		"null score":      res(it(0, "0.5"), it(1, "null")),
 		"huge score":      res(it(0, "0.5"), it(1, "1e999")),
+		"model absent":    `{"results":[` + it(0, "0.5") + `,` + it(1, "0.5") + `],"usage":{"total_tokens":20}}`,
+		"model null":      `{"model":null,"results":[` + it(0, "0.5") + `,` + it(1, "0.5") + `],"usage":{"total_tokens":20}}`,
+		"model empty":     `{"model":"","results":[` + it(0, "0.5") + `,` + it(1, "0.5") + `],"usage":{"total_tokens":20}}`,
+		"bad score type":  res(it(0, "0.5"), it(1, `"bad"`)),
+		"bad index type":  res(it(0, "0.5"), `{"index":"1","relevance_score":0.5}`),
+		"results not arr": `{"model":"m","results":5,"usage":{"total_tokens":20}}`,
 		"model mismatch":  `{"model":"other","results":[` + it(0, "0.5") + `,` + it(1, "0.5") + `],"usage":{"total_tokens":20}}`,
 		"malformed":       `{"results":`,
 		"duplicate key":   `{"model":"m","model":"m","results":[` + it(0, "0.5") + `,` + it(1, "0.5") + `],"usage":{"total_tokens":20}}`,
@@ -270,7 +278,7 @@ func TestResponseViolations(t *testing.T) {
 			if err == nil || s != nil || !errors.Is(err, model.ErrInvalid) {
 				t.Fatalf("want ErrInvalid, got %v %v", s, err)
 			}
-			strict := name == "malformed" || name == "huge score" || name == "duplicate key" || name == "trailing" || name == "not json"
+			strict := name == "malformed" || name == "duplicate key" || name == "trailing" || name == "not json"
 			if strings.Contains(err.Error(), canary) || (strict && u.TotalTokens != nil) || (!strict && ptr(u.TotalTokens) != 20) || ptr(u.Calls) != 1 {
 				t.Fatalf("err %q usage %+v", err, u)
 			}
@@ -400,10 +408,15 @@ func TestNewValidation(t *testing.T) {
 		"userinfo":    func(c *Config) { c.BaseURL = "http://u:p@x" },
 		"model":       func(c *Config) { c.Model = "" },
 		"limit":       func(c *Config) { c.TokenizerLimit = 0 },
-		"L>limit":     func(c *Config) { c.MaxPairTokens = 101 },
+		"limit16k":    func(c *Config) { c.TokenizerLimit = 16384; c.MaxPairTokens = 16384 },
+		"limit4k":     func(c *Config) { c.TokenizerLimit = 4096 },
+		"L>limit":     func(c *Config) { c.MaxPairTokens = 8193 },
+		"framing":     func(c *Config) { c.Framing = "unsupported/9" },
+		"tokrevunk":   func(c *Config) { c.TokenizerRevision = "sha256:other" },
+		"runtime":     func(c *Config) { c.ModelRevision = "r;omlx:0.8.0" },
+		"no runtime":  func(c *Config) { c.ModelRevision = "r" },
 		"L zero":      func(c *Config) { c.MaxPairTokens = 0 },
 		"tokrev":      func(c *Config) { c.TokenizerRevision = "" },
-		"neg caps":    func(c *Config) { c.MaxDocBytes = -1 },
 		"bad framing": func(c *Config) { c.Framing = "\xff" },
 	}
 	for n, m := range bad {
@@ -426,7 +439,7 @@ func TestProfile(t *testing.T) {
 	}
 	if p.ID != model.RerankerProfileID(p) || p.ID == "" || p.PairBound != PairBound || p.Provider != "omlx" ||
 		p.Framing != "xlmr-pair/1" || p.Instruction != "" || p.ScoreConvention != "probability" ||
-		p.TruncationPolicy != "reject" || p.AdapterVersion != "rerank-omlx/1;grouping=bytes-greedy/1" || p.MaxPairTokens != 8192 {
+		p.TruncationPolicy != "reject" || p.AdapterVersion != "rerank-omlx/1;grouping=bytes-greedy/1;caps=q4096,d8192" || p.MaxPairTokens != 8192 {
 		t.Fatalf("%+v", p)
 	}
 	r2, _ := New(cfg("http://127.0.0.1:2", 8192)) // base URL is not part of the profile
@@ -595,5 +608,24 @@ func TestGreekCombiningSingletonOversized(t *testing.T) {
 	_, _, err := r.Rerank(context.Background(), "q", []string{"x" + strings.Repeat("ΐ", 100)})
 	if !errors.Is(err, ErrOversizedPair) || !errors.Is(err, model.ErrInvalid) {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestNewErrUnsupportedSentinel(t *testing.T) {
+	c := cfg("http://127.0.0.1:1", 100)
+	c.Framing = "unsupported/9"
+	_, err := New(c)
+	if !errors.Is(err, ErrUnsupported) || !errors.Is(err, model.ErrInvalid) {
+		t.Fatalf("%v", err)
+	}
+	c = cfg("http://127.0.0.1:1", 100)
+	c.TokenizerLimit = 16384
+	c.MaxPairTokens = 16384
+	if _, err := New(c); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("%v", err)
+	}
+	c = cfg("http://127.0.0.1:1", 100) // smaller L stays allowed
+	if _, err := New(c); err != nil {
+		t.Fatal(err)
 	}
 }

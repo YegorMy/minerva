@@ -43,8 +43,6 @@ type Settings struct {
 	TokenizerRevision string `json:"tokenizer_revision"`
 	TokenizerLimit    int    `json:"tokenizer_limit"`
 	MaxPairTokens     int    `json:"max_pair_tokens"`
-	MaxQueryBytes     int    `json:"max_query_bytes"`
-	MaxDocBytes       int    `json:"max_doc_bytes"`
 	Framing           string `json:"framing"`
 	APIKeyEnv         string `json:"api_key_env"`
 }
@@ -123,9 +121,6 @@ func (s Settings) Validate() error {
 		if s.MaxPairTokens > s.TokenizerLimit {
 			return invalid("max_pair_tokens must not exceed tokenizer_limit")
 		}
-		if s.MaxQueryBytes < 0 || s.MaxDocBytes < 0 {
-			return invalid("max_query_bytes and max_doc_bytes must not be negative")
-		}
 	case ProviderVoyage:
 		return invalid("provider voyage is not implemented yet")
 	default:
@@ -173,7 +168,7 @@ func New(s Settings, o Options) (rerank.Reranker, error) {
 		BaseURL: s.BaseURL, Model: s.Model, ModelRevision: s.ModelRevision,
 		Tokenizer: s.Tokenizer, TokenizerRevision: s.TokenizerRevision,
 		TokenizerLimit: s.TokenizerLimit, MaxPairTokens: s.MaxPairTokens,
-		MaxQueryBytes: s.MaxQueryBytes, MaxDocBytes: s.MaxDocBytes, Framing: s.Framing,
+		Framing:   s.Framing,
 		APIKeyEnv: s.APIKeyEnv, LookupEnv: o.LookupEnv, HTTPClient: o.HTTPClient,
 	})
 	if err != nil {

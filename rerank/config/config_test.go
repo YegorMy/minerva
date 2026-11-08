@@ -12,7 +12,7 @@ import (
 	"aluna/minerva/model"
 )
 
-const ok = `{"provider":"omlx","base_url":"http://127.0.0.1:3999/v1","model":"m","model_revision":"r","tokenizer":"t","tokenizer_revision":"tr","tokenizer_limit":8192,"max_pair_tokens":8192}`
+const ok = `{"provider":"omlx","base_url":"http://127.0.0.1:3999/v1","model":"m","model_revision":"r;omlx:0.7.2","tokenizer":"t","tokenizer_revision":"tokenizer.json-sha256:5df1f55d60c9705a501ab9a75550728625740741fe4be308dac4806c16b7d51d","tokenizer_limit":8192,"max_pair_tokens":8192}`
 
 func TestParse(t *testing.T) {
 	mut := func(old, new string) string { return strings.Replace(ok, old, new, 1) }
@@ -34,8 +34,8 @@ func TestParse(t *testing.T) {
 		{"query", mut("/v1", "/v1?x=1"), false},
 		{"L > limit", mut(`"max_pair_tokens":8192`, `"max_pair_tokens":8193`), false},
 		{"L zero", mut(`"max_pair_tokens":8192`, `"max_pair_tokens":0`), false},
-		{"no tokenizer rev", mut(`"tokenizer_revision":"tr",`, ``), false},
-		{"neg cap", ok[:len(ok)-1] + `,"max_doc_bytes":-1}`, false},
+		{"no tokenizer rev", mut(`"tokenizer_revision":"tokenizer.json-sha256:5df1f55d60c9705a501ab9a75550728625740741fe4be308dac4806c16b7d51d",`, ``), false},
+		{"cap fields gone", ok[:len(ok)-1] + `,"max_doc_bytes":1}`, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -81,7 +81,7 @@ func TestReadExample(t *testing.T) {
 
 func TestHostedGuardBeforeEnvLookup(t *testing.T) {
 	for _, base := range []string{"https://rerank.example.com/v1", "http://10.0.0.5:3999/v1", "http://[::1]x/v1"} {
-		s := Settings{Provider: "omlx", BaseURL: base, Model: "m", ModelRevision: "r", Tokenizer: "t", TokenizerRevision: "tr", TokenizerLimit: 10, MaxPairTokens: 10, APIKeyEnv: "SECRET_ENV"}
+		s := Settings{Provider: "omlx", BaseURL: base, Model: "m", ModelRevision: "r;omlx:0.7.2", Tokenizer: "t", TokenizerRevision: "tokenizer.json-sha256:5df1f55d60c9705a501ab9a75550728625740741fe4be308dac4806c16b7d51d", TokenizerLimit: 8192, MaxPairTokens: 8192, APIKeyEnv: "SECRET_ENV"}
 		if base == "http://[::1]x/v1" {
 			if s.Validate() == nil {
 				t.Fatal("malformed url accepted")
@@ -124,5 +124,21 @@ func TestNewMakesNoRequest(t *testing.T) {
 	s, _ := Parse([]byte(strings.Replace(ok, "http://127.0.0.1:3999", srv.URL, 1)))
 	if _, err := New(s, Options{}); err != nil || hits != 0 {
 		t.Fatalf("%v hits %d", err, hits)
+	}
+}
+
+func TestNewRejectsUnauditedCombos(t *testing.T) {
+	for _, in := range []string{
+		strings.Replace(ok, `"tokenizer_limit":8192`, `"tokenizer_limit":16384`, 1),
+		strings.Replace(ok, `"framing":`, `"framing":`, 1)[:len(ok)-1] + `,"framing":"unsupported/9"}`,
+		strings.Replace(ok, "omlx:0.7.2", "omlx:0.8.0", 1),
+	} {
+		s, err := Parse([]byte(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := New(s, Options{}); !errors.Is(err, model.ErrInvalid) {
+			t.Fatalf("want rejection: %v", err)
+		}
 	}
 }
