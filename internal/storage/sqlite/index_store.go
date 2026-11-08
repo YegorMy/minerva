@@ -515,7 +515,7 @@ func (s *Store) ScanSources(ctx context.Context, auth model.Auth, space string, 
 	if err != nil {
 		return b, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.current_revision,length(r.body),c.id FROM events e
+	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.current_revision,length(CAST(r.body AS BLOB)),c.id FROM events e
  JOIN conversations c ON c.id=e.conversation_id
  JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
  WHERE e.id>? AND e.deleted=0 AND c.deleted=0 AND c.space_id=?

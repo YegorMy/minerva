@@ -916,3 +916,21 @@ func TestDotMetricAndQueryVectorChecks(t *testing.T) {
 		is(t, err, model.ErrInvalid, name)
 	}
 }
+
+func TestScanBudgetCountsUTF8BytesNotCharacters(t *testing.T) {
+	f := newFx(t)
+	text := strings.Repeat("Привет😀", 30) // 240 characters, 30*(12+4)=480 text bytes
+	f.imp("a", "art", map[string][]string{"e1": {text}})
+	var chars, bytes int
+	if err := f.s.db.QueryRow(`SELECT length(body),length(CAST(body AS BLOB)) FROM event_revisions`).Scan(&chars, &bytes); err != nil {
+		t.Fatal(err)
+	}
+	max := int64(chars + (bytes-chars)/2)
+	if int64(chars) > max || int64(bytes) <= max {
+		t.Fatalf("fixture: chars=%d bytes=%d max=%d", chars, bytes, max)
+	}
+	b, err := f.s.ScanSources(f.ctx, owner, "a", model.SourceCursor{}, model.ScanLimits{MaxItems: 5, MaxBytes: max})
+	if err != nil || len(b.Items) != 1 || !b.Items[0].Oversized || len(b.Items[0].Parts) != 0 {
+		t.Fatalf("expected oversized by bytes: %+v %v", b, err)
+	}
+}
