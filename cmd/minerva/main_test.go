@@ -215,3 +215,14 @@ func TestCLIInspectAndImportReportSkippedSymlinks(t *testing.T) {
 		t.Fatal("inspection help omitted capture policy")
 	}
 }
+
+func TestRootHelpDescribesEmbeddingEndpointCalls(t *testing.T) {
+	var out, stderr bytes.Buffer
+	if err := execute([]string{"--help"}, &out, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	h := out.String()
+	if strings.Contains(h, "No network listener or inference calls") || !strings.Contains(h, "--allow-hosted") {
+		t.Fatalf("stale root network statement: %s", h)
+	}
+}

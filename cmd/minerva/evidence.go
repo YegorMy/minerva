@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -156,18 +157,20 @@ func newUsageEmbedder(e embed.Embedder) *usageEmbedder {
 func (u *usageEmbedder) Embed(ctx context.Context, kind string, texts []string) ([][]float32, model.Usage, error) {
 	v, use, err := u.Embedder.Embed(ctx, kind, texts)
 	u.mu.Lock()
-	if use.Calls != nil {
-		u.calls += *use.Calls
-	} else {
-		u.callsOK = false
-	}
-	if use.InputTokens != nil {
-		u.tokens += *use.InputTokens
-	} else {
-		u.tokensOK = false
-	}
+	u.callsOK = u.callsOK && addCount(&u.calls, use.Calls)
+	u.tokensOK = u.tokensOK && addCount(&u.tokens, use.InputTokens)
 	u.mu.Unlock()
 	return v, use, err
+}
+
+// addCount adds *n into *total with overflow checking and reports whether the total is
+// still known. A nil, negative or overflowing count makes it unknown.
+func addCount(total *int64, n *int64) bool {
+	if n == nil || *n < 0 || *total > math.MaxInt64-*n {
+		return false
+	}
+	*total += *n
+	return true
 }
 
 type usageReceipt struct {

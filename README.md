@@ -133,7 +133,9 @@ go run ./cmd/minerva --data ./data evidence search --space personal --query 'pla
 
 `evidence build` always builds the lexical index and, with `--embedding-config`,
 also the vector index; it prints a JSON receipt (generation ids, document and
-vector counts, provider usage) and phase progress on stderr. Search needs the
+vector counts, provider usage) and phase progress on stderr. The lexical and vector indexes publish one after another, not
+atomically: if the vector build fails, the lexical index from that run may already
+be active while the previous vector index stays active. Search needs the
 same embedding config as the build, otherwise the vector route is reported
 unavailable in `coverage.routes` (there is no silent lexical retry). Without
 `--quotes` the output contains span references only; `--quotes` adds the exact

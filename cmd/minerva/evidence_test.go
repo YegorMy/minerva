@@ -1,10 +1,13 @@
 package main
 
 import (
+	"aluna/minerva/model"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -360,5 +363,32 @@ func TestEvidenceRebuildAfterReimportAndFailedVector(t *testing.T) {
 	r := decodeSearch(t, out)
 	if r.Coverage.Strategy != "dense-only-v1" || r.route("vector") != "ok" {
 		t.Fatalf("previous vector generation not searchable: %s", out)
+	}
+}
+
+type fixedUsage struct{ tokens *int64 }
+
+func (f fixedUsage) Profile() model.EmbeddingProfile { return model.EmbeddingProfile{} }
+func (f fixedUsage) Embed(ctx context.Context, kind string, texts []string) ([][]float32, model.Usage, error) {
+	one := int64(1)
+	return nil, model.Usage{Calls: &one, InputTokens: f.tokens}, nil
+}
+
+func TestUsageEmbedderOverflowAndUnknown(t *testing.T) {
+	max, neg, one := int64(math.MaxInt64), int64(-1), int64(1)
+	u := newUsageEmbedder(fixedUsage{&max})
+	u.Embed(context.Background(), "document", nil)
+	u.Embed(context.Background(), "document", nil)
+	if r := u.snapshot(); r.InputTokens != nil || r.Calls == nil || *r.Calls != 2 {
+		t.Fatalf("overflow must give null tokens: %+v", r)
+	}
+	for _, tok := range []*int64{nil, &neg} {
+		u = newUsageEmbedder(fixedUsage{tok})
+		u.Embed(context.Background(), "document", nil)
+		u.Embedder = fixedUsage{&one} // a later good report must not revive the total
+		u.Embed(context.Background(), "document", nil)
+		if u.snapshot().InputTokens != nil {
+			t.Fatal("unknown total revived")
+		}
 	}
 }
