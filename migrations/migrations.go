@@ -3,7 +3,7 @@ package migrations
 
 import _ "embed"
 
-const Version = 3
+const Version = 4
 
 //go:embed 001_initial.sql
 var Initial string
@@ -14,4 +14,7 @@ var occurrenceOrder string
 //go:embed 003_contexts.sql
 var contexts string
 
-var Ordered = []string{Initial, occurrenceOrder, contexts}
+//go:embed 004_index.sql
+var index string
+
+var Ordered = []string{Initial, occurrenceOrder, contexts, index}

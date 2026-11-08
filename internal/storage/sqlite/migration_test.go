@@ -74,7 +74,7 @@ func TestUpgradeVersionTwoAddsContextsAndKeepsData(t *testing.T) {
 		}
 		var version, roots, convs int
 		var title, leaf string
-		if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 3 {
+		if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != migrations.Version {
 			t.Fatalf("version=%d err=%v", version, err)
 		}
 		if err := s.db.QueryRowContext(ctx, `SELECT title,active_leaf_event_id,(SELECT count(*) FROM contexts WHERE kind='root'),(SELECT count(*) FROM contexts WHERE kind='conversation') FROM conversations`).Scan(&title, &leaf, &roots, &convs); err != nil {

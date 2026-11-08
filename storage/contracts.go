@@ -77,6 +77,10 @@ type IndexStore interface {
 	PutProjectionProfile(ctx context.Context, auth model.Auth, p model.ProjectionProfile) error
 	// PutEmbeddingProfile stores a validated profile; idempotent by content-addressed ID.
 	PutEmbeddingProfile(ctx context.Context, auth model.Auth, p model.EmbeddingProfile) error
+	// OpenProjectionProfile returns the stored profile exactly as put, or ErrNotFound.
+	OpenProjectionProfile(ctx context.Context, auth model.Auth, space, id string) (model.ProjectionProfile, error)
+	// OpenEmbeddingProfile returns the stored profile exactly as put, or ErrNotFound.
+	OpenEmbeddingProfile(ctx context.Context, auth model.Auth, space, id string) (model.EmbeddingProfile, error)
 	// BeginGeneration creates a building generation of space and records the corpus and
 	// control watermarks at start. embeddingID is required only for the vector kind.
 	BeginGeneration(ctx context.Context, auth model.Auth, space string, kind model.GenerationKind, projectionID, embeddingID string) (model.GenerationManifest, error)

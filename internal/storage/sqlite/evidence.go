@@ -247,6 +247,11 @@ func (s *Store) CommitBatch(ctx context.Context, auth model.Auth, run, space str
 			return r, err
 		}
 	}
+	if r.Created+r.Revised > 0 {
+		if err := bumpWatermark(ctx, tx, "corpus"); err != nil {
+			return r, err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, "UPDATE import_runs SET created=created+?,revised=revised+?,unchanged=unchanged+? WHERE id=?", r.Created, r.Revised, r.Unchanged, run); err != nil {
 		return r, err
 	}

@@ -1,0 +1,185 @@
+package sqlite
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+
+	"aluna/minerva/model"
+)
+
+const maxQueryK = 10000
+
+// queryGen resolves a ready generation of the wanted kind in space.
+func (s *Store) queryGen(ctx context.Context, q querier, space, gen string, kind model.GenerationKind) (model.GenerationManifest, error) {
+	m, err := loadGen(ctx, q, space, gen)
+	if err != nil {
+		return m, err
+	}
+	if m.State != model.GenerationReady && m.State != model.GenerationRetired {
+		return m, fmt.Errorf("generation is not ready: %w", model.ErrConflict)
+	}
+	if m.Kind != kind {
+		return m, fmt.Errorf("generation kind mismatch: %w", model.ErrConflict)
+	}
+	return m, nil
+}
+
+// spansOf maps doc rowids to (doc id, spans) in the order given.
+func spansOf(ctx context.Context, q querier, rowids []int64) ([]model.DocHit, error) {
+	hits := make([]model.DocHit, 0, len(rowids))
+	for i, r := range rowids {
+		h := model.DocHit{Rank: i + 1, Spans: []model.SpanRef{}}
+		if err := q.QueryRowContext(ctx, "SELECT id FROM index_documents WHERE rowid=?", r).Scan(&h.DocID); err != nil {
+			return nil, err
+		}
+		rows, err := q.QueryContext(ctx, "SELECT event_id,revision,part_index,utf8_start,utf8_end FROM index_document_spans WHERE doc_rowid=? ORDER BY rowid", r)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var sp model.SpanRef
+			if err := rows.Scan(&sp.EventID, &sp.Revision, &sp.PartIndex, &sp.Start, &sp.End); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			h.Spans = append(h.Spans, sp)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+		hits = append(hits, h)
+	}
+	return hits, nil
+}
+
+func (s *Store) QueryLexical(ctx context.Context, auth model.Auth, space, gen, query string, k int) (model.QueryPage, error) {
+	var page model.QueryPage
+	if k <= 0 || k > maxQueryK {
+		return page, fmt.Errorf("k out of range: %w", model.ErrInvalid)
+	}
+	words := strings.Fields(query)
+	if len(words) == 0 || len(query) > 4096 || len(words) > 64 {
+		return page, fmt.Errorf("empty or oversized query: %w", model.ErrInvalid)
+	}
+	for i, w := range words {
+		words[i] = "\"" + strings.ReplaceAll(w, "\"", "\"\"") + "\""
+	}
+	match := strings.Join(words, " OR ")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.readAuth(ctx, auth, space, gen); err != nil {
+		return page, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return page, err
+	}
+	defer tx.Rollback()
+	if _, err := s.queryGen(ctx, tx, space, gen, model.GenerationLexical); err != nil {
+		return page, err
+	}
+	// The generation filter is part of the scan, applied before ORDER BY and LIMIT.
+	rows, err := tx.QueryContext(ctx, "SELECT rowid FROM index_fts WHERE index_fts MATCH ? AND generation_id=? ORDER BY rank, rowid LIMIT ?", match, gen, k)
+	if err != nil {
+		return page, err
+	}
+	var ids []int64
+	for rows.Next() {
+		var r int64
+		if err := rows.Scan(&r); err != nil {
+			rows.Close()
+			return page, err
+		}
+		ids = append(ids, r)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return page, err
+	}
+	page.Hits, err = spansOf(ctx, tx, ids)
+	if err != nil {
+		return page, err
+	}
+	page.Examined = len(ids)
+	page.Exhausted = len(ids) < k
+	return page, nil
+}
+
+func (s *Store) QueryVectors(ctx context.Context, auth model.Auth, space, gen string, vec []float32, k int) (model.QueryPage, error) {
+	var page model.QueryPage
+	if k <= 0 || k > maxQueryK {
+		return page, fmt.Errorf("k out of range: %w", model.ErrInvalid)
+	}
+	for _, f := range vec {
+		if math.IsNaN(float64(f)) || math.IsInf(float64(f), 0) {
+			return page, fmt.Errorf("query vector is not finite: %w", model.ErrInvalid)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.readAuth(ctx, auth, space, gen); err != nil {
+		return page, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return page, err
+	}
+	defer tx.Rollback()
+	m, err := s.queryGen(ctx, tx, space, gen, model.GenerationVector)
+	if err != nil {
+		return page, err
+	}
+	var ep model.EmbeddingProfile
+	if err := loadProfile(ctx, tx, "embedding_profiles", m.EmbeddingProfileID, &ep); err != nil {
+		return page, err
+	}
+	if len(vec) != ep.Dimensions {
+		return page, fmt.Errorf("query vector has wrong dimensions: %w", model.ErrInvalid)
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT doc_rowid,distance FROM "+vecTable(gen)+" WHERE embedding MATCH ? AND k=? ORDER BY distance", encodeVec(vec), k)
+	if err != nil {
+		return page, err
+	}
+	// vec0 allows only a single ORDER BY distance, so the (distance, doc rowid) tie-break is applied here.
+	type nn struct {
+		id   int64
+		dist float64
+	}
+	var found []nn
+	for rows.Next() {
+		var r nn
+		if err := rows.Scan(&r.id, &r.dist); err != nil {
+			rows.Close()
+			return page, err
+		}
+		found = append(found, r)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return page, err
+	}
+	sort.SliceStable(found, func(i, j int) bool {
+		if found[i].dist != found[j].dist {
+			return found[i].dist < found[j].dist
+		}
+		return found[i].id < found[j].id
+	})
+	ids := make([]int64, len(found))
+	for i, f := range found {
+		ids[i] = f.id
+	}
+	page.Hits, err = spansOf(ctx, tx, ids)
+	if err != nil {
+		return page, err
+	}
+	page.Examined = len(ids)
+	page.Exhausted = len(ids) < k
+	return page, nil
+}

@@ -170,3 +170,31 @@ func TestIndexDocumentJSONRoundTrip(t *testing.T) {
 		t.Fatalf("round trip mismatch: %+v", got)
 	}
 }
+
+func TestIndexDocumentID(t *testing.T) {
+	base := IndexDocument{ProjectionProfileID: "p", SourceSpans: []SpanRef{{EventID: "e", Revision: 1, Start: 0, End: 3}}, LexicalSHA256: "l", SourceSHA256: "s"}
+	id := IndexDocumentID(base)
+	if len(id) != 64 || id != IndexDocumentID(base) {
+		t.Fatal("not deterministic hex sha256")
+	}
+	ign := base
+	ign.ID, ign.LexicalText = "other", "text"
+	if IndexDocumentID(ign) != id {
+		t.Fatal("ID or LexicalText participates")
+	}
+	for name, mut := range map[string]func(d *IndexDocument){
+		"profile": func(d *IndexDocument) { d.ProjectionProfileID = "q" },
+		"lex":     func(d *IndexDocument) { d.LexicalSHA256 = "x" },
+		"src":     func(d *IndexDocument) { d.SourceSHA256 = "x" },
+		"span":    func(d *IndexDocument) { d.SourceSpans = []SpanRef{{EventID: "e", Revision: 2, Start: 0, End: 3}} },
+	} {
+		d := base
+		mut(&d)
+		if IndexDocumentID(d) == id {
+			t.Fatalf("%s does not change the ID", name)
+		}
+	}
+	if IndexDocumentID(IndexDocument{}) != IndexDocumentID(IndexDocument{SourceSpans: []SpanRef{}}) {
+		t.Fatal("nil and empty spans differ")
+	}
+}

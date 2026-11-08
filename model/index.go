@@ -133,6 +133,22 @@ type IndexDocument struct {
 	SourceSHA256        string    `json:"source_sha256"`
 }
 
+// IndexDocumentID is the content-addressed ID of d: hex SHA-256 of the encoding/json form of
+// {projection_profile_id, source_spans, lexical_sha256, source_sha256}. The document ID and
+// LexicalText do not participate; nil spans encode as an empty list.
+func IndexDocumentID(d IndexDocument) string {
+	spans := d.SourceSpans
+	if spans == nil {
+		spans = []SpanRef{}
+	}
+	return hashJSON(struct {
+		ProjectionProfileID string    `json:"projection_profile_id"`
+		SourceSpans         []SpanRef `json:"source_spans"`
+		LexicalSHA256       string    `json:"lexical_sha256"`
+		SourceSHA256        string    `json:"source_sha256"`
+	}{d.ProjectionProfileID, spans, d.LexicalSHA256, d.SourceSHA256})
+}
+
 type GenerationKind string
 
 const (

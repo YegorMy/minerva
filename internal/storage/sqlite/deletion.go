@@ -135,9 +135,16 @@ func (s *Store) applyDeletion(ctx context.Context, e deletionEntry) error {
 	if len(artifacts) == 0 {
 		artifacts = []string{e.ArtifactID}
 	}
+	// control grows only when this application newly tombstones something, so replaying
+	// an already-applied journal entry on Open does not move the watermark.
+	changed := false
 	for _, id := range artifacts {
-		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO tombstones(kind,id,space_id) VALUES('artifact',?,?)", id, e.SpaceID); err != nil {
+		res, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO tombstones(kind,id,space_id) VALUES('artifact',?,?)", id, e.SpaceID)
+		if err != nil {
 			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			changed = true
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE artifacts SET deleted=1 WHERE id=?", id); err != nil {
 			return err
@@ -146,7 +153,14 @@ func (s *Store) applyDeletion(ctx context.Context, e deletionEntry) error {
 	// Other archived occurrences also contain the same denied event. Deny their
 	// raw artifacts conservatively rather than leave a recoverable secret copy.
 	for _, id := range e.Events {
-		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO tombstones(kind,id,space_id) VALUES('event',?,?)", id, e.SpaceID); err != nil {
+		res, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO tombstones(kind,id,space_id) VALUES('event',?,?)", id, e.SpaceID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			changed = true
+		}
+		if err := purgeIndexForEvent(ctx, tx, id); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE events SET deleted=1 WHERE id=?", id); err != nil {
@@ -167,6 +181,11 @@ func (s *Store) applyDeletion(ctx context.Context, e deletionEntry) error {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE memory_revisions SET body='{}' WHERE item_id=?", id); err != nil {
+			return err
+		}
+	}
+	if changed {
+		if err := bumpWatermark(ctx, tx, "control"); err != nil {
 			return err
 		}
 	}

@@ -19,6 +19,7 @@ import (
 	"aluna/minerva/policy"
 	"golang.org/x/sys/unix"
 	_ "modernc.org/sqlite"
+	_ "modernc.org/sqlite/vec"
 )
 
 type Store struct {
@@ -108,6 +109,9 @@ func Open(ctx context.Context, root string, blobs app.BlobStore, gates ...policy
 		version++
 	}
 	if err = s.ensureContexts(ctx); err != nil {
+		return nil, err
+	}
+	if err = s.failInterruptedGenerations(ctx); err != nil {
 		return nil, err
 	}
 	journalPath := filepath.Join(root, "deletions.jsonl")
