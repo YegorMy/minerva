@@ -243,6 +243,10 @@ type ReadArmOptions struct {
 	// Required: full execution profile pinned by the caller's experiment manifest.
 	// No backend is constructed and no credentials or client processes are consulted.
 	ExpectedProfile runner.Profile
+	// InputWrap, when set, must be the same pure function the extraction run was started with
+	// (extract.Options.InputWrap): request identities are recomputed from the wrapped wire input.
+	// Nil keeps the frozen E1 identity check unchanged.
+	InputWrap func(wire []byte) []byte
 }
 
 // ReadTask preserves failed/unrun tasks separately from accepted empty output. Units are
@@ -414,7 +418,7 @@ func ReadArm(o ReadArmOptions) (*ArmCorpus, error) {
 	identities := map[string][2]string{}
 	for _, c := range ex.Manifest.Contexts {
 		for _, s := range c.Segments {
-			reqSHA, fp, err := requestIdentity(fz, o.ExpectedProfile, o.Arm, original.wires[s.SegmentID])
+			reqSHA, fp, err := requestIdentity(fz, o.ExpectedProfile, o.Arm, wireFor(o, original.wires[s.SegmentID]))
 			if err != nil {
 				return nil, err
 			}
@@ -533,4 +537,11 @@ func ReadArm(o ReadArmOptions) (*ArmCorpus, error) {
 		}
 	}
 	return out, nil
+}
+
+func wireFor(o ReadArmOptions, wire []byte) []byte {
+	if o.InputWrap == nil {
+		return wire
+	}
+	return o.InputWrap(append([]byte(nil), wire...))
 }
