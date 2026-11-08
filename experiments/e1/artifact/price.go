@@ -14,6 +14,7 @@ type LongContext struct {
 	ThresholdInputTokens int64 `json:"threshold_input_tokens"`
 	Input                Rate  `json:"input"`
 	CachedInput          *Rate `json:"cached_input,omitempty"`
+	CacheWrite           *Rate `json:"cache_write,omitempty"`
 	CacheWrite5m         *Rate `json:"cache_write_5m,omitempty"`
 	CacheWrite1h         *Rate `json:"cache_write_1h,omitempty"`
 	Output               Rate  `json:"output"`
@@ -24,11 +25,13 @@ type ModelPrice struct {
 	Tier         string       `json:"tier"`
 	Input        Rate         `json:"input"`
 	CachedInput  *Rate        `json:"cached_input,omitempty"`
+	CacheWrite   *Rate        `json:"cache_write,omitempty"` // single write rate (openai)
 	CacheWrite5m *Rate        `json:"cache_write_5m,omitempty"`
 	CacheWrite1h *Rate        `json:"cache_write_1h,omitempty"`
 	Output       Rate         `json:"output"`
 	LongContext  *LongContext `json:"long_context,omitempty"`
 	SourceURL    string       `json:"source_url"`
+	WriteSource  string       `json:"cache_write_source_url,omitempty"`
 }
 
 // PriceTable is the e1-price-table/1 file.
@@ -64,16 +67,16 @@ func ReadPriceTable(raw []byte) (*PriceTable, string, error) {
 
 // tierRates are the effective rates of one tier.
 type tierRates struct {
-	name             string
-	input, output    Rate
-	cached, w5m, w1h *Rate
+	name                string
+	input, output       Rate
+	cached, w, w5m, w1h *Rate
 }
 
 func (m ModelPrice) tier(promptTokens int64) tierRates {
 	if lc := m.LongContext; lc != nil && promptTokens > lc.ThresholdInputTokens {
-		return tierRates{"long_context", lc.Input, lc.Output, lc.CachedInput, lc.CacheWrite5m, lc.CacheWrite1h}
+		return tierRates{"long_context", lc.Input, lc.Output, lc.CachedInput, lc.CacheWrite, lc.CacheWrite5m, lc.CacheWrite1h}
 	}
-	return tierRates{"standard", m.Input, m.Output, m.CachedInput, m.CacheWrite5m, m.CacheWrite1h}
+	return tierRates{"standard", m.Input, m.Output, m.CachedInput, m.CacheWrite, m.CacheWrite5m, m.CacheWrite1h}
 }
 
 // WorstCase bounds the cost of one call: inputTokensUpper priced at the highest input-side
@@ -85,7 +88,7 @@ func (t *PriceTable) WorstCase(key string, inputTokensUpper, maxOutputTokens int
 	}
 	tr := m.tier(inputTokensUpper)
 	in := tr.input
-	for _, r := range []*Rate{tr.w5m, tr.w1h} {
+	for _, r := range []*Rate{tr.w, tr.w5m, tr.w1h} {
 		if r != nil && *r > in {
 			in = *r
 		}
@@ -139,9 +142,8 @@ func unknownCost(sha, reason string, rep *string) CostRecord {
 // InputTokens is the TOTAL prompt including cache reads and writes, and ReasoningTokens is a
 // subset of OutputTokens. Uncached input = InputTokens - CacheRead - CacheWrite, priced at the
 // input rate; cache reads at the cached rate; cache writes at the write rate. Nothing is ever
-// added on top of the total. A needed term that is null (or an inconsistent subtraction)
-// makes the cost unknown; no zero is invented. The one exception: "openai/" has no cache-write
-// bucket, so a null CacheWriteTokens is not needed there; a positive one needs a rate.
+// added on top of the total. A needed term that is null, a negative subtraction or a missing
+// rate makes the cost unknown; no zero is invented.
 func DeriveCost(t *PriceTable, tableSHA, key string, u runner.Usage) CostRecord {
 	var reported *string
 	if u.Cost.Amount != nil && u.Cost.Source == runner.CostReported && u.Cost.Currency == "USD" {
@@ -166,7 +168,7 @@ func DeriveCost(t *PriceTable, tableSHA, key string, u runner.Usage) CostRecord 
 	var write int64
 	if u.CacheWriteTokens != nil {
 		write = *u.CacheWriteTokens
-	} else if !strings.HasPrefix(key, "openai/") {
+	} else {
 		return unknownCost(tableSHA, "cache_write_tokens_unknown", reported)
 	}
 	in, out, read := *u.InputTokens, *u.OutputTokens, *u.CacheReadTokens
@@ -180,6 +182,8 @@ func DeriveCost(t *PriceTable, tableSHA, key string, u runner.Usage) CostRecord 
 	var writeRate *Rate
 	if write > 0 {
 		switch {
+		case tr.w != nil:
+			writeRate = tr.w
 		case tr.w5m != nil && tr.w1h == nil:
 			writeRate = tr.w5m
 		case tr.w1h != nil && tr.w5m == nil:

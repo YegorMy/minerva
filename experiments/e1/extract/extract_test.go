@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"aluna/minerva/experiments/e1/artifact"
 	"aluna/minerva/model"
@@ -65,7 +66,7 @@ func mk(basis string, from *string, ss ...src) rec {
 }
 
 func okUsage() runner.Usage {
-	return runner.Usage{ProviderRequests: i64p(1), InputTokens: i64p(1000), OutputTokens: i64p(200), CacheReadTokens: i64p(0), ReasoningTokens: i64p(0)}
+	return runner.Usage{ProviderRequests: i64p(1), InputTokens: i64p(1000), OutputTokens: i64p(200), CacheReadTokens: i64p(0), CacheWriteTokens: i64p(0), ReasoningTokens: i64p(0)}
 }
 
 func respond(recs ...rec) runner.Completion {
@@ -178,7 +179,8 @@ func (e *env) writeFreeze(t *testing.T) {
 }
 
 func (e *env) opts(be runner.Backend) Options {
-	return Options{ExportDir: e.exportDir, RunDir: e.runDir, FreezePath: e.freezePath, Arm: "A", Backend: be, Concurrency: 2}
+	return Options{ExportDir: e.exportDir, RunDir: e.runDir, FreezePath: e.freezePath, Arm: "A", Backend: be, Concurrency: 2,
+		Backoff: []time.Duration{time.Millisecond, 2 * time.Millisecond}}
 }
 
 func (e *env) ledger() *artifact.Ledger {
@@ -618,5 +620,85 @@ func TestAdmitEdgeCases(t *testing.T) {
 		if !ok && adm.Rejected[0].ReasonCode != artifact.ReasonInvalidDate {
 			t.Errorf("%s: %+v", from, adm.Rejected)
 		}
+	}
+}
+
+func httpFail(status int, detail string) runner.Completion {
+	return runner.Completion{Status: runner.StatusFailed, ErrorCode: runner.CodeHTTPStatus, Usage: runner.Usage{ProviderRequests: i64p(1)},
+		Diagnostics: runner.Diagnostics{HTTPStatus: status, Detail: detail}}
+}
+
+func TestRateLimitBacksOffRetriesAndPersistsDiagnostics(t *testing.T) {
+	e := setup(t, func(f *Freeze) { f.AttemptPolicy.MaxAttemptsPerTask = 3 })
+	be := &fakeBackend{fn: func(n int, in string) runner.Completion {
+		if n <= 2 {
+			return httpFail(429, "rate limited")
+		}
+		return smart(n, in)
+	}}
+	o := e.opts(be)
+	o.Concurrency = 1
+	rep, err := Run(context.Background(), o)
+	if err != nil || rep.OK != 2 || rep.Failed != 2 {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	st, _ := artifact.ReadJournal(e.runDir)
+	seen := 0
+	for _, id := range st.Order {
+		for _, f := range st.Tasks[id].Finished {
+			if f.ErrorCode == "http_status" {
+				seen++
+				if f.HTTPStatus == nil || *f.HTTPStatus != 429 || f.DiagnosticDetail != "rate limited" {
+					t.Fatalf("%+v", f)
+				}
+			}
+			if f.Status == runner.StatusOK && f.HTTPStatus != nil {
+				t.Fatalf("ok row carries a status: %+v", f)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Fatal(seen)
+	}
+	diag, _ := os.ReadFile(filepath.Join(e.runDir, artifact.DiagName))
+	if strings.Count(string(diag), "retry_backoff") != 2 || !strings.Contains(string(diag), `"wait_ms":1`) || !strings.Contains(string(diag), `"wait_ms":2`) {
+		t.Fatalf("%s", diag)
+	}
+	s, _ := Summarize(e.runDir)
+	if s.ByErrorHTTPStatus["http_status/429"] != 2 {
+		t.Fatalf("%+v", s.ByErrorHTTPStatus)
+	}
+}
+
+func TestClientErrorsAreNotRetriedButRetryableOnesAre(t *testing.T) {
+	for status, wantCalls := range map[int]int{400: 2, 401: 2, 404: 2, 408: 4, 409: 4, 500: 4, 503: 4} {
+		e := setup(t, nil)
+		be := &fakeBackend{fn: func(int, string) runner.Completion { return httpFail(status, "") }}
+		if _, err := Run(context.Background(), e.opts(be)); err != nil {
+			t.Fatal(err)
+		}
+		if be.Calls() != wantCalls {
+			t.Errorf("http %d: %d calls, want %d", status, be.Calls(), wantCalls)
+		}
+	}
+}
+
+func TestBackoffIsInterruptible(t *testing.T) {
+	e := setup(t, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	be := &fakeBackend{fn: func(int, string) runner.Completion {
+		go func() { time.Sleep(50 * time.Millisecond); cancel() }()
+		return httpFail(429, "")
+	}}
+	o := e.opts(be)
+	o.Concurrency = 1
+	o.Backoff = []time.Duration{time.Hour}
+	start := time.Now()
+	Run(ctx, o)
+	if time.Since(start) > 10*time.Second {
+		t.Fatal("backoff ignored cancellation")
+	}
+	if be.Calls() != 1 {
+		t.Fatalf("calls %d", be.Calls())
 	}
 }

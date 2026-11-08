@@ -477,7 +477,7 @@ func TestPriceTableAndCost(t *testing.T) {
 		t.Fatal(len(pt.Models))
 	}
 	// luna: input 0.10, cached 0.01, output 0.50 per 1M
-	u := runner.Usage{AdapterAttempts: 1, InputTokens: i64(1000), CacheReadTokens: i64(400), OutputTokens: i64(200), ReasoningTokens: i64(150), Cost: runner.Cost{Source: runner.CostUnknown}}
+	u := runner.Usage{AdapterAttempts: 1, InputTokens: i64(1000), CacheReadTokens: i64(400), CacheWriteTokens: i64(0), OutputTokens: i64(200), ReasoningTokens: i64(150), Cost: runner.Cost{Source: runner.CostUnknown}}
 	c := DeriveCost(pt, h, "openai/gpt-6-luna", u)
 	// (600*0.10 + 400*0.01 + 200*0.50) / 1e6 = (60+4+100)/1e6 = 0.000164 ; reasoning not added again
 	if c.DerivedUSD == nil || *c.DerivedUSD != "0.000164" || c.BillableBuckets.InputTokens != 600 || c.UnknownReason != nil {
@@ -525,11 +525,11 @@ func TestPriceTableAndCost(t *testing.T) {
 	}
 	// worst case: input bound crosses the threshold -> long tier
 	w, err := pt.WorstCase("openai/gpt-6-luna", 272000, 1000)
-	if err != nil || w.String() != "0.0277" {
+	if err != nil || w.String() != "0.0345" {
 		t.Fatalf("%v %v", w, err)
 	}
 	w2, _ := pt.WorstCase("openai/gpt-6-luna", 272001, 1000)
-	if w2.String() != "0.0551502" {
+	if w2.String() != "0.06875025" {
 		t.Fatal("long tier not selected")
 	}
 	if _, err := pt.WorstCase("nope/x", 1, 1); err == nil {
@@ -540,12 +540,12 @@ func TestPriceTableAndCost(t *testing.T) {
 func TestPriceTableStrict(t *testing.T) {
 	raw, _ := os.ReadFile("testdata/price-table.json")
 	bad := map[string]string{
-		"exponent": strings.Replace(string(raw), `"input": 0.10,`, `"input": 1e-1,`, 1),
-		"7 digits": strings.Replace(string(raw), `"input": 0.10,`, `"input": 0.1234567,`, 1),
+		"exponent": strings.Replace(string(raw), `"input": 0.1,`, `"input": 1e-1,`, 1),
+		"7 digits": strings.Replace(string(raw), `"input": 0.1,`, `"input": 0.1234567,`, 1),
 		"unknown":  strings.Replace(string(raw), `"retrieved_at"`, `"zzz": 1, "retrieved_at"`, 1),
 		"dup":      strings.Replace(string(raw), `"currency": "USD",`, `"currency": "USD", "currency": "USD",`, 1),
 		"currency": strings.Replace(string(raw), `"currency": "USD"`, `"currency": "EUR"`, 1),
-		"negative": strings.Replace(string(raw), `"input": 0.10,`, `"input": -0.1,`, 1),
+		"negative": strings.Replace(string(raw), `"input": 0.1,`, `"input": -0.1,`, 1),
 	}
 	for name, s := range bad {
 		if _, _, err := ReadPriceTable([]byte(s)); err == nil {
@@ -741,14 +741,14 @@ func TestLedgerSubscription(t *testing.T) {
 	}
 }
 
-func TestOpenAICacheWriteZeroIsKnown(t *testing.T) {
+func TestOpenAICacheWriteZeroKnownNilUnknown(t *testing.T) {
 	pt, h := loadTable(t)
 	u := runner.Usage{AdapterAttempts: 1, InputTokens: i64(10), CacheReadTokens: i64(0), CacheWriteTokens: i64(0), OutputTokens: i64(10)}
 	if c := DeriveCost(pt, h, "openai/gpt-6-luna", u); c.DerivedUSD == nil {
 		t.Fatalf("%+v", c)
 	}
-	u.CacheWriteTokens = nil
-	if c := DeriveCost(pt, h, "openai/gpt-6-luna", u); c.DerivedUSD == nil {
+	u.CacheWriteTokens = nil // a needed term is null: unknown, never zero
+	if c := DeriveCost(pt, h, "openai/gpt-6-luna", u); c.DerivedUSD != nil {
 		t.Fatalf("%+v", c)
 	}
 }

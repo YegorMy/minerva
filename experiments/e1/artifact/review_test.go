@@ -256,11 +256,25 @@ func TestReviewUsageSemantics(t *testing.T) {
 		t.Fatal("negative uncached priced")
 	}
 	// openai: cached is a subset of the total, never added on top
-	o := runner.Usage{AdapterAttempts: 1, InputTokens: i64(1000), CacheReadTokens: i64(400), OutputTokens: i64(200)}
+	o := runner.Usage{AdapterAttempts: 1, InputTokens: i64(1000), CacheReadTokens: i64(400), CacheWriteTokens: i64(0), OutputTokens: i64(200)}
 	if c := DeriveCost(pt, h, "openai/gpt-6-luna", o); c.DerivedUSD == nil || *c.DerivedUSD != "0.000164" {
 		t.Fatalf("%+v", c)
 	}
-	o.CacheWriteTokens = i64(1) // no rate
+	// openai cache writes are priced at the cache_write rate: 599*.1 + 400*.01 + 1*.125 + 200*.5 = 164.025
+	o.CacheWriteTokens = i64(1)
+	if c := DeriveCost(pt, h, "openai/gpt-6-luna", o); c.DerivedUSD == nil || *c.DerivedUSD != "0.000164025" || c.BillableBuckets.CacheWriteTokens != 1 {
+		t.Fatalf("%+v", c)
+	}
+	// long-context tier uses long_context.cache_write (0.25): 300000 total, 100 written
+	o.InputTokens, o.CacheReadTokens, o.CacheWriteTokens = i64(300000), i64(0), i64(100)
+	if c := DeriveCost(pt, h, "openai/gpt-6-luna", o); c.DerivedUSD == nil || *c.DerivedUSD != "0.060155" { // 299900*.2 + 100*.25 + 200*.75 = 60155
+		t.Fatalf("%+v", c)
+	}
+	// a missing write rate makes a positive write unknown
+	mp = pt.Models["openai/gpt-6-luna"]
+	mp.CacheWrite = nil
+	pt.Models["openai/gpt-6-luna"] = mp
+	o.InputTokens, o.CacheReadTokens, o.CacheWriteTokens = i64(1000), i64(0), i64(1)
 	if c := DeriveCost(pt, h, "openai/gpt-6-luna", o); c.DerivedUSD != nil {
 		t.Fatal("cache write without a rate priced")
 	}

@@ -1,6 +1,8 @@
 package extract
 
 import (
+	"strconv"
+
 	"aluna/minerva/experiments/e1/artifact"
 	"aluna/minerva/runner"
 )
@@ -23,6 +25,7 @@ type Summary struct {
 	TornTail            bool                       `json:"torn_journal_tail"`
 	ByStatus            map[string]int             `json:"by_status"`
 	ByErrorCode         map[string]int             `json:"by_error_code"`
+	ByErrorHTTPStatus   map[string]int             `json:"by_error_code_http_status"` // "code/status", status "none" when absent
 	Admitted            int                        `json:"admitted"`
 	RejectedByReason    map[string]int             `json:"rejected_by_reason"`
 	Flagged             int                        `json:"flagged"`
@@ -46,7 +49,7 @@ func Summarize(runDir string) (*Summary, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Summary{RunID: run.RunID, ByStatus: map[string]int{}, ByErrorCode: map[string]int{},
+	s := &Summary{RunID: run.RunID, ByStatus: map[string]int{}, ByErrorCode: map[string]int{}, ByErrorHTTPStatus: map[string]int{},
 		RejectedByReason: map[string]int{}, Providers: map[string]ProviderSummary{}, TornTail: st.Torn != nil}
 	for _, e := range run.Schedule {
 		s.ScheduledTasks += len(e.ReplicateIDs)
@@ -69,6 +72,11 @@ func Summarize(runDir string) (*Summary, error) {
 			s.ByStatus[string(f.Status)]++
 			if f.ErrorCode != "" {
 				s.ByErrorCode[f.ErrorCode]++
+				hs := "none"
+				if f.HTTPStatus != nil {
+					hs = strconv.Itoa(*f.HTTPStatus)
+				}
+				s.ByErrorHTTPStatus[f.ErrorCode+"/"+hs]++
 			}
 			_ = agg.Add(f.RunnerUsage)
 			p := s.Providers[f.Provider]

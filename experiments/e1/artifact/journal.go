@@ -67,19 +67,23 @@ type AttemptResult struct {
 
 // AttemptFinished is the terminal row of an attempt.
 type AttemptFinished struct {
-	Schema      string         `json:"schema"`
-	Type        string         `json:"type"`
-	AttemptID   string         `json:"attempt_id"`
-	Status      runner.Status  `json:"status"`
-	ErrorCode   string         `json:"error_code"`
-	Detail      string         `json:"detail"`
-	RunnerUsage runner.Usage   `json:"runner_usage"`
-	Provider    string         `json:"provider"`
-	Model       string         `json:"model"`
-	ActualModel string         `json:"actual_model"`
-	ElapsedMS   int64          `json:"elapsed_ms"`
-	Cost        CostRecord     `json:"cost"`
-	Result      *AttemptResult `json:"result"`
+	Schema      string        `json:"schema"`
+	Type        string        `json:"type"`
+	AttemptID   string        `json:"attempt_id"`
+	Status      runner.Status `json:"status"`
+	ErrorCode   string        `json:"error_code"`
+	Detail      string        `json:"detail"`
+	RunnerUsage runner.Usage  `json:"runner_usage"`
+	Provider    string        `json:"provider"`
+	Model       string        `json:"model"`
+	ActualModel string        `json:"actual_model"`
+	ElapsedMS   int64         `json:"elapsed_ms"`
+	// Bounded runner diagnostics (never response bodies): HTTP status when the failure had one,
+	// and the short runner detail string.
+	HTTPStatus       *int           `json:"http_status"`
+	DiagnosticDetail string         `json:"diagnostic_detail"`
+	Cost             CostRecord     `json:"cost"`
+	Result           *AttemptResult `json:"result"`
 }
 
 // AttemptDir is the run-relative directory of an attempt's files.
@@ -97,7 +101,7 @@ func (s AttemptStarted) Validate() error {
 
 // Validate checks the row's internal consistency.
 func (f AttemptFinished) Validate() error {
-	if f.Schema != JournalSchema || f.Type != TypeAttemptFinished || f.AttemptID == "" || f.Provider == "" || f.Model == "" || f.ElapsedMS < 0 {
+	if f.Schema != JournalSchema || f.Type != TypeAttemptFinished || f.AttemptID == "" || f.Provider == "" || f.Model == "" || f.ElapsedMS < 0 || len(f.DiagnosticDetail) > 512 || (f.HTTPStatus != nil && (*f.HTTPStatus < 100 || *f.HTTPStatus > 599)) {
 		return formatErr("bad attempt_finished row")
 	}
 	switch f.Status {

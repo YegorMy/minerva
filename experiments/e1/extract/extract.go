@@ -30,7 +30,13 @@ type Options struct {
 	// RunnerOptions are passed to runner/config.New when Backend is nil.
 	RunnerOptions runnerconfig.Options
 	Now           func() time.Time
+	// Backoff is the wait before retrying a task after a 408/409/429/5xx, transport or unknown
+	// outcome: the k-th wait of a task uses Backoff[min(k, len-1)]. Default 10s, 30s, 90s.
+	Backoff []time.Duration
 }
+
+// DefaultBackoff is used when Options.Backoff is nil.
+var DefaultBackoff = []time.Duration{10 * time.Second, 30 * time.Second, 90 * time.Second}
 
 // Report counts what one invocation did. It never contains record text.
 type Report struct {
@@ -73,6 +79,7 @@ type engine struct {
 	mu      sync.Mutex // guards rep
 	aliases map[string]map[string]artifact.Alias
 	aliasMu sync.Mutex
+	diagMu  sync.Mutex
 }
 
 // Run executes (or resumes) an extraction run for one arm.
@@ -300,21 +307,94 @@ func (e *engine) runTask(ctx context.Context, t task, ts *artifact.TaskState) er
 	if err != nil {
 		return err
 	}
+	waits := 0
 	for ; used < max; used++ {
 		if ctx.Err() != nil {
 			e.count(func(r *Report) { r.NotDispatched++ })
 			return nil
 		}
-		st, retry, err := e.attempt(ctx, t, wire, used)
+		out, err := e.attempt(ctx, t, wire, used)
 		if err != nil {
 			return err
 		}
-		if st == runner.StatusOK || st == runner.StatusCancelled || !retry {
+		retry, backoff := classify(out)
+		if out.status == runner.StatusOK || !retry {
 			return nil
+		}
+		if backoff && used+1 < max {
+			if err := e.wait(ctx, t, out, waits); err != nil {
+				e.count(func(r *Report) { r.NotDispatched++ })
+				return nil
+			}
+			waits++
 		}
 	}
 	e.count(func(r *Report) { r.Exhausted++ })
 	return nil
+}
+
+// outcome is what the retry policy needs to know about a finished attempt.
+type outcome struct {
+	status    runner.Status
+	code      runner.ErrorCode
+	http      int
+	attemptID string
+}
+
+// classify decides whether a task may be retried after a non-ok attempt and whether to back
+// off first. 4xx other than 408/409/429 and deterministic request errors are not retried.
+func classify(o outcome) (retry, backoff bool) {
+	switch {
+	case o.status == runner.StatusCancelled:
+		return false, false
+	case o.code == runner.CodeInvalidRequest || o.code == runner.CodeUnsupported:
+		return false, false
+	case o.http >= 400:
+		if o.http == 408 || o.http == 409 || o.http == 429 || o.http >= 500 {
+			return true, true
+		}
+		return false, false
+	case o.status == runner.StatusUnknown || o.code == runner.CodeTransport:
+		return true, true
+	}
+	return true, false
+}
+
+// wait sleeps before the next attempt (interruptible) and logs it in diagnostics.jsonl.
+func (e *engine) wait(ctx context.Context, t task, o outcome, k int) error {
+	sched := e.o.Backoff
+	if sched == nil {
+		sched = DefaultBackoff
+	}
+	if len(sched) == 0 {
+		return nil
+	}
+	d := sched[min(k, len(sched)-1)]
+	row, _ := artifact.JSONLine(struct {
+		Schema    string `json:"schema"`
+		Type      string `json:"type"`
+		TaskID    string `json:"task_id"`
+		AttemptID string `json:"attempt_id"`
+		ErrorCode string `json:"error_code"`
+		HTTP      int    `json:"http_status"`
+		WaitMS    int64  `json:"wait_ms"`
+	}{artifact.JournalSchema, "retry_backoff", t.id, o.attemptID, string(o.code), o.http, d.Milliseconds()})
+	e.diagMu.Lock()
+	f, err := os.OpenFile(filepath.Join(e.o.RunDir, artifact.DiagName), os.O_WRONLY|os.O_APPEND|os.O_CREATE, artifact.FileMode)
+	if err == nil {
+		_, _ = f.Write(row)
+		_ = f.Sync()
+		f.Close()
+	}
+	e.diagMu.Unlock()
+	tm := time.NewTimer(d)
+	defer tm.Stop()
+	select {
+	case <-tm.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (e *engine) count(f func(*Report)) {
@@ -330,11 +410,11 @@ func (e *engine) worstCase(req runner.Request) (artifact.Money, error) {
 	return e.fz.PriceTable.WorstCase(e.fz.PriceKey, in, int64(req.Limits.MaxOutputTokens))
 }
 
-func (e *engine) attempt(ctx context.Context, t task, wire []byte, n int) (runner.Status, bool, error) {
+func (e *engine) attempt(ctx context.Context, t task, wire []byte, n int) (outcome, error) {
 	fz := e.fz
 	attemptID, err := e.attemptID(t.id, n)
 	if err != nil {
-		return "", false, err
+		return outcome{}, err
 	}
 	maxOut := fz.Limits.MaxOutputTokens
 	req := runner.Request{
@@ -344,32 +424,32 @@ func (e *engine) attempt(ctx context.Context, t task, wire []byte, n int) (runne
 	}
 	fp, err := runner.Fingerprint(req, e.profile)
 	if err != nil {
-		return "", false, fmt.Errorf("extract: request invalid before dispatch: %w", err)
+		return outcome{}, fmt.Errorf("extract: request invalid before dispatch: %w", err)
 	}
 	reqSHA, _ := artifact.HashArray("e1-request/1", artifact.SHA256Hex([]byte(req.Instructions)), artifact.SHA256Hex(wire),
 		artifact.SHA256Hex(fz.Schema), req.Limits.MaxInputBytes, req.Limits.MaxOutputBytes, req.Limits.MaxOutputTokens, fz.Limits.TimeoutMS)
 	rid, err := artifact.ReservationID(e.run.RunID, attemptID)
 	if err != nil {
-		return "", false, err
+		return outcome{}, err
 	}
 	res := artifact.Reservation{ReservationID: rid, Stage: fz.Stage, Provider: fz.Provider(), Model: fz.Model(), RunID: e.run.RunID, AttemptID: attemptID}
 	if e.sub {
 		if err := e.ledger.StartSubscriptionCall(res, fz.Budget.SubscriptionMaxCallsPerStage); err != nil {
-			return "", false, err
+			return outcome{}, err
 		}
 	} else {
 		if res.Amount, err = e.worstCase(req); err != nil {
-			return "", false, err
+			return outcome{}, err
 		}
 		if err := e.ledger.Reserve(res, fz.Ceiling); err != nil {
-			return "", false, err
+			return outcome{}, err
 		}
 	}
 	cfg := artifact.SHA256Hex(fz.Settings)
 	if err := e.journal.AppendStarted(artifact.AttemptStarted{TaskID: t.id, AttemptID: attemptID, Arm: e.o.Arm, ReplicateID: t.replicate,
 		SegmentID: t.segmentID, BackendProfileID: fz.BackendProfileID, ConfigSHA256: cfg, RequestSHA256: reqSHA, Fingerprint: fp,
 		StartedAt: e.now().UTC().Format(time.RFC3339)}); err != nil {
-		return "", false, err
+		return outcome{}, err
 	}
 	e.count(func(r *Report) { r.Attempted++ })
 
@@ -381,23 +461,26 @@ func (e *engine) attempt(ctx context.Context, t task, wire []byte, n int) (runne
 
 	fin := artifact.AttemptFinished{AttemptID: attemptID, Status: result.Status, ErrorCode: string(result.ErrorCode), RunnerUsage: result.Usage,
 		Provider: fz.Provider(), Model: fz.Model(), ActualModel: result.Backend.ActualModel, ElapsedMS: elapsed}
-	retry := result.ErrorCode != runner.CodeInvalidRequest && result.ErrorCode != runner.CodeUnsupported
+	if h := result.Diagnostics.HTTPStatus; h >= 100 && h <= 599 {
+		fin.HTTPStatus = &h
+	}
+	fin.DiagnosticDetail = result.Diagnostics.Detail
 	if runErr != nil && fin.ErrorCode == "" {
 		fin.Status, fin.ErrorCode = runner.StatusFailed, string(runner.CodeInvalidRequest)
 	}
 	if result.Status == runner.StatusOK {
 		fin.Result, err = e.publish(t, attemptID, result, wire)
 		if err != nil {
-			return "", false, err
+			return outcome{}, err
 		}
 	}
 	var breach error
 	fin.Cost, breach = e.settle(rid, result)
 	if err := e.journal.AppendFinished(fin); err != nil {
-		return "", false, err
+		return outcome{}, err
 	}
 	if breach != nil {
-		return "", false, breach
+		return outcome{}, breach
 	}
 	e.count(func(r *Report) {
 		switch fin.Status {
@@ -411,7 +494,11 @@ func (e *engine) attempt(ctx context.Context, t task, wire []byte, n int) (runne
 			r.Unknown++
 		}
 	})
-	return fin.Status, retry, nil
+	o := outcome{status: fin.Status, code: runner.ErrorCode(fin.ErrorCode), attemptID: attemptID}
+	if fin.HTTPStatus != nil {
+		o.http = *fin.HTTPStatus
+	}
+	return o, nil
 }
 
 // settle closes the ledger entry for an attempt and returns its cost record. Unknown cost
