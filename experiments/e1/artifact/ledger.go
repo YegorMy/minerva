@@ -342,6 +342,40 @@ func (l *Ledger) Reserve(r Reservation, ceiling Money) error {
 	})
 }
 
+// ReserveStage is Reserve with an additional per-stage cap, checked atomically under the same
+// lock: settled + open of r.Stage (unknown outcomes keep their reservation) + new <= stageCap,
+// and the global ceiling as in Reserve. A refusal wraps ErrCeiling. Opt-in for callers that
+// split one ledger into capped stages; Reserve itself is unchanged.
+func (l *Ledger) ReserveStage(r Reservation, ceiling, stageCap Money) error {
+	if r.ReservationID == "" || r.Stage == "" || r.Provider == "" || r.Model == "" || r.Amount < 0 || stageCap <= 0 {
+		return formatErr("bad reservation")
+	}
+	return l.locked(func(f *os.File, t *Totals) error {
+		if t.ids[r.ReservationID] {
+			return formatErr("reservation id already used")
+		}
+		if t.BreachCount > 0 {
+			return ErrBoundBreach
+		}
+		if err := CheckCeiling(*t, r.Amount, ceiling); err != nil {
+			return err
+		}
+		st := t.ByStage[r.Stage]
+		used, err := st.Settled.Add(st.Open)
+		if err == nil {
+			used, err = used.Add(r.Amount)
+		}
+		if err != nil {
+			return err
+		}
+		if used > stageCap {
+			return fmt.Errorf("%w: stage %s committed %s + new %s > cap %s USD", ErrCeiling, r.Stage, (used - r.Amount).String(), r.Amount, stageCap)
+		}
+		return l.write(f, LedgerEntry{Type: LedgerReserve, ReservationID: r.ReservationID, Stage: r.Stage, Provider: r.Provider,
+			Model: r.Model, RunID: r.RunID, AttemptID: r.AttemptID, AmountUSD: strp(r.Amount.String()), CeilingUSD: ceiling.String()})
+	})
+}
+
 func strp(s string) *string { return &s }
 
 // StartSubscriptionCall records one subscription-billed call before dispatch. It reserves no

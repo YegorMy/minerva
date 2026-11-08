@@ -40,6 +40,22 @@ type Options struct {
 	// RetryNonRetryable lets a resume retry tasks whose last attempt failed with a
 	// non-retryable code (e.g. HTTP 400) after an external fix. It is recorded in diagnostics.
 	RetryNonRetryable bool
+
+	// Opt-in hooks for wrapped callers (the LongMemEval pilot). With all four zero the frozen E1
+	// behaviour, request bytes, identities and resume checks are byte-identical.
+	//
+	// InputWrap maps the frozen wire input to the exact Input sent to the runner (it must be a
+	// pure, deterministic function). WrapperID names it; it is required with InputWrap, is hashed
+	// into the default run id (so task ids, attempt ids and request identities differ from an
+	// unwrapped run) and an explicit RunID is refused together with it.
+	InputWrap func(wire []byte) []byte
+	WrapperID string
+	// StageCap (> 0) limits settled+open USD of the freeze's ledger stage, atomically with the
+	// ceiling check (Ledger.ReserveStage). Metered billing only.
+	StageCap artifact.Money
+	// Gate, when set, is entered before the reservation of every attempt and the returned
+	// release func runs after the runner call has settled; it bounds active calls across stages.
+	Gate func(ctx context.Context) (release func(), err error)
 }
 
 // DefaultBackoff is used when Options.Backoff is nil.
@@ -98,6 +114,12 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 	if o.Concurrency < 1 {
 		o.Concurrency = 1
 	}
+	if (o.InputWrap == nil) != (o.WrapperID == "") {
+		return nil, errors.New("extract: InputWrap and WrapperID must be set together")
+	}
+	if o.WrapperID != "" && o.RunID != "" {
+		return nil, errors.New("extract: a wrapped run derives its run id; RunID must be empty")
+	}
 	fz, err := LoadFreeze(o.FreezePath)
 	if err != nil {
 		return nil, err
@@ -150,6 +172,9 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 	runID := o.RunID
 	if runID == "" {
 		h, _ := artifact.HashArray("e1-run-id/1", fz.SHA256, ex.ManifestSHA256, o.Arm)
+		if o.WrapperID != "" {
+			h, _ = artifact.HashArray("e1-run-id/1+wrapper", fz.SHA256, ex.ManifestSHA256, o.Arm, o.WrapperID)
+		}
 		runID = h[:32]
 	}
 	want := artifact.RunFile{Schema: artifact.RunSchema, RunID: runID, FreezeSHA256: fz.SHA256, ExportManifestSHA256: ex.ManifestSHA256}
@@ -374,6 +399,9 @@ func (e *engine) runTask(ctx context.Context, t task, ts *artifact.TaskState) er
 	if err != nil {
 		return err
 	}
+	if e.o.InputWrap != nil {
+		wire = e.o.InputWrap(append([]byte(nil), wire...))
+	}
 	for ; used < max; used++ {
 		if ctx.Err() != nil {
 			e.count(func(r *Report) { r.NotDispatched++ })
@@ -566,6 +594,13 @@ func (e *engine) attempt(ctx context.Context, t task, wire []byte, n int) (outco
 	if err != nil {
 		return outcome{}, err
 	}
+	if e.o.Gate != nil {
+		release, gerr := e.o.Gate(ctx)
+		if gerr != nil {
+			return outcome{}, gerr
+		}
+		defer release()
+	}
 	res := artifact.Reservation{ReservationID: rid, Stage: fz.Stage, Provider: fz.Provider(), Model: fz.Model(), RunID: e.run.RunID, AttemptID: attemptID}
 	if e.sub {
 		if err := e.ledger.StartSubscriptionCall(res, fz.Budget.SubscriptionMaxCallsPerStage); err != nil {
@@ -575,7 +610,12 @@ func (e *engine) attempt(ctx context.Context, t task, wire []byte, n int) (outco
 		if res.Amount, err = e.worstCase(req); err != nil {
 			return outcome{}, err
 		}
-		if err := e.ledger.Reserve(res, fz.Ceiling); err != nil {
+		if e.o.StageCap > 0 {
+			err = e.ledger.ReserveStage(res, fz.Ceiling, e.o.StageCap)
+		} else {
+			err = e.ledger.Reserve(res, fz.Ceiling)
+		}
+		if err != nil {
 			return outcome{}, err
 		}
 	}
