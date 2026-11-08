@@ -1,0 +1,288 @@
+package model
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+// ProjectionParams are the typed knobs of a projection. Sizes are in bytes of UTF-8 source text.
+type ProjectionParams struct {
+	MaxChunkBytes   int  `json:"max_chunk_bytes"`
+	OverlapBytes    int  `json:"overlap_bytes"`
+	KeepIdentifiers bool `json:"keep_identifiers"`
+	KeepNegation    bool `json:"keep_negation"`
+}
+
+// ProjectionProfile fixes how source text becomes searchable text. Its ID is the hex
+// SHA-256 of the encoding/json form of the struct with ID set to "" (content-addressed).
+type ProjectionProfile struct {
+	ID         string           `json:"id"`
+	Name       string           `json:"name"`
+	Version    string           `json:"version"`
+	Tokenizer  string           `json:"tokenizer"`
+	Normalizer string           `json:"normalizer"`
+	Stemmers   []string         `json:"stemmers"`
+	Chunker    string           `json:"chunker"`
+	Params     ProjectionParams `json:"params"`
+}
+
+// EmbeddingProfile fixes how a dense embedding space is produced. Content-addressed like ProjectionProfile.
+type EmbeddingProfile struct {
+	ID            string `json:"id"`
+	Provider      string `json:"provider"`
+	Model         string `json:"model"`
+	ModelRevision string `json:"model_revision"`
+	Dimensions    int    `json:"dimensions"`
+	Metric        string `json:"metric"` // cosine|dot|l2
+	Normalized    bool   `json:"normalized"`
+	QueryPrep     string `json:"query_prep"`
+	DocumentPrep  string `json:"document_prep"`
+	Tokenizer     string `json:"tokenizer"`
+	MaxTokens     int    `json:"max_tokens"`
+}
+
+func hashJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil { // plain typed structs cannot fail to marshal
+		panic("model: profile marshal: " + err.Error())
+	}
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
+}
+
+// ProjectionProfileID returns the content-addressed ID of p, ignoring p.ID. The canonical
+// form is encoding/json of the typed struct in declared field order, with ID "" and a nil
+// Stemmers slice encoded as an empty list.
+func ProjectionProfileID(p ProjectionProfile) string {
+	p.ID = ""
+	if p.Stemmers == nil {
+		p.Stemmers = []string{}
+	}
+	return hashJSON(p)
+}
+
+// EmbeddingProfileID returns the content-addressed ID of p, ignoring p.ID. The canonical
+// form is encoding/json of the typed struct in declared field order with ID "".
+func EmbeddingProfileID(p EmbeddingProfile) string {
+	p.ID = ""
+	return hashJSON(p)
+}
+
+func anyEmpty(vals ...string) bool {
+	for _, v := range vals {
+		if v == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// Validate checks required fields and that a non-empty ID equals ProjectionProfileID.
+func (p ProjectionProfile) Validate() error {
+	if anyEmpty(p.Name, p.Version, p.Tokenizer, p.Normalizer, p.Chunker) {
+		return fmt.Errorf("projection profile: empty name, version, tokenizer, normalizer or chunker: %w", ErrInvalid)
+	}
+	if p.Params.MaxChunkBytes <= 0 || p.Params.OverlapBytes < 0 || p.Params.OverlapBytes >= p.Params.MaxChunkBytes {
+		return fmt.Errorf("projection profile: bad chunk bytes or overlap: %w", ErrInvalid)
+	}
+	if p.ID != "" && p.ID != ProjectionProfileID(p) {
+		return fmt.Errorf("projection profile: id mismatch: %w", ErrInvalid)
+	}
+	return nil
+}
+
+// Validate checks required fields and that a non-empty ID equals EmbeddingProfileID.
+func (p EmbeddingProfile) Validate() error {
+	if anyEmpty(p.Provider, p.Model, p.ModelRevision, p.Tokenizer) {
+		return fmt.Errorf("embedding profile: empty provider, model, revision or tokenizer: %w", ErrInvalid)
+	}
+	if p.Dimensions <= 0 || p.MaxTokens <= 0 {
+		return fmt.Errorf("embedding profile: dimensions and max_tokens must be positive: %w", ErrInvalid)
+	}
+	switch p.Metric {
+	case "cosine", "dot", "l2":
+	default:
+		return fmt.Errorf("embedding profile: unknown metric: %w", ErrInvalid)
+	}
+	if p.ID != "" && p.ID != EmbeddingProfileID(p) {
+		return fmt.Errorf("embedding profile: id mismatch: %w", ErrInvalid)
+	}
+	return nil
+}
+
+// Usage reports embedder consumption. A nil field means unknown, never zero.
+// JSON: nil fields are omitted.
+type Usage struct {
+	Calls       *int64 `json:"calls,omitempty"`
+	InputTokens *int64 `json:"input_tokens,omitempty"`
+}
+
+// IndexDocument is one searchable unit derived from exactly one span inside one text part (M0b).
+// LexicalText is the normalized projection used only for lexical matching and is never a quote;
+// quotes come from the source spans via OpenSpan. The dense embedder input is the original
+// span text (with the profile's DocumentPrep), not LexicalText.
+type IndexDocument struct {
+	ID                  string    `json:"id"`
+	SourceSpans         []SpanRef `json:"source_spans"`
+	ProjectionProfileID string    `json:"projection_profile_id"`
+	LexicalText         string    `json:"lexical_text"`
+	LexicalSHA256       string    `json:"lexical_sha256"`
+	SourceSHA256        string    `json:"source_sha256"`
+}
+
+type GenerationKind string
+
+const (
+	GenerationLexical GenerationKind = "lexical"
+	GenerationVector  GenerationKind = "vector"
+)
+
+const (
+	GenerationBuilding = "building"
+	GenerationReady    = "ready"
+	GenerationFailed   = "failed"
+	GenerationRetired  = "retired"
+)
+
+// GenerationManifest describes one immutable-once-ready index generation of a space.
+// Documents and Vectors are nil while unknown.
+type GenerationManifest struct {
+	ID                  string         `json:"id"`
+	SpaceID             string         `json:"space_id"`
+	Kind                GenerationKind `json:"kind"`
+	State               string         `json:"state"` // building|ready|failed|retired
+	ProjectionProfileID string         `json:"projection_profile_id"`
+	EmbeddingProfileID  string         `json:"embedding_profile_id,omitempty"`
+	CorpusWatermark     int64          `json:"corpus_watermark"`
+	ControlWatermark    int64          `json:"control_watermark"`
+	Documents           *int64         `json:"documents,omitempty"`
+	Vectors             *int64         `json:"vectors,omitempty"`
+	FailReason          string         `json:"fail_reason,omitempty"`
+	CreatedAt           time.Time      `json:"created_at"`
+	ReadyAt             *time.Time     `json:"ready_at,omitempty"`
+}
+
+// Seal is the builder's claim of completeness, verified by storage at publish.
+type Seal struct {
+	ScanComplete bool  `json:"scan_complete"`
+	Documents    int64 `json:"documents"`
+	Vectors      int64 `json:"vectors"`
+}
+
+type SourceCursor struct {
+	AfterEventID string `json:"after_event_id"`
+}
+
+type ScanLimits struct {
+	MaxItems int   `json:"max_items"`
+	MaxBytes int64 `json:"max_bytes"`
+}
+
+// SourcePart is the current revision of one event. Oversized items carry no Parts.
+type SourcePart struct {
+	Ref            EventRef `json:"ref"`
+	Parts          []Part   `json:"parts,omitempty"`
+	ConversationID string   `json:"conversation_id"`
+	SpaceID        string   `json:"space_id"`
+	Role           string   `json:"role"`
+	Oversized      bool     `json:"oversized,omitempty"`
+}
+
+// SourceBatch is read in one short transaction together with both watermarks. Next is nil at the end.
+type SourceBatch struct {
+	Items            []SourcePart  `json:"items"`
+	Next             *SourceCursor `json:"next,omitempty"`
+	CorpusWatermark  int64         `json:"corpus_watermark"`
+	ControlWatermark int64         `json:"control_watermark"`
+}
+
+// DocHit is a retrieval hit without text.
+type DocHit struct {
+	DocID string    `json:"doc_id"`
+	Rank  int       `json:"rank"`
+	Spans []SpanRef `json:"spans"`
+}
+
+// QueryPage is a top-k result from one generation. Exhausted means fewer than k exist.
+type QueryPage struct {
+	Hits      []DocHit `json:"hits"`
+	Exhausted bool     `json:"exhausted"`
+	Examined  int      `json:"examined"`
+}
+
+// SearchEvidenceRequest searches one space. Empty generation IDs mean the active ones.
+type SearchEvidenceRequest struct {
+	SpaceID           string `json:"space_id"`
+	Query             string `json:"query"`
+	Provider          string `json:"provider,omitempty"`
+	Role              string `json:"role,omitempty"`
+	LexicalGeneration string `json:"lexical_generation,omitempty"`
+	VectorGeneration  string `json:"vector_generation,omitempty"`
+	MaxItems          int    `json:"max_items"`
+	MaxTokens         int    `json:"max_tokens"`
+	Continuation      string `json:"continuation,omitempty"`
+}
+
+// RouteStatus is the state of one retrieval route; Status is ok|failed|unavailable|partial|lagging.
+type RouteStatus struct {
+	Name             string `json:"name"`
+	Status           string `json:"status"`
+	Detail           string `json:"detail,omitempty"`
+	GenerationID     string `json:"generation_id,omitempty"`
+	ProfileID        string `json:"profile_id,omitempty"`
+	CorpusWatermark  int64  `json:"corpus_watermark"`
+	ControlWatermark int64  `json:"control_watermark"`
+}
+
+type AppliedLimits struct {
+	MaxItems      int    `json:"max_items"`
+	MaxTokens     int    `json:"max_tokens"`
+	ItemsEmitted  int    `json:"items_emitted"`
+	TokensEmitted int    `json:"tokens_emitted"`
+	Tokenizer     string `json:"tokenizer,omitempty"`
+}
+
+// LayerCoverage describes one evidence layer; Pending nil means unknown.
+type LayerCoverage struct {
+	Layer       string   `json:"layer"`
+	Status      string   `json:"status"`
+	Pending     *int     `json:"pending,omitempty"`
+	Unit        string   `json:"unit,omitempty"`
+	Limitations []string `json:"limitations,omitempty"`
+}
+
+type SearchCoverage struct {
+	Snapshot         string          `json:"snapshot"`
+	Routes           []RouteStatus   `json:"routes"`
+	Layers           []LayerCoverage `json:"layers"`
+	Truncated        bool            `json:"truncated"`
+	TruncationReason string          `json:"truncation_reason,omitempty"`
+	Continuation     string          `json:"continuation,omitempty"`
+	NoContinuation   string          `json:"no_continuation,omitempty"`
+}
+
+// EvidenceHit carries no text: quotes are obtained through OpenSpan.
+type EvidenceHit struct {
+	Spans  []SpanRef `json:"spans"`
+	Routes []string  `json:"routes"`
+	Rank   int       `json:"rank"`
+}
+
+type SearchEvidenceResult struct {
+	Status   string         `json:"status"` // matches|no_matches_in_searched_slice|...
+	Hits     []EvidenceHit  `json:"hits"`
+	Limits   AppliedLimits  `json:"limits"`
+	Coverage SearchCoverage `json:"coverage"`
+}
+
+// BuildRequest asks to build a generation. ExpectedActive is the active generation ID
+// the publish must replace ("" when none).
+type BuildRequest struct {
+	SpaceID        string            `json:"space_id"`
+	Kind           GenerationKind    `json:"kind"`
+	Projection     ProjectionProfile `json:"projection"`
+	ExpectedActive string            `json:"expected_active,omitempty"`
+}

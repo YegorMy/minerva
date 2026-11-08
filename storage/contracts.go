@@ -62,3 +62,59 @@ type DeleteReceipt struct {
 	PhysicalPurge  string `json:"physical_purge"`
 	ExternalCopies string `json:"external_copies"`
 }
+
+// IndexStore is the storage seam for building and querying evidence-index generations.
+// Every method takes the caller's auth and, where relevant, the space; a generation is
+// always addressed by its exact ID and a missing or deleted one yields ErrNotFound, never
+// a substitute. Mutations pass policy.IndexRebuild (owner); queries pass policy.SourceSearch;
+// the host gate still applies. Transactions are short and never span embedding calls.
+type IndexStore interface {
+	// ScanSources reads one keyset batch of current event revisions of space in a single short
+	// read transaction together with both watermarks. An event larger than lim.MaxBytes is
+	// returned as SourcePart{Oversized: true} without text and the cursor advances. Next is nil at the end.
+	ScanSources(ctx context.Context, auth model.Auth, space string, cur model.SourceCursor, lim model.ScanLimits) (model.SourceBatch, error)
+	// PutProjectionProfile stores a validated profile; idempotent by content-addressed ID.
+	PutProjectionProfile(ctx context.Context, auth model.Auth, p model.ProjectionProfile) error
+	// PutEmbeddingProfile stores a validated profile; idempotent by content-addressed ID.
+	PutEmbeddingProfile(ctx context.Context, auth model.Auth, p model.EmbeddingProfile) error
+	// BeginGeneration creates a building generation of space and records the corpus and
+	// control watermarks at start. embeddingID is required only for the vector kind.
+	BeginGeneration(ctx context.Context, auth model.Auth, space string, kind model.GenerationKind, projectionID, embeddingID string) (model.GenerationManifest, error)
+	// PutDocuments writes a batch to a building generation only. In the write transaction it
+	// revalidates every SpanRef: it exists, belongs to space, is the current revision, and its
+	// event is neither deleted nor tombstoned. Any bad support rejects the whole batch
+	// (ErrConflict or ErrDeleted). Same ID and content is idempotent; different content is ErrConflict.
+	PutDocuments(ctx context.Context, auth model.Auth, space, gen string, docs []model.IndexDocument) error
+	// PutVectors accepts vectors only for existing documents of this building generation, exactly
+	// one per document. It rejects wrong dimensions, NaN/Inf, zero vectors under cosine, and
+	// non-unit norm (tolerance 1e-3) when the profile says Normalized; it never normalizes silently.
+	PutVectors(ctx context.Context, auth model.Auth, space, gen string, docIDs []string, vecs [][]float32) error
+	// PublishGeneration atomically, in one transaction, checks that gen is building, both watermarks
+	// equal those taken at Begin, the active generation of (space, kind) equals expectedActive, and
+	// seal matches the actual counts (every vector document has exactly one vector; an empty corpus
+	// with zero counts is valid, unknown completeness is not). On success gen becomes ready and active.
+	// Any mismatch returns ErrConflict and the previous active stays.
+	PublishGeneration(ctx context.Context, auth model.Auth, space, gen, expectedActive string, seal model.Seal) error
+	// FailGeneration marks a building generation failed with a reason (e.g. "source_changed").
+	FailGeneration(ctx context.Context, auth model.Auth, space, gen, reason string) error
+	// DeleteGeneration removes a failed or retired generation with its documents, spans, FTS rows
+	// and vector table in one transaction. An active generation or another space is ErrConflict or ErrDenied.
+	// Ready and retired generations are otherwise immutable except for deletion cleanup.
+	DeleteGeneration(ctx context.Context, auth model.Auth, space, gen string) error
+	// ActiveGeneration returns the active generation of (space, kind) or ErrNotFound.
+	ActiveGeneration(ctx context.Context, auth model.Auth, space string, kind model.GenerationKind) (model.GenerationManifest, error)
+	// OpenGeneration returns the manifest of an exact generation of space or ErrNotFound.
+	OpenGeneration(ctx context.Context, auth model.Auth, space, gen string) (model.GenerationManifest, error)
+	// Watermarks returns the monotonic corpus (import changes) and control (delete, tombstone, restore) counters.
+	Watermarks(ctx context.Context, auth model.Auth) (corpus, control int64, err error)
+	// FilterCurrent is the authoritative output filter: result[i] is true only if spans[i] is still
+	// current, visible and not deleted for this caller within space. Retrieval calls it after routes
+	// and before paging.
+	FilterCurrent(ctx context.Context, auth model.Auth, space string, spans []model.SpanRef) ([]bool, error)
+	// QueryLexical returns up to k text-free hits from exactly generation gen of space; scope and
+	// generation are applied before top-k, with stable tie-break by (score, doc rowid).
+	QueryLexical(ctx context.Context, auth model.Auth, space, gen, query string, k int) (model.QueryPage, error)
+	// QueryVectors returns up to k nearest text-free hits from exactly generation gen of space,
+	// with the same scoping and tie-break as QueryLexical.
+	QueryVectors(ctx context.Context, auth model.Auth, space, gen string, vec []float32, k int) (model.QueryPage, error)
+}
