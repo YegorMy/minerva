@@ -121,7 +121,7 @@ func readerFixture(t *testing.T) ReadArmOptions {
 		PriceTable:  ref("price-table.json"), Budget: extract.Budget{LedgerPath: filepath.Join(d, "ledger.jsonl"), CeilingUSD: "10"}}
 	fp := filepath.Join(d, "freeze.json")
 	mustWrite(t, fp, mustJSON(t, f))
-	o := ReadArmOptions{RunDir: filepath.Join(d, "run"), ExportDir: ex, FreezePath: fp, Arm: "A"}
+	o := ReadArmOptions{RunDir: filepath.Join(d, "run"), ExportDir: ex, FreezePath: fp, Arm: "A", ExpectedProfile: readerBackend{}.Profile()}
 	if _, err := extract.Run(context.Background(), extract.Options{ExportDir: ex, RunDir: o.RunDir, FreezePath: fp,
 		Arm: "A", Backend: readerBackend{}, Concurrency: 1}); err != nil {
 		t.Fatal(err)
@@ -254,7 +254,7 @@ func TestReadArmTornJournalIsNotRepairedOrIndexed(t *testing.T) {
 }
 
 func TestSelectRequiresAllSegmentsAndExactReplicate(t *testing.T) {
-	c := ArmCorpus{Tasks: []ReadTask{
+	c := ArmCorpus{currentContexts: map[string]bool{"c": true}, Tasks: []ReadTask{
 		{ContextID: "c", SegmentID: "s1", ReplicateID: "r0", Status: "ok"},
 		{ContextID: "c", SegmentID: "s2", ReplicateID: "r0", Status: "failed"},
 	}}
@@ -266,7 +266,7 @@ func TestSelectRequiresAllSegmentsAndExactReplicate(t *testing.T) {
 	if _, err := c.Select([]string{"c"}, "r0"); !errors.Is(err, ErrIncomplete) {
 		t.Fatalf("fallback replicate: %v", err)
 	}
-	if _, err := c.Select([]string{"absent"}, "r0"); !errors.Is(err, ErrIncomplete) {
+	if _, err := c.Select([]string{"absent"}, "r0"); !errors.Is(err, ErrContextUnavailable) {
 		t.Fatalf("absent: %v", err)
 	}
 }
@@ -303,7 +303,7 @@ func TestRawUnitsAndSpanScope(t *testing.T) {
 		t.Fatal("missing context silently empty")
 	}
 	// A canonical file may include bytes outside exported aliases: C must not expose them.
-	o.Current.parts[partKey{"e1", 1, 2}].ranges = [][2]int{{0, 4}}
+	o.Current.parts[partKey{"e1", 1, 2}].ranges["c1"] = [][2]int{{0, 4}}
 	if _, err := o.Current.RawUnits(context.Background(), []string{"c1"}, retrieval.DefaultProjection()); err == nil {
 		t.Fatal("partial export exposed whole canonical part")
 	}

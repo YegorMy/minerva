@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -73,6 +74,9 @@ func TestAnswerRoundTripAndInvalidEnvelopes(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = p.Validate(r, s)
+			if tc.name == "duplicate-citation" && !errors.Is(err, ErrDuplicateCitation) {
+				t.Fatalf("duplicate not classified: %v", err)
+			}
 			if (err == nil) != tc.ok {
 				t.Fatalf("status=%s valid=%v want=%v", r.Status, err == nil, tc.ok)
 			}
@@ -117,6 +121,25 @@ func TestAnswerBoundToRequestAndSnapshot(t *testing.T) {
 	}
 	if _, err := p.Validate(r, current); err == nil {
 		t.Fatal("late answer accepted after snapshot changed")
+	}
+	// Content tuples alone do not bind snapshot name, context membership or wire metadata.
+	same := filepath.Join(t.TempDir(), "same-content")
+	writeSnapshot(t, same, true)
+	ex, err := artifact.ReadExport(same)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ex.Manifest.SnapshotID = "new-snapshot-with-same-tuples"
+	mustWrite(t, filepath.Join(same, artifact.ManifestName), mustJSON(t, ex.Manifest))
+	current, err = OpenSnapshot(same)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.SourceSHA256() != s.SourceSHA256() {
+		t.Fatal("fixture changed source content")
+	}
+	if _, err := p.Validate(r, current); err == nil {
+		t.Fatal("late answer accepted against a different manifest with unchanged tuples")
 	}
 }
 

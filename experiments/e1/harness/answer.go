@@ -4,6 +4,7 @@ import (
 	"bytes"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -11,6 +12,10 @@ import (
 	"aluna/minerva/model"
 	"aluna/minerva/runner"
 )
+
+// ErrDuplicateCitation is a protocol error, not a semantic judgement. The evaluator
+// must count it separately by arm/replicate while retaining the frozen denominator.
+var ErrDuplicateCitation = fmt.Errorf("e1 harness: duplicate answer citation: %w", model.ErrInvalid)
 
 const (
 	AnswerVersion         = "e1-answer/1"
@@ -40,12 +45,13 @@ type answerInput struct {
 // PreparedAnswer binds a request to the exact packed memory and its supplied references.
 // Its private source allowlist prevents output validation against a different payload.
 type PreparedAnswer struct {
-	request     runner.Request
-	sources     map[payloadRef]bool
-	payloadSHA  string
-	fingerprint string
-	snapshotSHA string
-	contexts    map[string]bool
+	request             runner.Request
+	sources             map[payloadRef]bool
+	payloadSHA          string
+	fingerprint         string
+	snapshotSHA         string
+	snapshotManifestSHA string
+	contexts            map[string]bool
 }
 
 type AnswerOptions struct {
@@ -78,7 +84,7 @@ func PrepareAnswer(o AnswerOptions) (*PreparedAnswer, error) {
 	}
 	for id := range contexts {
 		if !o.Current.contexts[id] {
-			return nil, invalid()
+			return nil, ErrContextUnavailable
 		}
 	}
 	if taskID == "" || attemptID == "" || strings.TrimSpace(question) == "" ||
@@ -103,13 +109,7 @@ func PrepareAnswer(o AnswerOptions) (*PreparedAnswer, error) {
 				return nil, invalid()
 			}
 			sources[ref] = true
-			valid := false
-			for id := range contexts {
-				if _, ok := o.Current.span(ref.span(), id); ok {
-					valid = true
-					break
-				}
-			}
+			_, valid := o.Current.spanInScope(ref.span(), contexts)
 			if !valid {
 				return nil, invalid()
 			}
@@ -125,6 +125,7 @@ func PrepareAnswer(o AnswerOptions) (*PreparedAnswer, error) {
 			Limits: runner.Limits{MaxInputBytes: MaxAnswerInputBytes,
 				MaxOutputBytes: MaxAnswerBytes, MaxOutputTokens: AnswerMaxOutputTokens}},
 		sources: sources, payloadSHA: packed.SHA256, snapshotSHA: o.Current.sourceSHA, contexts: contexts,
+		snapshotManifestSHA: o.Current.manifestSHA,
 	}
 	p.fingerprint, err = runner.Fingerprint(p.request, o.Profile)
 	if err != nil {
@@ -152,7 +153,7 @@ func (p *PreparedAnswer) Validate(result runner.Result, current *Snapshot) (Answ
 	var out Answer
 	if current == nil || p == nil || result.Status != runner.StatusOK ||
 		result.TaskID != p.request.TaskID || result.AttemptID != p.request.AttemptID ||
-		result.Fingerprint != p.fingerprint || current.sourceSHA != p.snapshotSHA {
+		result.Fingerprint != p.fingerprint || current.sourceSHA != p.snapshotSHA || current.manifestSHA != p.snapshotManifestSHA {
 		return out, invalid()
 	}
 	for id := range p.contexts {
@@ -180,17 +181,14 @@ func (p *PreparedAnswer) Validate(result runner.Result, current *Snapshot) (Answ
 	seen := map[payloadRef]bool{}
 	for _, ref := range out.Citations {
 		k := payloadRef{ref.EventID, ref.Revision, ref.PartIndex, ref.Start, ref.End}
-		if ref.ValidateShape() != nil || !p.sources[k] || seen[k] {
+		if ref.ValidateShape() != nil || !p.sources[k] {
 			return Answer{}, invalid()
 		}
-		seen[k] = true
-		valid := false
-		for id := range p.contexts {
-			if _, ok := current.span(ref, id); ok {
-				valid = true
-				break
-			}
+		if seen[k] {
+			return Answer{}, ErrDuplicateCitation
 		}
+		seen[k] = true
+		_, valid := current.spanInScope(ref, p.contexts)
 		if !valid {
 			return Answer{}, invalid()
 		}
