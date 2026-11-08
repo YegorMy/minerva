@@ -237,6 +237,11 @@ const (
 	StrategyHybridRRFV1 SearchStrategy = "hybrid-rrf-v1"
 	// StrategyDenseOnlyV1 ranks by the vector route alone; exact and lexical routes are not run.
 	StrategyDenseOnlyV1 SearchStrategy = "dense-only-v1"
+	// StrategyDenseIdentifierPriorityV1 ranks by the vector route and may promote at most one
+	// span ahead of the dense order: a lexical candidate whose exact span contains every distinct
+	// identifier token of the query (as classified by the pinned projection). Queries without
+	// identifiers rank exactly as StrategyDenseOnlyV1.
+	StrategyDenseIdentifierPriorityV1 SearchStrategy = "dense-identifier-priority-v1"
 )
 
 // RouteDetailNotSelected marks a route the selected strategy does not run.
@@ -251,7 +256,7 @@ func EffectiveStrategy(s SearchStrategy) (SearchStrategy, error) {
 	switch s {
 	case "":
 		return StrategyHybridRRFV1, nil
-	case StrategyHybridRRFV1, StrategyDenseOnlyV1:
+	case StrategyHybridRRFV1, StrategyDenseOnlyV1, StrategyDenseIdentifierPriorityV1:
 		return s, nil
 	}
 	return "", fmt.Errorf("unknown search strategy: %w", ErrInvalid)

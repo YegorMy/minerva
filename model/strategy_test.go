@@ -9,16 +9,17 @@ import (
 
 func TestEffectiveStrategy(t *testing.T) {
 	for in, want := range map[SearchStrategy]SearchStrategy{
-		"":                  StrategyHybridRRFV1,
-		StrategyHybridRRFV1: StrategyHybridRRFV1,
-		StrategyDenseOnlyV1: StrategyDenseOnlyV1,
+		"":                                StrategyHybridRRFV1,
+		StrategyHybridRRFV1:               StrategyHybridRRFV1,
+		StrategyDenseOnlyV1:               StrategyDenseOnlyV1,
+		StrategyDenseIdentifierPriorityV1: StrategyDenseIdentifierPriorityV1,
 	} {
 		got, err := EffectiveStrategy(in)
 		if err != nil || got != want {
 			t.Errorf("%q: got %q, %v", in, got, err)
 		}
 	}
-	for _, in := range []SearchStrategy{"dense", "HYBRID-RRF-V1"} {
+	for _, in := range []SearchStrategy{"dense", "dense-identifier-priority", "HYBRID-RRF-V1"} {
 		if _, err := EffectiveStrategy(in); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%q: want ErrInvalid, got %v", in, err)
 		}
