@@ -1,0 +1,183 @@
+package runner
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"math/big"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Cost sources.
+const (
+	CostReported = "reported"
+	CostUnknown  = "unknown"
+)
+
+// Cost is a provider-reported cost. Amount is a non-negative decimal string, nil when unknown.
+type Cost struct {
+	Amount   *string `json:"amount"`
+	Currency string  `json:"currency,omitempty"`
+	Source   string  `json:"source"`
+}
+
+// Usage is the accounting of one Run. Pointer fields are nil when unknown; unknown is never
+// treated as zero. AdapterAttempts is Minerva's own count of backend attempts and is always
+// known (1 per Run in R1, 0 when the request was rejected or cancelled before any call).
+type Usage struct {
+	AdapterAttempts  int64  `json:"adapter_attempts"`
+	ProviderRequests *int64 `json:"provider_requests"`
+	InputTokens      *int64 `json:"input_tokens"`
+	OutputTokens     *int64 `json:"output_tokens"`
+	CacheReadTokens  *int64 `json:"cache_read_tokens"`
+	ReasoningTokens  *int64 `json:"reasoning_tokens"`
+	Cost             Cost   `json:"cost"`
+}
+
+// ErrUsage is wrapped by Aggregate.Add for negative values, malformed cost or overflow.
+var ErrUsage = errors.New("runner: invalid usage")
+
+var amountRE = regexp.MustCompile(`^(0|[1-9][0-9]{0,29})(\.[0-9]{1,18})?$`)
+
+// Subtotal sums the known values of one field and counts attempts where it was unknown.
+type Subtotal struct {
+	Known           int64 `json:"known"`
+	UnknownAttempts int64 `json:"unknown_attempts"`
+}
+
+// Aggregate accumulates usage over many Runs. Known holds only reported values, so a
+// total with UnknownAttempts > 0 is a lower bound, not a total.
+type Aggregate struct {
+	Attempts         int64    `json:"attempts"`
+	ProviderRequests Subtotal `json:"provider_requests"`
+	InputTokens      Subtotal `json:"input_tokens"`
+	OutputTokens     Subtotal `json:"output_tokens"`
+	CacheReadTokens  Subtotal `json:"cache_read_tokens"`
+	ReasoningTokens  Subtotal `json:"reasoning_tokens"`
+	// UnknownCostAttempts counts attempts whose cost was not reported.
+	UnknownCostAttempts int64 `json:"unknown_cost_attempts"`
+
+	costs map[string]*costSum
+}
+
+type costSum struct {
+	sum   *big.Rat
+	scale int
+}
+
+func usageErr(format string, a ...any) error {
+	return fmt.Errorf("%w: "+format, append([]any{ErrUsage}, a...)...)
+}
+
+func addSub(s Subtotal, p *int64) (Subtotal, error) {
+	if p == nil {
+		if s.UnknownAttempts == math.MaxInt64 {
+			return s, usageErr("counter overflow")
+		}
+		s.UnknownAttempts++
+		return s, nil
+	}
+	if *p < 0 {
+		return s, usageErr("negative value")
+	}
+	if *p > math.MaxInt64-s.Known {
+		return s, usageErr("sum overflow")
+	}
+	s.Known += *p
+	return s, nil
+}
+
+// Add folds u into a. It is atomic: on error a is unchanged.
+func (a *Aggregate) Add(u Usage) error {
+	if u.AdapterAttempts < 0 {
+		return usageErr("negative attempts")
+	}
+	if u.AdapterAttempts > math.MaxInt64-a.Attempts {
+		return usageErr("attempts overflow")
+	}
+	n := *a
+	n.Attempts += u.AdapterAttempts
+	var err error
+	for _, f := range []struct {
+		dst *Subtotal
+		v   *int64
+	}{{&n.ProviderRequests, u.ProviderRequests}, {&n.InputTokens, u.InputTokens}, {&n.OutputTokens, u.OutputTokens}, {&n.CacheReadTokens, u.CacheReadTokens}, {&n.ReasoningTokens, u.ReasoningTokens}} {
+		if *f.dst, err = addSub(*f.dst, f.v); err != nil {
+			return err
+		}
+	}
+	// cost
+	var amount *big.Rat
+	scale := 0
+	if u.Cost.Amount != nil {
+		if u.Cost.Source != CostReported || u.Cost.Currency == "" || !amountRE.MatchString(*u.Cost.Amount) {
+			return usageErr("malformed cost")
+		}
+		amount, _ = new(big.Rat).SetString(*u.Cost.Amount)
+		if i := strings.IndexByte(*u.Cost.Amount, '.'); i >= 0 {
+			scale = len(*u.Cost.Amount) - i - 1
+		}
+	} else {
+		if n.UnknownCostAttempts == math.MaxInt64 {
+			return usageErr("counter overflow")
+		}
+		n.UnknownCostAttempts++
+	}
+	if amount != nil {
+		n.costs = make(map[string]*costSum, len(a.costs)+1)
+		for k, v := range a.costs {
+			n.costs[k] = &costSum{sum: new(big.Rat).Set(v.sum), scale: v.scale}
+		}
+		c := n.costs[u.Cost.Currency]
+		if c == nil {
+			if len(n.costs) >= 16 {
+				return usageErr("too many currencies")
+			}
+			c = &costSum{sum: new(big.Rat)}
+			n.costs[u.Cost.Currency] = c
+		}
+		c.sum.Add(c.sum, amount)
+		if scale > c.scale {
+			c.scale = scale
+		}
+	}
+	*a = n
+	return nil
+}
+
+// CostTotals returns the known cost per currency as exact decimal strings. Attempts with
+// unknown cost (UnknownCostAttempts) are not included.
+func (a *Aggregate) CostTotals() map[string]string {
+	out := make(map[string]string, len(a.costs))
+	keys := make([]string, 0, len(a.costs))
+	for k := range a.costs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		out[k] = a.costs[k].sum.FloatString(a.costs[k].scale)
+	}
+	return out
+}
+
+// sanitized drops negative pointers (treated as unknown) and normalises cost.
+func (u Usage) sanitized() Usage {
+	fix := func(p *int64) *int64 {
+		if p == nil || *p < 0 {
+			return nil
+		}
+		v := *p
+		return &v
+	}
+	u.ProviderRequests, u.InputTokens, u.OutputTokens = fix(u.ProviderRequests), fix(u.InputTokens), fix(u.OutputTokens)
+	u.CacheReadTokens, u.ReasoningTokens = fix(u.CacheReadTokens), fix(u.ReasoningTokens)
+	if u.Cost.Amount == nil || u.Cost.Source != CostReported || u.Cost.Currency == "" || !amountRE.MatchString(*u.Cost.Amount) {
+		u.Cost = Cost{Source: CostUnknown}
+	} else {
+		a := *u.Cost.Amount
+		u.Cost.Amount = &a
+	}
+	return u
+}

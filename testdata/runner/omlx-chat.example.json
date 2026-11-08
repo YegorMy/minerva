@@ -1,0 +1,10 @@
+{
+  "provider": "openai-compatible",
+  "base_url": "http://127.0.0.1:3999/v1",
+  "model": "example-chat-model-placeholder",
+  "model_revision": "example-revision-placeholder",
+  "temperature": 0,
+  "max_output_tokens": 2048,
+  "supports_json_schema": false,
+  "api_key_env": ""
+}

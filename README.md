@@ -197,6 +197,16 @@ Two stdlib-only `embed.Embedder` implementations. Both reject over-long input lo
 
 Retries (network errors, 429, 500, 502, 503, 504) use exponential backoff from 500ms capped at 30s and honour `Retry-After`; cancellation returns `ctx.Err()`.
 
+## Runner (generation adapter, R1)
+
+`runner` is Minerva's single interface for generative model calls (belief extraction, summaries); embeddings stay in `embed`. R1 delivers the contract plus one HTTP backend:
+
+- `runner` - `Request`/`Result`/`Usage`, `Fingerprint`, the `Backend` interface, `Run` and one common schema-validation stage. It imports no other minerva package. One `Run` is one attempt: no hidden retries and no cache (a replicate is the same fingerprint with a new `AttemptID`). Without a ctx deadline `Run` applies a 120s default. Status is `ok`, `failed`, `cancelled` or `unknown`; refusal, truncation, tool calls, malformed or trailing JSON and oversize output are never `ok`. Unknown usage is `nil`, never zero; `Aggregate` sums known values, counts unknown attempts and rejects negatives and overflow. Token and cost hard caps are not implemented and are rejected as unsupported. Validation covers a documented JSON Schema subset (`type`, `properties`, `required`, `additionalProperties` boolean, `items`, `enum`, `minItems`/`maxItems`, `minLength`/`maxLength`); any other keyword (`$ref`, `anyOf`, `pattern`, `const`, ...) is rejected before any call.
+- `runner/openaicompat` - `POST {base_url}/chat/completions`, no redirects, bounded bodies, sanitized errors. `response_format` json_schema is sent only when the settings declare `supports_json_schema`.
+- `runner/config` - strict settings file (`provider`, `base_url`, `model`, `model_revision`, `temperature`, `max_output_tokens`, `supports_json_schema`, `api_key_env`; see `testdata/runner/omlx-chat.example.json`). Non-loopback endpoints need `AllowHosted`, checked before any environment lookup.
+
+CLI backends (claude, codex, opencode) are not implemented yet; their provider names are rejected as unsupported. There is no CLI command for the runner yet. Tests use `httptest` only; behaviour against real providers is untested.
+
 ## Development
 
 ```sh
