@@ -344,7 +344,7 @@ func TestRetryAfterThenSuccess(t *testing.T) {
 	})
 	e := must(t, cfg(s.URL))
 	_, u, err := e.Embed(context.Background(), embed.KindQuery, []string{"a"})
-	if err != nil || n.Load() != 2 || *u.Calls != 1 {
+	if err != nil || n.Load() != 2 || *u.Calls != 2 || u.InputTokens != nil {
 		t.Fatalf("%v %d", err, n.Load())
 	}
 }
@@ -356,7 +356,7 @@ func TestRetryExhaustionAndNoRetryOn400(t *testing.T) {
 	})
 	e := must(t, cfg(s.URL))
 	_, u, err := e.Embed(context.Background(), embed.KindQuery, []string{"TEXTSECRET"})
-	if err == nil || n.Load() != 3 || !strings.Contains(err.Error(), "HTTP 503") || strings.Contains(err.Error(), "SECRET") || *u.Calls != 0 {
+	if err == nil || n.Load() != 3 || !strings.Contains(err.Error(), "HTTP 503") || strings.Contains(err.Error(), "SECRET") || *u.Calls != 3 || u.InputTokens != nil {
 		t.Fatalf("%v %d", err, n.Load())
 	}
 	s2, n2 := serve(t, func(w http.ResponseWriter, r *http.Request) {
@@ -598,5 +598,60 @@ func TestTokenSumOverflowIsUnknown(t *testing.T) {
 func TestDefaultBatchBytes(t *testing.T) {
 	if must(t, cfg("http://x")).maxBytes != 16<<10 {
 		t.Fatal("default MaxBatchBytes must be 16 KiB")
+	}
+}
+
+func TestNullCoordinateRejected(t *testing.T) {
+	for name, body := range map[string]string{
+		"null": `{"data":[{"index":0,"embedding":[null,1,2]}]}`,
+		"tail": `{"data":[{"index":0,"embedding":[1,2,null]}]}`,
+	} {
+		s, _ := serve(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, body) })
+		if _, _, err := must(t, cfg(s.URL)).Embed(context.Background(), embed.KindQuery, []string{"a"}); !errors.Is(err, model.ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	s, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"data":[{"index":0,"embedding":[0,0,1]}]}`)
+	})
+	vecs, _, err := must(t, cfg(s.URL)).Embed(context.Background(), embed.KindQuery, []string{"a"})
+	if err != nil || vecs[0][0] != 0 || vecs[0][2] != 1 {
+		t.Fatalf("numeric zero must stay valid: %v", err)
+	}
+}
+
+func TestCallsCountAttempts(t *testing.T) {
+	var n atomic.Int64
+	s, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if n.Add(1) == 1 {
+			w.WriteHeader(503)
+			return
+		}
+		io.WriteString(w, `{"data":[{"index":0,"embedding":[1,2,3]}],"usage":{"total_tokens":4,"prompt_tokens":4}}`)
+	})
+	_, u, err := must(t, cfg(s.URL)).Embed(context.Background(), embed.KindQuery, []string{"a"})
+	if err != nil || *u.Calls != 2 || u.InputTokens != nil {
+		t.Fatalf("503 then 200: %v %+v", err, u)
+	}
+	// A parse failure is one attempt and an error with unknown tokens.
+	s2, n2 := serve(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{"data":[`) })
+	_, u, err = must(t, cfg(s2.URL)).Embed(context.Background(), embed.KindQuery, []string{"a"})
+	if !errors.Is(err, model.ErrInvalid) || *u.Calls != n2.Load() || *u.Calls != 1 || u.InputTokens != nil {
+		t.Fatalf("parse failure: %v %+v", err, u)
+	}
+	// Earlier successful batches still count when a later one fails.
+	var n3 atomic.Int64
+	s3, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if n3.Add(1) == 1 {
+			io.WriteString(w, `{"data":[{"index":0,"embedding":[1,2,3]}],"usage":{"total_tokens":4,"prompt_tokens":4}}`)
+			return
+		}
+		w.WriteHeader(400)
+	})
+	c := cfg(s3.URL)
+	c.MaxBatchInputs = 1
+	_, u, err = must(t, c).Embed(context.Background(), embed.KindQuery, []string{"a", "b"})
+	if err == nil || *u.Calls != 2 || u.InputTokens != nil {
+		t.Fatalf("later failure: %v %+v", err, u)
 	}
 }

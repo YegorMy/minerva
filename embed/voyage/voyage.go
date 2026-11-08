@@ -27,11 +27,16 @@
 //     environment variable (default VOYAGE_API_KEY) at New; error messages name
 //     only the variable.
 //
-// Usage: Calls counts successful HTTP requests. InputTokens sums
-// usage.total_tokens; if any batch does not report tokens, or the sum would
-// overflow int64, InputTokens is nil (unknown).
-// When Embed fails, the usage returned carries the successful call count and a
-// nil InputTokens.
+// Usage: Calls counts HTTP attempts, i.e. every request sent, whatever its
+// outcome (retries, error responses, transport errors, responses that fail
+// validation). InputTokens sums the reported usage.total_tokens of 200
+// responses that parsed with a valid count. It is known only when every
+// attempt was such a 200: a transport error, a 429 or any other non-200
+// status, or a 200 without a valid count or that failed validation makes it nil
+// (unknown total consumption), as does int64 overflow of the sum. No assumption
+// is made that a rejected request cost zero tokens. A negative reported count
+// is ErrInvalid. When Embed fails, Calls is the number of attempts so far and
+// InputTokens is nil.
 //
 // The adapter never follows redirects, so the bearer key is not forwarded.
 package voyage
@@ -205,8 +210,8 @@ type request struct {
 
 type response struct {
 	Data []struct {
-		Embedding []float64 `json:"embedding"`
-		Index     *int      `json:"index"`
+		Embedding []*float64 `json:"embedding"`
+		Index     *int       `json:"index"`
 	} `json:"data"`
 	Model string `json:"model"`
 	Usage *struct {
@@ -239,59 +244,90 @@ func (e *Embedder) Embed(ctx context.Context, kind string, texts []string) ([][]
 		return [][]float32{}, usage(&zero), nil
 	}
 	out := make([][]float32, 0, len(texts))
-	var tokens int64
-	tokensKnown := true
-	overflow := false
+	m := &meter{known: true}
 	for start := 0; start < len(texts); {
 		end, size := start, 0
 		for end < len(texts) && end-start < e.maxInputs && (end == start || size+len(texts[end]) <= e.maxBytes) {
 			size += len(texts[end])
 			end++
 		}
-		vecs, tok, err := e.embedBatch(ctx, kind, texts[start:end])
+		vecs, _, err := e.embedBatch(ctx, m, kind, texts[start:end])
 		if err != nil {
 			if cerr := ctx.Err(); cerr != nil {
 				err = cerr
 			}
+			calls = m.calls
 			return nil, usage(nil), err
-		}
-		calls++
-		if tok == nil {
-			tokensKnown = false
-		} else {
-			if *tok > math.MaxInt64-tokens {
-				overflow = true
-			} else {
-				tokens += *tok
-			}
 		}
 		out = append(out, vecs...)
 		start = end
 	}
-	if !tokensKnown || overflow {
-		return out, usage(nil), nil
-	}
-	return out, usage(&tokens), nil
+	calls = m.calls
+	return out, usage(m.total()), nil
 }
 
-func (e *Embedder) embedBatch(ctx context.Context, kind string, batch []string) ([][]float32, *int64, error) {
+// meter accounts HTTP attempts and token consumption. calls counts every
+// request sent with client.Do, whatever its outcome. tokens sums the counts of
+// 200 responses that parsed with a valid count. known stays true only while
+// every attempt was such a 200: any other outcome (transport error, 429, any
+// other non-200 status, or a 200 without a valid count or that failed
+// validation) makes total consumption unknown. No assumption is made that a
+// rejected request cost zero tokens.
+type meter struct {
+	calls    int64
+	tokens   int64
+	known    bool
+	overflow bool
+}
+
+func (m *meter) add(tok *int64) {
+	switch {
+	case tok == nil:
+		m.known = false
+	case *tok > math.MaxInt64-m.tokens:
+		m.overflow = true
+	default:
+		m.tokens += *tok
+	}
+}
+
+func (m *meter) total() *int64 {
+	if !m.known || m.overflow {
+		return nil
+	}
+	t := m.tokens
+	return &t
+}
+
+func (e *Embedder) embedBatch(ctx context.Context, m *meter, kind string, batch []string) ([][]float32, *int64, error) {
 	body, err := json.Marshal(request{Input: batch, Model: e.model, InputType: kind, Truncation: false, OutputDimension: e.dims, OutputDType: "float"})
 	if err != nil {
 		return nil, nil, invalid("cannot encode request")
 	}
 	for attempt := 0; ; attempt++ {
-		raw, status, retryAfter, err := e.attempt(ctx, body)
-		if cerr := ctx.Err(); cerr != nil {
-			return nil, nil, cerr
-		}
+		raw, status, retryAfter, err := e.attempt(ctx, m, body)
 		retryable := false
 		switch {
 		case err != nil:
+			m.known = false
 			retryable = true
 		case status == http.StatusOK:
-			return e.parse(raw, len(batch))
+			vecs, tok, perr := e.parse(raw, len(batch))
+			if perr != nil || tok == nil {
+				m.known = false
+			} else {
+				m.add(tok)
+			}
+			if cerr := ctx.Err(); cerr != nil {
+				return nil, nil, cerr
+			}
+			return vecs, tok, perr
 		default:
+			m.known = false
 			retryable = status == 429 || status == 500 || status == 502 || status == 503 || status == 504
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, nil, cerr
 		}
 		if !retryable {
 			return nil, nil, fmt.Errorf("voyage: HTTP %d (attempts: %d)", status, attempt+1)
@@ -314,7 +350,7 @@ func (e *Embedder) embedBatch(ctx context.Context, kind string, batch []string) 
 
 // attempt performs one HTTP exchange. err is non-nil for transport failures;
 // retryAfter is -1 when absent.
-func (e *Embedder) attempt(ctx context.Context, body []byte) (raw []byte, status int, retryAfter time.Duration, err error) {
+func (e *Embedder) attempt(ctx context.Context, m *meter, body []byte) (raw []byte, status int, retryAfter time.Duration, err error) {
 	actx, cancel := context.WithTimeout(ctx, e.timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(actx, http.MethodPost, e.endpoint, bytes.NewReader(body))
@@ -326,6 +362,7 @@ func (e *Embedder) attempt(ctx context.Context, body []byte) (raw []byte, status
 	if e.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+e.apiKey)
 	}
+	m.calls++
 	resp, err := e.client.Do(req)
 	if err != nil {
 		return nil, 0, -1, errors.New("transport error")
@@ -404,7 +441,10 @@ func (e *Embedder) parse(raw []byte, n int) ([][]float32, *int64, error) {
 		}
 		v := make([]float32, len(d.Embedding))
 		for i, x := range d.Embedding {
-			f := float32(x)
+			if x == nil {
+				return nil, nil, invalid("response vector has null coordinate")
+			}
+			f := float32(*x)
 			if math.IsNaN(float64(f)) || math.IsInf(float64(f), 0) {
 				return nil, nil, invalid("response vector has non-finite value")
 			}
