@@ -13,7 +13,9 @@
 //   - Status ok means a payload that is exactly one JSON value, valid against the schema
 //     subset (see Schema). Refusals, truncation, tool calls, malformed or trailing JSON and
 //     oversize output are never ok. failed is a confirmed error or unusable result.
-//     cancelled means the attempt was stopped locally (ctx canceled or deadline); any late
+//     cancelled means the attempt was stopped locally (ctx canceled, or a deadline that fired
+//     before the request was dispatched); a deadline that fires after dispatch is unknown
+//     (the provider may have processed it). Any late
 //     payload is discarded, usage the backend actually reported is kept and is otherwise
 //     unknown. unknown means the request may have reached
 //     the provider but completion is not established.
@@ -394,6 +396,13 @@ func Run(ctx context.Context, b Backend, req Request) (Result, error) {
 
 	if ctx.Err() != nil {
 		// Stopped locally: discard any late payload but keep accounting the backend reported.
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) && (c.Status == StatusUnknown || c.Status == StatusOK) {
+			// The deadline fired after the backend had dispatched the request: the provider may
+			// have processed it, so the outcome is not established (not "cancelled").
+			res.Status, res.ErrorCode = StatusUnknown, CodeUnknownOutcome
+			res.Diagnostics = Diagnostics{Detail: "deadline exceeded after dispatch"}
+			return res, nil
+		}
 		res.Status, res.ErrorCode = StatusCancelled, CodeCancelled
 		res.Diagnostics = Diagnostics{}
 		return res, nil

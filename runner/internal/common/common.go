@@ -147,7 +147,7 @@ func Abnormal(r proc.Result) (c runner.Completion, handled bool) {
 	case proc.TimedOut:
 		// The provider may have processed the request.
 		return runner.Completion{Status: runner.StatusUnknown, ErrorCode: runner.CodeUnknownOutcome,
-			Diagnostics: runner.Diagnostics{Detail: "timeout after start"}}, true
+			Diagnostics: runner.Diagnostics{Detail: "deadline exceeded after dispatch"}}, true
 	case proc.OutputTooLarge:
 		return Fail(runner.CodeOutputTooLarge, "process output exceeded the cap", runner.Usage{}), true
 	}

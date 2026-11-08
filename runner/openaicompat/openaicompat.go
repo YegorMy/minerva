@@ -29,6 +29,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -245,6 +246,16 @@ func fail(code runner.ErrorCode, detail string, u runner.Usage) runner.Completio
 func count(n int64) *int64 { return &n }
 
 // Generate performs one chat completion request.
+// stopped maps a done context: a deadline that fired after the request was written leaves the
+// outcome unknown (the provider may have processed it); anything else is a local cancellation.
+func stopped(ctx context.Context, dispatched bool) runner.Completion {
+	if dispatched && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return runner.Completion{Status: runner.StatusUnknown, ErrorCode: runner.CodeUnknownOutcome,
+			Diagnostics: runner.Diagnostics{Detail: "deadline exceeded after dispatch"}}
+	}
+	return runner.Completion{Status: runner.StatusCancelled, ErrorCode: runner.CodeCancelled}
+}
+
 func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Completion {
 	cancelled := runner.Completion{Status: runner.StatusCancelled, ErrorCode: runner.CodeCancelled}
 	if ctx.Err() != nil {
@@ -289,7 +300,7 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 	if err != nil {
 		switch {
 		case ctx.Err() != nil:
-			return cancelled
+			return stopped(ctx, written.Load())
 		case written.Load():
 			return runner.Completion{Status: runner.StatusUnknown, ErrorCode: runner.CodeUnknownOutcome,
 				Diagnostics: runner.Diagnostics{Detail: "transport error after the request was written"}}
@@ -301,7 +312,7 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 		if ctx.Err() != nil {
-			return cancelled
+			return stopped(ctx, true)
 		}
 		c := fail(runner.CodeHTTPStatus, "non-2xx response", runner.Usage{ProviderRequests: count(1)})
 		c.Diagnostics.HTTPStatus = resp.StatusCode
@@ -310,7 +321,7 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(b.maxResp)+1))
 	if err != nil {
 		if ctx.Err() != nil {
-			return cancelled
+			return stopped(ctx, true)
 		}
 		return runner.Completion{Status: runner.StatusUnknown, ErrorCode: runner.CodeUnknownOutcome,
 			Diagnostics: runner.Diagnostics{HTTPStatus: resp.StatusCode, Detail: "response body read failed"}}
