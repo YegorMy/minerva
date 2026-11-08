@@ -284,8 +284,14 @@ func (s *JournalState) Dangling() []AttemptStarted {
 // task (conflicting terminal rows are never resolved best-of), and a start for a task whose
 // attempt id was already used.
 func ReadJournal(runDir string) (*JournalState, error) {
+	return ReadJournalWithLimit(runDir, maxJournal)
+}
+
+// ReadJournalWithLimit is ReadJournal with an explicit byte limit on journal.jsonl, enforced
+// on the opened file before it is read; over the limit it returns ErrTooLarge.
+func ReadJournalWithLimit(runDir string, maxBytes int64) (*JournalState, error) {
 	st := &JournalState{Tasks: map[string]*TaskState{}, Attempts: map[string]AttemptStarted{}}
-	raw, err := ReadInside(runDir, JournalName, maxJournal)
+	raw, err := ReadInside(runDir, JournalName, maxBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return st, nil
 	}
@@ -371,6 +377,21 @@ type AttemptBundle struct {
 // (and there are no others), so a missing or empty provenance file is never a complete bundle.
 // Semantic support of the citations is not judged here.
 func LoadAttemptBundle(runDir string, s AttemptStarted, f AttemptFinished) (*AttemptBundle, error) {
+	return LoadAttemptBundleWithLimits(runDir, s, f, DefaultBundleLimits)
+}
+
+// Limits are per-file byte limits for an attempt bundle, applied before parsing.
+type Limits struct {
+	OutputBytes, RecordsBytes, ProvenanceBytes int64
+}
+
+// DefaultBundleLimits is what LoadAttemptBundle and LoadAccepted use.
+var DefaultBundleLimits = Limits{OutputBytes: 256 << 20, RecordsBytes: 256 << 20, ProvenanceBytes: 256 << 20}
+
+// LoadAttemptBundleWithLimits is LoadAttemptBundle with explicit limits (W3 reader: output
+// 32 KiB, records 8 MiB, provenance 8 MiB). Each limit is enforced on the opened file before
+// the file is read; over the limit it returns ErrTooLarge.
+func LoadAttemptBundleWithLimits(runDir string, s AttemptStarted, f AttemptFinished, lim Limits) (*AttemptBundle, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
@@ -382,11 +403,11 @@ func LoadAttemptBundle(runDir string, s AttemptStarted, f AttemptFinished) (*Att
 	}
 	r := f.Result
 	prefix := AttemptDir(f.AttemptID) + "/"
-	read := func(ref, sha string) ([]byte, error) {
+	read := func(ref, sha string, max int64) ([]byte, error) {
 		if !strings.HasPrefix(ref, prefix) || len(ref) == len(prefix) {
 			return nil, formatErr("result ref outside the attempt directory")
 		}
-		b, err := ReadInside(runDir, ref, 256<<20)
+		b, err := ReadInside(runDir, ref, max)
 		if err != nil {
 			return nil, err
 		}
@@ -395,15 +416,15 @@ func LoadAttemptBundle(runDir string, s AttemptStarted, f AttemptFinished) (*Att
 		}
 		return b, nil
 	}
-	out, err := read(r.OutputRef, r.OutputSHA256)
+	out, err := read(r.OutputRef, r.OutputSHA256, lim.OutputBytes)
 	if err != nil {
 		return nil, err
 	}
-	rb, err := read(r.RecordsRef, r.RecordsSHA256)
+	rb, err := read(r.RecordsRef, r.RecordsSHA256, lim.RecordsBytes)
 	if err != nil {
 		return nil, err
 	}
-	pb, err := read(r.ProvenanceRef, r.ProvenanceSHA256)
+	pb, err := read(r.ProvenanceRef, r.ProvenanceSHA256, lim.ProvenanceBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -449,9 +470,14 @@ func LoadAttemptBundle(runDir string, s AttemptStarted, f AttemptFinished) (*Att
 
 // LoadAccepted loads the verified bundle of a task's accepted attempt.
 func (s *JournalState) LoadAccepted(runDir, taskID string) (*AttemptBundle, error) {
+	return s.LoadAcceptedWithLimits(runDir, taskID, DefaultBundleLimits)
+}
+
+// LoadAcceptedWithLimits is LoadAccepted with explicit per-file limits.
+func (s *JournalState) LoadAcceptedWithLimits(runDir, taskID string, lim Limits) (*AttemptBundle, error) {
 	t := s.Tasks[taskID]
 	if t == nil || t.Accepted == "" {
 		return nil, formatErr("task has no accepted attempt")
 	}
-	return LoadAttemptBundle(runDir, s.Attempts[t.Accepted], t.Finished[t.Accepted])
+	return LoadAttemptBundleWithLimits(runDir, s.Attempts[t.Accepted], t.Finished[t.Accepted], lim)
 }

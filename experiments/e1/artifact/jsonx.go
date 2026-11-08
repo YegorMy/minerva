@@ -185,6 +185,11 @@ func ReadFileLimited(path string, max int64) ([]byte, error) {
 	return readLimited(f, max)
 }
 
+// ErrTooLarge is returned (wrapping ErrFormat) when a file exceeds its byte limit. The size
+// is checked on the opened descriptor before anything is read; a file that grows while being
+// read is cut off after max+1 bytes.
+var ErrTooLarge = fmt.Errorf("%w: file too large", ErrFormat)
+
 func readLimited(f *os.File, max int64) ([]byte, error) {
 	st, err := f.Stat()
 	if err != nil {
@@ -193,12 +198,15 @@ func readLimited(f *os.File, max int64) ([]byte, error) {
 	if !st.Mode().IsRegular() {
 		return nil, formatErr("not a regular file")
 	}
+	if st.Size() > max {
+		return nil, fmt.Errorf("%w (limit %d bytes)", ErrTooLarge, max)
+	}
 	b, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(b)) > max {
-		return nil, formatErr("file exceeds %d bytes", max)
+		return nil, fmt.Errorf("%w (limit %d bytes)", ErrTooLarge, max)
 	}
 	return b, nil
 }
