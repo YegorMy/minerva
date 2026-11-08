@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,9 +16,11 @@ import (
 	"aluna/minerva/experiments/e1/artifact"
 	"aluna/minerva/model"
 	"aluna/minerva/runner"
+	runnerconfig "aluna/minerva/runner/config"
 )
 
 type fakeBackend struct {
+	model string
 	mu    sync.Mutex
 	calls int
 	kind  string
@@ -28,7 +32,7 @@ func (f *fakeBackend) Profile() runner.Profile {
 	if k == "" {
 		k = "openai-compatible"
 	}
-	return runner.Profile{Kind: k, BaseURL: "http://127.0.0.1:9", Model: "gpt-6-luna", ModelRevision: "r", JSONSchemaMode: runner.SchemaModeNone,
+	return runner.Profile{Kind: k, BaseURL: "http://127.0.0.1:9", Model: f.modelName(), ModelRevision: "r", JSONSchemaMode: runner.SchemaModeNone,
 		MaxOutputTokens: 1000, AdapterVersion: "fake"}
 }
 
@@ -38,6 +42,13 @@ func (f *fakeBackend) Generate(_ context.Context, req runner.Request) runner.Com
 	n := f.calls
 	f.mu.Unlock()
 	return f.fn(n, req.Input)
+}
+
+func (f *fakeBackend) modelName() string {
+	if f.model != "" {
+		return f.model
+	}
+	return "gpt-6-luna"
 }
 
 func (f *fakeBackend) Calls() int { f.mu.Lock(); defer f.mu.Unlock(); return f.calls }
@@ -118,7 +129,7 @@ func fileRef(t *testing.T, dir, rel string) FileRef {
 	return FileRef{Path: rel, SHA256: artifact.SHA256Hex(b)}
 }
 
-const settingsJSON = `{"provider":"openai-compatible","base_url":"http://127.0.0.1:9","model":"gpt-6-luna","model_revision":"r","temperature":null,"max_output_tokens":1000,"schema_mode":"none","token_limit_param":"","reasoning_effort":"","api_key_env":""}`
+const settingsJSON = `{"provider":"openai-compatible","base_url":"https://api.openai.com/v1","model":"gpt-6-luna","model_revision":"r","temperature":null,"max_output_tokens":1000,"schema_mode":"none","token_limit_param":"","reasoning_effort":"","api_key_env":""}`
 
 func setup(t *testing.T, mut func(*Freeze)) *env {
 	t.Helper()
@@ -487,7 +498,7 @@ func TestFreezeRejectsUnfrozenInputsAndHosted(t *testing.T) {
 		t.Fatal("changed prompt accepted")
 	}
 	e = setup(t, nil)
-	hosted := strings.Replace(settingsJSON, "http://127.0.0.1:9", "https://api.example.com/v1", 1)
+	hosted := strings.Replace(settingsJSON, "https://api.openai.com/v1", "https://api.example.com/v1", 1)
 	os.WriteFile(filepath.Join(e.dir, "settings.json"), []byte(hosted), 0o644)
 	e.fz.RunnerSettings = fileRef(t, e.dir, "settings.json")
 	e.writeFreeze(t)
@@ -507,7 +518,10 @@ func TestFreezeRejectsUnfrozenInputsAndHosted(t *testing.T) {
 
 func TestSubscriptionBackend(t *testing.T) {
 	e := setup(t, func(f *Freeze) { f.PriceKey = "anthropic/claude-haiku-5-5"; f.Budget.SubscriptionMaxCallsPerStage = 1 })
-	be := &fakeBackend{kind: "claude-cli", fn: func(n int, in string) runner.Completion {
+	os.WriteFile(filepath.Join(e.dir, "settings.json"), []byte(`{"provider":"claude","base_url":"","model":"claude-haiku-5-5","model_revision":"r","temperature":null,"max_output_tokens":1000,"schema_mode":"none","token_limit_param":"","reasoning_effort":"","api_key_env":""}`), 0o600)
+	e.fz.RunnerSettings = fileRef(t, e.dir, "settings.json")
+	e.writeFreeze(t)
+	be := &fakeBackend{kind: "claude-cli", model: "claude-haiku-5-5", fn: func(n int, in string) runner.Completion {
 		c := smart(n, in)
 		c.Diagnostics.Detail = "cli_reported_usd_equivalent=0.0123"
 		return c
@@ -700,5 +714,138 @@ func TestBackoffIsInterruptible(t *testing.T) {
 	}
 	if be.Calls() != 1 {
 		t.Fatalf("calls %d", be.Calls())
+	}
+}
+
+func okHTTP(model string, calls *int) *http.Client {
+	return &http.Client{Transport: solRoundTrip(func(r *http.Request) (*http.Response, error) {
+		*calls++
+		body := `{"model":"` + model + `","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{\"records\":[]}"}}],"usage":{"prompt_tokens":100,"completion_tokens":10,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":0}}}`
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})}
+}
+
+func TestPriceKeyBindingRealPath(t *testing.T) {
+	// matching configuration works through the production config/New path (hosted allowed)
+	e := setup(t, nil)
+	calls := 0
+	o := e.opts(nil)
+	o.AllowHosted = true
+	o.RunnerOptions.HTTPClient = okHTTP("gpt-6-luna", &calls)
+	o.RunnerOptions.LookupEnv = func(string) (string, bool) { return "", false }
+	if rep, err := Run(context.Background(), o); err != nil || rep.OK != 2 || calls != 2 {
+		t.Fatalf("%+v %v calls=%d", rep, err, calls)
+	}
+	// stale price key: refused before any dispatch even when hosted is allowed
+	e = setup(t, nil)
+	raw := strings.Replace(settingsJSON, `"model":"gpt-6-luna"`, `"model":"gpt-6.1-sol"`, 1)
+	os.WriteFile(filepath.Join(e.dir, "settings.json"), []byte(raw), 0o600)
+	e.fz.RunnerSettings = fileRef(t, e.dir, "settings.json")
+	e.writeFreeze(t)
+	calls = 0
+	o = e.opts(nil)
+	o.AllowHosted = true
+	o.RunnerOptions.HTTPClient = okHTTP("gpt-6.1-sol", &calls)
+	if _, err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "price_key") || calls != 0 {
+		t.Fatalf("err=%v calls=%d", err, calls)
+	}
+	// injected backend must also be the pinned model
+	e = setup(t, nil)
+	if _, err := Run(context.Background(), e.opts(&fakeBackend{model: "other", fn: smart})); err == nil {
+		t.Fatal("backend/settings model mismatch accepted")
+	}
+}
+
+func TestBindPriceKeyRoutes(t *testing.T) {
+	cs := func(p, url, m string) runnerconfig.Settings {
+		return runnerconfig.Settings{Provider: p, BaseURL: url, Model: m}
+	}
+	for _, c := range []struct {
+		key string
+		s   runnerconfig.Settings
+		ok  bool
+	}{
+		{"openai/m", cs("openai-compatible", "https://api.openai.com/v1", "m"), true},
+		{"openai/m", cs("openai-compatible", "https://api.openai.com/v1", "n"), false},
+		{"anthropic/m", cs("openai-compatible", "https://api.openai.com/v1", "m"), false},
+		{"openai/m", cs("openai-compatible", "http://127.0.0.1:1/v1", "m"), false}, // unknown endpoint: strict
+		{"anthropic/m", cs("claude", "", "m"), true},
+		{"anthropic/m", cs("claude-cli", "", "m"), true},
+		{"openai/m", cs("codex", "", "m"), true},
+		{"openai/m", cs("codex-cli", "", "m"), true},
+		{"openai/m", cs("opencode", "", "m"), false},
+	} {
+		if err := bindPriceKey(c.key, c.s); (err == nil) != c.ok {
+			t.Errorf("%s %+v: %v", c.key, c.s, err)
+		}
+	}
+}
+
+func TestLedgerFailureIsFatalButOutcomeIsKept(t *testing.T) {
+	e := setup(t, nil)
+	be := &fakeBackend{fn: func(n int, in string) runner.Completion {
+		if n == 2 {
+			p := filepath.Join(e.dir, "ledger.jsonl")
+			os.Rename(p, p+".saved")
+			os.Mkdir(p, 0o700)
+		}
+		return smart(n, in)
+	}}
+	o := e.opts(be)
+	o.Concurrency = 1
+	rep, err := Run(context.Background(), o)
+	if err == nil || rep == nil || !strings.Contains(err.Error(), "ledger") {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	st, _ := artifact.ReadJournal(e.runDir)
+	accepted := 0
+	for _, id := range st.Order {
+		if st.Tasks[id].Accepted != "" {
+			accepted++
+		}
+	}
+	if accepted != 2 || be.Calls() != 2 {
+		t.Fatalf("true outcome not kept: accepted=%d calls=%d", accepted, be.Calls())
+	}
+	s, _ := Summarize(e.runDir)
+	if s.AccountingErrors != 1 {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestResumeKeepsNonRetryableUnlessOverridden(t *testing.T) {
+	e := setup(t, nil)
+	be := &fakeBackend{fn: func(int, string) runner.Completion { return httpFail(400, "") }}
+	o := e.opts(be)
+	Run(context.Background(), o)
+	n := be.Calls()
+	rep, err := Run(context.Background(), o)
+	if err != nil || be.Calls() != n || rep.StoppedNonRetry != 2 {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	o.RetryNonRetryable = true
+	if _, err := Run(context.Background(), o); err != nil || be.Calls() != n+2 {
+		t.Fatalf("override: calls %d", be.Calls())
+	}
+	s, _ := Summarize(e.runDir)
+	if s.NonRetryOverrides != 2 {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestResumeCooldownFromJournal(t *testing.T) {
+	now := time.Date(2026, 11, 8, 12, 0, 30, 0, time.UTC)
+	e := &engine{now: func() time.Time { return now }, o: Options{Backoff: []time.Duration{10 * time.Second, 30 * time.Second}}}
+	st := artifact.AttemptStarted{StartedAt: "2026-11-08T12:00:00Z"}
+	f := artifact.AttemptFinished{ElapsedMS: 5000}
+	// ended 12:00:05, now 12:00:30: 25s elapsed, first wait (10s) is over, second (30s) has 5s left
+	if d := e.cooldown(f, st, 0); d > 0 {
+		t.Fatalf("first wait should be over: %v", d)
+	}
+	if d := e.cooldown(f, st, 1); d != 5*time.Second {
+		t.Fatalf("%v", d)
+	}
+	if d := e.cooldown(f, st, 7); d != 5*time.Second { // capped at the last step
+		t.Fatalf("%v", d)
 	}
 }

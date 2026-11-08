@@ -1,6 +1,8 @@
 package extract
 
 import (
+	"encoding/json"
+	"path/filepath"
 	"strconv"
 
 	"aluna/minerva/experiments/e1/artifact"
@@ -36,6 +38,9 @@ type Summary struct {
 	ReasoningTokens     runner.Subtotal            `json:"reasoning_tokens"`
 	Providers           map[string]ProviderSummary `json:"providers"`
 	TotalKnownUSD       string                     `json:"total_known_usd"`
+	AccountingErrors    int                        `json:"accounting_errors"`
+	RetryBackoffs       int                        `json:"retry_backoffs"`
+	NonRetryOverrides   int                        `json:"nonretryable_overrides"`
 	TotalUnknownCostAtt int                        `json:"total_unknown_cost_attempts"`
 }
 
@@ -53,6 +58,25 @@ func Summarize(runDir string) (*Summary, error) {
 		RejectedByReason: map[string]int{}, Providers: map[string]ProviderSummary{}, TornTail: st.Torn != nil}
 	for _, e := range run.Schedule {
 		s.ScheduledTasks += len(e.ReplicateIDs)
+	}
+	if raw, err := artifact.ReadFileLimited(filepath.Join(runDir, artifact.DiagName), 256<<20); err == nil {
+		lines, _, _ := artifact.SplitLines(raw)
+		for _, l := range lines {
+			var h struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(l, &h) != nil {
+				continue
+			}
+			switch h.Type {
+			case "accounting_error":
+				s.AccountingErrors++
+			case "retry_backoff":
+				s.RetryBackoffs++
+			case "retry_nonretryable_override":
+				s.NonRetryOverrides++
+			}
+		}
 	}
 	var agg runner.Aggregate
 	total := artifact.Money(0)

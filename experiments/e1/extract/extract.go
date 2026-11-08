@@ -1,9 +1,12 @@
 package extract
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,6 +36,9 @@ type Options struct {
 	// Backoff is the wait before retrying a task after a 408/409/429/5xx, transport or unknown
 	// outcome: the k-th wait of a task uses Backoff[min(k, len-1)]. Default 10s, 30s, 90s.
 	Backoff []time.Duration
+	// RetryNonRetryable lets a resume retry tasks whose last attempt failed with a
+	// non-retryable code (e.g. HTTP 400) after an external fix. It is recorded in diagnostics.
+	RetryNonRetryable bool
 }
 
 // DefaultBackoff is used when Options.Backoff is nil.
@@ -43,6 +49,7 @@ type Report struct {
 	RunID            string
 	Tasks            int
 	AlreadyAccepted  int
+	StoppedNonRetry  int // tasks left alone because their last attempt failed non-retryably
 	Exhausted        int // tasks that used all attempts without an ok
 	Attempted        int
 	OK               int
@@ -105,16 +112,34 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 	if e.now == nil {
 		e.now = time.Now
 	}
-	if e.be = o.Backend; e.be == nil {
-		s, err := runnerconfig.Read(fz.abs(fz.RunnerSettings.Path))
-		if err != nil {
+	// The settings are the exact bytes whose sha256 LoadFreeze verified; the file is never
+	// re-read. The billed price key must name the configured route and model.
+	var settings runnerconfig.Settings
+	if o.Backend == nil {
+		if settings, err = runnerconfig.Parse(fz.Settings); err != nil {
 			return nil, err
 		}
+		if settings.Hosted() && !o.AllowHosted {
+			return nil, fmt.Errorf("%w; pass AllowHosted (--allow-hosted) to send text there", runnerconfig.ErrHosted)
+		}
+	} else {
+		d := json.NewDecoder(bytes.NewReader(fz.Settings))
+		d.DisallowUnknownFields()
+		if err := d.Decode(&settings); err != nil {
+			return nil, errors.New("extract: runner settings are not decodable")
+		}
+	}
+	if err := bindPriceKey(fz.PriceKey, settings); err != nil {
+		return nil, err
+	}
+	if e.be = o.Backend; e.be == nil {
 		ro := o.RunnerOptions
 		ro.AllowHosted = o.AllowHosted
-		if e.be, err = runnerconfig.New(s, ro); err != nil {
+		if e.be, err = runnerconfig.New(settings, ro); err != nil {
 			return nil, err
 		}
+	} else if e.be.Profile().Model != settings.Model {
+		return nil, errors.New("extract: backend model differs from the pinned runner settings")
 	}
 	e.profile = e.be.Profile()
 	e.sub = strings.HasSuffix(e.profile.Kind, "-cli")
@@ -185,6 +210,15 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 		}
 	}
 	e.rep.Tasks = len(tasks)
+	// An accepted result must still be intact; a damaged one is an error, never a new sample.
+	for _, t := range tasks {
+		if ts := st.Tasks[t.id]; ts != nil && ts.Accepted != "" {
+			if _, err := st.LoadAccepted(o.RunDir, t.id); err != nil {
+				rep := e.rep
+				return &rep, fmt.Errorf("extract: accepted result of segment %q replicate %q is not intact: %w", t.segmentID, t.replicate, err)
+			}
+		}
+	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -291,23 +325,54 @@ func (e *engine) segmentAliases(s artifact.ExportSegment) (map[string]artifact.A
 // or cancellation. It returns an error only for fatal conditions (I/O, journal, budget).
 func (e *engine) runTask(ctx context.Context, t task, ts *artifact.TaskState) error {
 	used := 0
+	var resumed *artifact.AttemptFinished
 	if ts != nil {
 		if ts.Accepted != "" {
 			e.count(func(r *Report) { r.AlreadyAccepted++ })
 			return nil
 		}
 		used = len(ts.Started)
+		if used > 0 {
+			if f, ok := ts.Finished[ts.Started[used-1].AttemptID]; ok {
+				resumed = &f
+			}
+		}
 	}
 	max := e.fz.AttemptPolicy.MaxAttemptsPerTask
 	if used >= max {
 		e.count(func(r *Report) { r.Exhausted++ })
 		return nil
 	}
+	waits := 0
+	if resumed != nil {
+		// Reapply the retry policy to what the journal recorded before dispatching anything.
+		out := outcomeOf(*resumed)
+		retry, backoff := classify(out)
+		if out.status == runner.StatusCancelled {
+			retry, backoff = true, false // a stop by the operator is not a verdict on the task
+		}
+		if !retry {
+			if !e.o.RetryNonRetryable {
+				e.count(func(r *Report) { r.StoppedNonRetry++ })
+				return nil
+			}
+			e.diag(map[string]any{"type": "retry_nonretryable_override", "task_id": t.id, "attempt_id": out.attemptID,
+				"error_code": string(out.code), "http_status": out.http})
+		}
+		if backoff {
+			waits = trailingBackoffs(ts)
+			if remaining := e.cooldown(*resumed, ts.Started[used-1], waits-1); remaining > 0 {
+				if err := e.sleep(ctx, t, out, remaining); err != nil {
+					e.count(func(r *Report) { r.NotDispatched++ })
+					return nil
+				}
+			}
+		}
+	}
 	wire, err := e.ex.WireInput(t.seg)
 	if err != nil {
 		return err
 	}
-	waits := 0
 	for ; used < max; used++ {
 		if ctx.Err() != nil {
 			e.count(func(r *Report) { r.NotDispatched++ })
@@ -322,7 +387,7 @@ func (e *engine) runTask(ctx context.Context, t task, ts *artifact.TaskState) er
 			return nil
 		}
 		if backoff && used+1 < max {
-			if err := e.wait(ctx, t, out, waits); err != nil {
+			if err := e.sleep(ctx, t, out, e.backoff(waits)); err != nil {
 				e.count(func(r *Report) { r.NotDispatched++ })
 				return nil
 			}
@@ -360,33 +425,77 @@ func classify(o outcome) (retry, backoff bool) {
 	return true, false
 }
 
-// wait sleeps before the next attempt (interruptible) and logs it in diagnostics.jsonl.
-func (e *engine) wait(ctx context.Context, t task, o outcome, k int) error {
+func (e *engine) backoff(k int) time.Duration {
 	sched := e.o.Backoff
 	if sched == nil {
 		sched = DefaultBackoff
 	}
 	if len(sched) == 0 {
+		return 0
+	}
+	return sched[min(k, len(sched)-1)]
+}
+
+func outcomeOf(f artifact.AttemptFinished) outcome {
+	o := outcome{status: f.Status, code: runner.ErrorCode(f.ErrorCode), attemptID: f.AttemptID}
+	if f.HTTPStatus != nil {
+		o.http = *f.HTTPStatus
+	}
+	return o
+}
+
+// trailingBackoffs counts the consecutive final attempts of a task that called for a backoff.
+func trailingBackoffs(ts *artifact.TaskState) int {
+	n := 0
+	for i := len(ts.Started) - 1; i >= 0; i-- {
+		f, ok := ts.Finished[ts.Started[i].AttemptID]
+		if !ok {
+			break
+		}
+		if _, b := classify(outcomeOf(f)); !b {
+			break
+		}
+		n++
+	}
+	return n
+}
+
+// cooldown is the part of the backoff owed after the last recorded attempt that has not yet
+// elapsed, derived from the journal (start time plus elapsed time).
+func (e *engine) cooldown(f artifact.AttemptFinished, st artifact.AttemptStarted, k int) time.Duration {
+	started, err := time.Parse(time.RFC3339, st.StartedAt)
+	if err != nil || k < 0 {
+		return 0
+	}
+	end := started.Add(time.Duration(f.ElapsedMS) * time.Millisecond)
+	return e.backoff(k) - e.now().Sub(end)
+}
+
+// diag appends one row to diagnostics.jsonl (bounded fields, no text).
+func (e *engine) diag(fields map[string]any) {
+	fields["schema"] = artifact.JournalSchema
+	row, err := artifact.JSONLine(fields)
+	if err != nil {
+		return
+	}
+	e.diagMu.Lock()
+	defer e.diagMu.Unlock()
+	f, err := os.OpenFile(filepath.Join(e.o.RunDir, artifact.DiagName), os.O_WRONLY|os.O_APPEND|os.O_CREATE, artifact.FileMode)
+	if err != nil {
+		return
+	}
+	_, _ = f.Write(row)
+	_ = f.Sync()
+	f.Close()
+}
+
+// sleep waits d (interruptible) and logs the wait in diagnostics.jsonl.
+func (e *engine) sleep(ctx context.Context, t task, o outcome, d time.Duration) error {
+	if d <= 0 {
 		return nil
 	}
-	d := sched[min(k, len(sched)-1)]
-	row, _ := artifact.JSONLine(struct {
-		Schema    string `json:"schema"`
-		Type      string `json:"type"`
-		TaskID    string `json:"task_id"`
-		AttemptID string `json:"attempt_id"`
-		ErrorCode string `json:"error_code"`
-		HTTP      int    `json:"http_status"`
-		WaitMS    int64  `json:"wait_ms"`
-	}{artifact.JournalSchema, "retry_backoff", t.id, o.attemptID, string(o.code), o.http, d.Milliseconds()})
-	e.diagMu.Lock()
-	f, err := os.OpenFile(filepath.Join(e.o.RunDir, artifact.DiagName), os.O_WRONLY|os.O_APPEND|os.O_CREATE, artifact.FileMode)
-	if err == nil {
-		_, _ = f.Write(row)
-		_ = f.Sync()
-		f.Close()
-	}
-	e.diagMu.Unlock()
+	e.diag(map[string]any{"type": "retry_backoff", "task_id": t.id, "attempt_id": o.attemptID,
+		"error_code": string(o.code), "http_status": o.http, "wait_ms": d.Milliseconds()})
 	tm := time.NewTimer(d)
 	defer tm.Stop()
 	select {
@@ -395,6 +504,28 @@ func (e *engine) wait(ctx context.Context, t task, o outcome, k int) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// bindPriceKey requires the billed price key to name the configured route and model.
+func bindPriceKey(key string, s runnerconfig.Settings) error {
+	provider := ""
+	switch s.Provider {
+	case "openai-compatible":
+		if u, err := url.Parse(s.BaseURL); err == nil && u.Hostname() == "api.openai.com" {
+			provider = "openai"
+		}
+	case "claude", "claude-cli":
+		provider = "anthropic"
+	case "codex", "codex-cli":
+		provider = "openai"
+	}
+	if provider == "" || s.Model == "" {
+		return errors.New("extract: cannot derive a price provider from the runner settings (unsupported provider or endpoint)")
+	}
+	if key != provider+"/"+s.Model {
+		return fmt.Errorf("extract: price_key %q does not match the configured route %q", key, provider+"/"+s.Model)
+	}
+	return nil
 }
 
 func (e *engine) count(f func(*Report)) {
@@ -474,13 +605,10 @@ func (e *engine) attempt(ctx context.Context, t task, wire []byte, n int) (outco
 			return outcome{}, err
 		}
 	}
-	var breach error
-	fin.Cost, breach = e.settle(rid, result)
-	if err := e.journal.AppendFinished(fin); err != nil {
+	var acct error
+	fin.Cost, acct = e.settle(rid, result)
+	if err := e.journal.AppendFinished(fin); err != nil { // the true outcome is recorded first
 		return outcome{}, err
-	}
-	if breach != nil {
-		return outcome{}, breach
 	}
 	e.count(func(r *Report) {
 		switch fin.Status {
@@ -494,11 +622,12 @@ func (e *engine) attempt(ctx context.Context, t task, wire []byte, n int) (outco
 			r.Unknown++
 		}
 	})
-	o := outcome{status: fin.Status, code: runner.ErrorCode(fin.ErrorCode), attemptID: attemptID}
-	if fin.HTTPStatus != nil {
-		o.http = *fin.HTTPStatus
+	if acct != nil {
+		// Fatal: the ledger is out of date. The call's result is kept; nothing is regenerated.
+		e.diag(map[string]any{"type": "accounting_error", "attempt_id": attemptID, "reservation_id": rid, "error": "ledger write failed"})
+		return outcomeOf(fin), fmt.Errorf("extract: budget ledger update failed after attempt %s was recorded: %w", attemptID, acct)
 	}
-	return o, nil
+	return outcomeOf(fin), nil
 }
 
 // settle closes the ledger entry for an attempt and returns its cost record. Unknown cost
@@ -512,20 +641,18 @@ func (e *engine) settle(rid string, r runner.Result) (artifact.CostRecord, error
 				eq = &v
 			}
 		}
-		_ = e.ledger.FinishSubscriptionCall(rid, artifact.SubscriptionUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CLIEquivalentUSD: eq})
-		return unknownCost(e.fz, "subscription_billing"), nil
+		err := e.ledger.FinishSubscriptionCall(rid, artifact.SubscriptionUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CLIEquivalentUSD: eq})
+		return unknownCost(e.fz, "subscription_billing"), err
 	}
 	if u.ProviderRequests != nil && *u.ProviderRequests == 0 {
-		_ = e.ledger.Release(rid)
+		err := e.ledger.Release(rid)
 		z := artifact.Money(0).String()
 		return artifact.CostRecord{DerivedUSD: &z, PriceTableSHA256: e.fz.PriceSHA256,
-			BillableBuckets: &artifact.BillableBuckets{Tier: "standard"}}, nil
+			BillableBuckets: &artifact.BillableBuckets{Tier: "standard"}}, err
 	}
 	c := artifact.DeriveCost(e.fz.PriceTable, e.fz.PriceSHA256, e.fz.PriceKey, u)
 	if m, ok := c.Known(); ok {
-		if err := e.ledger.Settle(rid, m); errors.Is(err, artifact.ErrBoundBreach) {
-			return c, err // fatal: the worst-case bound was wrong
-		}
+		return c, e.ledger.Settle(rid, m) // includes ErrBoundBreach: the worst-case bound was wrong
 	}
 	return c, nil
 }
