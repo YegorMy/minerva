@@ -1,0 +1,75 @@
+# M0b evidence retrieval
+
+The root service creates `retrieval.New(indexStore, service, embedder)` after its
+own construction. `EvidenceReader` uses the root API's `OpenSource`, `OpenSpan`,
+`OpenConversation` and `SearchSources`; a `storage.Repository` needs an adapter
+because its source read is named `OpenEvent`. This package never imports the root
+package and never accesses SQL or an on-disk database directly.
+
+`Build` accepts an empty `BuildRequest.Projection` as the pinned default. It
+indexes `text` and `tool_result` parts with nonempty text, preserving their source
+revision, part number and UTF-8 byte bounds. The default window is 1024 bytes with
+at most 128 bytes of overlap, aligned to rune boundaries. It is a byte window,
+not a sentence boundary; long words can span windows. Size limits are 4..65536
+bytes per window and 10000 chunks per event. Source scan is 32 events/4 MiB per
+batch. Oversized sources or excessive chunk counts fail the generation, retaining
+the previous active index. No hidden skipped-source completeness claim is made.
+
+The lexical projection applies NFC, Unicode lowercasing and pinned Russian and
+English Snowball stemmers. It drops no stop words or negation. Digit/underscore
+identifiers, camelCase and mixed Latin/Cyrillic words are preserved as single
+case-folded hex tokens instead of being stemmed. This does not rewrite canonical
+source text. Stemming is not lemmatization: for example, the pinned Russian
+algorithm does not conflate `память` and `памяти`. No fixture-specific dictionary
+patch hides that limitation. Profiles containing unknown algorithms are refused.
+
+Dependencies: [kljensen/snowball v0.10.0](https://github.com/kljensen/snowball)
+(MIT) and [golang.org/x/text v0.39.0](https://pkg.go.dev/golang.org/x/text)
+(BSD-3-Clause). The x/text version includes the fix for
+[GO-2026-5970](https://pkg.go.dev/vuln/GO-2026-5970). Dependency versions and the Go
+Unicode-table version are part of the projection profile identity.
+
+Embedding adapters receive original chunk text with DocumentPrep, and query text
+with QueryPrep, already applied once by retrieval. They must not apply the prefix
+again. `KindDocument`/`KindQuery` still identify request purpose. Each call uses the
+fixed profile; a different injected profile makes that route unavailable. Wrong
+vector shape, non-finite values, zero cosine vectors and invalid declared norm
+are refused. No silent normalization or provider fallback occurs.
+
+The builder checks both watermarks on every source page and seals only after EOF.
+Storage performs the final CAS against those watermarks and the caller's
+ExpectedActive. On failure/cancellation it attempts a bounded failure-marker
+write using a non-cancelled context. Source bodies, projections and provider error
+details are never printed by this package.
+
+Search resolves generation IDs/profiles once, then combines:
+
+- Original literal FTS (at most 100 events, yielding whole textual-part spans).
+- Normalized lexical generation (at most 512 chunk candidates).
+- Dense generation (at most 512 chunk candidates).
+
+Reciprocal-rank fusion v1 uses `1/(60+rank)` per route, deduplicating exact span
+locations within a route. Overlapping but different spans remain different
+candidates; they are not independent factual support. Fusion retains at most
+512 candidates. Current source/deletion/policy filtering happens before output
+limits. Storage's vec0 boundary ties may select different equally distant
+candidates; this version does not promise deterministic tie membership at K.
+
+Defaults: 20 emitted hits and 8192 budget units; maxima: 100 hits and 65536 units;
+query at most 4096 UTF-8 bytes. `Tokenizer=utf8-bytes@1` means one byte in the JSON
+encoding of each emitted EvidenceHit object per unit. The response envelope and
+coverage are excluded; this is not a claim about a particular LLM tokenizer.
+Output contains refs and route provenance, not source quotes or normalized text.
+Use the public OpenSpan to open precisely the requested source revision.
+
+Provider/role filters and nonempty continuation are explicitly unsupported in
+M0b. Candidate/output exhaustion includes a reason and `m0b_single_page` as the
+absence-of-continuation explanation. Route failure preserves hits from other
+routes; empty partial/failed/budget-limited searches do not claim global absence.
+Global corpus/control counters can conservatively mark another space's index as
+lagging. Pending document count remains unknown rather than inferred from commit
+counts. Exact FTS is live; a source change during a search is reported in coverage.
+
+`embed/fake` is only a deterministic contract adapter. Its results must never be
+reported as multilingual semantic retrieval quality. B3 quality evaluation needs
+a separately selected real embedding profile and a fixed corpus/chunk manifest.

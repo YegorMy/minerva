@@ -3,8 +3,10 @@ module aluna/minerva
 go 1.26.0
 
 require (
+	github.com/kljensen/snowball v0.10.0
 	github.com/mattn/go-isatty v0.0.24
 	golang.org/x/sys v0.48.0
+	golang.org/x/text v0.39.0
 	modernc.org/sqlite v1.60.1
 )
 

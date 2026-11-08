@@ -1,0 +1,399 @@
+package retrieval
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"aluna/minerva/embed"
+	"aluna/minerva/model"
+	"aluna/minerva/policy"
+)
+
+const candidateLimit = 512
+
+type route struct {
+	status    model.RouteStatus
+	gen       *model.GenerationManifest
+	projector *Projector
+	embedding model.EmbeddingProfile
+}
+
+func (e *Engine) resolve(ctx context.Context, auth model.Auth, space string, kind model.GenerationKind, id string) (r route, err error) {
+	r.status = model.RouteStatus{Name: string(kind), Status: "unavailable", Detail: "no_generation"}
+	if e.store == nil {
+		return r, nil
+	}
+	var gen model.GenerationManifest
+	if id == "" {
+		gen, err = e.store.ActiveGeneration(ctx, auth, space, kind)
+	} else {
+		gen, err = e.store.OpenGeneration(ctx, auth, space, id)
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return r, ctx.Err()
+		}
+		if errors.Is(err, model.ErrDenied) {
+			return r, model.ErrDenied
+		}
+		if !errors.Is(err, model.ErrNotFound) {
+			r.status.Status = "failed"
+			r.status.Detail = "generation_read_failed"
+		}
+		return r, nil
+	}
+	if gen.Kind != kind || gen.SpaceID != space || (gen.State != model.GenerationReady && gen.State != model.GenerationRetired) {
+		return r, fmt.Errorf("incompatible generation: %w", model.ErrInvalid)
+	}
+	r.gen = &gen
+	r.status.GenerationID = gen.ID
+	r.status.CorpusWatermark = gen.CorpusWatermark
+	r.status.ControlWatermark = gen.ControlWatermark
+	if kind == model.GenerationLexical {
+		r.status.ProfileID = gen.ProjectionProfileID
+		var p model.ProjectionProfile
+		p, err = e.store.OpenProjectionProfile(ctx, auth, space, gen.ProjectionProfileID)
+		if err == nil {
+			r.projector, err = NewProjector(p)
+			if err == nil && r.projector.profile.ID != gen.ProjectionProfileID {
+				err = model.ErrInvalid
+			}
+		}
+	} else {
+		r.status.ProfileID = gen.EmbeddingProfileID
+		r.embedding, err = e.store.OpenEmbeddingProfile(ctx, auth, space, gen.EmbeddingProfileID)
+		if err == nil {
+			err = r.embedding.Validate()
+			if err == nil && model.EmbeddingProfileID(r.embedding) != gen.EmbeddingProfileID {
+				err = model.ErrInvalid
+			}
+		}
+		if err == nil {
+			p, embedErr := embeddingProfile(e.embedder)
+			if embedErr != nil || p.ID != gen.EmbeddingProfileID {
+				r.status.Detail = "embedding_unavailable_or_incompatible"
+				return r, nil
+			}
+		}
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return r, ctx.Err()
+		}
+		if errors.Is(err, model.ErrDenied) {
+			return r, model.ErrDenied
+		}
+		r.status.Status = "failed"
+		r.status.Detail = "profile_unavailable_or_unsupported"
+		return r, nil
+	}
+	r.status.Status = "ok"
+	r.status.Detail = ""
+	return r, nil
+}
+
+type candidate struct {
+	span   model.SpanRef
+	key    string
+	score  float64
+	routes []string
+}
+
+func spanKey(s model.SpanRef) string {
+	// The optional diagnostic digest is not part of evidence location identity.
+	s.PartSHA256 = ""
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+func addCandidates(pool map[string]*candidate, hits []model.DocHit, routeName string) error {
+	for _, h := range hits {
+		if h.Rank <= 0 || len(h.Spans) == 0 {
+			return model.ErrInvalid
+		}
+		for _, span := range h.Spans {
+			if err := span.ValidateShape(); err != nil {
+				return err
+			}
+		}
+	}
+	seen := map[string]bool{}
+	for _, h := range hits {
+		if h.Rank <= 0 || len(h.Spans) == 0 {
+			return model.ErrInvalid
+		}
+		for _, span := range h.Spans {
+			if err := span.ValidateShape(); err != nil {
+				return err
+			}
+			key := spanKey(span)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			c := pool[key]
+			if c == nil {
+				c = &candidate{span: span, key: key}
+				pool[key] = c
+			}
+			c.score += 1 / (60 + float64(h.Rank)) // reciprocal-rank fusion, fixed policy v1
+			c.routes = append(c.routes, routeName)
+		}
+	}
+	return nil
+}
+
+func (e *Engine) exact(ctx context.Context, auth model.Auth, req model.SearchEvidenceRequest) ([]model.DocHit, bool, error) {
+	page, err := e.reader.SearchSources(ctx, auth, model.SearchQuery{SpaceID: req.SpaceID, Text: req.Query, Limit: 100})
+	if err != nil {
+		return nil, false, err
+	}
+	hits := []model.DocHit{}
+	truncated := page.Truncated
+	for rank, hit := range page.Results {
+		event, err := e.reader.OpenSource(ctx, auth, hit.Ref)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, false, ctx.Err()
+			}
+			if errors.Is(err, model.ErrDeleted) || errors.Is(err, model.ErrNotFound) || errors.Is(err, model.ErrDenied) {
+				truncated = true
+				continue
+			}
+			return nil, false, err
+		}
+		if hit.Ref.Revision <= 0 || event.Revision != hit.Ref.Revision || event.ID != hit.Ref.EventID {
+			return nil, false, model.ErrInvalid
+		}
+		for partIndex, part := range event.Parts {
+			if (part.Kind != "text" && part.Kind != "tool_result") || part.Text == "" {
+				continue
+			}
+			if len(hits) >= candidateLimit {
+				truncated = true
+				break
+			}
+			hits = append(hits, model.DocHit{Rank: rank + 1, Spans: []model.SpanRef{{EventID: event.ID, Revision: event.Revision, PartIndex: partIndex, Start: 0, End: len(part.Text)}}})
+		}
+		if len(hits) >= candidateLimit {
+			break
+		}
+	}
+	return hits, truncated, nil
+}
+
+// Search uses exact refs and immutable generation IDs. Its output token budget
+// is explicitly model-independent: bytes of each serialized EvidenceHit object,
+// excluding the response envelope. No source text is included in the response.
+func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEvidenceRequest) (model.SearchEvidenceResult, error) {
+	out := model.SearchEvidenceResult{Hits: []model.EvidenceHit{}, Coverage: model.SearchCoverage{Routes: []model.RouteStatus{}, Layers: []model.LayerCoverage{}}}
+	if err := ctx.Err(); err != nil {
+		return out, err
+	}
+	if err := policy.Check(auth, req.SpaceID, false); err != nil {
+		return out, err
+	}
+	if e.store == nil || e.reader == nil {
+		return out, fmt.Errorf("evidence index unavailable: %w", model.ErrInvalid)
+	}
+	if req.Provider != "" || req.Role != "" {
+		return out, fmt.Errorf("unsupported_filter_m0b: %w", model.ErrInvalid)
+	}
+	if req.Continuation != "" {
+		return out, fmt.Errorf("continuation unsupported in M0b: %w", model.ErrInvalid)
+	}
+	if strings.TrimSpace(req.Query) == "" || len(req.Query) > 4096 || !utf8.ValidString(req.Query) {
+		return out, model.ErrInvalid
+	}
+	if req.MaxItems == 0 {
+		req.MaxItems = 20
+	}
+	if req.MaxTokens == 0 {
+		req.MaxTokens = 8192
+	}
+	if req.MaxItems < 1 || req.MaxItems > 100 || req.MaxTokens < 1 || req.MaxTokens > 65536 {
+		return out, model.ErrInvalid
+	}
+	out.Limits = model.AppliedLimits{MaxItems: req.MaxItems, MaxTokens: req.MaxTokens, Tokenizer: "utf8-bytes@1"}
+	lex, err := e.resolve(ctx, auth, req.SpaceID, model.GenerationLexical, req.LexicalGeneration)
+	if err != nil {
+		return out, err
+	}
+	vec, err := e.resolve(ctx, auth, req.SpaceID, model.GenerationVector, req.VectorGeneration)
+	if err != nil {
+		return out, err
+	}
+	beforeCorpus, beforeControl, err := e.store.Watermarks(ctx, auth, req.SpaceID)
+	if err != nil {
+		return out, err
+	}
+	pool := map[string]*candidate{}
+	cutReasons := []string{}
+	cut := func(reason string) {
+		for _, r := range cutReasons {
+			if r == reason {
+				return
+			}
+		}
+		cutReasons = append(cutReasons, reason)
+	}
+	exactStatus := model.RouteStatus{Name: "exact", Status: "ok", ProfileID: "fts5-literal@1", CorpusWatermark: beforeCorpus, ControlWatermark: beforeControl}
+	exactHits, exactCut, exactErr := e.exact(ctx, auth, req)
+	if exactErr == nil {
+		exactErr = addCandidates(pool, exactHits, "exact")
+	}
+	if ctx.Err() != nil {
+		return out, ctx.Err()
+	}
+	if errors.Is(exactErr, model.ErrDenied) {
+		return out, model.ErrDenied
+	}
+	if exactErr != nil {
+		exactStatus.Status = "failed"
+		exactStatus.Detail = "exact_route_failed"
+	}
+	if exactCut {
+		cut("exact_candidates")
+		if exactErr == nil {
+			exactStatus.Status = "partial"
+			exactStatus.Detail = "candidate_or_source_limit"
+		}
+	}
+	for _, r := range []*route{&lex, &vec} {
+		if r.status.Status != "ok" {
+			continue
+		}
+		var page model.QueryPage
+		var queryErr error
+		if r == &lex {
+			var normalized string
+			normalized, queryErr = r.projector.Normalize(req.Query)
+			if queryErr == nil && normalized != "" {
+				page, queryErr = e.store.QueryLexical(ctx, auth, req.SpaceID, r.gen.ID, normalized, candidateLimit)
+			} else if queryErr == nil {
+				page.Exhausted = true
+			}
+		} else {
+			var vectors [][]float32
+			vectors, queryErr = e.embedded(ctx, r.embedding, embed.KindQuery, []string{req.Query})
+			if queryErr == nil {
+				page, queryErr = e.store.QueryVectors(ctx, auth, req.SpaceID, r.gen.ID, vectors[0], candidateLimit)
+			}
+		}
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+		if errors.Is(queryErr, model.ErrDenied) {
+			return out, model.ErrDenied
+		}
+		if queryErr == nil {
+			queryErr = addCandidates(pool, page.Hits, r.status.Name)
+		}
+		if queryErr != nil {
+			r.status.Status = "failed"
+			r.status.Detail = "route_failed"
+			continue
+		}
+		if !page.Exhausted {
+			cut(r.status.Name + "_candidates")
+			r.status.Status = "partial"
+			r.status.Detail = "candidate_limit"
+		}
+	}
+	ordered := make([]*candidate, 0, len(pool))
+	for _, c := range pool {
+		ordered = append(ordered, c)
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].score != ordered[j].score {
+			return ordered[i].score > ordered[j].score
+		}
+		return ordered[i].key < ordered[j].key
+	})
+	if len(ordered) > candidateLimit {
+		ordered = ordered[:candidateLimit]
+		cut("fusion_candidates")
+	}
+	spans := make([]model.SpanRef, len(ordered))
+	for i, c := range ordered {
+		spans[i] = c.span
+	}
+	allowed, err := e.store.FilterCurrent(ctx, auth, req.SpaceID, spans)
+	if err != nil {
+		return out, err
+	}
+	if len(allowed) != len(spans) {
+		return out, fmt.Errorf("invalid output filter: %w", model.ErrInvalid)
+	}
+	for i, c := range ordered {
+		if !allowed[i] {
+			continue
+		}
+		if len(out.Hits) == req.MaxItems {
+			cut("items")
+			break
+		}
+		hit := model.EvidenceHit{Spans: []model.SpanRef{c.span}, Routes: c.routes, Rank: len(out.Hits) + 1}
+		encoded, _ := json.Marshal(hit)
+		if out.Limits.TokensEmitted+len(encoded) > req.MaxTokens {
+			cut("tokens")
+			continue
+		}
+		out.Hits = append(out.Hits, hit)
+		out.Limits.TokensEmitted += len(encoded)
+	}
+	afterCorpus, afterControl, err := e.store.Watermarks(ctx, auth, req.SpaceID)
+	if err != nil {
+		return out, err
+	}
+	lag := false
+	for _, r := range []*route{&lex, &vec} {
+		if r.gen != nil && (r.gen.CorpusWatermark != afterCorpus || r.gen.ControlWatermark != afterControl) {
+			lag = true
+			if r.status.Status == "ok" {
+				r.status.Status = "lagging"
+				r.status.Detail = "index_watermark_lag"
+			}
+		}
+	}
+	if beforeCorpus != afterCorpus || beforeControl != afterControl {
+		lag = true
+		exactStatus.Status = "partial"
+		exactStatus.Detail = "source_changed_during_search"
+	}
+	out.Coverage.Routes = []model.RouteStatus{exactStatus, lex.status, vec.status}
+	layer := model.LayerCoverage{Layer: "evidence", Status: "current", Unit: "eligible_text_parts", Limitations: []string{"Token budget counts UTF-8 bytes of serialized hit objects, excluding the envelope.", "Exact route addresses whole text parts; indexed routes address chunks.", "No continuation in M0b; candidate work is bounded.", "RRF fusion policy version 1 (k=60)."}}
+	if lag {
+		layer.Status = "lagging"
+	} // no invented pending count
+	out.Coverage.Layers = append(out.Coverage.Layers, layer)
+	snapshot, _ := json.Marshal(struct {
+		Space, Lexical, Vector string
+		Corpus, Control        int64
+	}{req.SpaceID, lex.status.GenerationID, vec.status.GenerationID, beforeCorpus, beforeControl})
+	out.Coverage.Snapshot = hashText(string(snapshot))
+	out.Limits.ItemsEmitted = len(out.Hits)
+	if len(cutReasons) > 0 {
+		out.Coverage.Truncated = true
+		out.Coverage.TruncationReason = strings.Join(cutReasons, ",")
+		out.Coverage.NoContinuation = "m0b_single_page"
+	}
+	out.Status = "no_matches_in_searched_slice"
+	failed := exactStatus.Status == "failed" || lex.status.Status == "failed" || vec.status.Status == "failed"
+	switch {
+	case len(out.Hits) > 0:
+		out.Status = "matches"
+	case failed:
+		out.Status = "route_failed"
+	case len(cutReasons) > 0:
+		out.Status = "budget_exhausted"
+	case lag:
+		out.Status = "partial_index"
+	}
+	return out, nil
+}

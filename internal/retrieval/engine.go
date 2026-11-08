@@ -1,0 +1,237 @@
+package retrieval
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"reflect"
+	"time"
+
+	"aluna/minerva/embed"
+	"aluna/minerva/model"
+	"aluna/minerva/policy"
+	"aluna/minerva/storage"
+)
+
+// EvidenceReader is implemented by minerva.Service, not storage.Repository
+// (whose historical event read is named OpenEvent rather than OpenSource).
+type EvidenceReader interface {
+	OpenSource(context.Context, model.Auth, model.SourceRef) (model.Event, error)
+	OpenSpan(context.Context, model.Auth, model.SpanRef) (model.SpanQuote, error)
+	OpenConversation(context.Context, model.Auth, string) (model.Conversation, error)
+	SearchSources(context.Context, model.Auth, model.SearchQuery) (model.SearchPage, error)
+}
+
+type Engine struct {
+	store    storage.IndexStore
+	reader   EvidenceReader
+	embedder embed.Embedder
+}
+
+func New(store storage.IndexStore, reader EvidenceReader, embedder embed.Embedder) *Engine {
+	return &Engine{store: store, reader: reader, embedder: embedder}
+}
+
+var errEmbedding = errors.New("embedding unavailable or failed")
+var errOversized = errors.New("oversized_source")
+
+func embeddingProfile(e embed.Embedder) (model.EmbeddingProfile, error) {
+	if e == nil {
+		return model.EmbeddingProfile{}, errEmbedding
+	}
+	p := e.Profile()
+	if err := p.Validate(); err != nil {
+		return p, err
+	}
+	p.ID = model.EmbeddingProfileID(p)
+	return p, nil
+}
+
+// validateVectors checks the adapter result before it reaches persistence or a
+// query backend. Bad shape or norm must not silently change the embedding space.
+func validateVectors(p model.EmbeddingProfile, vectors [][]float32, want int) error {
+	if len(vectors) != want {
+		return model.ErrInvalid
+	}
+	for _, v := range vectors {
+		if len(v) != p.Dimensions {
+			return model.ErrInvalid
+		}
+		var square float64
+		for _, x := range v {
+			if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
+				return model.ErrInvalid
+			}
+			square += float64(x) * float64(x)
+		}
+		if p.Metric == "cosine" && square == 0 {
+			return model.ErrInvalid
+		}
+		if p.Normalized && math.Abs(math.Sqrt(square)-1) > 1e-3 {
+			return model.ErrInvalid
+		}
+	}
+	return nil
+}
+
+func (e *Engine) embedded(ctx context.Context, p model.EmbeddingProfile, kind string, raw []string) ([][]float32, error) {
+	current, err := embeddingProfile(e.embedder)
+	if err != nil || current.ID != p.ID {
+		return nil, errEmbedding
+	}
+	prep := p.DocumentPrep
+	if kind == embed.KindQuery {
+		prep = p.QueryPrep
+	}
+	texts := make([]string, len(raw))
+	for i, t := range raw {
+		texts[i] = prep + t
+	}
+	vectors, _, err := e.embedder.Embed(ctx, kind, texts)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, errEmbedding
+	} // never surface provider errors containing input text
+	if err := validateVectors(p, vectors, len(raw)); err != nil {
+		return nil, fmt.Errorf("invalid embedding result: %w", model.ErrInvalid)
+	}
+	return vectors, nil
+}
+
+// Build never publishes an incomplete or mixed-watermark scan. Model calls run
+// between short storage operations, never while holding a storage transaction.
+func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequest) (gen model.GenerationManifest, err error) {
+	if err = ctx.Err(); err != nil {
+		return gen, err
+	}
+	if e.store == nil || req.SpaceID == "" {
+		return gen, model.ErrInvalid
+	}
+	if err = policy.Authorize(ctx, nil, policy.Request{Auth: auth, SpaceID: req.SpaceID, Operation: policy.IndexRebuild}); err != nil {
+		return gen, err
+	}
+	if req.Kind != model.GenerationLexical && req.Kind != model.GenerationVector {
+		return gen, model.ErrInvalid
+	}
+	if reflect.DeepEqual(req.Projection, model.ProjectionProfile{}) {
+		req.Projection = DefaultProjection()
+	}
+	projector, err := NewProjector(req.Projection)
+	if err != nil {
+		return gen, err
+	}
+	var embedding model.EmbeddingProfile
+	if req.Kind == model.GenerationVector {
+		embedding, err = embeddingProfile(e.embedder)
+		if err != nil {
+			return gen, err
+		}
+	}
+	if err = e.store.PutProjectionProfile(ctx, auth, projector.profile); err != nil {
+		return gen, err
+	}
+	if req.Kind == model.GenerationVector {
+		if err = e.store.PutEmbeddingProfile(ctx, auth, embedding); err != nil {
+			return gen, err
+		}
+	}
+	gen, err = e.store.BeginGeneration(ctx, auth, req.SpaceID, req.Kind, projector.profile.ID, embedding.ID)
+	if err != nil {
+		return gen, err
+	}
+	published := false
+	defer func() {
+		if err == nil || published {
+			return
+		}
+		reason := "build_failed"
+		switch {
+		case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+			reason = "cancelled"
+		case errors.Is(err, model.ErrConflict):
+			reason = "source_or_active_changed"
+		case errors.Is(err, model.ErrDeleted):
+			reason = "source_deleted"
+		case errors.Is(err, errOversized):
+			reason = "oversized_source"
+		}
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if markErr := e.store.FailGeneration(cleanup, auth, req.SpaceID, gen.ID, reason); markErr != nil {
+			err = errors.Join(err, errors.New("generation failure marker failed"))
+			return
+		}
+		gen.State, gen.FailReason = model.GenerationFailed, reason
+	}()
+	seal := model.Seal{}
+	cur := model.SourceCursor{}
+	for {
+		batch, scanErr := e.store.ScanSources(ctx, auth, req.SpaceID, cur, model.ScanLimits{MaxItems: 32, MaxBytes: 4 << 20})
+		if scanErr != nil {
+			return gen, scanErr
+		}
+		if batch.CorpusWatermark != gen.CorpusWatermark || batch.ControlWatermark != gen.ControlWatermark {
+			return gen, model.ErrConflict
+		}
+		for _, source := range batch.Items {
+			if source.Oversized {
+				return gen, errOversized
+			}
+			if source.SpaceID != req.SpaceID {
+				return gen, model.ErrDenied
+			}
+			chunks, chunkErr := projector.Chunks(ctx, source)
+			if chunkErr != nil {
+				return gen, chunkErr
+			}
+			for begin := 0; begin < len(chunks); begin += 32 {
+				end := min(begin+32, len(chunks))
+				docs := make([]model.IndexDocument, 0, end-begin)
+				raw := make([]string, 0, end-begin)
+				ids := make([]string, 0, end-begin)
+				for _, chunk := range chunks[begin:end] {
+					docs = append(docs, chunk.Document)
+					raw = append(raw, chunk.Source)
+					ids = append(ids, chunk.Document.ID)
+				}
+				if err = e.store.PutDocuments(ctx, auth, req.SpaceID, gen.ID, docs); err != nil {
+					return gen, err
+				}
+				seal.Documents += int64(len(docs))
+				if req.Kind == model.GenerationVector {
+					vectors, embedErr := e.embedded(ctx, embedding, embed.KindDocument, raw)
+					if embedErr != nil {
+						return gen, embedErr
+					}
+					if err = e.store.PutVectors(ctx, auth, req.SpaceID, gen.ID, ids, vectors); err != nil {
+						return gen, err
+					}
+					seal.Vectors += int64(len(vectors))
+				}
+			}
+		}
+		if batch.Next == nil {
+			seal.ScanComplete = true
+			break
+		}
+		if batch.Next.AfterEventID <= cur.AfterEventID {
+			return gen, fmt.Errorf("non-progressing source cursor: %w", model.ErrInvalid)
+		}
+		cur = *batch.Next
+	}
+	if err = e.store.PublishGeneration(ctx, auth, req.SpaceID, gen.ID, req.ExpectedActive, seal); err != nil {
+		return gen, err
+	}
+	published = true
+	gen.State = model.GenerationReady
+	gen.Documents = &seal.Documents
+	gen.Vectors = &seal.Vectors
+	stored, readErr := e.store.OpenGeneration(ctx, auth, req.SpaceID, gen.ID)
+	if readErr != nil {
+		return gen, readErr
+	} // returned manifest still identifies the published generation
+	return stored, nil
+}
