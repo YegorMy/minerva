@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 )
 
@@ -66,7 +67,7 @@ func FormatGold(raw json.RawMessage) (string, error) {
 	if err := dec.Decode(&v); err != nil {
 		return "", fmt.Errorf("gold: %w", err)
 	}
-	if dec.More() {
+	if _, err := dec.Token(); err != io.EOF { // the document must end here: rejects `3]`, `"x"}`, `1 2`
 		return "", errors.New("gold: trailing data")
 	}
 	switch x := v.(type) {
@@ -134,31 +135,121 @@ func ParseVerdict(raw string) Verdict {
 	return VerdictUnparsed
 }
 
-// JudgeRecord is the durable judgment of one answer row. RawResponse is retained verbatim so
-// the verdict can be re-derived; State is a RowState (failed/unknown/unrun are explicit).
+// JudgeRecord is the durable judgment of one answer row. The verdict is DERIVED: it must equal
+// ParseVerdict of the retained final response, so the score can always be recomputed from the
+// stored text. Policy: up to JudgeMaxAttempts total protocol attempts; an unparsable response is
+// retried, a parsed yes/no never is; after the last attempt the row is StateUnparsed (present,
+// counts 0 in correct/all-scheduled, never turned into "no"). Failed, unknown, unrun and
+// budget_stopped rows carry no verdict.
 type JudgeRecord struct {
-	Key         CellKey  `json:"key"`
-	State       RowState `json:"state"`
-	BlindID     string   `json:"blind_id"`
-	PromptID    string   `json:"prompt_id"`
-	Verdict     Verdict  `json:"verdict,omitempty"`
-	RawResponse string   `json:"raw_response,omitempty"`
-	Error       string   `json:"error,omitempty"`
+	Key              CellKey  `json:"key"`
+	State            RowState `json:"state"`
+	BlindID          string   `json:"blind_id"`
+	PromptID         string   `json:"prompt_id"`
+	Attempts         int      `json:"attempts"`                    // protocol attempts made (calls incl. retries)
+	EarlierResponses []string `json:"earlier_responses,omitempty"` // unparsable responses of attempts 1..n-1
+	RawResponse      string   `json:"raw_response,omitempty"`      // verbatim final response
+	Verdict          Verdict  `json:"verdict,omitempty"`
+	Error            string   `json:"error,omitempty"`
 }
 
-// Validate checks the state/verdict coupling.
+// Validate checks identity, state and the verdict/response coupling.
 func (j JudgeRecord) Validate() error {
 	if err := j.Key.Validate(); err != nil {
 		return err
 	}
-	if !j.State.Valid() || j.State == StateMissing {
+	if j.BlindID == "" {
+		return fmt.Errorf("judge record %s: empty blind id", j.Key)
+	}
+	if err := (JudgeRequest{BlindID: j.BlindID, PromptID: j.PromptID, Question: "q", Gold: "g"}).Validate(); err != nil {
+		return fmt.Errorf("judge record %s: %w", j.Key, err)
+	}
+	if j.Attempts < 0 || j.Attempts > JudgeMaxAttempts {
+		return fmt.Errorf("judge record %s: attempts %d out of range", j.Key, j.Attempts)
+	}
+	switch j.State {
+	case StateOk, StateUnparsed:
+		if j.Attempts < 1 || len(j.EarlierResponses) != j.Attempts-1 {
+			return fmt.Errorf("judge record %s: earlier responses must match attempts", j.Key)
+		}
+		for _, r := range j.EarlierResponses {
+			if ParseVerdict(r) != VerdictUnparsed {
+				return fmt.Errorf("judge record %s: a parsed response was retried", j.Key)
+			}
+		}
+		got := ParseVerdict(j.RawResponse)
+		if j.Verdict != got {
+			return fmt.Errorf("judge record %s: verdict %q does not match the raw response", j.Key, j.Verdict)
+		}
+		if j.State == StateOk && got == VerdictUnparsed {
+			return fmt.Errorf("judge record %s: ok needs a parsed verdict", j.Key)
+		}
+		if j.State == StateUnparsed && (got != VerdictUnparsed || j.Attempts != JudgeMaxAttempts) {
+			return fmt.Errorf("judge record %s: unparsed only after %d unparsable attempts", j.Key, JudgeMaxAttempts)
+		}
+	case StateFailed, StateUnknown, StateUnrun, StateBudgetStopped:
+		if j.Verdict != "" || j.RawResponse != "" || len(j.EarlierResponses) != 0 {
+			return fmt.Errorf("judge record %s: state %s carries no verdict or response", j.Key, j.State)
+		}
+	default:
 		return fmt.Errorf("judge record %s: invalid state %q", j.Key, j.State)
 	}
-	if j.State == StateOk && (j.Verdict == "" || j.RawResponse == "") {
-		return fmt.Errorf("judge record %s: ok needs a verdict and the raw response", j.Key)
-	}
-	if j.State != StateOk && j.Verdict != "" {
-		return fmt.Errorf("judge record %s: only ok rows carry a verdict", j.Key)
-	}
 	return nil
+}
+
+// JudgeTally are the headline counts of a judgment set, computed over the exact expected keys.
+type JudgeTally struct {
+	Scheduled int `json:"scheduled"`
+	Correct   int `json:"correct"` // verdict yes
+	Parsed    int `json:"parsed"`  // yes or no
+	Unparsed  int `json:"unparsed"`
+	Failed    int `json:"failed"`
+	Unknown   int `json:"unknown"`
+	Unrun     int `json:"unrun"`
+	Stopped   int `json:"budget_stopped"`
+	Missing   int `json:"missing"`
+}
+
+// CorrectOverScheduled is the pipeline-level metric: unparsed and every non-ok row count as 0.
+func (t JudgeTally) CorrectOverScheduled() float64 {
+	if t.Scheduled == 0 {
+		return 0
+	}
+	return float64(t.Correct) / float64(t.Scheduled)
+}
+
+// CorrectOverParsed is reported separately; ok is false when nothing was parsed.
+func (t JudgeTally) CorrectOverParsed() (float64, bool) {
+	if t.Parsed == 0 {
+		return 0, false
+	}
+	return float64(t.Correct) / float64(t.Parsed), true
+}
+
+// Tally validates every record, checks exact completeness against expected (duplicates and
+// foreign keys refused) and counts the states.
+func Tally(expected []CellKey, recs []JudgeRecord) (JudgeTally, error) {
+	rows := make([]Row, len(recs))
+	for i, r := range recs {
+		if err := r.Validate(); err != nil {
+			return JudgeTally{}, err
+		}
+		rows[i] = Row{Key: r.Key, State: r.State}
+	}
+	c, err := CheckCompleteness(expected, rows)
+	if err != nil {
+		return JudgeTally{}, err
+	}
+	t := JudgeTally{Scheduled: c.Expected, Unparsed: c.ByState[StateUnparsed], Failed: c.ByState[StateFailed],
+		Unknown: c.ByState[StateUnknown], Unrun: c.ByState[StateUnrun], Stopped: c.ByState[StateBudgetStopped],
+		Missing: c.ByState[StateMissing]}
+	for _, r := range recs {
+		if r.State == StateOk {
+			t.Parsed++
+			if r.Verdict == VerdictYes {
+				t.Correct++
+			}
+		}
+	}
+	return t, nil
 }

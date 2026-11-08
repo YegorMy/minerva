@@ -89,12 +89,15 @@ const (
 	StateUnrun         RowState = "unrun"   // scheduled, no terminal attempt
 	StateBudgetStopped RowState = "budget_stopped"
 	StateMissing       RowState = "missing" // expected key with no row at all
+	// StateUnparsed is a judgment whose response stayed unparsable after all protocol attempts.
+	// The row is present (not missing) and counts 0 in correct/all-scheduled; it is never "no".
+	StateUnparsed RowState = "unparsed"
 )
 
 // Valid reports whether s is a known state.
 func (s RowState) Valid() bool {
 	switch s {
-	case StateOk, StateFailed, StateUnknown, StateUnrun, StateBudgetStopped, StateMissing:
+	case StateOk, StateFailed, StateUnknown, StateUnrun, StateBudgetStopped, StateMissing, StateUnparsed:
 		return true
 	}
 	return false
@@ -145,7 +148,8 @@ type Completeness struct {
 	Expected int              `json:"expected"`
 	ByState  map[RowState]int `json:"by_state"` // includes StateMissing for absent keys
 	Missing  []CellKey        `json:"missing,omitempty"`
-	Complete bool             `json:"complete"` // every expected key present AND ok
+	Present  bool             `json:"all_present"` // no key missing (presence, independent of success)
+	Complete bool             `json:"complete"`    // every expected key present AND ok
 }
 
 // CheckCompleteness compares rows with the expected key set. A duplicate key or a key outside
@@ -182,6 +186,7 @@ func CheckCompleteness(expected []CellKey, rows []Row) (Completeness, error) {
 		}
 		c.ByState[st]++
 	}
+	c.Present = len(c.Missing) == 0
 	c.Complete = c.ByState[StateOk] == c.Expected
 	return c, nil
 }

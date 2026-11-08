@@ -36,13 +36,15 @@ func synthManifest() Manifest {
 		},
 		ExtractPrompts: pin("prompts"),
 		Answer: AnswerSettings{TopK: PinnedTopK, Rerank: true, MaxPayloadBytes: PinnedMaxPayloadBytes,
-			SelectionRule: SelectionRuleE1Pack, OrderingRule: OrderingChronological, EmbeddingID: "bge", RerankerID: "rr",
+			SelectionRule: SelectionRuleScorePack, OrderingRule: OrderingChronological, UnitRenderSHA: "ur",
+			EmbeddingID: "bge", EmbeddingSHA: "bge-sha", RerankerID: "rr", RerankerSHA: "rr-sha",
+			ProjectionID: "canonical-v2", ProjectionSHA: "proj-sha",
 			AnswerPromptSHA: "ap", AnswerSchemaSHA: "as", AnswererProfile: "answerer"},
 		Judge: JudgeSpec{ProfileID: "haiku", Label: JudgeLabel, PromptSetSHA256: "jp", ParserID: JudgeParserID,
-			GoldFormatID: GoldFormatID, Concurrency: 2, MaxAttempts: 2},
-		Budget: BudgetSpec{LedgerPath: LedgerPath, LedgerSHA256: "ledger", PriceTable: pin("price"), Ceiling: CeilingNano,
-			SpentBefore: 3_343_056_125, StopOnExceeded: true,
-			Stages: []StageBudget{{"extract:terra", 40_000_000_000}, {"extract:luna", 10_000_000_000}, {"answer", 20_000_000_000}}},
+			GoldFormatID: GoldFormatID, Concurrency: 2, MaxAttempts: JudgeMaxAttempts, MaxTasks: 250, MaxCalls: JudgeMaxCallsPilot},
+		Budget: BudgetSpec{LedgerPath: LedgerPath, LedgerSHA256: "ledger", PriceTable: pin("price"), LedgerCeiling: LedgerCeilingNano,
+			SpentBefore: 3_343_056_125 + 1_100_000_000, StopOnExceeded: true,
+			Stages: []StageBudget{{"extract:terra", ExtractCapTerra}, {"extract:luna", ExtractCapLuna}, {"answer", AnswerCapNano}}},
 		Concurrency: 4, Retry: RetryPolicy{MaxAttempts: 3, TimeoutSeconds: 300, BackoffMillis: 1000},
 		Order: RunOrder{RawFirst: true, Lanes: []Lane{{"luna", []Representation{A, B}}, {"terra", []Representation{A, B}}}},
 		Build: BuildPin{BinarySHA256: "bin", SourceRev: "rev"},
@@ -78,7 +80,16 @@ func TestManifestRejects(t *testing.T) {
 		"raw with freeze":  func(m *Manifest) { f := Pin{"f", "s"}; m.Cells[0].Freeze = &f },
 		"raw with model":   func(m *Manifest) { m.Cells[0].ExtractorProfile = "luna" },
 		"official judge":   func(m *Manifest) { m.Judge.OfficialScore = true },
-		"ceiling":          func(m *Manifest) { m.Budget.Ceiling = 200_000_000_000 },
+		"ceiling":          func(m *Manifest) { m.Budget.LedgerCeiling = 200_000_000_000 },
+		"missing stage":    func(m *Manifest) { m.Budget.Stages = m.Budget.Stages[:2] },
+		"duplicate stage":  func(m *Manifest) { m.Budget.Stages[1] = m.Budget.Stages[0] },
+		"unknown stage":    func(m *Manifest) { m.Budget.Stages[2].Stage = "judge" },
+		"call cap":         func(m *Manifest) { m.Judge.MaxCalls = 301 },
+		"attempts":         func(m *Manifest) { m.Judge.MaxAttempts = 4 },
+		"answerer terra":   func(m *Manifest) { m.Profiles[2].Model = ModelTerra },
+		"extractor effort": func(m *Manifest) { m.Profiles[1].Effort = "low" },
+		"two luna":         func(m *Manifest) { m.Profiles[1].Model = ModelLuna },
+		"missing proj pin": func(m *Manifest) { m.Answer.ProjectionSHA = "" },
 		"caps over budget": func(m *Manifest) { m.Budget.Stages[0].Cap = 99_000_000_000 },
 		"dirty build":      func(m *Manifest) { m.Build.Dirty = true },
 		"top-k changed":    func(m *Manifest) { m.Answer.TopK = 20 },
@@ -149,7 +160,7 @@ func TestIdentityAndJudge(t *testing.T) {
 		t.Fatal("extraction identity must not carry question_date")
 	}
 	e := ExtractIdentity{Stage: StageExtract, WrapperID: RequestWrapperID, FramingID: "f", FramingSHA256: "s", BaseRequestSHA256: "b",
-		ProfileID: "luna", PromptSHA256: "p", SchemaSHA256: "x", Representation: "A"}
+		ProfileID: "luna", ProfileSHA256: "ps", FinalRequestSHA: "fr", PromptSHA256: "p", SchemaSHA256: "x", Representation: "A"}
 	h1, err := e.Hash()
 	if err != nil {
 		t.Fatal(err)
@@ -159,9 +170,18 @@ func TestIdentityAndJudge(t *testing.T) {
 		t.Error("framing hash is not part of identity")
 	}
 	a := AnswerIdentity{Stage: StageAnswer, WrapperID: RequestWrapperID, FramingID: "f", FramingSHA256: "s", BaseRequestSHA256: "b",
-		ProfileID: "answerer", PromptSHA256: "p", SchemaSHA256: "x", PayloadSHA256: "pl"}
+		ProfileID: "answerer", ProfileSHA256: "ps", FinalRequestSHA: "fr", PromptSHA256: "p", SchemaSHA256: "x", PayloadSHA256: "pl",
+		Cell: Cell{Raw, ""}}
 	if _, err := a.Hash(); err == nil {
 		t.Error("answer identity without question_date accepted")
+	}
+	a.QuestionDate = "2023/05/20 (Sat) 02:21"
+	if _, err := a.Hash(); err != nil {
+		t.Error(err)
+	}
+	a.Cell = Cell{A, ""}
+	if _, err := a.Hash(); err == nil {
+		t.Error("answer identity with an invalid cell accepted")
 	}
 	typ := reflect.TypeOf(JudgeRequest{})
 	for _, f := range []string{"case", "cell", "representation", "extractor", "replicate", "model"} {
@@ -176,7 +196,7 @@ func TestIdentityAndJudge(t *testing.T) {
 			t.Errorf("FormatGold(%s)=%q %v", raw, got, err)
 		}
 	}
-	for _, raw := range []string{`null`, `true`, `[1]`, `""`, `1 2`} {
+	for _, raw := range []string{`null`, `true`, `[1]`, `""`, `1 2`, `3]`, `"x"}`} {
 		if _, err := FormatGold(json.RawMessage(raw)); err == nil {
 			t.Errorf("FormatGold(%s) accepted", raw)
 		}
@@ -187,10 +207,106 @@ func TestIdentityAndJudge(t *testing.T) {
 	if ParseVerdict("Yes.") != VerdictYes || ParseVerdict("No") != VerdictNo || ParseVerdict("maybe") != VerdictUnparsed {
 		t.Error("verdict parser")
 	}
-	if (JudgeRecord{Key: CellKey{Case: "c", Representation: Raw}, State: StateOk}).Validate() == nil {
-		t.Error("ok judgment without raw response accepted")
+}
+
+func TestJudgeRecordsAndTally(t *testing.T) {
+	k := func(c string) CellKey { return CellKey{Case: c, Representation: Raw} }
+	rec := func(c string, st RowState, att int, earlier []string, raw string, v Verdict) JudgeRecord {
+		return JudgeRecord{Key: k(c), State: st, BlindID: "b" + c, PromptID: PromptDefault, Attempts: att, EarlierResponses: earlier, RawResponse: raw, Verdict: v}
 	}
-	if (DevCheckPlan{DevCases: []string{"a", "b", "c"}, Extractors: []string{"l", "t"}, FramingSHA256: "f", CeilingNano: 1, ReportQuality: true}).Validate() == nil {
-		t.Error("dev check with quality accepted")
+	bad := map[string]JudgeRecord{
+		"arbitrary verdict":  rec("a", StateOk, 1, nil, "Yes", Verdict("banana")),
+		"contradiction":      rec("a", StateOk, 1, nil, "No", VerdictYes),
+		"ok without raw":     rec("a", StateOk, 1, nil, "", VerdictYes),
+		"retried parsed":     rec("a", StateOk, 2, []string{"No"}, "Yes", VerdictYes),
+		"early unparsed":     rec("a", StateUnparsed, 2, []string{"?"}, "?", VerdictUnparsed),
+		"verdict on failure": rec("a", StateFailed, 1, nil, "", VerdictYes),
+		"no ids":             {Key: k("a"), State: StateOk, Attempts: 1, RawResponse: "Yes", Verdict: VerdictYes},
+	}
+	for n, r := range bad {
+		if r.Validate() == nil {
+			t.Errorf("%s accepted", n)
+		}
+	}
+	exp := []CellKey{k("a"), k("b"), k("c"), k("d"), k("e")}
+	recs := []JudgeRecord{
+		rec("a", StateOk, 1, nil, "Yes", VerdictYes),
+		rec("b", StateOk, 2, []string{"hmm"}, "No.", VerdictNo),
+		rec("c", StateUnparsed, 3, []string{"?", "??"}, "???", VerdictUnparsed),
+		rec("d", StateFailed, 1, nil, "", ""),
+	}
+	for _, r := range recs {
+		if err := r.Validate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tl, err := Tally(exp, recs)
+	if err != nil || tl.Scheduled != 5 || tl.Correct != 1 || tl.Parsed != 2 || tl.Unparsed != 1 || tl.Failed != 1 || tl.Missing != 1 {
+		t.Fatalf("%+v %v", tl, err)
+	}
+	if tl.CorrectOverScheduled() != 0.2 {
+		t.Error("correct/all-scheduled must count unparsed and missing as 0")
+	}
+	if v, ok := tl.CorrectOverParsed(); !ok || v != 0.5 {
+		t.Error("correct/parsed")
+	}
+	if _, err := Tally(exp, append(recs, recs[0])); err == nil {
+		t.Error("duplicate judgment accepted")
+	}
+}
+
+func TestDevPlanAndMeasurement(t *testing.T) {
+	p := NewDevCheckPlan("f", "luna", "terra")
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if p.ExtractionTasks != 232 || p.AnswerTasks != 5 || p.JudgeTasks != 5 || p.JudgeMaxCalls != 15 {
+		t.Fatalf("%+v", p)
+	}
+	for n, mut := range map[string]func(*DevCheckPlan){
+		"other case":  func(p *DevCheckPlan) { p.DevCases = []string{"c"} },
+		"three cases": func(p *DevCheckPlan) { p.DevCases = []string{DevCaseID, DevCaseID, DevCaseID} },
+		"same lane":   func(p *DevCheckPlan) { p.Extractors = []string{"luna", "luna"} },
+		"quality":     func(p *DevCheckPlan) { p.ReportQuality = true },
+		"old records": func(p *DevCheckPlan) { p.ReusesOldRecord = true },
+		"cap":         func(p *DevCheckPlan) { p.CeilingNano = 5_000_000_000 },
+		"judge calls": func(p *DevCheckPlan) { p.JudgeMaxCalls = 16 },
+	} {
+		q := NewDevCheckPlan("f", "luna", "terra")
+		mut(&q)
+		if q.Validate() == nil {
+			t.Errorf("%s accepted", n)
+		}
+	}
+	m1 := DevCheckMeasurement{Key: CellKey{Case: DevCaseID, Representation: A, ExtractorProfile: "luna"}, Stage: StageExtract, Segment: "s1", Attempt: 1, RequestSHA256: "r"}
+	m2 := m1
+	m2.Attempt = 2
+	if m1.Validate() != nil || m1.ID() == m2.ID() {
+		t.Error("attempts must be distinct")
+	}
+	m1.Segment = ""
+	if m1.Validate() == nil {
+		t.Error("extraction measurement without segment accepted")
+	}
+}
+
+func TestOrderAnchor(t *testing.T) {
+	multi := []SourceTuple{{"2023-05-20T10:00:00Z", 3, 4, "user"}, {"2023-05-19T09:00:00Z", 7, 2, "assistant"}}
+	a, err := OrderAnchor(multi)
+	if err != nil || a.SessionOrdinal != 7 {
+		t.Fatalf("anchor %+v %v", a, err)
+	}
+	if got := SortSources(multi); got[0].SessionOrdinal != 7 || len(got) != 2 || multi[0].SessionOrdinal != 3 {
+		t.Error("sort must keep all sources and not mutate the input")
+	}
+	one := []SourceTuple{{"2023-05-19T09:00:00Z", 7, 2, "assistant"}}
+	if l, _ := UnitLess(multi, "u2", one, "u1"); l {
+		t.Error("equal anchors must tie-break by unit id")
+	}
+	if l, _ := UnitLess(one, "u1", multi, "u2"); !l {
+		t.Error("unit id tie-break")
+	}
+	if _, err := OrderAnchor(nil); err == nil {
+		t.Error("unit without sources accepted")
 	}
 }
