@@ -96,6 +96,7 @@ type tokens struct {
 
 type part struct {
 	Text   string      `json:"text"`
+	Reason string      `json:"reason"`
 	Tokens *tokens     `json:"tokens"`
 	Cost   json.Number `json:"cost"`
 }
@@ -112,35 +113,12 @@ var (
 	costRE = regexp.MustCompile(`^[0-9]{1,6}(\.[0-9]{1,12})?$`)
 )
 
-func count(raw json.RawMessage) (int64, bool) {
+func count(raw json.RawMessage) *int64 {
 	s := strings.TrimSpace(string(raw))
 	if !uintRE.MatchString(s) {
-		return 0, false
-	}
-	n, _ := strconv.ParseInt(s, 10, 64)
-	return n, true
-}
-
-type acc struct {
-	n          int64
-	known, bad bool
-}
-
-func (a *acc) add(raw json.RawMessage) {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return
-	}
-	if n, ok := count(raw); ok {
-		a.n, a.known = a.n+n, true
-	} else {
-		a.bad = true
-	}
-}
-func (a acc) ptr() *int64 {
-	if !a.known || a.bad {
 		return nil
 	}
-	n := a.n
+	n, _ := strconv.ParseInt(s, 10, 64)
 	return &n
 }
 
@@ -158,14 +136,20 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 	return parse(res)
 }
 
+// parse requires exactly one terminal step_finish with reason "stop". length is truncated,
+// content-filter a refusal, tool-calls a tool call; a missing or any other terminal marker is
+// malformed_response (the process exited 0 but completion is not established). Usage is the
+// sum over all step_finish events with unknown propagation.
 func parse(res proc.Result) runner.Completion {
 	var (
 		text                     strings.Builder
-		in, out, reason, cr, cw  acc
+		in, out, reason, cr, cw  common.Sum
 		cost                     float64
 		costOK                   = true
 		sawCost, toolSeen, errEv bool
 		bad                      bool
+		finishes                 int
+		reasons                  []string
 	)
 	sc := bufio.NewScanner(bytes.NewReader(res.Stdout))
 	sc.Buffer(make([]byte, 64<<10), len(res.Stdout)+1)
@@ -193,61 +177,95 @@ func parse(res proc.Result) runner.Completion {
 			}
 		case t == "error" || len(ev.Error) > 0 && string(ev.Error) != "null":
 			errEv = true
-		case strings.Contains(t, "tool") || strings.Contains(t, "permission"):
-			toolSeen = true
 		case t == "step_finish" || t == "step-finish":
-			if ev.Part == nil {
-				continue
+			finishes++
+			var tk tokens
+			var c json.Number
+			rs := ""
+			if ev.Part != nil {
+				if ev.Part.Tokens != nil {
+					tk = *ev.Part.Tokens
+				}
+				c, rs = ev.Part.Cost, ev.Part.Reason
 			}
-			if tk := ev.Part.Tokens; tk != nil {
-				in.add(tk.Input)
-				out.add(tk.Output)
-				reason.add(tk.Reasoning)
-				cr.add(tk.Cache.Read)
-				cw.add(tk.Cache.Write)
-			}
-			if c := ev.Part.Cost.String(); c != "" {
-				if f, err := strconv.ParseFloat(c, 64); err == nil && f >= 0 {
+			reasons = append(reasons, rs)
+			in.Add(count(tk.Input))
+			out.Add(count(tk.Output))
+			reason.Add(count(tk.Reasoning))
+			cr.Add(count(tk.Cache.Read))
+			cw.Add(count(tk.Cache.Write))
+			if cs := c.String(); cs != "" {
+				if f, err := strconv.ParseFloat(cs, 64); err == nil && f >= 0 {
 					cost, sawCost = cost+f, true
 				} else {
 					costOK = false
 				}
+			}
+		case t == "step_start" || t == "step-start" || t == "reasoning":
+		default:
+			if actionShaped(t) {
+				toolSeen = true
 			}
 		}
 	}
 	if sc.Err() != nil {
 		bad = true
 	}
-	u := runner.Usage{Cost: runner.Cost{Source: runner.CostUnknown}, OutputTokens: out.ptr(), ReasoningTokens: reason.ptr(), CacheReadTokens: cr.ptr(), CacheWriteTokens: cw.ptr()}
-	if p := in.ptr(); p != nil {
-		total := *p
-		for _, a := range []acc{cr, cw} {
-			if q := a.ptr(); q != nil {
-				total += *q
-			}
-		}
-		u.InputTokens = &total
-	}
+	u := runner.Usage{Cost: runner.Cost{Source: runner.CostUnknown}, OutputTokens: out.Ptr(), ReasoningTokens: reason.Ptr(),
+		CacheReadTokens: cr.Ptr(), CacheWriteTokens: cw.Ptr(),
+		// InputTokens is the total prompt: fresh plus cache read plus cache write; unknown if any is.
+		InputTokens: common.Total(in.Ptr(), cr.Ptr(), cw.Ptr())}
 	detail := ""
 	if sawCost && costOK {
 		if s := strconv.FormatFloat(cost, 'f', -1, 64); costRE.MatchString(s) {
 			detail = "cli_reported_usd_equivalent=" + s
 		}
 	}
+	finish := func(code runner.ErrorCode, d string) runner.Completion {
+		return common.Fail(code, strings.TrimSpace(d+" "+detail), u)
+	}
 	switch {
 	case toolSeen:
-		return common.Fail(runner.CodeToolCall, "opencode reported a tool or permission event "+detail, u)
+		return finish(runner.CodeToolCall, "opencode reported a tool or permission event")
 	case errEv:
-		return common.Fail(runner.CodeTransport, "opencode reported an error event "+detail, u)
+		return finish(runner.CodeTransport, "opencode reported an error event")
 	case res.ExitCode != 0:
 		c := common.ExitFailure(res)
 		c.Usage = u
 		return c
 	case bad:
-		return common.Fail(runner.CodeMalformedResponse, "stdout is not a JSON event stream", u)
+		return finish(runner.CodeMalformedResponse, "stdout is not a JSON event stream")
+	}
+	for _, r := range reasons {
+		switch r {
+		case "stop":
+		case "length":
+			return finish(runner.CodeTruncated, "step finished with reason length")
+		case "content-filter":
+			return finish(runner.CodeRefusal, "step finished with reason content-filter")
+		case "tool-calls":
+			return finish(runner.CodeToolCall, "step finished with reason tool-calls")
+		default:
+			return finish(runner.CodeMalformedResponse, "step finished without a successful reason")
+		}
+	}
+	switch {
+	case finishes != 1:
+		return finish(runner.CodeMalformedResponse, "expected exactly one terminal step_finish")
 	case strings.TrimSpace(text.String()) == "":
-		return common.Fail(runner.CodeMalformedResponse, "no text event", u)
+		return finish(runner.CodeMalformedResponse, "no text event")
 	}
 	return runner.Completion{Status: runner.StatusOK, Content: []byte(strings.TrimSpace(text.String())), Usage: u,
-		ServerVersion: ClientVersion, Diagnostics: runner.Diagnostics{Detail: strings.TrimSpace(detail)}}
+		ServerVersion: ClientVersion, Diagnostics: runner.Diagnostics{Detail: detail}}
+}
+
+var actionWords = []string{"command", "file", "patch", "mcp", "web", "tool", "permission", "approval", "exec", "shell"}
+
+func actionShaped(t string) bool {
+	for _, w := range actionWords {
+		if strings.Contains(t, w) {
+			return true
+		}
+	}
+	return false
 }

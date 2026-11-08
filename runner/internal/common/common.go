@@ -5,6 +5,7 @@ package common
 import (
 	"context"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"time"
@@ -163,4 +164,40 @@ func ExitFailure(r proc.Result) runner.Completion {
 // Spec returns the proc.Spec fields shared by all backends.
 func (c Config) Spec(args []string, stdin []byte) proc.Spec {
 	return proc.Spec{Bin: c.Bin, Args: args, Stdin: stdin, PassEnv: c.PassEnv, StdoutCap: c.MaxStdoutBytes, Timeout: c.Timeout}
+}
+
+// Sum accumulates a token counter over several events. Any unknown contribution (or an
+// overflow) makes the whole sum unknown; it never turns into a partial total.
+type Sum struct {
+	n       int64
+	unknown bool
+	seen    bool
+}
+
+// Add folds one contribution in; nil means unknown.
+func (s *Sum) Add(p *int64) {
+	s.seen = true
+	if p == nil || *p < 0 || s.n > math.MaxInt64-*p {
+		s.unknown = true
+		return
+	}
+	s.n += *p
+}
+
+// Ptr returns the total, or nil when nothing was added or any contribution was unknown.
+func (s Sum) Ptr() *int64 {
+	if !s.seen || s.unknown {
+		return nil
+	}
+	n := s.n
+	return &n
+}
+
+// Total adds the parts of one counter and returns nil if any part is unknown or on overflow.
+func Total(parts ...*int64) *int64 {
+	var s Sum
+	for _, p := range parts {
+		s.Add(p)
+	}
+	return s.Ptr()
 }

@@ -118,13 +118,18 @@ func count(raw json.RawMessage) *int64 {
 	return &n
 }
 
-func isToolItem(t string) bool {
-	switch t {
-	case "agent_message", "reasoning", "error", "todo_list", "plan_update":
-		return false
-	}
-	for _, s := range []string{"command", "file_change", "mcp", "web_search", "tool"} {
-		if strings.Contains(t, s) {
+// Versioned allowlists (profile codex-0.164.0-readonly/1). Anything actionable that is not
+// passive fails closed.
+var (
+	passiveItems  = map[string]bool{"agent_message": true, "reasoning": true, "todo_list": true}
+	knownTopLevel = map[string]bool{"thread.started": true, "turn.started": true, "turn.completed": true, "turn.failed": true, "error": true}
+	actionWords   = []string{"command", "file", "patch", "mcp", "web", "tool", "permission", "approval", "exec", "shell"}
+)
+
+func actionShaped(t string) bool {
+	t = strings.ToLower(t)
+	for _, w := range actionWords {
+		if strings.Contains(t, w) {
 			return true
 		}
 	}
@@ -151,12 +156,12 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 
 func parse(res proc.Result) runner.Completion {
 	var (
-		last      *string
-		usage     = runner.Usage{Cost: runner.Cost{Source: runner.CostUnknown}}
-		completed bool
-		failedEv  bool
-		toolSeen  bool
-		bad       bool
+		last     *string
+		turns    int
+		usageSum [4]common.Sum // input, cached, output, reasoning
+		failedEv bool
+		toolSeen bool
+		bad      bool
 	)
 	sc := bufio.NewScanner(bytes.NewReader(res.Stdout))
 	sc.Buffer(make([]byte, 64<<10), len(res.Stdout)+1)
@@ -176,26 +181,41 @@ func parse(res proc.Result) runner.Completion {
 		}
 		switch {
 		case strings.HasPrefix(ev.Type, "item.") && ev.Item != nil:
-			if isToolItem(ev.Item.Type) {
-				toolSeen = true
-			} else if ev.Item.Type == "agent_message" && ev.Type == "item.completed" {
+			switch {
+			case ev.Item.Type == "error":
+				failedEv = true
+			case !passiveItems[ev.Item.Type]:
+				if actionShaped(ev.Item.Type) {
+					toolSeen = true
+				} else {
+					bad = true
+				}
+			case ev.Item.Type == "agent_message" && ev.Type == "item.completed":
 				t := ev.Item.Text
 				last = &t
 			}
 		case ev.Type == "turn.completed":
-			completed = true
+			turns++
+			var f [4]*int64
 			if ev.Usage != nil {
-				in, cached := count(ev.Usage.Input), count(ev.Usage.Cached)
-				usage.InputTokens, usage.CacheReadTokens = in, cached
-				usage.OutputTokens, usage.ReasoningTokens = count(ev.Usage.Output), count(ev.Usage.Reasoning)
+				f = [4]*int64{count(ev.Usage.Input), count(ev.Usage.Cached), count(ev.Usage.Output), count(ev.Usage.Reasoning)}
+			}
+			for i := range f {
+				usageSum[i].Add(f[i])
 			}
 		case ev.Type == "turn.failed" || ev.Type == "error":
 			failedEv = true
+		case !knownTopLevel[ev.Type] && actionShaped(ev.Type):
+			toolSeen = true
 		}
 	}
 	if sc.Err() != nil {
 		bad = true
 	}
+	// Usage is summed over every completed turn; a turn without a field makes it unknown.
+	usage := runner.Usage{Cost: runner.Cost{Source: runner.CostUnknown},
+		InputTokens: usageSum[0].Ptr(), CacheReadTokens: usageSum[1].Ptr(), OutputTokens: usageSum[2].Ptr(), ReasoningTokens: usageSum[3].Ptr()}
+	completed := turns > 0
 	switch {
 	case toolSeen:
 		return common.Fail(runner.CodeToolCall, "codex reported a tool, command, file or web item", usage)

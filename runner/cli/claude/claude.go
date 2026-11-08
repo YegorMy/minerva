@@ -121,15 +121,8 @@ func (r *resultObj) usageOf() runner.Usage {
 	in, out := count(r.Usage.Input), count(r.Usage.Output)
 	cr, cc := count(r.Usage.CacheRead), count(r.Usage.CacheCreate)
 	u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens = out, cr, cc
-	if in != nil {
-		total := *in
-		for _, p := range []*int64{cr, cc} {
-			if p != nil {
-				total += *p
-			}
-		}
-		u.InputTokens = &total
-	}
+	// The total prompt needs all three buckets; if any is unknown the total is unknown.
+	u.InputTokens = common.Total(in, cr, cc)
 	return u
 }
 
@@ -157,45 +150,91 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 	return parse(res, b.cfg.Native())
 }
 
-func decode(stdout []byte) (*resultObj, bool) {
+type verdict int
+
+const (
+	vOK verdict = iota
+	vMalformed
+	vTool
+)
+
+// scan reads the whole supported output form: one result object, or an array of events with
+// exactly one result. Passive events (system, and assistant/user messages holding only text or
+// thinking blocks) are tolerated; any tool-shaped block or event fails closed.
+func scan(stdout []byte) (*resultObj, verdict) {
 	if runner.ValidateStrictJSON(bytes.TrimSpace(stdout), 32) != nil {
-		return nil, false
+		return nil, vMalformed
 	}
-	dec := json.NewDecoder(bytes.NewReader(stdout))
-	dec.UseNumber()
-	var raw json.RawMessage
-	if err := dec.Decode(&raw); err != nil || dec.More() {
-		return nil, false
-	}
-	raw = bytes.TrimSpace(raw)
-	if len(raw) > 0 && raw[0] == '[' { // tolerate an event array: use the last result element
-		var arr []json.RawMessage
-		if json.Unmarshal(raw, &arr) != nil {
-			return nil, false
+	raw := bytes.TrimSpace(stdout)
+	var events []json.RawMessage
+	if len(raw) > 0 && raw[0] == '[' {
+		if json.Unmarshal(raw, &events) != nil {
+			return nil, vMalformed
 		}
-		raw = nil
-		for _, e := range arr {
-			var t struct{ Type string }
-			if json.Unmarshal(e, &t) == nil && t.Type == "result" {
-				raw = e
+	} else {
+		events = []json.RawMessage{raw}
+	}
+	var res *resultObj
+	for _, e := range events {
+		var h struct {
+			Type    string `json:"type"`
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(e, &h) != nil {
+			return nil, vMalformed
+		}
+		switch h.Type {
+		case "result":
+			if res != nil {
+				return nil, vMalformed
 			}
-		}
-		if raw == nil {
-			return nil, false
+			var r resultObj
+			d := json.NewDecoder(bytes.NewReader(e))
+			d.UseNumber()
+			if d.Decode(&r) != nil {
+				return nil, vMalformed
+			}
+			res = &r
+		case "system":
+		case "assistant", "user":
+			c := bytes.TrimSpace(h.Message.Content)
+			if len(c) == 0 || c[0] == '"' || string(c) == "null" {
+				continue
+			}
+			var blocks []struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(c, &blocks) != nil {
+				return nil, vMalformed
+			}
+			for _, bl := range blocks {
+				switch bl.Type {
+				case "text", "thinking", "redacted_thinking":
+				default:
+					return nil, vTool
+				}
+			}
+		default:
+			if strings.Contains(h.Type, "tool") || strings.Contains(h.Type, "permission") {
+				return nil, vTool
+			}
+			return nil, vMalformed
 		}
 	}
-	var r resultObj
-	d2 := json.NewDecoder(bytes.NewReader(raw))
-	d2.UseNumber()
-	if err := d2.Decode(&r); err != nil || r.Type != "result" {
-		return nil, false
+	if res == nil {
+		return nil, vMalformed
 	}
-	return &r, true
+	return res, vOK
 }
 
 func parse(res proc.Result, native bool) runner.Completion {
-	r, ok := decode(res.Stdout)
-	if !ok {
+	r, v := scan(res.Stdout)
+	if v == vTool {
+		return common.Fail(runner.CodeToolCall, "claude output contains a tool or permission event", runner.Usage{})
+	}
+	if v != vOK {
 		if res.ExitCode != 0 {
 			return common.ExitFailure(res)
 		}
@@ -217,7 +256,7 @@ func parse(res proc.Result, native bool) runner.Completion {
 		}
 	}
 	switch {
-	case len(r.PermissionDenials) > 0:
+	case len(r.PermissionDenials) > 0 || r.StopReason == "tool_use":
 		c := fail(runner.CodeToolCall, "tool use or permission request denied")
 		c.ActualModel = actual
 		return c

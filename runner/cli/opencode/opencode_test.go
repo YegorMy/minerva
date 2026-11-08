@@ -22,7 +22,7 @@ func echo(s string) string { return "cat <<'EOF'\n" + s + "\nEOF" }
 const okStream = `{"type":"step_start","part":{}}
 {"type":"text","part":{"text":"{\"a\":"}}
 {"type":"text","part":{"text":"1}"}}
-{"type":"step_finish","part":{"cost":0.002,"tokens":{"input":10,"output":5,"reasoning":2,"cache":{"read":100,"write":20}}}}`
+{"type":"step_finish","part":{"reason":"stop","cost":0.002,"tokens":{"input":10,"output":5,"reasoning":2,"cache":{"read":100,"write":20}}}}`
 
 func newB(t *testing.T, onRun string, mut func(*opencode.Config)) (*opencode.Backend, clitest.Fake) {
 	t.Helper()
@@ -133,7 +133,7 @@ func TestFailures(t *testing.T) {
 		{"error_event", echo(`{"type":"error","error":{"data":{"message":"PRIVATE"}}}`), runner.CodeTransport},
 		{"not_json", `echo hello`, runner.CodeMalformedResponse},
 		{"no_text", echo(`{"type":"step_finish","part":{}}`), runner.CodeMalformedResponse},
-		{"bad_payload", echo(`{"type":"text","part":{"text":"{\"a\":\"x\"}"}}`), runner.CodeSchemaViolation},
+		{"bad_payload", echo(`{"type":"text","part":{"text":"{\"a\":\"x\"}"}}` + "\n" + `{"type":"step_finish","part":{"reason":"stop"}}`), runner.CodeSchemaViolation},
 		{"exit1", `echo "PRIVATE" >&2; exit 1`, runner.CodeTransport},
 	}
 	for _, c := range cases {
