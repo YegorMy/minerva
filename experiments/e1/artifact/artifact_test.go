@@ -736,3 +736,15 @@ func TestLedgerSubscription(t *testing.T) {
 		t.Fatal("subscription row with USD accepted")
 	}
 }
+
+func TestOpenAICacheWriteZeroIsKnown(t *testing.T) {
+	pt, h := loadTable(t)
+	u := runner.Usage{AdapterAttempts: 1, InputTokens: i64(10), CacheReadTokens: i64(0), CacheWriteTokens: i64(0), OutputTokens: i64(10)}
+	if c := DeriveCost(pt, h, "openai/gpt-6-luna", u); c.DerivedUSD == nil {
+		t.Fatalf("%+v", c)
+	}
+	u.CacheWriteTokens = nil
+	if c := DeriveCost(pt, h, "openai/gpt-6-luna", u); c.DerivedUSD == nil {
+		t.Fatalf("%+v", c)
+	}
+}
