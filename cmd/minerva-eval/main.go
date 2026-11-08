@@ -34,7 +34,9 @@ Flags:
   --retrieval       Search-only mode: build each corpus once, then query pinned
                     generations. Requires exact gold spans; default: false.
   --strategy VALUE  Only with --retrieval: hybrid-rrf-v1 (default), dense-only-v1,
-                    or dense-identifier-priority-v1. Dense strategies require B3
+                    or dense-identifier-priority-v1. auto-v1 is refused: the
+                    evaluation default is fixed across index availability.
+                    Dense strategies require B3
                     and have no lexical fallback if vector is unavailable.
                     Identifier-priority promotes at most one span containing ALL
                     pinned identifier tokens (numbers qualify); max 20 candidates
@@ -149,8 +151,11 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "unsupported profile or missing retrieval configuration; use --help")
 		return 2
 	}
-	strategy, err := model.EffectiveStrategy(model.SearchStrategy(*strategyFlag))
-	if err != nil || (!*shared && *strategyFlag != "") || (*profile == eval.ProfileB1 && strategy != model.StrategyHybridRRFV1) {
+	strategy := model.SearchStrategy(*strategyFlag)
+	if strategy == "" {
+		strategy = model.StrategyHybridRRFV1
+	}
+	if !strategy.Concrete() || (!*shared && *strategyFlag != "") || (*profile == eval.ProfileB1 && strategy != model.StrategyHybridRRFV1) {
 		fmt.Fprintln(errOut, "unsupported strategy for selected mode/profile; use --help")
 		return 2
 	}

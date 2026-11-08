@@ -23,6 +23,11 @@ func TestHelpAndInvalidInvocationWithoutSideEffects(t *testing.T) {
 		{"config-without-retrieval", []string{"--embedding-config", "absent"}, 2},
 		{"strategy-without-retrieval", []string{"--profile", "B3-contract", "--strategy", "dense-only-v1"}, 2},
 		{"strategy-with-B1", []string{"--retrieval", "--profile", "B1", "--strategy", "dense-only-v1"}, 2},
+		{"auto-B1", []string{"--retrieval", "--profile", "B1", "--strategy", "auto-v1"}, 2},
+		{"auto-B3", []string{"--retrieval", "--profile", "B3-contract", "--strategy", "auto-v1"}, 2},
+		{"auto-real", []string{"--retrieval", "--profile", "B3-voyage", "--strategy", "auto-v1", "--embedding-config", "absent", "--chunks", "absent"}, 2},
+		{"auto-help", []string{"--strategy", "auto-v1", "--help"}, 0},
+		{"auto-short-help", []string{"--strategy", "auto-v1", "-h"}, 0},
 		{"id-priority-with-B1", []string{"--retrieval", "--profile", "B1", "--strategy", "dense-identifier-priority-v1"}, 2},
 		{"id-priority-help", []string{"--strategy", "dense-identifier-priority-v1", "--help"}, 0},
 		{"id-priority-short-help", []string{"--strategy", "dense-identifier-priority-v1", "-h"}, 0},
@@ -55,6 +60,12 @@ func TestHelpAndInvalidInvocationWithoutSideEffects(t *testing.T) {
 			}
 			if strings.Contains(stderr.String(), "private-secret-value") {
 				t.Fatal("error echoed an argument")
+			}
+			if strings.HasPrefix(tc.name, "auto-") && tc.code != 0 && !strings.Contains(stderr.String(), "unsupported strategy") {
+				t.Fatal("auto reached suite/config reads", stderr.String())
+			}
+			if tc.code == 0 && !strings.Contains(out.String(), "auto-v1 is refused") {
+				t.Fatal("help omitted fixed evaluation strategy policy")
 			}
 		})
 	}

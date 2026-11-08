@@ -85,6 +85,11 @@ Shared retrieval accepts `--strategy hybrid-rrf-v1` (the default) or
 go run ./cmd/minerva-eval --retrieval --profile B3-bge --strategy dense-only-v1 --suite testdata/eval/m0c/manifest.json --embedding-config testdata/eval/m0c/bge.omlx.example.json --chunks /tmp/minerva-m0c-b1/indexes.json --output /tmp/minerva-m0c-bge-dense
 ```
 
+The evaluator pins `hybrid-rrf-v1` when no strategy is supplied, for both lexical
+and vector profiles (including lifecycle contract checks). Unlike the search API,
+it refuses `auto-v1` before input/config reads or index/provider work. Experiments
+therefore cannot change their retrieval policy when an index becomes available.
+
 The same option applies to B3-voyage and the unscored B3-contract. B1 refuses
 dense-only because it has no vector profile. Query strategy is separate from
 the embedding/index profiles and full chunk digest. B3 still builds both indexes
@@ -127,3 +132,32 @@ An already top-ranked qualifying span counts as applied but not moved. No emitte
 priority span means applied=false, even if a candidate was filtered or did not fit
 the output budget. Absence and fake-vector semantic fields stay unmeasured.
 Failed references remain incomplete cases; they are not dropped from totals.
+
+## Evidence behind the API default
+
+The independently authored second synthetic RU/EN holdout was frozen before
+running the four strategies at `5416bd3`: 190 events, 202 canonical chunks,
+50 positive-support queries and 10 absent-support probes. All four runs used the
+same inputs, chunk manifest and output budgets. Complete span support was:
+
+| Strategy/profile | Positive support | Cross-language subset |
+| --- | ---: | ---: |
+| B1 lexical | 22/50 | 0/20 |
+| BGE-M3 hybrid | 30/50 | 3/20 |
+| BGE-M3 dense-only | 45/50 | 18/20 |
+| BGE-M3 identifier-priority | 45/50 | 18/20 |
+
+Dense gained 17 queries and lost two relative to hybrid (one identifier query
+and one paraphrase). These results support selecting dense-only for the API when
+a vector generation exists; they do not establish that it wins every query.
+Identifier-priority was eligible on zero of the 60 queries, so this holdout did
+not test its promotion path. A controlled integration test demonstrates that
+promotion can displace gold at the output limit. The rule therefore stays opt-in
+pending a new independently frozen eligible-ID set. Absent probes are not scored
+as correct absence, and fake embeddings are never semantic-quality evidence.
+
+Raw run bundles live in the workspace notes under
+`minerva-m0c-holdout2-{b1,bge-hybrid-rrf-v1,bge-dense-only-v1,bge-dense-identifier-priority-v1}-5416bd3`;
+`RFC-012-holdout2-review-sol.md` records the paired review and input commitments.
+The exposed holdout is not a tuning set. Voyage has not been measured here, so
+these results select a retrieval policy, not a winning embedding provider.

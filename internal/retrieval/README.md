@@ -50,7 +50,7 @@ ExpectedActive. On failure/cancellation it attempts a bounded failure-marker
 write using a non-cancelled context. Source bodies, projections and provider error
 details are never printed by this package.
 
-Search resolves generation IDs/profiles once, then combines:
+Search resolves generation IDs/profiles once. Explicit `hybrid-rrf-v1` combines:
 
 - Original literal FTS (at most 100 events, yielding whole textual-part spans).
 - Normalized lexical generation (at most 512 chunk candidates).
@@ -63,15 +63,21 @@ candidates; they are not independent factual support. Fusion retains at most
 limits. Storage's vec0 boundary ties may select different equally distant
 candidates; this version does not promise deterministic tie membership at K.
 
-`SearchEvidenceRequest.Strategy` defaults to `hybrid-rrf-v1`. The explicit
-`dense-only-v1` strategy runs only the vector route, preserving its rank order
+`SearchEvidenceRequest.Strategy` defaults to `auto-v1`. Auto selects
+`hybrid-rrf-v1` only when no active vector generation exists and no vector
+generation is pinned in the request. Otherwise it selects `dense-only-v1`.
+The vector generation is resolved once and retained for that query; a missing
+pinned generation, generation read error, incompatible embedder, provider failure
+or empty vector result never switches auto to lexical retrieval.
+
+`dense-only-v1` runs only the vector route, preserving its rank order
 and using the same current-source filter and output limits. Exact and lexical
 are reported as `disabled` / `not_selected_by_strategy`; even their generation
 IDs are not resolved. Vector failure or unavailability has no lexical fallback,
 and an empty unavailable route reports `route_unavailable`, not a successful
 absence search. Unknown strategies fail before route/provider calls. The
-effective strategy is recorded in coverage and included in snapshot identity.
-Dense-only is a matched diagnostic mode, not a replacement hybrid default.
+concrete strategy is recorded in coverage and included in snapshot identity.
+Empty/auto and the corresponding explicit concrete strategy share that identity.
 
 `dense-identifier-priority-v1` keeps dense ranking and may put one verified
 identifier span first. With no query identifiers it runs no lexical search and
@@ -90,7 +96,8 @@ mixed-script token is an identifier. Numbers such as 2024 therefore activate it.
 Hyphens and dots split words: INV-2024-0173 contributes 2024 and 0173, while v1.4.2
 contributes v1, 4 and 2. This is token conjunction, not equality of a whole compound
 identifier or its prefix/adjacency. There is no language heuristic or special
-negation rule. It is an explicit candidate strategy; hybrid remains the default.
+negation rule. It remains explicit opt-in: promoting a distractor can displace
+gold evidence at the output cut. Auto never selects identifier-priority.
 
 Defaults: 20 emitted hits and 8192 budget units; maxima: 100 hits and 65536 units;
 query at most 4096 UTF-8 bytes. `Tokenizer=utf8-bytes@1` means one byte in the JSON

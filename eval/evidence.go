@@ -164,8 +164,8 @@ func literalResults(page searchPage) []model.Hit {
 
 func checkEvidenceSearch(ctx context.Context, e *environment, c Corpus, query string, limit int, page searchPage, r *Result) error {
 	p := page.Evidence
-	strategy, err := model.EffectiveStrategy(e.strategy)
-	if err != nil {
+	strategy := e.strategy
+	if !strategy.Concrete() {
 		return errors.New("invalid_search_strategy")
 	}
 	r.check("effective_strategy", p.Coverage.Strategy == strategy)
@@ -219,7 +219,7 @@ func checkEvidenceSearch(ctx context.Context, e *environment, c Corpus, query st
 		}
 	}
 	if len(p.Hits) > 0 && !e.sharedRetrieval {
-		small, err := e.service.SearchEvidence(ctx, owner, model.SearchEvidenceRequest{SpaceID: c.Spec.Space, Query: query, MaxItems: limit, MaxTokens: 1})
+		small, err := e.service.SearchEvidence(ctx, owner, model.SearchEvidenceRequest{SpaceID: c.Spec.Space, Query: query, MaxItems: limit, MaxTokens: 1, Strategy: strategy})
 		if err != nil {
 			return errors.New("budget_probe")
 		}

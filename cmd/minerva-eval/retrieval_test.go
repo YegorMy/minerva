@@ -39,7 +39,7 @@ func TestSharedCLIAndExpectedManifestRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	var manifest eval.RunManifest
-	if err = json.Unmarshal(b, &manifest); err != nil || manifest.ChunkManifests["bilingual"] != digests["bilingual"] {
+	if err = json.Unmarshal(b, &manifest); err != nil || manifest.Strategy != model.StrategyHybridRRFV1 || manifest.ChunkManifests["bilingual"] != digests["bilingual"] {
 		t.Fatal("unpaired CLI report", err)
 	}
 	var summary map[string]any

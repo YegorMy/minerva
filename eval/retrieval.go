@@ -28,8 +28,10 @@ type EmbeddingRunDetails struct {
 // RetrievalOptions selects a read-only query experiment on fresh synthetic
 // stores. Real embedding runs must supply expected chunk digests from a baseline.
 type RetrievalOptions struct {
-	ProviderDetails   *EmbeddingRunDetails
-	Profile           string
+	ProviderDetails *EmbeddingRunDetails
+	Profile         string
+	// Strategy must be concrete. Empty pins hybrid-rrf-v1 for every profile;
+	// auto-v1 is refused so index availability cannot change an experiment.
 	Strategy          model.SearchStrategy
 	CodeRevision      string
 	Embedder          embed.Embedder
@@ -142,8 +144,11 @@ func RunRetrieval(ctx context.Context, suite *Suite, opts RetrievalOptions) Repo
 	if !ValidRetrievalProfile(opts.Profile) {
 		return failAll("unsupported_retrieval_profile")
 	}
-	strategy, err := model.EffectiveStrategy(opts.Strategy)
-	if err != nil {
+	strategy := opts.Strategy
+	if strategy == "" {
+		strategy = model.StrategyHybridRRFV1
+	}
+	if !strategy.Concrete() {
 		return failAll("invalid_search_strategy")
 	}
 	r.Manifest.Strategy = strategy

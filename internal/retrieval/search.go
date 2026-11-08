@@ -199,7 +199,6 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 	if err != nil {
 		return out, err
 	}
-	out.Coverage.Strategy = strategy
 	if err := policy.Check(auth, req.SpaceID, false); err != nil {
 		return out, err
 	}
@@ -225,6 +224,20 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 		return out, model.ErrInvalid
 	}
 	out.Limits = model.AppliedLimits{MaxItems: req.MaxItems, MaxTokens: req.MaxTokens, Tokenizer: "utf8-bytes@1"}
+	// Resolve once and retain this generation for the query. Only confirmed
+	// absence permits auto to select hybrid; read/profile/provider failures do
+	// not turn a vector request into a different retrieval policy.
+	vec, err := e.resolve(ctx, auth, req.SpaceID, model.GenerationVector, req.VectorGeneration)
+	if err != nil {
+		return out, err
+	}
+	if strategy == model.StrategyAutoV1 {
+		strategy = model.StrategyDenseOnlyV1
+		if req.VectorGeneration == "" && vec.status.Status == "unavailable" && vec.status.Detail == "no_generation" {
+			strategy = model.StrategyHybridRRFV1
+		}
+	}
+	out.Coverage.Strategy = strategy
 	var identifiers []string
 	if strategy == model.StrategyDenseIdentifierPriorityV1 {
 		identifiers = identifierTerms(req.Query)
@@ -235,10 +248,6 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 		if err != nil {
 			return out, err
 		}
-	}
-	vec, err := e.resolve(ctx, auth, req.SpaceID, model.GenerationVector, req.VectorGeneration)
-	if err != nil {
-		return out, err
 	}
 	beforeCorpus, beforeControl, err := e.store.Watermarks(ctx, auth, req.SpaceID)
 	if err != nil {

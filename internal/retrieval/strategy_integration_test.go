@@ -17,12 +17,14 @@ import (
 
 type strategyStore struct {
 	storage.IndexStore
-	lexicalResolves, lexicalQueries, vectorQueries int
+	lexicalResolves, lexicalQueries, vectorResolves, vectorQueries int
 }
 
 func (s *strategyStore) ActiveGeneration(ctx context.Context, auth model.Auth, space string, kind model.GenerationKind) (model.GenerationManifest, error) {
 	if kind == model.GenerationLexical {
 		s.lexicalResolves++
+	} else if kind == model.GenerationVector {
+		s.vectorResolves++
 	}
 	return s.IndexStore.ActiveGeneration(ctx, auth, space, kind)
 }
@@ -124,19 +126,20 @@ func TestStrategyValidationDefaultSnapshotAndNoFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Strategy = model.StrategyHybridRRFV1
+	req.Strategy = model.StrategyDenseOnlyV1
 	explicit, err := h.engine.Search(ctx, owner, req)
 	if err != nil || !reflect.DeepEqual(defaultResult, explicit) {
-		t.Fatal("empty strategy changed default hybrid behavior", err)
+		t.Fatal("empty strategy did not select dense with active vector", err)
 	}
-	req.Strategy = model.StrategyDenseOnlyV1
-	dense, err := h.engine.Search(ctx, owner, req)
-	if err != nil || dense.Coverage.Snapshot == defaultResult.Coverage.Snapshot {
+	req.Strategy = model.StrategyHybridRRFV1
+	hybrid, err := h.engine.Search(ctx, owner, req)
+	if err != nil || hybrid.Coverage.Snapshot == defaultResult.Coverage.Snapshot {
 		t.Fatal("strategy missing from snapshot", err)
 	}
 	// Both snapshots above have the same generation IDs (no lexical index).
 	// Now ensure usable lexical evidence still cannot mask dense route failure.
 	h.build(t, model.GenerationLexical)
+	req.Strategy = model.StrategyDenseOnlyV1
 	for name, emb := range map[string]embed.Embedder{
 		"failed":      hookEmbedder{Embedder: fake.New(), failure: errors.New("PRIVATE_PROVIDER_INPUT")},
 		"unavailable": nil,
@@ -163,7 +166,7 @@ func TestStrategyValidationDefaultSnapshotAndNoFallback(t *testing.T) {
 	if _, err := engine.Search(cancelled, owner, req); !errors.Is(err, context.Canceled) {
 		t.Fatal("cancelled search accepted", err)
 	}
-	if calls != 0 || reader.exactCalls != 0 || store.lexicalResolves != 0 || store.lexicalQueries != 0 || store.vectorQueries != 0 {
+	if calls != 0 || reader.exactCalls != 0 || store.lexicalResolves != 0 || store.lexicalQueries != 0 || store.vectorResolves != 0 || store.vectorQueries != 0 {
 		t.Fatal("invalid/cancelled strategy made route/provider calls")
 	}
 }

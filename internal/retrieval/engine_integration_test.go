@@ -134,7 +134,7 @@ func TestRealStoreBuildHybridExactSpansAndBudgets(t *testing.T) {
 	h := newHarness(t)
 	h.build(t, model.GenerationLexical)
 	h.build(t, model.GenerationVector)
-	r, err := h.engine.Search(context.Background(), owner, model.SearchEvidenceRequest{SpaceID: "personal", Query: "памятях", MaxItems: 20, MaxTokens: 8192})
+	r, err := h.engine.Search(context.Background(), owner, model.SearchEvidenceRequest{SpaceID: "personal", Query: "памятях", MaxItems: 20, MaxTokens: 8192, Strategy: model.StrategyHybridRRFV1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestRealStoreBuildHybridExactSpansAndBudgets(t *testing.T) {
 	if r.Limits.ItemsEmitted != len(r.Hits) || r.Limits.TokensEmitted <= 0 || r.Limits.TokensEmitted > 8192 || r.Limits.Tokenizer != "utf8-bytes@1" {
 		t.Fatalf("bad budget: %+v", r.Limits)
 	}
-	limited, err := h.engine.Search(context.Background(), owner, model.SearchEvidenceRequest{SpaceID: "personal", Query: "API_07", MaxTokens: 1})
+	limited, err := h.engine.Search(context.Background(), owner, model.SearchEvidenceRequest{SpaceID: "personal", Query: "API_07", MaxTokens: 1, Strategy: model.StrategyHybridRRFV1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestEmbeddingFailuresKeepLexicalAndNeverPublishPartial(t *testing.T) {
 	if err != nil || active.ID != old.ID {
 		t.Fatal("failed build replaced active")
 	}
-	r, err := failing.Search(context.Background(), owner, model.SearchEvidenceRequest{SpaceID: "personal", Query: "memory"})
+	r, err := failing.Search(context.Background(), owner, model.SearchEvidenceRequest{SpaceID: "personal", Query: "memory", Strategy: model.StrategyHybridRRFV1})
 	if err != nil || r.Status != "matches" {
 		t.Fatalf("lexical lost: %+v %v", r, err)
 	}

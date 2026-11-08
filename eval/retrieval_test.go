@@ -28,6 +28,16 @@ func TestSharedRetrievalPinsCompleteChunkSetAndKeepsFakeUnscored(t *testing.T) {
 	if paired.Failed() {
 		t.Fatal(paired.Markdown(), paired.Cases)
 	}
+	for _, report := range []Report{baseline, paired} {
+		if report.Manifest.Strategy != model.StrategyHybridRRFV1 {
+			t.Fatal("evaluation default changed with vector availability")
+		}
+		for _, c := range report.Cases {
+			if c.Evidence == nil || c.Evidence.Coverage.Strategy != report.Manifest.Strategy || c.Evidence.Coverage.Routes[1].Status == model.RouteStatusDisabled {
+				t.Fatal("evaluation did not pin concrete hybrid", c)
+			}
+		}
+	}
 	if len(paired.Indexes) != 1 || len(paired.Indexes[0].Generations) != 2 || paired.Indexes[0].Manifest.SHA256 != baseline.Indexes[0].Manifest.SHA256 {
 		t.Fatal("unpaired source chunks")
 	}
@@ -70,10 +80,17 @@ func TestDenseRetrievalIsExplicitUnscoredWithFakeAndIncompleteOnFailure(t *testi
 	for _, opts := range []RetrievalOptions{
 		{Profile: ProfileB1, Strategy: model.StrategyDenseOnlyV1},
 		{Profile: ProfileB3Contract, Strategy: "unknown"},
+		{Profile: ProfileB1, Strategy: model.StrategyAutoV1},
+		{Profile: ProfileB3Contract, Strategy: model.StrategyAutoV1},
+		{Profile: ProfileB3BGE, Strategy: model.StrategyAutoV1},
+		{Profile: ProfileB3Voyage, Strategy: model.StrategyAutoV1},
 	} {
 		r := RunRetrieval(context.Background(), s, opts)
 		if !r.Failed() || len(r.Indexes) != 0 {
 			t.Fatal("invalid strategy built an index", r)
+		}
+		if opts.Strategy == model.StrategyAutoV1 && r.Cases[0].ErrorCode != "invalid_search_strategy" {
+			t.Fatal("auto was not rejected before provider setup", r.Cases)
 		}
 	}
 	r := RunRetrieval(context.Background(), s, RetrievalOptions{Profile: ProfileB3Contract, Strategy: model.StrategyDenseOnlyV1})

@@ -87,7 +87,7 @@ func newEnvironmentWithEmbedder(ctx context.Context, profile string, emb embed.E
 	if err != nil {
 		return nil, errors.New("temp_create")
 	}
-	e := &environment{root: root, data: filepath.Join(root, "store"), profile: profile, active: map[model.GenerationKind]string{}, embedder: emb}
+	e := &environment{root: root, data: filepath.Join(root, "store"), profile: profile, active: map[model.GenerationKind]string{}, embedder: emb, strategy: model.StrategyHybridRRFV1}
 	e.service, err = e.open(ctx, e.data)
 	if err != nil {
 		_ = os.RemoveAll(root)
