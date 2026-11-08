@@ -4,14 +4,13 @@
 //
 // Policy:
 //
-//   - No truncation. Over-long input fails with model.ErrInvalid before any
-//     request is sent. The request deliberately carries neither "truncation" nor
-//     "dimensions". Field note: oMLX 0.7.2 silently truncates at the model limit
-//     by default, and with truncation:false it embeds past the model's 8194
-//     position limit without an error, so the local MaxInputRunes guard is the
-//     only safe defence. Callers must size MaxInputRunes conservatively for
-//     MaxTokens and the tokenizer.
-//   - MaxInputRunes is a resource limit only, NOT a proof against truncation.
+//   - No requested truncation. The request carries neither "truncation" nor
+//     "dimensions". Field note: oMLX 0.7.2 silently truncates each input at the
+//     model limit by default, and with truncation:false it embeds past the
+//     model's 8194 position limit without an error. Empty, invalid UTF-8 and
+//     over-MaxInputRunes inputs are refused before any request, but that cap
+//     does not by itself prevent truncation (next bullet).
+//   - MaxInputRunes is only a resource cap, NOT a proof against truncation.
 //     Unicode normalisation such as NFKC can expand one rune into many tokens,
 //     so a text inside the rune limit can still exceed the model's token limit.
 //   - TruncationTokens is the verified guard (set it to 8192 for oMLX bge-m3).
@@ -35,13 +34,18 @@
 //   - Secrets stay out of errors: error text never contains input text, response
 //     bodies, URLs or API key values. Nothing is logged.
 //
-// Usage: Calls counts successful HTTP requests, including discarded batches and
-// singleton re-requests. InputTokens sums the reported usage.prompt_tokens
-// (falling back to usage.total_tokens) of EVERY successful response, so it
-// reflects real provider consumption, not only the vectors kept. If any
-// response does not report tokens, or the sum would overflow int64,
-// InputTokens is nil (unknown). A negative reported count is ErrInvalid. When Embed fails, the usage
-// returned carries the successful call count and a nil InputTokens.
+// Usage: Calls counts HTTP attempts, i.e. every request sent, whatever its
+// outcome (retries, 429/5xx responses, transport errors, responses that fail
+// validation, discarded truncation batches and singleton re-requests).
+// InputTokens sums the reported usage.prompt_tokens (falling back to
+// usage.total_tokens) of every 200 response that parsed with a valid count, so
+// it reflects provider consumption, not only the vectors kept. It is nil
+// (unknown total consumption) if any attempt ended in a transport error, a 5xx,
+// or a 200 without a valid count or that failed validation, or if the sum would
+// overflow int64. A 429 (like any other 4xx or 3xx) is assumed to have been
+// rejected before processing and counts as zero tokens. A negative reported
+// count is ErrInvalid. When Embed fails, Calls is the number of attempts so far
+// and InputTokens is nil.
 //
 // The adapter never follows redirects, so a bearer key is not forwarded.
 package openaicompat
@@ -225,7 +229,7 @@ type request struct {
 type response struct {
 	Data []struct {
 		Embedding []*float64 `json:"embedding"`
-		Index     *int      `json:"index"`
+		Index     *int       `json:"index"`
 	} `json:"data"`
 	Model string `json:"model"`
 	Usage *struct {
@@ -274,7 +278,7 @@ func (e *Embedder) Embed(ctx context.Context, kind string, texts []string) ([][]
 			end++
 		}
 		batch := texts[start:end]
-		vecs, tok, err := e.request(ctx, m, batch)
+		vecs, tok, err := e.embedBatch(ctx, m, batch)
 		if err != nil {
 			return finish(err)
 		}
@@ -289,7 +293,7 @@ func (e *Embedder) Embed(ctx context.Context, kind string, texts []string) ([][]
 				// Discard the batch: its vectors may include a truncated item.
 				vecs = vecs[:0:0]
 				for i, t := range batch {
-					v, tk, err := e.request(ctx, m, []string{t})
+					v, tk, err := e.embedBatch(ctx, m, []string{t})
 					if err != nil {
 						return finish(err)
 					}
@@ -307,14 +311,16 @@ func (e *Embedder) Embed(ctx context.Context, kind string, texts []string) ([][]
 		start = end
 	}
 	calls = m.calls
-	if !m.known || m.overflow {
-		return out, usage(nil), nil
-	}
-	return out, usage(&m.tokens), nil
+	return out, usage(m.total()), nil
 }
 
-// meter accumulates the consumption of every successful HTTP response,
-// including responses whose vectors were discarded.
+// meter accounts HTTP attempts and token consumption. calls counts every
+// request sent with client.Do, whatever its outcome. tokens sums the counts of
+// 200 responses that parsed with a valid count; known turns false when any
+// attempt may have consumed tokens that are not reported (transport error, 5xx,
+// or a 200 without a valid count or that failed validation). A 429 or other
+// 4xx/3xx is assumed to have been rejected before processing and counts as zero
+// tokens.
 type meter struct {
 	calls    int64
 	tokens   int64
@@ -322,40 +328,56 @@ type meter struct {
 	overflow bool
 }
 
-func (e *Embedder) request(ctx context.Context, m *meter, batch []string) ([][]float32, *int64, error) {
-	vecs, tok, err := e.embedBatch(ctx, batch)
-	if err != nil {
-		return nil, nil, err
-	}
-	m.calls++
-	if tok == nil {
+func (m *meter) add(tok *int64) {
+	switch {
+	case tok == nil:
 		m.known = false
-	} else if *tok > math.MaxInt64-m.tokens {
+	case *tok > math.MaxInt64-m.tokens:
 		m.overflow = true
-	} else {
+	default:
 		m.tokens += *tok
 	}
-	return vecs, tok, nil
 }
 
-func (e *Embedder) embedBatch(ctx context.Context, batch []string) ([][]float32, *int64, error) {
+func (m *meter) total() *int64 {
+	if !m.known || m.overflow {
+		return nil
+	}
+	t := m.tokens
+	return &t
+}
+
+func (e *Embedder) embedBatch(ctx context.Context, m *meter, batch []string) ([][]float32, *int64, error) {
 	body, err := json.Marshal(request{Model: e.model, Input: batch, EncodingFormat: "float"})
 	if err != nil {
 		return nil, nil, invalid("cannot encode request")
 	}
 	for attempt := 0; ; attempt++ {
-		raw, status, retryAfter, err := e.attempt(ctx, body)
-		if cerr := ctx.Err(); cerr != nil {
-			return nil, nil, cerr
-		}
+		raw, status, retryAfter, err := e.attempt(ctx, m, body)
 		retryable := false
 		switch {
 		case err != nil:
+			m.known = false
 			retryable = true
 		case status == http.StatusOK:
-			return e.parse(raw, len(batch))
+			vecs, tok, perr := e.parse(raw, len(batch))
+			if perr != nil || tok == nil {
+				m.known = false
+			} else {
+				m.add(tok)
+			}
+			if cerr := ctx.Err(); cerr != nil {
+				return nil, nil, cerr
+			}
+			return vecs, tok, perr
 		default:
+			if status >= 500 {
+				m.known = false
+			}
 			retryable = status == 429 || status == 500 || status == 502 || status == 503 || status == 504
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, nil, cerr
 		}
 		if !retryable {
 			return nil, nil, fmt.Errorf("openaicompat: HTTP %d (attempts: %d)", status, attempt+1)
@@ -378,7 +400,7 @@ func (e *Embedder) embedBatch(ctx context.Context, batch []string) ([][]float32,
 
 // attempt performs one HTTP exchange. err is non-nil for transport failures;
 // retryAfter is -1 when absent.
-func (e *Embedder) attempt(ctx context.Context, body []byte) (raw []byte, status int, retryAfter time.Duration, err error) {
+func (e *Embedder) attempt(ctx context.Context, m *meter, body []byte) (raw []byte, status int, retryAfter time.Duration, err error) {
 	actx, cancel := context.WithTimeout(ctx, e.timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(actx, http.MethodPost, e.endpoint, bytes.NewReader(body))
@@ -390,6 +412,7 @@ func (e *Embedder) attempt(ctx context.Context, body []byte) (raw []byte, status
 	if e.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+e.apiKey)
 	}
+	m.calls++
 	resp, err := e.client.Do(req)
 	if err != nil {
 		return nil, 0, -1, errors.New("transport error")
