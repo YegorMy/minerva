@@ -11,6 +11,19 @@
 //     position limit without an error, so the local MaxInputRunes guard is the
 //     only safe defence. Callers must size MaxInputRunes conservatively for
 //     MaxTokens and the tokenizer.
+//   - MaxInputRunes is a resource limit only, NOT a proof against truncation.
+//     Unicode normalisation such as NFKC can expand one rune into many tokens,
+//     so a text inside the rune limit can still exceed the model's token limit.
+//   - TruncationTokens is the verified guard (set it to 8192 for oMLX bge-m3).
+//     It is verified only for the pinned oMLX 0.7.2 behaviour: each input is
+//     truncated to 8192 tokens and usage.prompt_tokens is the SUM of the
+//     post-truncation counts. It is not a guarantee for every OpenAI-compatible
+//     server. When enabled: every response must carry a non-negative token
+//     count (else ErrInvalid "cannot verify truncation"); a batch reporting a
+//     total below TruncationTokens is accepted, since no item can have been
+//     truncated; otherwise a multi-text batch is discarded and each text is
+//     re-embedded in its own request, and any single request reporting at least
+//     TruncationTokens fails with ErrInvalid naming the input index only.
 //   - No prefixes. Retrieval applies QueryPrep/DocumentPrep before calling the
 //     adapter; the adapter only records them in the profile.
 //   - No normalisation. Vectors are returned exactly as the server sent them
@@ -22,9 +35,12 @@
 //   - Secrets stay out of errors: error text never contains input text, response
 //     bodies, URLs or API key values. Nothing is logged.
 //
-// Usage: Calls counts successful HTTP requests. InputTokens sums the reported
-// usage.prompt_tokens (falling back to usage.total_tokens); if any batch does
-// not report tokens, InputTokens is nil (unknown). When Embed fails, the usage
+// Usage: Calls counts successful HTTP requests, including discarded batches and
+// singleton re-requests. InputTokens sums the reported usage.prompt_tokens
+// (falling back to usage.total_tokens) of EVERY successful response, so it
+// reflects real provider consumption, not only the vectors kept. If any
+// response does not report tokens, or the sum would overflow int64,
+// InputTokens is nil (unknown). A negative reported count is ErrInvalid. When Embed fails, the usage
 // returned carries the successful call count and a nil InputTokens.
 //
 // The adapter never follows redirects, so a bearer key is not forwarded.
@@ -52,7 +68,7 @@ import (
 
 const (
 	defaultMaxBatchInputs = 64
-	defaultMaxBatchBytes  = 256 << 10
+	defaultMaxBatchBytes  = 16 << 10
 	defaultTimeout        = 60 * time.Second
 	defaultMaxRetries     = 2
 	defaultRetryBase      = 500 * time.Millisecond
@@ -77,7 +93,11 @@ type Config struct {
 
 	MaxInputRunes  int // required, > 0; per-text local guard
 	MaxBatchInputs int // default 64
-	MaxBatchBytes  int // default 256 KiB of UTF-8 text per request
+	MaxBatchBytes  int // default 16 KiB of UTF-8 text per request, so typical batches stay under 8192 tokens
+
+	// TruncationTokens enables the usage-based truncation check when > 0 (8192 for
+	// oMLX bge-m3); 0 disables it. See the package documentation.
+	TruncationTokens int
 
 	Timeout        time.Duration // per HTTP attempt, default 60s
 	MaxRetries     int           // default 2 (0 selects the default; use a negative value for no retries)
@@ -97,6 +117,7 @@ type Embedder struct {
 	maxRunes   int
 	maxInputs  int
 	maxBytes   int
+	truncTok   int64
 	timeout    time.Duration
 	maxRetries int
 	retryBase  time.Duration
@@ -129,7 +150,7 @@ func New(cfg Config) (*Embedder, error) {
 		return nil, invalid("MaxTokens must be positive")
 	case cfg.MaxInputRunes <= 0:
 		return nil, invalid("MaxInputRunes must be positive")
-	case cfg.MaxBatchInputs < 0 || cfg.MaxBatchBytes < 0 || cfg.Timeout < 0 || cfg.RetryBaseDelay < 0:
+	case cfg.MaxBatchInputs < 0 || cfg.MaxBatchBytes < 0 || cfg.TruncationTokens < 0 || cfg.Timeout < 0 || cfg.RetryBaseDelay < 0:
 		return nil, invalid("batch, timeout and delay limits must not be negative")
 	}
 	e := &Embedder{
@@ -139,6 +160,7 @@ func New(cfg Config) (*Embedder, error) {
 		maxRunes:   cfg.MaxInputRunes,
 		maxInputs:  orInt(cfg.MaxBatchInputs, defaultMaxBatchInputs),
 		maxBytes:   orInt(cfg.MaxBatchBytes, defaultMaxBatchBytes),
+		truncTok:   int64(cfg.TruncationTokens),
 		timeout:    cfg.Timeout,
 		maxRetries: cfg.MaxRetries,
 		retryBase:  cfg.RetryBaseDelay,
@@ -237,34 +259,83 @@ func (e *Embedder) Embed(ctx context.Context, kind string, texts []string) ([][]
 		return [][]float32{}, usage(&zero), nil
 	}
 	out := make([][]float32, 0, len(texts))
-	var tokens int64
-	tokensKnown := true
+	m := &meter{known: true}
+	finish := func(err error) ([][]float32, model.Usage, error) {
+		calls = m.calls
+		if cerr := ctx.Err(); cerr != nil {
+			err = cerr
+		}
+		return nil, usage(nil), err
+	}
 	for start := 0; start < len(texts); {
 		end, size := start, 0
 		for end < len(texts) && end-start < e.maxInputs && (end == start || size+len(texts[end]) <= e.maxBytes) {
 			size += len(texts[end])
 			end++
 		}
-		vecs, tok, err := e.embedBatch(ctx, texts[start:end])
+		batch := texts[start:end]
+		vecs, tok, err := e.request(ctx, m, batch)
 		if err != nil {
-			if cerr := ctx.Err(); cerr != nil {
-				err = cerr
-			}
-			return nil, usage(nil), err
+			return finish(err)
 		}
-		calls++
-		if tok == nil {
-			tokensKnown = false
-		} else {
-			tokens += *tok
+		if e.truncTok > 0 {
+			if tok == nil || *tok < 0 {
+				return finish(invalid("cannot verify truncation"))
+			}
+			if *tok >= e.truncTok {
+				if len(batch) == 1 {
+					return finish(invalid("input %d may exceed model token limit", start))
+				}
+				// Discard the batch: its vectors may include a truncated item.
+				vecs = vecs[:0:0]
+				for i, t := range batch {
+					v, tk, err := e.request(ctx, m, []string{t})
+					if err != nil {
+						return finish(err)
+					}
+					if tk == nil || *tk < 0 {
+						return finish(invalid("cannot verify truncation"))
+					}
+					if *tk >= e.truncTok {
+						return finish(invalid("input %d may exceed model token limit", start+i))
+					}
+					vecs = append(vecs, v...)
+				}
+			}
 		}
 		out = append(out, vecs...)
 		start = end
 	}
-	if !tokensKnown {
+	calls = m.calls
+	if !m.known || m.overflow {
 		return out, usage(nil), nil
 	}
-	return out, usage(&tokens), nil
+	return out, usage(&m.tokens), nil
+}
+
+// meter accumulates the consumption of every successful HTTP response,
+// including responses whose vectors were discarded.
+type meter struct {
+	calls    int64
+	tokens   int64
+	known    bool
+	overflow bool
+}
+
+func (e *Embedder) request(ctx context.Context, m *meter, batch []string) ([][]float32, *int64, error) {
+	vecs, tok, err := e.embedBatch(ctx, batch)
+	if err != nil {
+		return nil, nil, err
+	}
+	m.calls++
+	if tok == nil {
+		m.known = false
+	} else if *tok > math.MaxInt64-m.tokens {
+		m.overflow = true
+	} else {
+		m.tokens += *tok
+	}
+	return vecs, tok, nil
 }
 
 func (e *Embedder) embedBatch(ctx context.Context, batch []string) ([][]float32, *int64, error) {

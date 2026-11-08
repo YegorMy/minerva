@@ -457,3 +457,146 @@ func TestConcurrentUse(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// tokServer reports usage.prompt_tokens as the sum of min(8, rune count) per
+// input, imitating post-truncation counting with a limit of 8 tokens per text.
+func tokServer(t *testing.T) (*httptest.Server, *[][]string, *sync.Mutex) {
+	var mu sync.Mutex
+	var reqs [][]string
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Input []string }
+		json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		reqs = append(reqs, req.Input)
+		mu.Unlock()
+		var data []string
+		total := 0
+		for i := len(req.Input) - 1; i >= 0; i-- {
+			n := len([]rune(req.Input[i]))
+			data = append(data, fmt.Sprintf(`{"index":%d,"embedding":[%d,0,0]}`, i, n))
+		}
+		for _, in := range req.Input {
+			total += min(8, len([]rune(in)))
+		}
+		fmt.Fprintf(w, `{"data":[%s],"usage":{"prompt_tokens":%d}}`, strings.Join(data, ","), total)
+	}))
+	t.Cleanup(s.Close)
+	return s, &reqs, &mu
+}
+
+func TestTruncationBatchUnderLimitAccepted(t *testing.T) {
+	s, reqs, _ := tokServer(t)
+	c := cfg(s.URL)
+	c.TruncationTokens = 8
+	c.MaxInputRunes = 100
+	vecs, u, err := must(t, c).Embed(context.Background(), embed.KindDocument, []string{"a", "bb", "ccc"})
+	if err != nil || len(*reqs) != 1 || *u.Calls != 1 || *u.InputTokens != 6 || vecs[2][0] != 3 {
+		t.Fatalf("%v %v", err, *reqs)
+	}
+}
+
+func TestTruncationFallbackToSingles(t *testing.T) {
+	s, reqs, _ := tokServer(t)
+	c := cfg(s.URL)
+	c.TruncationTokens = 8
+	c.MaxInputRunes = 100
+	// batch total 5+3 = 8 >= 8 triggers fallback; each single is < 8.
+	vecs, u, err := must(t, c).Embed(context.Background(), embed.KindDocument, []string{"aaaaa", "bbb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(*reqs) != "[[aaaaa bbb] [aaaaa] [bbb]]" || *u.Calls != 3 || *u.InputTokens != 8+5+3 {
+		t.Fatalf("%v %d %d", *reqs, *u.Calls, *u.InputTokens)
+	}
+	if len(vecs) != 2 || vecs[0][0] != 5 || vecs[1][0] != 3 {
+		t.Fatal(vecs)
+	}
+}
+
+func TestTruncationSingleOverLimitRejected(t *testing.T) {
+	s, reqs, _ := tokServer(t)
+	c := cfg(s.URL)
+	c.TruncationTokens = 8
+	c.MaxInputRunes = 100
+	// Batch of 3 hits the limit, fallback reaches the long text at index 1.
+	_, u, err := must(t, c).Embed(context.Background(), embed.KindDocument, []string{"aa", "SECRETLONGTEXT", "b"})
+	if !errors.Is(err, model.ErrInvalid) || !strings.Contains(err.Error(), "input 1 may exceed") || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("%v", err)
+	}
+	if u.InputTokens != nil || *u.Calls != 3 || len(*reqs) != 3 {
+		t.Fatalf("%+v %v", u, *reqs)
+	}
+	// A lone over-limit text is rejected directly, with its global index.
+	_, _, err = must(t, c).Embed(context.Background(), embed.KindDocument, []string{"x", "SECRETLONGTEXT"})
+	if err == nil || !strings.Contains(err.Error(), "input 1 may exceed") {
+		t.Fatalf("%v", err)
+	}
+	c.MaxBatchInputs = 1
+	_, _, err = must(t, c).Embed(context.Background(), embed.KindDocument, []string{"x", "SECRETLONGTEXT"})
+	if err == nil || !strings.Contains(err.Error(), "input 1 may exceed") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestTruncationRequiresUsage(t *testing.T) {
+	s := newEcho(t, false)
+	c := cfg(s.URL)
+	c.TruncationTokens = 8192
+	_, _, err := must(t, c).Embed(context.Background(), embed.KindQuery, []string{"a"})
+	if !errors.Is(err, model.ErrInvalid) || !strings.Contains(err.Error(), "cannot verify truncation") {
+		t.Fatalf("%v", err)
+	}
+	// Singleton re-request without usage fails the same way.
+	var n atomic.Int64
+	s2, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if n.Add(1) == 1 {
+			io.WriteString(w, `{"data":[{"index":0,"embedding":[1,2,3]},{"index":1,"embedding":[1,2,3]}],"usage":{"prompt_tokens":9000}}`)
+			return
+		}
+		io.WriteString(w, `{"data":[{"index":0,"embedding":[1,2,3]}]}`)
+	})
+	_, _, err = must(t, func() Config { c := cfg(s2.URL); c.TruncationTokens = 8192; return c }()).Embed(context.Background(), embed.KindQuery, []string{"a", "b"})
+	if err == nil || !strings.Contains(err.Error(), "cannot verify truncation") {
+		t.Fatalf("%v", err)
+	}
+	// Check off: allowed, InputTokens nil.
+	c.TruncationTokens = 0
+	_, u, err := must(t, c).Embed(context.Background(), embed.KindQuery, []string{"a"})
+	if err != nil || u.InputTokens != nil {
+		t.Fatalf("%v %+v", err, u)
+	}
+}
+
+func TestTruncationNegativeConfigAndNegativeTokens(t *testing.T) {
+	c := cfg("http://x")
+	c.TruncationTokens = -1
+	if _, err := New(c); !errors.Is(err, model.ErrInvalid) {
+		t.Fatal(err)
+	}
+	s, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"data":[{"index":0,"embedding":[1,2,3]}],"usage":{"prompt_tokens":-5}}`)
+	})
+	c = cfg(s.URL)
+	c.TruncationTokens = 8192
+	if _, _, err := must(t, c).Embed(context.Background(), embed.KindQuery, []string{"a"}); !errors.Is(err, model.ErrInvalid) {
+		t.Fatal(err)
+	}
+}
+
+func TestTokenSumOverflowIsUnknown(t *testing.T) {
+	s, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"data":[{"index":0,"embedding":[1,2,3]}],"usage":{"prompt_tokens":9223372036854775807}}`)
+	})
+	c := cfg(s.URL)
+	c.MaxBatchInputs = 1
+	vecs, u, err := must(t, c).Embed(context.Background(), embed.KindQuery, []string{"a", "b"})
+	if err != nil || len(vecs) != 2 || u.InputTokens != nil || *u.Calls != 2 {
+		t.Fatalf("%v %+v", err, u)
+	}
+}
+
+func TestDefaultBatchBytes(t *testing.T) {
+	if must(t, cfg("http://x")).maxBytes != 16<<10 {
+		t.Fatal("default MaxBatchBytes must be 16 KiB")
+	}
+}
