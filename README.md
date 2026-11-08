@@ -142,6 +142,18 @@ receipt, err := svc.ImportPath(ctx, auth, "claude", "project-origin", "project-s
 
 The public `source.Adapter`, `storage.Repository`, `storage.SearchBackend`, and `storage.BlobStore` contracts permit custom adapters and persistence implementations. The bundled service uses SQLite/FTS5 and a local blob store.
 
+### Evidence search (Go API)
+
+```go
+svc, _ := minerva.Open(ctx, dataDir, minerva.WithEmbedder(embedder)) // embedder optional
+_, err := svc.BuildEvidenceIndex(ctx, auth, model.BuildRequest{SpaceID: "personal", Kind: model.GenerationLexical}) // owner only
+_, err = svc.BuildEvidenceIndex(ctx, auth, model.BuildRequest{SpaceID: "personal", Kind: model.GenerationVector})   // needs embedder
+res, err := svc.SearchEvidence(ctx, auth, model.SearchEvidenceRequest{SpaceID: "personal", Query: "зимородок"})
+quote, err := svc.OpenSpan(ctx, auth, res.Hits[0].Spans[0]) // hits carry refs, not text
+```
+
+An empty `Projection` selects the pinned default. Exact, lexical and vector routes are fused; an unavailable or failed route is reported in `Coverage.Routes` and does not hide other routes' hits. Without `WithEmbedder` (and with `minerva.New`, which has no embedder) vector builds fail and the vector route is unavailable. M0b limits: no `Provider`/`Role` filters, no continuation, output budget counts UTF-8 bytes (`utf8-bytes@1`). See `internal/retrieval/README.md`.
+
 ## Development
 
 ```sh

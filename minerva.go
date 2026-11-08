@@ -9,11 +9,13 @@ import (
 	"os"
 	"path/filepath"
 
+	"aluna/minerva/embed"
 	"aluna/minerva/internal/adapters/chatgpt"
 	"aluna/minerva/internal/adapters/claude"
 	"aluna/minerva/internal/adapters/codex"
 	"aluna/minerva/internal/adapters/opencode"
 	"aluna/minerva/internal/app"
+	"aluna/minerva/internal/retrieval"
 	"aluna/minerva/internal/storage/blobfs"
 	"aluna/minerva/internal/storage/sqlite"
 	"aluna/minerva/model"
@@ -23,11 +25,17 @@ import (
 )
 
 type Service struct {
-	core *app.Service
-	gate policy.Gate
+	core   *app.Service
+	gate   policy.Gate
+	engine *retrieval.Engine
 }
 
-type config struct{ gate policy.Gate }
+var _ retrieval.EvidenceReader = (*Service)(nil)
+
+type config struct {
+	gate     policy.Gate
+	embedder embed.Embedder
+}
 type Option func(*config) error
 
 // WithPolicyGate adds a host safety gate after the local capability ceiling.
@@ -38,6 +46,19 @@ func WithPolicyGate(g policy.Gate) Option {
 			return fmt.Errorf("policy gate must not be nil")
 		}
 		c.gate = g
+		return nil
+	}
+}
+
+// WithEmbedder injects the embedding adapter used by vector evidence indexes.
+// Without it, lexical and exact evidence search work and the vector route is
+// reported unavailable.
+func WithEmbedder(e embed.Embedder) Option {
+	return func(c *config) error {
+		if e == nil {
+			return fmt.Errorf("embedder must not be nil")
+		}
+		c.embedder = e
 		return nil
 	}
 }
@@ -70,16 +91,46 @@ func Open(ctx context.Context, dataDir string, options ...Option) (*Service, err
 		return nil, err
 	}
 	s.gate = c.gate
+	s.engine = retrieval.New(repo, s, c.embedder)
 	return s, nil
 }
 
 // New permits explicit substitution of persistence, search, and source adapters.
+// New has no embedder: the evidence index is wired only when repo also
+// implements storage.IndexStore, and then only lexical and exact routes work.
 func New(repo storage.Repository, search storage.SearchBackend, blobs storage.BlobStore, adapters ...source.Adapter) (*Service, error) {
 	core, err := app.New(repo, search, blobs, adapters...)
 	if err != nil {
 		return nil, err
 	}
-	return &Service{core: core}, nil
+	s := &Service{core: core}
+	if store, ok := repo.(storage.IndexStore); ok {
+		s.engine = retrieval.New(store, s, nil)
+	}
+	return s, nil
+}
+
+// BuildEvidenceIndex builds and publishes a lexical or vector evidence index
+// generation. It requires owner authority (index.rebuild). An empty
+// req.Projection selects the pinned default projection. A vector build needs an
+// embedder injected with WithEmbedder.
+func (s *Service) BuildEvidenceIndex(ctx context.Context, auth model.Auth, req model.BuildRequest) (model.GenerationManifest, error) {
+	if s.engine == nil {
+		return model.GenerationManifest{}, fmt.Errorf("evidence index unavailable: %w", model.ErrInvalid)
+	}
+	return s.engine.Build(ctx, auth, req)
+}
+
+// SearchEvidence fuses exact, lexical and vector routes. Hits carry span refs
+// and route provenance but no text; open quotes with OpenSpan. Provider and
+// Role filters and continuation are rejected in M0b. Output budgets count UTF-8
+// bytes (utf8-bytes@1). A failed or unavailable route is reported in Coverage
+// and does not hide hits from other routes.
+func (s *Service) SearchEvidence(ctx context.Context, auth model.Auth, req model.SearchEvidenceRequest) (model.SearchEvidenceResult, error) {
+	if s.engine == nil {
+		return model.SearchEvidenceResult{}, fmt.Errorf("evidence index unavailable: %w", model.ErrInvalid)
+	}
+	return s.engine.Search(ctx, auth, req)
 }
 
 func (s *Service) Close() error { return s.core.Repo.Close() }
