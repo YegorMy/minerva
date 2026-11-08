@@ -1,0 +1,12 @@
+[
+  {"question_id":"syn-0001","question_type":"single-session-user","question":"Synthetic question one?","answer":"blue",
+   "question_date":"2023/06/01 (Thu) 09:00",
+   "haystack_session_ids":["sA","sB"],"haystack_dates":["2023/05/20 (Sat) 02:21","2023/05/21 (Sun) 10:05"],
+   "haystack_sessions":[[{"role":"user","content":"hello synthetic","has_answer":true},{"role":"assistant","content":"hi"}],[{"role":"user","content":"unrelated"}]],
+   "answer_session_ids":["sA"]},
+  {"question_id":"syn-0002_abs","question_type":"temporal-reasoning","question":"Synthetic question two?","answer":42,
+   "question_date":"2023/06/02 (Fri) 18:30",
+   "haystack_session_ids":["sA"],"haystack_dates":["2023/05/20 (Sat) 02:21"],
+   "haystack_sessions":[[{"role":"user","content":"same id, other namespace"}]],
+   "answer_session_ids":[]}
+]

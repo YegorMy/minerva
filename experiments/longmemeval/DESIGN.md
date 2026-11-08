@@ -1,0 +1,83 @@
+# LongMemEval-S (cleaned) importer: types/artifact checkpoint
+
+Status: checkpoint for review (branch `lme/import` from trunk d9e160e). Contract: RFC-013 Sol review sections 1-4 (binding) plus the T0022.M288 decisions. This commit contains this document and compiling Go types only. No importer logic, no model calls, no change to any existing package.
+
+## 1. Scope and non-goals
+
+Input: only `longmemeval_s_cleaned.json`. Output: three strictly separated artifacts plus a manifest. The importer never calls a model. Sampling execution, budget, judge (Haiku via `claude -p`, decided in M288) and execution rows are later stages; only their hooks are typed here. The execution-row key of later stages is `(case, representation, extractor profile, replicate)`; `raw` has no extractor profile.
+
+Model-visible: Sources and Questions. Evaluator-only: Private map and the private audit.
+
+## 2. Artifacts
+
+| Artifact | Content | Consumer | Types |
+|---|---|---|---|
+| Sources/export | per question namespace: all sessions, roles, content bytes, session times, turn order, opaque ids | ingestion, extraction, indexing | `SourceNamespace`, `SourceSession`, `SourceTurn`, `SessionTime` |
+| Questions (`questions.jsonl`) | opaque case id, context ids, question text, `question_date` as query-now | retrieval, answering (after ingestion) | `QuestionRow` |
+| Private map (`private-map.jsonl`) | original question id, type, abstention, typed gold answer, answer_session_ids, has_answer turns, opaque to original reverse map | sampling, scoring, audit | `PrivateRow`, `PrivateSession` |
+| Manifest `lme-benchmark/1` | dataset pin, importer version, params hash, id scheme, sample hash, artifact digests | everyone; holds no labels | `Manifest` |
+
+Sources never contain: question, `question_type`, gold, `has_answer`, evidence ids, `_abs`, original ids, `question_date`. A unit test asserts that model-visible Go types expose none of these field names.
+
+Manifest pins: dataset repo `xiaowu0162/longmemeval-cleaned`, full revision commit hash (never `main`), file name, sha256 of the raw bytes (`d6f21ea9...3a442`), importer version, `params_sha256` (canonical `Params`: segment bytes, oversize policy, id length), id scheme and `sha256(secret)`, time normalization name, `segmentation/1` spec sha, the imported opaque case ids and their sha256, and the digest of every output file. Execution-stage pins (model profiles, prompts, retrieval, packing, judge, price table, ceiling) live in the later execution manifest, not here.
+
+## 3. Opaque ids
+
+Scheme `lme-id/1`: `id = prefix + "_" + hex(HMAC-SHA256(secret, canonical-json([scheme, kind, question_id, session_id?])))[:N]` (N = 32 hex chars, in `Params`). `kind` is `case`, `session`, `space`. Properties:
+
+- The secret is a per-import 32 byte random value kept in the private directory; the manifest records only its sha256. Re-import with the same secret is byte-identical (determinism test); without the secret, ids cannot be linked to `_abs`, type or position, and cannot be brute-forced from the public dataset.
+- Session ids are scoped by `question_id`: the same original session id in two questions yields different opaque ids, so namespaces cannot collide or be linked, and no cross-question linkage exists in the model-visible side.
+- Case ids and the order of cases in Sources/Questions are in a seeded shuffled order (hash order), not dataset order, so ordinal position does not reveal type blocks.
+- Titles/labels given to the Minerva importer are the opaque ids or a fixed generic string; no free text from the dataset except turn content.
+
+Minerva derives its own ids by SHA-256 from `(space, provider, origin, key)` (`internal/app/identity.go`), so conversation, event and context ids in the store and in `e1-export/1` inherit opacity as long as `space`, `origin` and the conversation/message keys are opaque. The importer therefore feeds only opaque keys. Verification of this (grep of the produced export for original ids) is a required audit step.
+
+## 4. Mapping
+
+- One namespace per question instance: one isolated Minerva data directory (`<out>/stores/<opaque space>/`), so retrieval over a case can never see another case. Within it a single space.
+- One conversation per haystack session, all sessions, in the order of `(session time, session ordinal)`; never filtered by `answer_session_ids`. One message/event per turn, role preserved (`user`/`assistant`; any other role is an audit error, not a silent mapping), content byte-exact, empty content an audit error.
+- Time. The dataset gives one timestamp per session, `"2023/05/20 (Sat) 02:21"`, and `question_date` in the same form. Normalization `lme-time/1`: regexp `^(\d{4})/(\d\d)/(\d\d) \((Mon|Tue|Wed|Thu|Fri|Sat|Sun)\) (\d\d):(\d\d)$`; the date must be a real calendar date and the weekday must match it (mismatch is an audit error); result is `YYYY-MM-DDTHH:MM:00Z`, where `Z` only marks a floating wall clock. No timezone is guessed or applied; arithmetic across sessions uses the wall-clock values as given. `SessionTime` keeps `original` (byte-exact), `normal`, `precision: "minute"`, `basis: "session"`. Every turn inherits its session's time (Minerva `OccurredAt` is required per event, so this is the only option) and no seconds are added. Ordering inside the store is carried by `(session ordinal, turn ordinal)`: sessions by time with ties and equal dates broken by haystack ordinal, turns by original position. The session granularity is also stated in the export manifest framing by the importer.
+- `question_date` appears only in `QuestionRow.question_date` (`basis: "query"`) as the answerer's and time-aware retrieval's "now"; host clock never used. Sessions dated after `question_date` are counted in the audit, never removed. The extraction time anchor is the session's own date, not `question_date`.
+- Gold, `has_answer` and original ids exist only in `PrivateRow`.
+
+### 4.1 Path to `e1-export/1` (reuse, no production change)
+
+Plan, reusing the existing code unchanged:
+
+1. For each case the importer writes a ChatGPT-export-shaped `conversations.json` fixture into a temp snapshot (one conversation per session; `mapping` is a linear chain in turn order, `current_node` is the last turn, `create_time` = session time epoch seconds for every node, ids opaque) and calls the public `minerva.Service.ImportPath(provider "chatgpt", origin, space)` on the case's own data dir. The `chatgpt` adapter is internal, but the public `Service` exposes it; no adapter change.
+2. `minervaexport.Export(Options{DataDir, Conversations: <opaque conversation ids>, SnapshotID, SegmentBytes, InputFormat})` reads the current path through the public API and runs `segment.Build` (`segmentation/1`) to write `e1-export/1` with `artifact.WriteExport`. Conversation ids are `app.ConversationID(space, "chatgpt", origin, key)`; the importer is under `aluna/minerva` so it may use `internal/app` for this pure function.
+3. One export directory per case (context_id is the Minerva conversation id, opaque). Existing `minerva-e1 extract` and harness retrieval read it unchanged.
+
+`Part.Time` becomes the session RFC 3339 string in the wire input. All turns of a session therefore carry equal times; the wire format has no granularity flag (see open questions).
+
+### 4.2 Failure semantics
+
+Import is all-or-nothing per run: audit first; any audit error, malformed item, unsupported role, invalid UTF-8, empty session/turn, unparsable date, or oversize beyond the pinned policy aborts with a precise error and writes no export (staging dir, atomic rename, existing non-empty output refused). Oversize turns are handled only by pinned `segmentation/1` slicing (`oversize_policy`), never dropped. Every input turn must appear in the export; a count check (turns in = events in store = turns across segments) is part of the importer.
+
+## 5. No-model audit (`Audit`)
+
+Counts only, no content, written before anything else; includes: questions, unique question ids, haystack list-length mismatches, roles histogram, unparsed dates, weekday mismatches, haystacks not sorted by date, sessions dated after `question_date`, sessions/turns/UTF-8 bytes, max session and turn bytes, min/max sessions per question, empty sessions/turns, invalid UTF-8, turns over the segment limit, duplicate session ids within a question, session id occurrences vs unique ids, unique session contents by exact input bytes (id, date, roles, content). The last two are potential-reuse metrics only: there is no cross-question extraction cache (deferred until verified ref remapping). Type counts, abstention count and answer JSON types go only in the private audit file. A non-empty `errors` list means no export. The counts quoted in M288 (500 questions, 23 867 occurrences, 19 195 unique ids) are to be recomputed, not hard-coded.
+
+## 6. Pilot/dev selection hook (`SamplePlan`)
+
+Executed after the audit, before any model run, on the private side only:
+
+- Strata: six `question_type` values among answerable questions plus `abstention` (the `_abs` ones). Population counts come from the pinned file.
+- Pilot50 = 44 answerable + 6 abstention. For the 44: minimum 3 per type (18), remainder 26 allocated proportionally to actual counts by largest remainder (ties by type name); abstention 6 drawn from all abstention questions. Minimum and rule are in the spec text hashed into `method_sha256`.
+- Within each stratum, order candidates by `sha256(seed || "\x00" || original_question_id)` and take the first k. Dev3 = next 3 candidates by the same order from answerable strata (one from each of three largest strata), disjoint from pilot by construction.
+- `pilot_sha256`/`dev_sha256` = sha256 of the sorted id lists; plan is committed (private) before any model call; seed is a recorded literal. Strata never reach model-visible artifacts. Report denominators per stratum; macro and population-weighted estimates separately (later stage).
+
+## 7. Tests (this commit and next)
+
+This commit: synthetic 2-question fixture (`testdata/synthetic.json`, typed numeric answer, `_abs` id, same session id `sA` in both questions) decodes and re-encodes; typed answer survives; model-visible types expose no label fields; plan validation stub. Next commit (importer): all turns/roles/dates/bytes preserved; labels and id hints absent from Sources/Questions/export; isolation with colliding session ids; stable order with equal dates; malformed/oversized input yields no partial export; re-import deterministic; a large-session resource-limit case.
+
+## 8. Open questions for review
+
+1. Wire time has no granularity flag. Equal times for all turns of a session are in the e1 wire input; is a one-line framing note in the export manifest enough, or do we want a field in the input format (that changes frozen `e1-opus-input-format/1` and is a production-ish change; not made)?
+2. The chatgpt-adapter fixture route is reuse-only but relies on adapter behaviour for equal `create_time`, role names and `current_node` chains. If the adapter reorders or drops anything, the alternative is a dedicated adapter in `internal/adapters` (a production change; not made). A prototype on the two synthetic items should decide.
+3. `app.ConversationID` is internal; using it from `experiments/longmemeval` is legal under Go rules but couples to an internal function. Alternative: list conversations via a public API if one exists (none found).
+4. `minervaexport.Export` takes one data dir per call, so N cases means N exports and N `RUN.json` catalogs; does the harness/extract CLI accept per-case export dirs, or should cases be merged into one export (then contexts of different cases share one snapshot and isolation relies on `context_id` filtering in retrieval)? Isolation is preferable; needs a harness check.
+5. Does sorting sessions by time (rather than haystack order) matter when the dataset is already date-sorted? Proposal: sort, and the audit reports any reordering.
+6. Pilot minimum per type: 3 proposed (44 = 18 + 26); Sol may prefer another minimum. Dev3 choice rule above is arbitrary; confirm.
+7. Id secret custody: stored in the private directory; losing it makes the private map the only link. Acceptable?
+8. Dataset revision hash and `source`/`LICENSE` pin: not downloaded here; must be filled in from the existing `benchmarks/longmemeval/raw/EXPECTED.sha256`-adjacent record at implementation time.
