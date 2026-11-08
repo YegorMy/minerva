@@ -16,6 +16,8 @@ import (
 const RetrievalPlanSchema = "e1-retrieval-plan/1"
 const maxResultBytes = 64 << 20
 
+var errJSONInvalid = errors.New("invalid persisted JSON")
+
 // Row retains every frozen key, including upstream errors. Question and memory
 // are private inputs, never printed by the CLI or included in diagnostics summaries.
 type Row struct {
@@ -32,7 +34,10 @@ type Plan struct {
 	ExtractionRuns map[string]string `json:"extraction_runs"`
 	Rows           []Row             `json:"rows"`
 }
-type PrepareOptions struct{ RunDir, ExtractA, ExtractB string }
+type PrepareOptions struct {
+	RunDir, ExtractA, ExtractB string
+	Progress                   func(done, total int)
+}
 type started struct {
 	Identity string `json:"identity"`
 }
@@ -52,14 +57,17 @@ func writeJSON(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	return artifact.WriteFileSync(path, b)
+	return publishJSON(path, b)
 }
 func readJSON(root, rel string, v any) error {
 	b, err := artifact.ReadInside(root, rel, maxResultBytes)
 	if err != nil {
 		return err
 	}
-	return artifact.DecodeStrict(b, v)
+	if err = artifact.DecodeStrict(b, v); err != nil {
+		return errors.Join(errJSONInvalid, err)
+	}
+	return nil
 }
 
 func privateDir(path string) error {
@@ -137,10 +145,10 @@ func Prepare(ctx context.Context, l *Loaded, o PrepareOptions) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	return prepare(ctx, l, o.RunDir, corpora, pins)
+	return prepare(ctx, l, o.RunDir, corpora, pins, o.Progress)
 }
 
-func prepare(ctx context.Context, l *Loaded, dir string, corpora map[string]map[string]*harness.ArmCorpus, pins map[string]string) (*Plan, error) {
+func prepare(ctx context.Context, l *Loaded, dir string, corpora map[string]map[string]*harness.ArmCorpus, pins map[string]string, progress func(int, int)) (*Plan, error) {
 	unlock, err := lockedDir(dir)
 	if err != nil {
 		return nil, err
@@ -162,7 +170,10 @@ func prepare(ctx context.Context, l *Loaded, dir string, corpora map[string]map[
 		return nil, err
 	}
 	p := header
-	for _, key := range l.Manifest.Schedule {
+	for i, key := range l.Manifest.Schedule {
+		if progress != nil {
+			progress(i, len(l.Manifest.Schedule))
+		}
 		if err = ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -185,7 +196,7 @@ func prepare(ctx context.Context, l *Loaded, dir string, corpora map[string]map[
 			return nil, e
 		}
 		var prior Row
-		if e := readJSON(rowDir, "RESULT.json", &prior); e == nil {
+		if e := readRow(rowDir, &prior); e == nil {
 			if prior.Identity != row.Identity || prior.Key != key || prior.IndexKey != row.IndexKey {
 				return nil, invalid()
 			}
@@ -193,6 +204,15 @@ func prepare(ctx context.Context, l *Loaded, dir string, corpora map[string]map[
 				return nil, e
 			}
 			p.Rows = append(p.Rows, prior)
+			continue
+		} else if errors.Is(e, errJSONInvalid) {
+			// A torn terminal must never re-dispatch. Preserve it as evidence;
+			// publish a distinct conservative terminal under the frozen identity.
+			row.ErrorClass = "retrieval_interrupted"
+			if e = writeJSON(filepath.Join(rowDir, "RECOVERED.json"), row); e != nil {
+				return nil, e
+			}
+			p.Rows = append(p.Rows, row)
 			continue
 		} else if !errors.Is(e, os.ErrNotExist) {
 			return nil, e
@@ -210,6 +230,8 @@ func prepare(ctx context.Context, l *Loaded, dir string, corpora map[string]map[
 				return nil, invalid()
 			}
 			row.ErrorClass = "retrieval_interrupted"
+		} else if errors.Is(e, errJSONInvalid) {
+			row.ErrorClass = "retrieval_interrupted"
 		} else if !errors.Is(e, os.ErrNotExist) {
 			return nil, e
 		} else {
@@ -220,7 +242,7 @@ func prepare(ctx context.Context, l *Loaded, dir string, corpora map[string]map[
 			if e != nil {
 				row.ErrorClass = "embedding_failed"
 			} else {
-				callCtx, cancel := context.WithTimeout(ctx, 300*time.Second)
+				callCtx, cancel := context.WithTimeout(ctx, time.Duration(l.Manifest.RetrievalTimeoutMS)*time.Millisecond)
 				row.Retrieval, e = harness.Retrieve(callCtx, idx, c.Question, l.Embedder, l.Reranker, l.Manifest.SearchProfile)
 				cancel()
 				if e != nil {
@@ -237,12 +259,18 @@ func prepare(ctx context.Context, l *Loaded, dir string, corpora map[string]map[
 		p.Rows = append(p.Rows, row)
 	}
 	var persisted Plan
+	if progress != nil {
+		progress(len(l.Manifest.Schedule), len(l.Manifest.Schedule))
+	}
 	if err = readJSON(dir, "RETRIEVAL-PLAN.json", &persisted); errors.Is(err, os.ErrNotExist) {
 		err = writeJSON(filepath.Join(dir, "RETRIEVAL-PLAN.json"), p)
 	} else if err == nil && !sameJSON(p, persisted) {
 		err = invalid()
 	}
 	if err != nil {
+		return nil, err
+	}
+	if err = sealPlan(dir, &p); err != nil {
 		return nil, err
 	}
 	return &p, nil
@@ -271,7 +299,7 @@ func obtainIndex(ctx context.Context, l *Loaded, root, key string, units []harne
 	if err := writeJSON(filepath.Join(dir, "STARTED.json"), started{key}); err != nil {
 		return result.Index, err
 	}
-	callCtx, cancel := context.WithTimeout(ctx, 300*time.Second)
+	callCtx, cancel := context.WithTimeout(ctx, time.Duration(l.Manifest.IndexTimeoutMS)*time.Millisecond)
 	defer cancel()
 	idx, err := harness.BuildDense(callCtx, units, l.Embedder, l.Manifest.EmbeddingProfile)
 	result = indexResult{Identity: key, Status: "ready", Index: idx}
@@ -313,6 +341,9 @@ func ReadPlan(l *Loaded, dir string) (*Plan, error) {
 	if err := readJSON(dir, "RETRIEVAL-PLAN.json", &p); err != nil {
 		return nil, err
 	}
+	if err := verifyReceipt(dir, &p); err != nil {
+		return nil, err
+	}
 	if err := readJSON(dir, "RETRIEVAL-RUN.json", &header); err != nil {
 		return nil, err
 	}
@@ -351,7 +382,7 @@ func ReadPlan(l *Loaded, dir string) (*Plan, error) {
 		}
 		rowKey, _ := artifact.HashArray("e1-case-key/1", row.Key)
 		var stored Row
-		if e := readJSON(dir, filepath.Join("rows", rowKey, "RESULT.json"), &stored); e != nil {
+		if e := readRow(filepath.Join(dir, "rows", rowKey), &stored); e != nil {
 			return nil, e
 		}
 		if !sameJSON(stored, row) {

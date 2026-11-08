@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 
 	"aluna/minerva/experiments/e1/artifact"
 	"aluna/minerva/experiments/e1/extract"
@@ -27,10 +28,12 @@ Usage:
   minerva-e1 export-minerva --data DIR --conversations LIST.json --out DIR --snapshot-id ID [--segment-bytes N]
   minerva-e1 extract --export DIR --run DIR --freeze FILE --arm A|B [flags]
   minerva-e1 summary --run DIR
+  minerva-e1 eval-inspect|eval-prepare|eval-answer|eval-blind|eval-score --help
   minerva-e1 --help | -h        print this help (every command also accepts --help and -h)
 
 Privacy: commands print counts, hashes and identifiers only, never conversation or record
-text. Only 'extract' can contact a model service, and only a hosted one with --allow-hosted.
+text. 'extract' and 'eval-answer' contact hosted model services only with --allow-hosted;
+'eval-prepare' calls the pinned local embedder/reranker. 'eval-inspect' is offline.
 Unknown flags and extra positional arguments are errors and nothing is read or written
 before they are rejected. Exit status is 0 on success and 1 on any error.
 `
@@ -147,6 +150,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if isHelp(args[0]) {
 		_, err := io.WriteString(out, rootHelp)
 		return err
+	}
+	if strings.HasPrefix(args[0], "eval-") {
+		return runEvaluation(ctx, args, out)
 	}
 	helps := map[string]string{"export-json": exportHelp, "export-minerva": exportMinervaHelp, "extract": extractHelp, "summary": summaryHelp}
 	if h, ok := helps[args[0]]; ok {

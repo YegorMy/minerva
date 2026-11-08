@@ -109,6 +109,8 @@ func addEmbedUsage(a, b model.Usage) model.Usage {
 // BuildDense embeds only Unit.Text, in stable ID order and batches of at most 32.
 // An error returns usage accumulated through the failing invocation, never a usable
 // partial index. Unknown usage stays unknown. No provider fallback or retry occurs here.
+const DenseBatchSize = 32
+
 func BuildDense(ctx context.Context, units []Unit, e embed.Embedder, p model.EmbeddingProfile) (out DenseIndex, err error) {
 	start := time.Now()
 	defer func() { out.ElapsedMS = time.Since(start).Milliseconds() }()
@@ -126,14 +128,14 @@ func BuildDense(ctx context.Context, units []Unit, e embed.Embedder, p model.Emb
 		return
 	}
 	out.Vectors = make([][]float32, 0, len(units))
-	for offset := 0; offset < len(out.Units); offset += 32 {
+	for offset := 0; offset < len(out.Units); offset += DenseBatchSize {
 		if err = ctx.Err(); err != nil {
 			return
 		}
 		if err = checkEmbedding(e, p); err != nil {
 			return
 		}
-		end := min(offset+32, len(out.Units))
+		end := min(offset+DenseBatchSize, len(out.Units))
 		texts := make([]string, end-offset)
 		for i := range texts {
 			texts[i] = p.DocumentPrep + out.Units[offset+i].Text

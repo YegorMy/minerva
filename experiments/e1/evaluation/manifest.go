@@ -65,7 +65,7 @@ type Manifest struct {
 	Cases                    FilePin                 `json:"cases"`
 	GoldSHA256               string                  `json:"gold_sha256"`
 	Rubric                   FilePin                 `json:"rubric"`
-	BlindSeed                string                  `json:"blind_seed"`
+	BlindSeed                string                  `json:"blind_seed_sha256"` // commitment only; secret seed stays outside reviewer packets
 	Schedule                 []harness.CaseKey       `json:"schedule"`
 	ExtractionFreeze         FilePin                 `json:"extraction_freeze"`
 	ExtractionProfile        runner.Profile          `json:"extraction_profile"`
@@ -76,6 +76,9 @@ type Manifest struct {
 	SearchProfile            model.SearchProfile     `json:"search_profile"`
 	Projection               model.ProjectionProfile `json:"projection"`
 	DensePolicy              string                  `json:"dense_policy"`
+	EmbeddingBatchSize       int                     `json:"embedding_batch_size"`
+	IndexTimeoutMS           int                     `json:"index_timeout_ms"`
+	RetrievalTimeoutMS       int                     `json:"retrieval_timeout_ms"`
 	PackingVersion           string                  `json:"packing_version"`
 	MemoryBytes              int                     `json:"memory_bytes"`
 	AnswerSettings           FilePin                 `json:"answer_settings"`
@@ -167,7 +170,7 @@ func Load(path string) (*Loaded, error) {
 	if m.DensePolicy != "cosine-fullscan-id-tie/1" || m.PackingVersion != harness.PayloadVersion || m.MemoryBytes != 8192 || m.AnswerMaxAttempts != 3 || m.AnswerTimeoutMS != 300000 || m.AnswerConcurrency != 2 || !reflect.DeepEqual(m.AnswerBackoffMS, []int{10000, 30000, 90000}) || m.ProtocolErrorPolicy != "retry-within-max3-first-valid-count-all/1" {
 		return nil, invalid()
 	}
-	if m.Projection.Version != "2" || m.Projection.ID != model.ProjectionProfileID(m.Projection) {
+	if m.EmbeddingBatchSize != harness.DenseBatchSize || m.IndexTimeoutMS != 300000 || m.RetrievalTimeoutMS != 300000 || !reflect.DeepEqual(m.Projection, retrieval.DefaultProjection()) {
 		return nil, invalid()
 	}
 	if _, err = retrieval.NewProjector(m.Projection); err != nil {
@@ -258,6 +261,40 @@ func Load(path string) (*Loaded, error) {
 	l.Extract, err = extract.LoadFreeze(resolve(l.Dir, m.ExtractionFreeze.Path))
 	if err != nil {
 		return nil, err
+	}
+	// Every scheduled replicate must exist for every source segment in scope.
+	contexts := map[string]artifact.ExportContext{}
+	for _, c := range l.Exports[m.OriginalSnapshot].Manifest.Contexts {
+		contexts[c.ContextID] = c
+	}
+	for _, key := range m.Schedule {
+		if key.Arm == "C" {
+			continue
+		}
+		for _, id := range l.Cases[key.CaseID].ContextIDs {
+			c, ok := contexts[id]
+			if !ok {
+				return nil, invalid()
+			}
+			for _, s := range c.Segments {
+				reps := []string{"r0"}
+				for _, r := range l.Extract.Replication {
+					if r.SegmentID == s.SegmentID {
+						reps = r.ReplicateIDs
+						break
+					}
+				}
+				found := false
+				for _, r := range reps {
+					if r == key.ReplicateID {
+						found = true
+					}
+				}
+				if !found {
+					return nil, invalid()
+				}
+			}
+		}
 	}
 	profile, err := RunnerProfile(l.Extract.Settings)
 	if err != nil || !reflect.DeepEqual(profile, m.ExtractionProfile) {
