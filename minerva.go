@@ -121,6 +121,18 @@ func (s *Service) BuildEvidenceIndex(ctx context.Context, auth model.Auth, req m
 	return s.engine.Build(ctx, auth, req)
 }
 
+// PlanEvidenceIndex returns the complete canonical chunk manifest a build of space
+// under projection would produce, without embedding, registering profiles or
+// writing an index. An empty projection selects the pinned default, as in Build.
+// Pass the manifest's SHA256 as BuildRequest.ExpectedManifestSHA256 to make a
+// build refuse to publish anything else.
+func (s *Service) PlanEvidenceIndex(ctx context.Context, auth model.Auth, space string, projection model.ProjectionProfile) (model.ChunkManifest, error) {
+	if s.engine == nil {
+		return model.ChunkManifest{}, fmt.Errorf("evidence index unavailable: %w", model.ErrInvalid)
+	}
+	return s.engine.Manifest(ctx, auth, space, projection)
+}
+
 // SearchEvidence fuses exact, lexical and vector routes. Hits carry span refs
 // and route provenance but no text; open quotes with OpenSpan. Provider and
 // Role filters and continuation are rejected in M0b. Output budgets count UTF-8

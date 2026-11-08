@@ -132,3 +132,41 @@ func TestWithEmbedderNilFailsOpen(t *testing.T) {
 		t.Fatal("nil embedder must fail Open")
 	}
 }
+
+func TestPlanEvidenceIndexPinsBuild(t *testing.T) {
+	ctx := context.Background()
+	s, auth := evidenceService(t, minerva.WithEmbedder(fake.New()))
+	m, err := s.PlanEvidenceIndex(ctx, auth, "personal", model.ProjectionProfile{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Validate(); err != nil || m.SHA256 == "" || len(m.Chunks) == 0 || m.SpaceID != "personal" {
+		t.Fatalf("manifest: %v %+v", err, m)
+	}
+	r, err := s.SearchEvidence(ctx, auth, model.SearchEvidenceRequest{SpaceID: "personal", Query: "зимородок"})
+	if err == nil && routeStatus(r, "lexical") == "ok" {
+		t.Fatalf("planning must not create a ready lexical route: %+v", r.Coverage.Routes)
+	}
+	for _, k := range []model.GenerationKind{model.GenerationLexical, model.GenerationVector} {
+		gen, err := s.BuildEvidenceIndex(ctx, auth, model.BuildRequest{SpaceID: "personal", Kind: k, ExpectedManifestSHA256: m.SHA256})
+		if err != nil || gen.State != model.GenerationReady {
+			t.Fatalf("pinned build %s: %v %+v", k, err, gen)
+		}
+	}
+	zeros := strings.Repeat("0", 64)
+	_, err = s.BuildEvidenceIndex(ctx, auth, model.BuildRequest{SpaceID: "personal", Kind: model.GenerationLexical, ExpectedManifestSHA256: zeros})
+	if !errors.Is(err, model.ErrConflict) {
+		t.Fatalf("want ErrConflict, got %v", err)
+	}
+	r, err = s.SearchEvidence(ctx, auth, model.SearchEvidenceRequest{SpaceID: "personal", Query: "зимородок"})
+	if err != nil || len(r.Hits) == 0 {
+		t.Fatalf("search after refused build: %v %+v", err, r)
+	}
+	_, err = s.BuildEvidenceIndex(ctx, auth, model.BuildRequest{SpaceID: "personal", Kind: model.GenerationLexical, ExpectedManifestSHA256: "ABC"})
+	if !errors.Is(err, model.ErrInvalid) {
+		t.Fatalf("want ErrInvalid, got %v", err)
+	}
+	if _, err := s.PlanEvidenceIndex(ctx, model.Auth{Principal: "guest", Writable: true}, "personal", model.ProjectionProfile{}); err == nil {
+		t.Fatal("non-owner plan must fail")
+	}
+}
