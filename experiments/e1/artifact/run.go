@@ -67,7 +67,7 @@ func WriteRun(runDir string, r RunFile) error {
 // via errors.Is(err, os.ErrNotExist).
 func ReadRun(runDir string) (RunFile, error) {
 	var r RunFile
-	b, err := ReadFileLimited(filepath.Join(runDir, RunName), 64<<20)
+	b, err := ReadInside(runDir, RunName, 64<<20)
 	if err != nil {
 		return r, err
 	}
@@ -79,7 +79,7 @@ func ReadRun(runDir string) (RunFile, error) {
 
 // RunExists reports whether RUN.json exists in runDir.
 func RunExists(runDir string) bool {
-	_, err := os.Stat(filepath.Join(runDir, RunName))
+	_, err := os.Lstat(filepath.Join(runDir, RunName))
 	return err == nil
 }
 

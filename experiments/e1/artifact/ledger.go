@@ -146,7 +146,7 @@ func (l *Ledger) now() string {
 }
 
 func (l *Ledger) locked(fn func(f *os.File, t *Totals) error) error {
-	f, err := os.OpenFile(l.Path, os.O_RDWR|os.O_APPEND|os.O_CREATE, FileMode)
+	f, err := os.OpenFile(l.Path, os.O_RDWR|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, FileMode)
 	if err != nil {
 		return err
 	}

@@ -126,7 +126,7 @@ type Export struct {
 // every aliases file, every referenced canonical file (hash, slice bounds) and the
 // source_snapshot_sha256 recomputed from the aliases. Aliases within a segment are unique.
 func ReadExport(dir string) (*Export, error) {
-	raw, err := ReadFileLimited(filepath.Join(dir, ManifestName), maxManifest)
+	raw, err := ReadInside(dir, ManifestName, maxManifest)
 	if err != nil {
 		return nil, err
 	}

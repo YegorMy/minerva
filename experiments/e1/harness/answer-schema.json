@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["answer", "abstained", "citations"],
+  "properties": {
+    "answer": {"type": "string", "maxLength": 4096},
+    "abstained": {"type": "boolean"},
+    "citations": {
+      "type": "array", "maxItems": 32,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["event_id", "revision", "part_index", "utf8_start", "utf8_end"],
+        "properties": {
+          "event_id": {"type": "string", "minLength": 1},
+          "revision": {"type": "integer"},
+          "part_index": {"type": "integer"},
+          "utf8_start": {"type": "integer"},
+          "utf8_end": {"type": "integer"}
+        }
+      }
+    }
+  }
+}
