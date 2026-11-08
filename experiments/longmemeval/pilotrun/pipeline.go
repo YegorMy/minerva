@@ -49,7 +49,10 @@ type Env struct {
 	AllowHosted    bool
 	Log            func(format string, a ...any)
 
-	mu sync.Mutex
+	mu   sync.Mutex
+	srcs map[string]UnitSource
+	// verified holds the retrieval identities already proven against the live inputs this run.
+	verified map[pilot.CellKey]string
 }
 
 func (e *Env) logf(f string, a ...any) {
@@ -163,7 +166,25 @@ func (e *Env) unitSource(ci CaseInputs) UnitSource {
 	for i, c := range ci.Binding.Contexts {
 		ids[i] = c.ContextID
 	}
-	return &ExportUnits{ExportDir: filepath.Join(e.PublicRoot, filepath.FromSlash(ci.Binding.ExportPath)), ContextIDs: ids, Runs: runs}
+	return &ExportUnits{ExportDir: filepath.Join(e.PublicRoot, filepath.FromSlash(ci.Binding.ExportPath)), ContextIDs: ids, Runs: runs,
+		ExpectManifestSHA: ci.Binding.ExportManifestSHA256}
+}
+
+// cachedUnitSource memoizes the unit source of a case so one export snapshot serves every
+// validation and retrieval of the run.
+func (e *Env) cachedUnitSource(ci CaseInputs) UnitSource {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.srcs == nil {
+		e.srcs = map[string]UnitSource{}
+	}
+	id := ci.Question.CaseID
+	if s, ok := e.srcs[id]; ok {
+		return s
+	}
+	s := e.unitSource(ci)
+	e.srcs[id] = s
+	return s
 }
 
 // ---- budget stops ----
@@ -313,19 +334,55 @@ func (e *Env) store() RetrievalStore {
 	return RetrievalStore{Dir: filepath.Join(e.RunRoot, "retrieval")}
 }
 
+// liveRecord loads the stored retrieval of a row and proves it against the live pinned inputs
+// (question, unit renderings, ranker and rendering pins, packed payload): a stale, edited or
+// foreign record is refused before any paid call. A missing record is (nil, nil).
+func (e *Env) liveRecord(ctx context.Context, key pilot.CellKey) (*RetrievalRecord, error) {
+	r, err := e.store().Load(key)
+	if err != nil || r == nil {
+		return nil, err
+	}
+	e.mu.Lock()
+	ok := e.verified[key] == r.Identity
+	e.mu.Unlock()
+	if ok {
+		return r, nil
+	}
+	ci := e.CaseIn[key.Case]
+	_, units, ident, err := liveUnits(ctx, ci, key, e.cachedUnitSource(ci), e.retrievalPins())
+	if err != nil {
+		return nil, fmt.Errorf("retrieval %s: %w", key, err)
+	}
+	if err := r.verifyLive(units, ident); err != nil {
+		return nil, fmt.Errorf("retrieval %s: stored record refused: %w", key, err)
+	}
+	e.mu.Lock()
+	if e.verified == nil {
+		e.verified = map[pilot.CellKey]string{}
+	}
+	e.verified[key] = r.Identity
+	e.mu.Unlock()
+	return r, nil
+}
+
 // RetrieveCell computes and persists the retrieval of every case of a cell. Rows whose
-// extraction is incomplete are skipped (they stay unrun / budget_stopped), never filled.
+// extraction is incomplete are skipped (they stay unrun / budget_stopped), never filled. A record
+// already stored is reused only after it is proven against the live inputs.
 func (e *Env) RetrieveCell(ctx context.Context, c pilot.Cell) (done, skipped int, err error) {
 	for _, caseID := range e.Cases {
 		key := c.Key(caseID, 0)
-		if r, lerr := e.store().Load(key); lerr != nil {
+		if r, lerr := e.liveRecord(ctx, key); lerr != nil {
+			if errors.Is(lerr, harness.ErrIncomplete) {
+				skipped++
+				continue
+			}
 			return done, skipped, lerr
 		} else if r != nil {
 			done++
 			continue
 		}
 		ci := e.CaseIn[caseID]
-		rec, rerr := RetrieveCell(ctx, ci, key, e.unitSource(ci), e.Ranker, e.retrievalPins())
+		rec, rerr := RetrieveCell(ctx, ci, key, e.cachedUnitSource(ci), e.Ranker, e.retrievalPins())
 		if rerr != nil {
 			if errors.Is(rerr, harness.ErrIncomplete) {
 				skipped++
@@ -367,7 +424,7 @@ func (e *Env) AnswerCell(ctx context.Context, c pilot.Cell) (RunReport, error) {
 	var keys []pilot.CellKey
 	for _, caseID := range e.Cases {
 		key := c.Key(caseID, 0)
-		rr, err := e.store().Load(key)
+		rr, err := e.liveRecord(ctx, key)
 		if err != nil {
 			return RunReport{}, err
 		}

@@ -9,7 +9,9 @@ import (
 	"sort"
 	"time"
 
+	"aluna/minerva/experiments/e1/artifact"
 	"aluna/minerva/experiments/longmemeval/pilot"
+	"aluna/minerva/runner"
 )
 
 type judgeItem struct {
@@ -108,6 +110,17 @@ func (e *Env) RunJudge(ctx context.Context) (RunReport, error) {
 		if err != nil {
 			return RunReport{}, err
 		}
+		// The replay identity also binds the judge profile, its settings and the final runner
+		// request, so a changed profile cannot resume under the old blind task ids.
+		probe := req
+		probe.AttemptID = "identity"
+		fp, err := runner.Fingerprint(probe, e.Backends[prof.ID].Profile())
+		if err != nil {
+			return RunReport{}, err
+		}
+		if ident, err = artifact.HashArray("lme-judge-task/2", ident, prof.ID, prof.ProfileSHA256, fp); err != nil {
+			return RunReport{}, err
+		}
 		tasks = append(tasks, CallTask{ID: it.Blind, Identity: ident, Req: req, Accept: JudgeAccept, MaxAttempts: e.judgeLimit()})
 		byTask[it.Blind] = it.Key
 	}
@@ -176,6 +189,11 @@ func (e *Env) Launch(ctx context.Context, o LaunchOptions) error {
 	if err := e.validateRun(); err != nil {
 		return err
 	}
+	unlock, err := e.bindRunRoot()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	for _, c := range e.cells() {
 		if c.Representation == pilot.Raw {
 			if err := e.cellAnswers(ctx, c); err != nil {
@@ -213,7 +231,7 @@ func (e *Env) Launch(ctx context.Context, o LaunchOptions) error {
 	if o.SkipJudge {
 		return nil
 	}
-	_, err := e.RunJudge(ctx)
+	_, err = e.RunJudge(ctx)
 	return err
 }
 
