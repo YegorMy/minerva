@@ -13,7 +13,13 @@
       [
         {
           "conversation": "m0c-display-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 250,
+            "text": "Для редактора Aster дизайнер Лада выбрала тёмную тему с янтарными акцентами. Это решение относится только к редактору, а не к календарю Aster."
+          }
         }
       ]
     ]
@@ -32,7 +38,13 @@
       [
         {
           "conversation": "m0c-display-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 250,
+            "text": "Для редактора Aster дизайнер Лада выбрала тёмную тему с янтарными акцентами. Это решение относится только к редактору, а не к календарю Aster."
+          }
         }
       ]
     ]
@@ -51,7 +63,13 @@
       [
         {
           "conversation": "m0c-display-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 250,
+            "text": "Для редактора Aster дизайнер Лада выбрала тёмную тему с янтарными акцентами. Это решение относится только к редактору, а не к календарю Aster."
+          }
         }
       ]
     ]
@@ -70,7 +88,13 @@
       [
         {
           "conversation": "m0c-display-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 250,
+            "text": "Для редактора Aster дизайнер Лада выбрала тёмную тему с янтарными акцентами. Это решение относится только к редактору, а не к календарю Aster."
+          }
         }
       ]
     ]
@@ -89,7 +113,13 @@
       [
         {
           "conversation": "m0c-display-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 250,
+            "text": "Для редактора Aster дизайнер Лада выбрала тёмную тему с янтарными акцентами. Это решение относится только к редактору, а не к календарю Aster."
+          }
         }
       ]
     ]
@@ -120,7 +150,13 @@
       [
         {
           "conversation": "m0c-retention-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 168,
+            "text": "For the Lumen test environment, Mina keeps diagnostic logs for seven days. Production logs for Lumen are retained for thirty days; neither rule covers payment receipts."
+          }
         }
       ]
     ]
@@ -139,7 +175,13 @@
       [
         {
           "conversation": "m0c-retention-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 168,
+            "text": "For the Lumen test environment, Mina keeps diagnostic logs for seven days. Production logs for Lumen are retained for thirty days; neither rule covers payment receipts."
+          }
         }
       ]
     ]
@@ -158,7 +200,13 @@
       [
         {
           "conversation": "m0c-retention-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 168,
+            "text": "For the Lumen test environment, Mina keeps diagnostic logs for seven days. Production logs for Lumen are retained for thirty days; neither rule covers payment receipts."
+          }
         }
       ]
     ]
@@ -177,7 +225,13 @@
       [
         {
           "conversation": "m0c-retention-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 168,
+            "text": "For the Lumen test environment, Mina keeps diagnostic logs for seven days. Production logs for Lumen are retained for thirty days; neither rule covers payment receipts."
+          }
         }
       ]
     ]
@@ -196,7 +250,13 @@
       [
         {
           "conversation": "m0c-retention-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 168,
+            "text": "For the Lumen test environment, Mina keeps diagnostic logs for seven days. Production logs for Lumen are retained for thirty days; neither rule covers payment receipts."
+          }
         }
       ]
     ]
@@ -227,7 +287,13 @@
       [
         {
           "conversation": "m0c-routes-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 260,
+            "text": "Маршрут ROUTE_17 направляет ночные посылки со склада Sova на северный терминал. ROUTE_71 обслуживает южный терминал; переставлять цифры в кодах нельзя."
+          }
         }
       ]
     ]
@@ -246,7 +312,13 @@
       [
         {
           "conversation": "m0c-routes-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 260,
+            "text": "Маршрут ROUTE_17 направляет ночные посылки со склада Sova на северный терминал. ROUTE_71 обслуживает южный терминал; переставлять цифры в кодах нельзя."
+          }
         }
       ]
     ]
@@ -265,7 +337,13 @@
       [
         {
           "conversation": "m0c-routes-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 260,
+            "text": "Маршрут ROUTE_17 направляет ночные посылки со склада Sova на северный терминал. ROUTE_71 обслуживает южный терминал; переставлять цифры в кодах нельзя."
+          }
         }
       ]
     ]
@@ -284,7 +362,13 @@
       [
         {
           "conversation": "m0c-routes-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 260,
+            "text": "Маршрут ROUTE_17 направляет ночные посылки со склада Sova на северный терминал. ROUTE_71 обслуживает южный терминал; переставлять цифры в кодах нельзя."
+          }
         }
       ]
     ]
@@ -303,7 +387,13 @@
       [
         {
           "conversation": "m0c-routes-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 260,
+            "text": "Маршрут ROUTE_17 направляет ночные посылки со склада Sova на северный терминал. ROUTE_71 обслуживает южный терминал; переставлять цифры в кодах нельзя."
+          }
         }
       ]
     ]
@@ -334,7 +424,13 @@
       [
         {
           "conversation": "m0c-meals-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 136,
+            "text": "At the Elm workshop, Ravi needs a lunch without peanuts, but dairy is allowed. Nia needs a dairy-free lunch and is not avoiding peanuts."
+          }
         }
       ]
     ]
@@ -353,7 +449,13 @@
       [
         {
           "conversation": "m0c-meals-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 136,
+            "text": "At the Elm workshop, Ravi needs a lunch without peanuts, but dairy is allowed. Nia needs a dairy-free lunch and is not avoiding peanuts."
+          }
         }
       ]
     ]
@@ -372,7 +474,13 @@
       [
         {
           "conversation": "m0c-meals-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 136,
+            "text": "At the Elm workshop, Ravi needs a lunch without peanuts, but dairy is allowed. Nia needs a dairy-free lunch and is not avoiding peanuts."
+          }
         }
       ]
     ]
@@ -391,7 +499,13 @@
       [
         {
           "conversation": "m0c-meals-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 136,
+            "text": "At the Elm workshop, Ravi needs a lunch without peanuts, but dairy is allowed. Nia needs a dairy-free lunch and is not avoiding peanuts."
+          }
         }
       ]
     ]
@@ -410,7 +524,13 @@
       [
         {
           "conversation": "m0c-meals-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 136,
+            "text": "At the Elm workshop, Ravi needs a lunch without peanuts, but dairy is allowed. Nia needs a dairy-free lunch and is not avoiding peanuts."
+          }
         }
       ]
     ]
@@ -441,7 +561,13 @@
       [
         {
           "conversation": "m0c-secrets-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 308,
+            "text": "В проекте Delta токен TEST_TOKEN_42 — вымышленный идентификатор тестового секрета, а не его значение. Проверку ротации назначили на вторник; TEST_TOKEN_24 принадлежит другому стенду."
+          }
         }
       ]
     ]
@@ -460,7 +586,13 @@
       [
         {
           "conversation": "m0c-secrets-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 308,
+            "text": "В проекте Delta токен TEST_TOKEN_42 — вымышленный идентификатор тестового секрета, а не его значение. Проверку ротации назначили на вторник; TEST_TOKEN_24 принадлежит другому стенду."
+          }
         }
       ]
     ]
@@ -479,7 +611,13 @@
       [
         {
           "conversation": "m0c-secrets-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 308,
+            "text": "В проекте Delta токен TEST_TOKEN_42 — вымышленный идентификатор тестового секрета, а не его значение. Проверку ротации назначили на вторник; TEST_TOKEN_24 принадлежит другому стенду."
+          }
         }
       ]
     ]
@@ -498,7 +636,13 @@
       [
         {
           "conversation": "m0c-secrets-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 308,
+            "text": "В проекте Delta токен TEST_TOKEN_42 — вымышленный идентификатор тестового секрета, а не его значение. Проверку ротации назначили на вторник; TEST_TOKEN_24 принадлежит другому стенду."
+          }
         }
       ]
     ]
@@ -517,7 +661,13 @@
       [
         {
           "conversation": "m0c-secrets-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 308,
+            "text": "В проекте Delta токен TEST_TOKEN_42 — вымышленный идентификатор тестового секрета, а не его значение. Проверку ротации назначили на вторник; TEST_TOKEN_24 принадлежит другому стенду."
+          }
         }
       ]
     ]
@@ -548,7 +698,13 @@
       [
         {
           "conversation": "m0c-offline-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 186,
+            "text": "The Wren field notebook must allow existing notes to be read without an internet connection. Creating a new shared notebook still requires a connection; offline editing was not approved."
+          }
         }
       ]
     ]
@@ -567,7 +723,13 @@
       [
         {
           "conversation": "m0c-offline-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 186,
+            "text": "The Wren field notebook must allow existing notes to be read without an internet connection. Creating a new shared notebook still requires a connection; offline editing was not approved."
+          }
         }
       ]
     ]
@@ -586,7 +748,13 @@
       [
         {
           "conversation": "m0c-offline-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 186,
+            "text": "The Wren field notebook must allow existing notes to be read without an internet connection. Creating a new shared notebook still requires a connection; offline editing was not approved."
+          }
         }
       ]
     ]
@@ -605,7 +773,13 @@
       [
         {
           "conversation": "m0c-offline-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 186,
+            "text": "The Wren field notebook must allow existing notes to be read without an internet connection. Creating a new shared notebook still requires a connection; offline editing was not approved."
+          }
         }
       ]
     ]
@@ -624,7 +798,13 @@
       [
         {
           "conversation": "m0c-offline-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 186,
+            "text": "The Wren field notebook must allow existing notes to be read without an internet connection. Creating a new shared notebook still requires a connection; offline editing was not approved."
+          }
         }
       ]
     ]
@@ -655,7 +835,13 @@
       [
         {
           "conversation": "m0c-rooms-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 322,
+            "text": "Для семинара Nacre координатор Илья забронировал комнату «Ирис» на среду с 14:00 до 16:00. Во вторник эта комната занята другой группой; средняя вместимость зала здесь не обсуждалась."
+          }
         }
       ]
     ]
@@ -674,7 +860,13 @@
       [
         {
           "conversation": "m0c-rooms-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 322,
+            "text": "Для семинара Nacre координатор Илья забронировал комнату «Ирис» на среду с 14:00 до 16:00. Во вторник эта комната занята другой группой; средняя вместимость зала здесь не обсуждалась."
+          }
         }
       ]
     ]
@@ -693,7 +885,13 @@
       [
         {
           "conversation": "m0c-rooms-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 322,
+            "text": "Для семинара Nacre координатор Илья забронировал комнату «Ирис» на среду с 14:00 до 16:00. Во вторник эта комната занята другой группой; средняя вместимость зала здесь не обсуждалась."
+          }
         }
       ]
     ]
@@ -712,7 +910,13 @@
       [
         {
           "conversation": "m0c-rooms-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 322,
+            "text": "Для семинара Nacre координатор Илья забронировал комнату «Ирис» на среду с 14:00 до 16:00. Во вторник эта комната занята другой группой; средняя вместимость зала здесь не обсуждалась."
+          }
         }
       ]
     ]
@@ -731,7 +935,13 @@
       [
         {
           "conversation": "m0c-rooms-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 322,
+            "text": "Для семинара Nacre координатор Илья забронировал комнату «Ирис» на среду с 14:00 до 16:00. Во вторник эта комната занята другой группой; средняя вместимость зала здесь не обсуждалась."
+          }
         }
       ]
     ]
@@ -762,7 +972,13 @@
       [
         {
           "conversation": "m0c-shipping-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 182,
+            "text": "The Juniper release ships the CSV exporter on Monday. The PDF exporter is deferred until Thursday because the signed template is not ready; the JSON exporter is outside this release."
+          }
         }
       ]
     ]
@@ -781,7 +997,13 @@
       [
         {
           "conversation": "m0c-shipping-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 182,
+            "text": "The Juniper release ships the CSV exporter on Monday. The PDF exporter is deferred until Thursday because the signed template is not ready; the JSON exporter is outside this release."
+          }
         }
       ]
     ]
@@ -800,7 +1022,13 @@
       [
         {
           "conversation": "m0c-shipping-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 182,
+            "text": "The Juniper release ships the CSV exporter on Monday. The PDF exporter is deferred until Thursday because the signed template is not ready; the JSON exporter is outside this release."
+          }
         }
       ]
     ]
@@ -819,7 +1047,13 @@
       [
         {
           "conversation": "m0c-shipping-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 182,
+            "text": "The Juniper release ships the CSV exporter on Monday. The PDF exporter is deferred until Thursday because the signed template is not ready; the JSON exporter is outside this release."
+          }
         }
       ]
     ]
@@ -838,7 +1072,13 @@
       [
         {
           "conversation": "m0c-shipping-0",
-          "event": "note"
+          "event": "note",
+          "span": {
+            "part": 0,
+            "utf8_start": 0,
+            "utf8_end": 182,
+            "text": "The Juniper release ships the CSV exporter on Monday. The PDF exporter is deferred until Thursday because the signed template is not ready; the JSON exporter is outside this release."
+          }
         }
       ]
     ]

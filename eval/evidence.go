@@ -45,6 +45,9 @@ func (r *Report) setProfile(p string) {
 }
 
 func (e *environment) open(ctx context.Context, dir string) (*minerva.Service, error) {
+	if e.embedder != nil {
+		return minerva.Open(ctx, dir, minerva.WithEmbedder(e.embedder))
+	}
 	if e.profile == ProfileB3Contract {
 		return minerva.Open(ctx, dir, minerva.WithEmbedder(fake.New()))
 	}
@@ -86,7 +89,12 @@ func search(ctx context.Context, e *environment, c Corpus, query string, limit i
 		page, err := e.service.SearchSources(ctx, owner, model.SearchQuery{Text: query, SpaceID: c.Spec.Space, Provider: c.Spec.Provider, Limit: limit})
 		return searchPage{SearchPage: page}, err
 	}
-	evidence, err := e.service.SearchEvidence(ctx, owner, model.SearchEvidenceRequest{SpaceID: c.Spec.Space, Query: query, MaxItems: limit, MaxTokens: evidenceBudget})
+	req := model.SearchEvidenceRequest{SpaceID: c.Spec.Space, Query: query, MaxItems: limit, MaxTokens: evidenceBudget}
+	if e.sharedRetrieval {
+		req.LexicalGeneration = e.active[model.GenerationLexical]
+		req.VectorGeneration = e.active[model.GenerationVector]
+	}
+	evidence, err := e.service.SearchEvidence(ctx, owner, req)
 	if err != nil {
 		return searchPage{}, err
 	}
@@ -182,7 +190,7 @@ func checkEvidenceSearch(ctx context.Context, e *environment, c Corpus, query st
 		}
 		r.check("reported_route_"+kind, found)
 	}
-	if len(p.Hits) > 0 {
+	if len(p.Hits) > 0 && !e.sharedRetrieval {
 		small, err := e.service.SearchEvidence(ctx, owner, model.SearchEvidenceRequest{SpaceID: c.Spec.Space, Query: query, MaxItems: limit, MaxTokens: 1})
 		if err != nil {
 			return errors.New("budget_probe")

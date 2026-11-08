@@ -39,11 +39,20 @@ type CorpusSpec struct {
 	SHA256   string `json:"sha256"`
 }
 
+// SupportSpan pins the exact UTF-8 source bytes needed to support a query.
+type SupportSpan struct {
+	Part  int    `json:"part"`
+	Start int    `json:"utf8_start"`
+	End   int    `json:"utf8_end"`
+	Text  string `json:"text"`
+}
+
 // SourceKey uses provider identities, not implementation-generated event IDs.
 type SourceKey struct {
-	Conversation string `json:"conversation"`
-	Event        string `json:"event"`
-	Locator      string `json:"locator,omitempty"`
+	Span         *SupportSpan `json:"span,omitempty"`
+	Conversation string       `json:"conversation"`
+	Event        string       `json:"event"`
+	Locator      string       `json:"locator,omitempty"`
 }
 
 type Quote struct {
@@ -250,6 +259,9 @@ func validateCase(c Case, corpora map[string]Corpus) error {
 			for _, ref := range set {
 				if ref.Conversation == "" || ref.Event == "" {
 					return fmt.Errorf("invalid support ref")
+				}
+				if g := ref.Span; g != nil && (g.Part < 0 || g.Start < 0 || g.End <= g.Start || g.End-g.Start != len(g.Text)) {
+					return fmt.Errorf("invalid exact support span")
 				}
 			}
 		}

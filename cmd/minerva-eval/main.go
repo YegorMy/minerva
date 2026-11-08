@@ -16,7 +16,12 @@ import (
 
 const help = `Usage: minerva-eval --suite MANIFEST --output NEW_DIRECTORY [--profile B0|B1|B3-contract] [--revision SHA] [--silent]
 
-Run synthetic source contracts and a selected retrieval profile.
+Run synthetic source contracts or a paired retrieval experiment.
+
+Retrieval syntax:
+  minerva-eval --retrieval --suite MANIFEST --profile B1 --output NEW_DIRECTORY
+  minerva-eval --retrieval --suite MANIFEST --profile B3-bge|B3-voyage
+    --embedding-config SETTINGS.json --chunks BASELINE/indexes.json --output NEW_DIRECTORY
 
 Flags:
   --suite PATH      Required synthetic suite manifest. Relative corpus/case paths
@@ -25,6 +30,13 @@ Flags:
                     Existing paths are refused; reports contain IDs, not quotes.
   --profile VALUE   B0 (default): literal FTS; B1: literal + normalized lexical;
                     B3-contract: lexical + deterministic fake vectors, no quality score.
+  --retrieval       Search-only mode: build each corpus once, then query pinned
+                    generations. Requires exact gold spans; default: false.
+  --embedding-config PATH
+                    Required for real B3-bge/B3-voyage; strict JSON, max 64 KiB.
+                    Contains public model metadata and api_key_env NAME, no key.
+  --chunks PATH     Baseline indexes.json, required for real B3 profiles, optional
+                    for B1/B3-contract retrieval; max 128 MiB. Every digest must match.
   --revision VALUE  Code revision recorded in the report; default: build VCS
                     metadata, or "unknown". An explicit value is caller-supplied.
   --silent          Suppress per-case progress on stderr (default: false).
@@ -40,14 +52,28 @@ an incomplete report directory. Exit 0: completed contracts and measurements;
 B0/B1 misses remain measurements and do not make the command fail. B3-contract
 reports contract checks only; fake vectors do not measure semantic retrieval.
 
-Limits: synthetic ChatGPT JSON only; no models or network; 32 corpora maximum,
+Limits: synthetic ChatGPT JSON only; contract mode has no network; 32 corpora maximum,
 16 MiB per corpus, 4 MiB per metadata file, 1000 cases, 1..100 search results.
-Each case creates and removes its own temporary stores. Lifecycle cases delete,
-rebuild and restore only those stores. No existing database path is accepted.
+Contract mode creates and removes temporary stores per case; shared retrieval
+does so per corpus. Lifecycle cases delete, rebuild and restore only those stores.
+No existing database path is accepted.
 Do not mark private exports as synthetic. This runner cannot detect personal data.
-B1/B3-contract use an 8192-unit budget: UTF-8 bytes of serialized hit objects,
+B1/B3 profiles use an 8192-unit budget: UTF-8 bytes of serialized hit objects,
 excluding the envelope, not model tokens. B0 emits events; B1/B3 emit exact spans.
-This is not a token-matched comparison or a multilingual/answering benchmark.
+This is not an answering benchmark. Shared retrieval adds indexes.json containing
+complete source chunk manifests. B3-bge calls a loopback oMLX server; B3-voyage
+sends corpus chunks and queries to Voyage. No private database path is accepted.
+Do not point this runner at private exports or relabel them synthetic.
+
+BGE settings: base_url, model, model_revision (40-hex HF revision), weights_sha256
+(64-hex), server_version="0.7.2", optional api_key_env. It uses dense 1024/cosine,
+fp16, no prefixes, 4095-rune resource cap, and the verified usage guard <8192.
+The checkpoint metadata is caller-supplied, not remotely attested.
+Voyage settings: model="voyage-4", optional api_key_env (default VOYAGE_API_KEY).
+The official HTTPS endpoint, 1024/float output, query/document input_type and
+truncation=false are fixed. Upstream weights are unpinned. Real runs require
+explicit --retrieval, a provider config and matching baseline --chunks.
+See testdata/eval/m0c/README.md for executable examples.
 `
 
 func main() {
@@ -85,6 +111,9 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	revision := fs.String("revision", buildRevision(), "")
 	profile := fs.String("profile", eval.ProfileB0, "")
 	silent := fs.Bool("silent", false, "")
+	shared := fs.Bool("retrieval", false, "")
+	embeddingConfig := fs.String("embedding-config", "", "")
+	chunksPath := fs.String("chunks", "", "")
 	var showHelp bool
 	fs.BoolVar(&showHelp, "help", false, "")
 	fs.BoolVar(&showHelp, "h", false, "")
@@ -100,8 +129,13 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "--suite and --output are required; use --help")
 		return 2
 	}
-	if !eval.ValidProfile(*profile) {
-		fmt.Fprintln(errOut, "unsupported profile; use --help")
+	real := *profile == eval.ProfileB3BGE || *profile == eval.ProfileB3Voyage
+	valid := eval.ValidProfile(*profile)
+	if *shared {
+		valid = eval.ValidRetrievalProfile(*profile)
+	}
+	if !valid || (!*shared && (*embeddingConfig != "" || *chunksPath != "")) || (real && (!*shared || *embeddingConfig == "" || *chunksPath == "")) || (!real && *embeddingConfig != "") {
+		fmt.Fprintln(errOut, "unsupported profile or missing retrieval configuration; use --help")
 		return 2
 	}
 	if _, err := os.Lstat(*output); !os.IsNotExist(err) {
@@ -124,7 +158,37 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			fmt.Fprintf(errOut, "%d/%d %s: %s\n", completed, len(suite.Cases), r.CaseID, r.Outcome)
 		}
 	}
-	report := eval.Run(ctx, suite, opts)
+	var report eval.Report
+	if *shared {
+		if err := writableReportParent(*output); err != nil {
+			fmt.Fprintln(errOut, "output parent is not writable")
+			return 2
+		}
+		ro := eval.RetrievalOptions{Profile: *profile, CodeRevision: *revision, Observe: opts.Observe}
+		if *chunksPath != "" {
+			ro.ExpectedManifests, err = expectedManifests(*chunksPath)
+			if err != nil {
+				fmt.Fprintln(errOut, "cannot load expected chunk manifests")
+				return 2
+			}
+		}
+		if real {
+			for _, c := range suite.Cases {
+				if ro.ExpectedManifests[c.Corpus] == "" {
+					fmt.Fprintln(errOut, "expected chunk manifest missing for corpus")
+					return 2
+				}
+			}
+			ro.Embedder, ro.ProviderDetails, err = configuredEmbedder(*profile, *embeddingConfig)
+			if err != nil {
+				fmt.Fprintln(errOut, "cannot configure embedding provider; check public settings and key environment variable")
+				return 2
+			}
+		}
+		report = eval.RunRetrieval(ctx, suite, ro)
+	} else {
+		report = eval.Run(ctx, suite, opts)
+	}
 	if err := report.Write(*output); err != nil {
 		fmt.Fprintln(errOut, "cannot write report")
 		return 1

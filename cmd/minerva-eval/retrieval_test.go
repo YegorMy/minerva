@@ -1,0 +1,94 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"aluna/minerva/eval"
+)
+
+func TestSharedCLIAndExpectedManifestRoundTrip(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "baseline")
+	args := []string{"--retrieval", "--profile", "B1", "--suite", "../../testdata/eval/m0c/manifest.json", "--output", base, "--silent", "--revision", "test"}
+	var out, stderr bytes.Buffer
+	if code := run(context.Background(), args, &out, &stderr); code != 0 {
+		t.Fatalf("%d: %s", code, stderr.String())
+	}
+	digests, err := expectedManifests(filepath.Join(base, "indexes.json"))
+	if err != nil || len(digests) != 1 {
+		t.Fatal(digests, err)
+	}
+	paired := filepath.Join(t.TempDir(), "paired")
+	args = []string{"--retrieval", "--profile", "B3-contract", "--suite", "../../testdata/eval/m0c/manifest.json", "--chunks", filepath.Join(base, "indexes.json"), "--output", paired, "--silent", "--revision", "test"}
+	out.Reset()
+	stderr.Reset()
+	if code := run(context.Background(), args, &out, &stderr); code != 0 {
+		t.Fatalf("%d: %s", code, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Fatal("silent mode emitted progress")
+	}
+	b, err := os.ReadFile(filepath.Join(paired, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest eval.RunManifest
+	if err = json.Unmarshal(b, &manifest); err != nil || manifest.ChunkManifests["bilingual"] != digests["bilingual"] {
+		t.Fatal("unpaired CLI report", err)
+	}
+	var summary map[string]any
+	if json.Unmarshal(out.Bytes(), &summary) != nil {
+		t.Fatal("stdout not one JSON result")
+	}
+}
+
+func TestEmbeddingConfigurationIsExplicitAndDoesNotStoreKey(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	write := func(cfg any) {
+		t.Helper()
+		b, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(path, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := embeddingSettings{BaseURL: "http://127.0.0.1:3999/v1", Model: "bge-m3-mlx-fp16", ModelRevision: strings.Repeat("a", 40), WeightsSHA256: strings.Repeat("b", 64), ServerVersion: "0.7.2"}
+	write(cfg)
+	e, details, err := configuredEmbedder(eval.ProfileB3BGE, path)
+	if err != nil || e.Profile().Dimensions != 1024 || details.TruncationPolicy == "" {
+		t.Fatal("bad pinned BGE config", err)
+	}
+	cfg.ServerVersion = "unknown"
+	write(cfg)
+	if _, _, err = configuredEmbedder(eval.ProfileB3BGE, path); err == nil {
+		t.Fatal("unverified server guard accepted")
+	}
+	cfg.ServerVersion = "0.7.2"
+	cfg.BaseURL = "https://unselected.example/v1"
+	write(cfg)
+	if _, _, err = configuredEmbedder(eval.ProfileB3BGE, path); err == nil {
+		t.Fatal("BGE sent to nonlocal endpoint")
+	}
+	t.Setenv("MINERVA_SYNTHETIC_TEST_KEY", "not-a-real-key")
+	write(embeddingSettings{Model: "voyage-4", APIKeyEnv: "MINERVA_SYNTHETIC_TEST_KEY"})
+	e, details, err = configuredEmbedder(eval.ProfileB3Voyage, path)
+	if err != nil || e.Profile().ModelRevision != "upstream-unpinned" {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal([]any{e.Profile(), details})
+	if strings.Contains(string(b), "not-a-real-key") {
+		t.Fatal("key leaked into report metadata")
+	}
+	write(map[string]string{"model": "voyage-4", "api_key": "not-a-real-key"})
+	if _, _, err = configuredEmbedder(eval.ProfileB3Voyage, path); err == nil || strings.Contains(err.Error(), "not-a-real-key") {
+		t.Fatal("inline key accepted or leaked", err)
+	}
+}

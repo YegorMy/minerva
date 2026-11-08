@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"aluna/minerva"
+	"aluna/minerva/embed"
 	"aluna/minerva/model"
 )
 
@@ -68,18 +69,24 @@ func (r *Result) check(name string, pass bool) {
 }
 
 type environment struct {
-	root, data string
-	service    *minerva.Service
-	profile    string
-	active     map[model.GenerationKind]string
+	root, data      string
+	service         *minerva.Service
+	profile         string
+	active          map[model.GenerationKind]string
+	embedder        embed.Embedder
+	sharedRetrieval bool
 }
 
 func newEnvironment(ctx context.Context, profile string) (*environment, error) {
+	return newEnvironmentWithEmbedder(ctx, profile, nil)
+}
+
+func newEnvironmentWithEmbedder(ctx context.Context, profile string, emb embed.Embedder) (*environment, error) {
 	root, err := os.MkdirTemp("", "minerva-eval-")
 	if err != nil {
 		return nil, errors.New("temp_create")
 	}
-	e := &environment{root: root, data: filepath.Join(root, "store"), profile: profile, active: map[model.GenerationKind]string{}}
+	e := &environment{root: root, data: filepath.Join(root, "store"), profile: profile, active: map[model.GenerationKind]string{}, embedder: emb}
 	e.service, err = e.open(ctx, e.data)
 	if err != nil {
 		_ = os.RemoveAll(root)
@@ -187,6 +194,7 @@ func measureSearch(ctx context.Context, e *environment, corpus Corpus, c Case, l
 		r.Metrics.CorrectAbsence = &absence
 	} else {
 		hit, complete := false, false
+		partial, spanGold := false, false
 		for _, set := range c.Supports {
 			wholeSet := true
 			for _, key := range set {
@@ -196,12 +204,24 @@ func measureSearch(ctx context.Context, e *environment, corpus Corpus, c Case, l
 					return errors.New("gold_source_missing")
 				}
 				present := returned[model.SourceRef{EventID: ref.EventID, Revision: ref.Revision}]
+				if key.Span != nil {
+					covered, partly, err := exactSupportCovered(ctx, e, ref, key.Span, page)
+					spanGold = true
+					partial = partial || partly
+					if err != nil {
+						return err
+					}
+					present = present && covered
+				}
 				hit = hit || present
 				wholeSet = wholeSet && present
 			}
 			complete = complete || wholeSet
 		}
 		r.Metrics.Hit, r.Metrics.CompleteSupport = &hit, &complete
+		if spanGold {
+			r.Metrics.PartialSupport = &partial
+		}
 	}
 	r.Outcome = "measured"
 	if e.profile == ProfileB3Contract {

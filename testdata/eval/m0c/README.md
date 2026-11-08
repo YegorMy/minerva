@@ -32,3 +32,46 @@ All names and identifiers, including TEST_TOKEN_42, are synthetic labels, not
 credentials. Hosted-provider authorization for this fixture does not authorize
 sending a private archive. A real archive/subset needs the owner's explicit
 selection; this runner never accepts a database to reuse.
+
+
+Gold revision v2 adds exact support spans to the unchanged source identities.
+Corpus bytes, query wording and semantic support choices are unchanged from v1.
+Each positive dev case pins the whole short target part with independently authored
+UTF-8 bounds and text. Shared retrieval requires exact-span gold: finding another
+chunk of the same event is insufficient. Coverage may join overlapping returned
+ranges of the same part and exact revision; gaps, other parts and older revisions
+never cover the expected support. This correction precedes real-model runs.
+
+## Running the comparison
+
+From the `minerva` module, use new output paths (parents must exist):
+
+```sh
+go run ./cmd/minerva-eval --retrieval --profile B1 --suite testdata/eval/m0c/manifest.json --output /tmp/minerva-m0c-b1
+go run ./cmd/minerva-eval --retrieval --profile B3-bge --suite testdata/eval/m0c/manifest.json --embedding-config testdata/eval/m0c/bge.omlx.example.json --chunks /tmp/minerva-m0c-b1/indexes.json --output /tmp/minerva-m0c-bge
+go run ./cmd/minerva-eval --retrieval --profile B3-voyage --suite testdata/eval/m0c/manifest.json --embedding-config testdata/eval/m0c/voyage.example.json --chunks /tmp/minerva-m0c-b1/indexes.json --output /tmp/minerva-m0c-voyage
+```
+
+The BGE example pins the lab's oMLX 0.7.2 FP16 checkpoint and loopback endpoint;
+it does not download a model or start a server. Check these public metadata
+against the selected local installation before using the example elsewhere.
+The Voyage example names an environment variable, never its value. Populate it
+through the owner's normal secret setup; do not put the value in this file or
+command history. That command sends only this synthetic corpus and its queries
+to the official Voyage endpoint. There is no automatic fallback between profiles.
+
+`--retrieval` builds each corpus once, saves complete chunk manifests in
+`indexes.json`, and pins generation IDs for every query. Real profiles require
+matching baseline manifests before any embedding request. Model metadata is
+caller-supplied; HTTP responses naming a different model are rejected, but the
+runner does not attest remote weights. The hosted profile is upstream-unpinned.
+An old manifest from different source bytes, revision, projection or watermark
+fails rather than silently rebuilding a different experiment.
+
+Reports distinguish index duration/usage from per-query duration/usage. Query
+latency includes checking returned source bytes through the public API; it is not
+isolated neural inference time. Calls count HTTP attempts, including retries;
+unknown token consumption stays null. No price/cost or peak-RSS estimate is
+invented. The budget is ref-object JSON bytes, not LLM context tokens or quotes.
+Gold text never appears in report artifacts. Full-span support and partial
+coverage are separate, and failed/unrun cases remain in the positive denominator.

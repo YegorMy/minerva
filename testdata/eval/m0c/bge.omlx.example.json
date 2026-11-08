@@ -1,0 +1,7 @@
+{
+  "base_url": "http://127.0.0.1:3999/v1",
+  "model": "bge-m3-mlx-fp16",
+  "model_revision": "a37eddded9a6a1273a87fb8b0da0d1cdbd98aeec",
+  "weights_sha256": "e8028acb2e77e0010d35ef75832d823edb5851c95682deef2bde86a45bd4441d",
+  "server_version": "0.7.2"
+}

@@ -1,0 +1,4 @@
+{
+  "model": "voyage-4",
+  "api_key_env": "VOYAGE_API_KEY"
+}
