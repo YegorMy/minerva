@@ -24,7 +24,13 @@ type EvidenceReader interface {
 	SearchSources(context.Context, model.Auth, model.SearchQuery) (model.SearchPage, error)
 }
 
+type BeliefReader interface {
+	OpenMemory(context.Context, model.Auth, model.MemoryRef) (model.MemoryView, error)
+}
+
 type Engine struct {
+	beliefSource      storage.BeliefIndexSource
+	beliefReader      BeliefReader
 	store             storage.IndexStore
 	reader            EvidenceReader
 	embedder          embed.Embedder
@@ -34,7 +40,10 @@ type Engine struct {
 }
 
 func New(store storage.IndexStore, reader EvidenceReader, embedder embed.Embedder) *Engine {
-	return &Engine{store: store, reader: reader, embedder: embedder}
+	e := &Engine{store: store, reader: reader, embedder: embedder}
+	e.beliefSource, _ = store.(storage.BeliefIndexSource)
+	e.beliefReader, _ = reader.(BeliefReader)
+	return e
 }
 
 // ActiveGeneration returns the active generation of (space, kind), or ErrNotFound.

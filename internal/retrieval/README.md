@@ -1,5 +1,63 @@
 # M0b evidence retrieval
 
+## M1a.2 belief retrieval
+
+`BuildBeliefs` uses the same `IndexStore` with separate `belief_lexical` and
+`belief_vector` generations, plus `BeliefIndexSource` for the canonical scan.
+The root service exposes `BuildBeliefIndex`, `ActiveBeliefGeneration` and `Recall`.
+The pinned `ru-en-belief-statement` projection normalizes a whole Statement using
+the lexical algorithms below, without splitting it or adding source quotes.
+Its default maximum is 64 KiB (custom profiles may lower it to at least 4 bytes).
+Unknown algorithms, oversized Statements and source `ExpectedManifestSHA256`
+requests are refused. Metadata stays canonical and is returned beside the text.
+
+Each scan reads at most eight heads and 4 MiB of stored bodies. Roots include all
+historical revisions and transitive premises; storage recomputes them in the
+document-write transaction instead of trusting the supplied list. The pending
+buffer counts serialized documents, roots included, plus dense input bytes;
+it flushes before exceeding 256 documents or 1 MiB (one larger document flushes
+alone). Known-ineligible heads may be omitted. Any unverified/denied/unknown-status
+skip refuses publication. Memory/control changes or active-generation CAS failure
+also refuse publication and retain the previous active generation. Ordinary
+Remember does not invalidate source generations; a source import alone does not
+invalidate belief generations. Deletion purges projections and vectors by source
+roots and by quarantined belief IDs, including roots added after an index build.
+
+Before embedding, canonical OpenMemory reads and a final FilterCurrentMemory
+check protect the prepared batch. Stale-but-current heads with readable roots
+may be indexed, but Recall never emits stale text. No storage transaction spans
+a provider call, and adapter failures have no implicit fallback.
+
+Recall supports `auto-v1`, `dense-only-v1` and `hybrid-rrf-v1` over belief routes.
+Auto chooses dense-only whenever a vector generation exists or was explicitly
+pinned; only confirmed absence permits hybrid. Hybrid uses lexical and vector
+belief indexes, never the source exact route. Rerank and identifier-priority are
+explicitly unsupported in M1a.2; SearchEvidence retains its existing strategies.
+One to eight UTF-8 queries, each at most 2 KiB, are trimmed, deduplicated and sorted.
+Each route/query contributes `1/(60+rank)`; fusion retains at most 512 candidates.
+A failed route contributes no candidates, while successful hybrid routes survive.
+
+Every candidate is opened canonically and checked again before emission. Only
+current heads with verified freshness and the requested status survive. Defaults
+are active, disputed and completed; explicit known statuses may include candidate
+or terminal heads. Validity dates and disputed status remain explicit, rather
+than being reinterpreted as truth. Resolution is `full`; the distance is unknown
+(`position_unknown`). Historical mode, non-belief kinds, position and continuation
+are unsupported. Output defaults to 20 items / 8192 UTF-8 bytes, bounded by
+100 / 65536, counting each serialized item with metadata. All queries share this
+budget. A whole item that cannot fit stops the ranked prefix; no Statement is
+silently shortened. Truncation always explains why no continuation is available.
+
+Coverage carries effective strategy, generations/profiles and memory/control
+watermarks. Pending is unknown. Stale generations can still return canonically
+current hits with lagging coverage; a memory/control change during the call
+clears the prepared text rather than claiming a stable current result. Snapshot
+identity includes principal, normalized filters/queries, budgets, effective routes
+and the observed watermarks. These bounds are correctness limits, not measured
+large-corpus performance or semantic-retrieval quality claims.
+
+## Evidence routes
+
 The root service creates `retrieval.New(indexStore, service, embedder)` after its
 own construction. `EvidenceReader` uses the root API's `OpenSource`, `OpenSpan`,
 `OpenConversation` and `SearchSources`; a `storage.Repository` needs an adapter

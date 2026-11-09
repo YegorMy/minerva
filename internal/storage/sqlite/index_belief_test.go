@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 
 	"aluna/minerva/model"
@@ -180,5 +181,152 @@ func TestBeliefIndexWatermarksAndRetirement(t *testing.T) {
 	}
 	if n := count(t, f.s, "SELECT count(*) FROM index_document_roots"); n != 0 {
 		t.Fatal("retired roots retained")
+	}
+}
+
+func TestBeliefIndexPutFaultsAndRootSet(t *testing.T) {
+	for _, name := range []string{"stale", "quarantined", "foreign", "extra_root", "wrong_root", "reordered", "digest", "incomplete_closure"} {
+		t.Run(name, func(t *testing.T) {
+			f := bfx(t)
+			p := f.proj()
+			a := mustRemember(t, f, bw("", 0, "first", model.StatusActive, ev("a/e1"), span("a/e2", 0, 5)))
+			d := beliefDoc(t, f, a.Ref, p.ID)
+			space := "a"
+			want := model.ErrConflict
+			switch name {
+			case "stale":
+				mustRemember(t, f, bw(a.Ref.ID, 1, "second", model.StatusActive, ev("a/e1")))
+			case "quarantined":
+				if _, err := f.s.DeleteArtifact(f.ctx, owner, "art1"); err != nil {
+					t.Fatal(err)
+				}
+				want = model.ErrDeleted
+			case "foreign":
+				space = "another"
+				want = model.ErrDenied
+			case "extra_root":
+				d.Roots = append(d.Roots, ev("a/e2"))
+			case "wrong_root":
+				d.Roots[0] = span("a/e1", 1, 3)
+			case "reordered":
+				d.Roots[0], d.Roots[1] = d.Roots[1], d.Roots[0]
+				want = nil
+			case "digest":
+				d.SourceSHA256 = hexSHA("wrong")
+				want = model.ErrInvalid
+			case "incomplete_closure":
+				tx, err := f.s.db.Begin()
+				if err != nil {
+					t.Fatal(err)
+				}
+				for i := 0; i < closureMaxBeliefs; i++ {
+					id := fmt.Sprintf("extra-%05d", i)
+					if _, err = tx.Exec("INSERT INTO beliefs(id,space_id,current_revision) VALUES(?,?,1)", id, "a"); err != nil {
+						t.Fatal(err)
+					}
+					if _, err = tx.Exec(`INSERT INTO belief_revisions(belief_id,revision,body,status,basis,record_kind,attribution,author,recorded_at) VALUES(?,1,'{}','active','unsupported','fact','unknown','x','2026-01-01T00:00:00Z')`, id); err != nil {
+						t.Fatal(err)
+					}
+					if _, err = tx.Exec("INSERT INTO belief_premises(belief_id,revision,ord,premise_kind,premise_id,premise_revision) VALUES(?,1,?,'belief',?,1)", a.Ref.ID, i, id); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err = tx.Commit(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d.ID = model.IndexDocumentID(d)
+			g := f.begin(space, model.GenerationBeliefLexical, p.ID, "")
+			err := f.s.PutDocuments(f.ctx, owner, space, g.ID, []model.IndexDocument{d})
+			if !errors.Is(err, want) {
+				t.Fatalf("got %v, want %v", err, want)
+			}
+		})
+	}
+}
+
+func TestBeliefIndexQueryProtectionAndStaleTarget(t *testing.T) {
+	f := bfx(t)
+	p := f.proj()
+	a := mustRemember(t, f, bw("", 0, "needle", model.StatusActive, ev("a/e1")))
+	g := f.begin("a", model.GenerationBeliefLexical, p.ID, "")
+	d := beliefDoc(t, f, a.Ref, p.ID)
+	if err := f.s.PutDocuments(f.ctx, owner, "a", g.ID, []model.IndexDocument{d}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.PublishGeneration(f.ctx, owner, "a", g.ID, "", seal(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	mustRemember(t, f, bw(a.Ref.ID, 1, "new", model.StatusActive, ev("a/e1")))
+	page, err := f.s.QueryLexical(f.ctx, owner, "a", g.ID, "needle", 10)
+	// A stale index target remains an exact ref; Recall is responsible for currentness.
+	if err != nil || len(page.Hits) != 1 || *page.Hits[0].Memory != a.Ref {
+		t.Fatalf("exact stale target %+v %v", page, err)
+	}
+	for _, sql := range []string{"UPDATE beliefs SET quarantined=1 WHERE id=?", "UPDATE beliefs SET quarantined=0,space_id='foreign' WHERE id=?"} {
+		if _, err := f.s.db.Exec(sql, a.Ref.ID); err != nil {
+			t.Fatal(err)
+		}
+		page, err = f.s.QueryLexical(f.ctx, owner, "a", g.ID, "needle", 10)
+		if err != nil || len(page.Hits) != 0 || page.Examined != 1 {
+			t.Fatalf("protected target %+v %v", page, err)
+		}
+	}
+}
+
+func TestBeliefVectorBatchUnknownIDRollsBack(t *testing.T) {
+	f := bfx(t)
+	p := f.proj()
+	ep := f.emb(true)
+	a := mustRemember(t, f, bw("", 0, "a", model.StatusActive, ev("a/e1")))
+	g := f.begin("a", model.GenerationBeliefVector, p.ID, ep.ID)
+	d := beliefDoc(t, f, a.Ref, p.ID)
+	if err := f.s.PutDocuments(f.ctx, owner, "a", g.ID, []model.IndexDocument{d}); err != nil {
+		t.Fatal(err)
+	}
+	err := f.s.PutVectors(f.ctx, owner, "a", g.ID, []string{d.ID, "unknown"}, [][]float32{{1, 0, 0}, {0, 1, 0}})
+	if !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("unknown doc vector: %v", err)
+	}
+	if n := count(t, f.s, "SELECT count(*) FROM "+vecTable(g.ID)); n != 0 {
+		t.Fatal("partial vector batch")
+	}
+}
+
+func TestBeliefIndexDirectTargetAndRootsPurgeIndependently(t *testing.T) {
+	for _, mode := range []string{"new_historical_root", "projection_root_only"} {
+		t.Run(mode, func(t *testing.T) {
+			f := bfx(t)
+			p := f.proj()
+			a := mustRemember(t, f, bw("", 0, "a", model.StatusActive, ev("a/e1")))
+			g := f.begin("a", model.GenerationBeliefLexical, p.ID, "")
+			d := beliefDoc(t, f, a.Ref, p.ID)
+			if err := f.s.PutDocuments(f.ctx, owner, "a", g.ID, []model.IndexDocument{d}); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.s.PublishGeneration(f.ctx, owner, "a", g.ID, "", seal(1, 0)); err != nil {
+				t.Fatal(err)
+			}
+			artifact := "art1"
+			if mode == "new_historical_root" {
+				mustRemember(t, f, bw(a.Ref.ID, 1, "new", model.StatusActive, ev("a/e2")))
+				artifact = "art2"
+			} else {
+				// Deliberately remove canonical edges to prove index-root cleanup does not
+				// rely on the independently computed e.Memories set.
+				if _, err := f.s.db.Exec("DELETE FROM belief_evidence WHERE belief_id=?", a.Ref.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := f.s.DeleteArtifact(f.ctx, owner, artifact); err != nil {
+				t.Fatal(err)
+			}
+			if n := count(t, f.s, "SELECT count(*) FROM index_documents WHERE generation_id=?", g.ID); n != 0 {
+				t.Fatal("projection text survives purge")
+			}
+			if n := count(t, f.s, "SELECT count(*) FROM "+ftsTable(g.ID)); n != 0 {
+				t.Fatal("FTS survives purge")
+			}
+		})
 	}
 }

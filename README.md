@@ -269,3 +269,37 @@ embedder; it checks contracts only and reports no retrieval-quality metrics).
 
 The destination must not exist. See `testdata/eval/m0a/README.md` for the fixture
 format, limits and what the report does and does not measure.
+
+
+## Belief index and Recall (M1a.2)
+
+Canonical `Remember`/`Revise` writes do not automatically rebuild projections.
+Build a separate belief generation, then recall current canonical Statements:
+
+```go
+_, err := svc.BuildBeliefIndex(ctx, auth, model.BuildRequest{
+    SpaceID: "personal", Kind: model.GenerationBeliefLexical,
+}) // owner only; use ExpectedActive to replace an existing generation
+res, err := svc.Recall(ctx, auth, model.RecallRequest{
+    SpaceID: "personal", Queries: []string{"editor preference", "тема редактора"},
+})
+```
+
+`belief_vector` additionally requires `WithEmbedder`. `ActiveBeliefGeneration`
+returns the generation ID for replacement. The separate whole-Statement projection
+has a 64 KiB default limit; it fails on oversized or unverified input instead of
+publishing a partial index. No source chunk manifest is accepted for belief builds.
+
+Recall defaults to active/disputed/completed current heads, full text plus
+attribution, basis, scope, validity dates and correction refs. Use `Evidence(ref)`
+for citations. Position/distance is unknown in this version; historical mode,
+non-belief kinds and continuation are rejected. Output budgets count serialized
+item UTF-8 bytes including metadata: defaults 20 items / 8192 bytes, maxima
+100 / 65536. Up to eight queries of 2 KiB share that budget.
+
+Auto uses dense belief retrieval when a belief-vector generation exists; otherwise
+it uses available lexical/vector belief routes with RRF. Explicit dense-only and
+hybrid RRF are supported; rerank and identifier-priority are rejected for Recall
+in this slice. Source SearchEvidence remains separate. Coverage reports failed,
+unavailable, bounded and lagging routes, and checks canonical access/freshness
+before returning any text. See [retrieval contracts](internal/retrieval/README.md).

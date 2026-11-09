@@ -33,6 +33,9 @@ func (s *Store) putBeliefDocument(ctx context.Context, tx *sql.Tx, auth model.Au
 	if err != nil {
 		return err
 	}
+	if a.fresh == model.FreshnessUnverified {
+		return fmt.Errorf("belief protection unverified: %w", model.ErrConflict)
+	}
 	if a.blocked() {
 		return fmt.Errorf("belief unavailable for indexing: %w", model.ErrDeleted)
 	}

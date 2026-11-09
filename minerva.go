@@ -56,7 +56,7 @@ func WithPolicyGate(g policy.Gate) Option {
 	}
 }
 
-// WithEmbedder injects the embedding adapter used by vector evidence indexes.
+// WithEmbedder injects the embedding adapter used by vector evidence and belief indexes.
 // Without it, lexical and exact evidence search work and the vector route is
 // reported unavailable.
 func WithEmbedder(e embed.Embedder) Option {
@@ -143,8 +143,9 @@ func Open(ctx context.Context, dataDir string, options ...Option) (*Service, err
 }
 
 // New permits explicit substitution of persistence, search, and source adapters.
-// New has no embedder: the evidence index is wired only when repo also
-// implements storage.IndexStore, and then only lexical and exact routes work.
+// New has no embedder: retrieval is wired when repo implements storage.IndexStore.
+// Belief retrieval additionally requires BeliefIndexSource and BeliefStore; without an
+// embedder, lexical routes work and evidence also has its canonical exact route.
 func New(repo storage.Repository, search storage.SearchBackend, blobs storage.BlobStore, adapters ...source.Adapter) (*Service, error) {
 	core, err := app.New(repo, search, blobs, adapters...)
 	if err != nil {

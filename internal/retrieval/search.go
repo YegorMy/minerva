@@ -24,7 +24,14 @@ type route struct {
 }
 
 func (e *Engine) resolve(ctx context.Context, auth model.Auth, space string, kind model.GenerationKind, id string) (r route, err error) {
-	r.status = model.RouteStatus{Name: string(kind), Status: "unavailable", Detail: "no_generation"}
+	name := string(kind)
+	if kind == model.GenerationBeliefLexical {
+		name = "lexical"
+	}
+	if kind == model.GenerationBeliefVector {
+		name = "vector"
+	}
+	r.status = model.RouteStatus{Name: name, Status: "unavailable", Detail: "no_generation"}
 	if e.store == nil {
 		return r, nil
 	}
@@ -54,12 +61,17 @@ func (e *Engine) resolve(ctx context.Context, auth model.Auth, space string, kin
 	r.status.GenerationID = gen.ID
 	r.status.CorpusWatermark = gen.CorpusWatermark
 	r.status.ControlWatermark = gen.ControlWatermark
-	if kind == model.GenerationLexical {
+	r.status.MemoryWatermark = gen.MemoryWatermark
+	if kind == model.GenerationLexical || kind == model.GenerationBeliefLexical {
 		r.status.ProfileID = gen.ProjectionProfileID
 		var p model.ProjectionProfile
 		p, err = e.store.OpenProjectionProfile(ctx, auth, space, gen.ProjectionProfileID)
 		if err == nil {
-			r.projector, err = NewProjector(p)
+			if kind == model.GenerationBeliefLexical {
+				r.projector, err = newBeliefProjector(p)
+			} else {
+				r.projector, err = NewProjector(p)
+			}
 			if err == nil && r.projector.profile.ID != gen.ProjectionProfileID {
 				err = model.ErrInvalid
 			}
@@ -71,6 +83,16 @@ func (e *Engine) resolve(ctx context.Context, auth model.Auth, space string, kin
 			err = r.embedding.Validate()
 			if err == nil && model.EmbeddingProfileID(r.embedding) != gen.EmbeddingProfileID {
 				err = model.ErrInvalid
+			}
+		}
+		if err == nil && kind == model.GenerationBeliefVector {
+			var p model.ProjectionProfile
+			p, err = e.store.OpenProjectionProfile(ctx, auth, space, gen.ProjectionProfileID)
+			if err == nil {
+				r.projector, err = newBeliefProjector(p)
+				if err == nil && r.projector.profile.ID != gen.ProjectionProfileID {
+					err = model.ErrInvalid
+				}
 			}
 		}
 		if err == nil {
