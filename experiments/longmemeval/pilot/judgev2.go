@@ -102,6 +102,9 @@ type V2Entry struct {
 	QuestionSHA256   string  `json:"question_sha256,omitempty"`
 	GoldSHA256       string  `json:"gold_sha256,omitempty"` // FormatGold output
 	PromptID         string  `json:"prompt_id,omitempty"`
+	// OldOutcome is the parent judge's outcome for the key (yes, no, or its non-parsed state; missing
+	// when it has no record): the pinned baseline of every old/new comparison.
+	OldOutcome string `json:"old_outcome"`
 }
 
 // V2Snapshot is the immutable evidence of the parent run a judge v2 run is bound to.
@@ -110,7 +113,8 @@ type V2Snapshot struct {
 	ParentManifestSHA256 string            `json:"parent_manifest_sha256"`
 	ParentReportSHA256   string            `json:"parent_report_sha256"`
 	AnswerJournals       map[string]string `json:"answer_journal_sha256"` // cell name -> sha256 of its answer journal bytes
-	Entries              []V2Entry         `json:"entries"`               // sorted by key
+	OldJudgeJournal      string            `json:"old_judge_journal_sha256"`
+	Entries              []V2Entry         `json:"entries"` // sorted by key
 }
 
 // Eligible counts the entries with an accepted answer.
@@ -142,6 +146,9 @@ func (s V2Snapshot) Validate() error {
 	if s.ParentManifestSHA256 == "" || s.ParentReportSHA256 == "" || len(s.AnswerJournals) == 0 {
 		return errors.New("judge v2 snapshot: parent manifest, report and answer journal hashes are required")
 	}
+	if s.OldJudgeJournal == "" {
+		return errors.New("judge v2 snapshot: the old judge journal pin is required")
+	}
 	for c, h := range s.AnswerJournals {
 		if c == "" || h == "" {
 			return errors.New("judge v2 snapshot: empty journal pin")
@@ -158,6 +165,9 @@ func (s V2Snapshot) Validate() error {
 		seen[e.Key] = true
 		if i > 0 && s.Entries[i-1].Key.String() >= e.Key.String() {
 			return errors.New("judge v2 snapshot: entries must be sorted by key")
+		}
+		if e.OldOutcome == "" {
+			return fmt.Errorf("judge v2 snapshot: key %s lacks its old judge outcome", e.Key)
 		}
 		full := e.ParentTask != "" && e.ParentAttempt >= 1 && e.ParentAttemptID != "" && e.HypothesisSHA256 != "" &&
 			e.QuestionSHA256 != "" && e.GoldSHA256 != "" && e.PromptID != ""

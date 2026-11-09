@@ -158,6 +158,9 @@ func (r V2Record) Validate() error {
 	if n > 0 {
 		last = r.Attempts[n-1]
 	}
+	if r.State != pilot.StateOk && n > 0 && last.Received && (last.Parsed == pilot.VerdictYes || last.Parsed == pilot.VerdictNo) {
+		return fmt.Errorf("judge v2 record %s: a parsed %s verdict is hidden under state %q", r.Key, last.Parsed, r.State)
+	}
 	switch r.State {
 	case pilot.StateOk:
 		if n == 0 || !last.Received || (last.Parsed != pilot.VerdictYes && last.Parsed != pilot.VerdictNo) || r.Verdict != last.Parsed || r.StopReason != "" || r.RawVerdict != last.RawVerdict {

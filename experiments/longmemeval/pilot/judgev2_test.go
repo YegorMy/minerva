@@ -51,10 +51,10 @@ func TestJudgeV2ProtocolFailureIsOnlyConfirmedProtocolCodes(t *testing.T) {
 
 func v2Snap() V2Snapshot {
 	k := func(c string) CellKey { return CellKey{Case: c, Representation: Raw} }
-	s := V2Snapshot{Schema: JudgeV2SnapshotSchema, ParentManifestSHA256: "pm", ParentReportSHA256: "pr", AnswerJournals: map[string]string{"raw": "h"},
+	s := V2Snapshot{Schema: JudgeV2SnapshotSchema, ParentManifestSHA256: "pm", ParentReportSHA256: "pr", AnswerJournals: map[string]string{"raw": "h"}, OldJudgeJournal: "oj",
 		Entries: []V2Entry{
-			{Key: k("a"), Eligible: true, ParentTask: "t", ParentAttempt: 1, ParentAttemptID: "x", HypothesisSHA256: "h", QuestionSHA256: "q", GoldSHA256: "g", PromptID: PromptDefault},
-			{Key: k("b"), PromptID: PromptDefault},
+			{Key: k("a"), Eligible: true, ParentTask: "t", ParentAttempt: 1, ParentAttemptID: "x", HypothesisSHA256: "h", QuestionSHA256: "q", GoldSHA256: "g", PromptID: PromptDefault, OldOutcome: "yes"},
+			{Key: k("b"), PromptID: PromptDefault, OldOutcome: "unrun"},
 		}}
 	s.SortEntries()
 	return s
@@ -74,6 +74,8 @@ func TestV2SnapshotValidation(t *testing.T) {
 		"unsorted":             func(s *V2Snapshot) { s.Entries[0], s.Entries[1] = s.Entries[1], s.Entries[0] },
 		"no journal pins":      func(s *V2Snapshot) { s.AnswerJournals = nil },
 		"wrong schema":         func(s *V2Snapshot) { s.Schema = "x" },
+		"no old journal pin":   func(s *V2Snapshot) { s.OldJudgeJournal = "" },
+		"no old outcome":       func(s *V2Snapshot) { s.Entries[0].OldOutcome = "" },
 	} {
 		s := v2Snap()
 		mut(&s)

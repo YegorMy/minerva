@@ -1,6 +1,7 @@
 package pilotrun
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -47,13 +48,30 @@ func (e *Env) BuildV2Snapshot(parentReportSHA string) (pilot.V2Snapshot, error) 
 		}
 		s.AnswerJournals[cellName(c)] = h
 	}
+	if b, err := os.ReadFile(filepath.Join(e.judgeDir(), journalName)); err == nil || os.IsNotExist(err) {
+		s.OldJudgeJournal = sha(b)
+	} else {
+		return s, err
+	}
+	olds, err := e.JudgeRecords()
+	if err != nil {
+		return s, err
+	}
+	oldBy := map[pilot.CellKey]string{}
+	for _, r := range olds {
+		oldBy[r.Key] = oldOutcome(r)
+	}
 	rows, recs, err := e.AnswerRows()
 	if err != nil {
 		return s, err
 	}
 	views := map[pilot.Cell]map[string]*TaskView{}
 	for _, r := range rows {
-		ent := pilot.V2Entry{Key: r.Key}
+		old := oldBy[r.Key]
+		if old == "" {
+			old = string(pilot.StateMissing)
+		}
+		ent := pilot.V2Entry{Key: r.Key, OldOutcome: old}
 		pi, ok := e.Private[r.Key.Case]
 		if !ok {
 			return s, fmt.Errorf("case %s has no private row", r.Key.Case)
@@ -84,7 +102,7 @@ func (e *Env) BuildV2Snapshot(parentReportSHA string) (pilot.V2Snapshot, error) 
 			}
 			ent = pilot.V2Entry{Key: r.Key, Eligible: true, ParentTask: task, ParentAttempt: n, ParentAttemptID: aid,
 				HypothesisSHA256: sha([]byte(r.Hypothesis())), QuestionSHA256: sha([]byte(e.CaseIn[r.Key.Case].Question.Question)),
-				GoldSHA256: sha([]byte(pi.Gold)), PromptID: pid}
+				GoldSHA256: sha([]byte(pi.Gold)), PromptID: pid, OldOutcome: old}
 		}
 		s.Entries = append(s.Entries, ent)
 	}
@@ -138,6 +156,12 @@ func (e *Env) VerifyV2Snapshot(s pilot.V2Snapshot, parentReportSHA string) error
 	if err != nil {
 		return err
 	}
+	if s.OldJudgeJournal != live.OldJudgeJournal {
+		return fmt.Errorf("judge v2 snapshot: the parent judge journal changed (old judgments are pinned)")
+	}
+	if err := e.checkParentReportLink(parentReportSHA); err != nil {
+		return err
+	}
 	for i, en := range s.Entries {
 		l := live.Entries[i]
 		switch {
@@ -149,9 +173,45 @@ func (e *Env) VerifyV2Snapshot(s pilot.V2Snapshot, parentReportSHA string) error
 			return fmt.Errorf("judge v2 snapshot: parent task/attempt linkage of %s differs", en.Key)
 		case en.HypothesisSHA256 != l.HypothesisSHA256:
 			return fmt.Errorf("judge v2 snapshot: hypothesis of %s changed", en.Key)
+		case en.OldOutcome != l.OldOutcome:
+			return fmt.Errorf("judge v2 snapshot: the old judgment of %s differs from the pinned baseline", en.Key)
 		case en.QuestionSHA256 != l.QuestionSHA256 || en.GoldSHA256 != l.GoldSHA256 || en.PromptID != l.PromptID:
 			return fmt.Errorf("judge v2 snapshot: question/gold/prompt of %s changed", en.Key)
 		}
+	}
+	return nil
+}
+
+// checkParentReportLink proves the parent report file is the pinned one AND that its overall
+// judge tally is exactly the tally of the old judgments the snapshot pins as the baseline.
+func (e *Env) checkParentReportLink(parentReportSHA string) error {
+	b, err := os.ReadFile(filepath.Join(e.RunRoot, "report", "report.json"))
+	if err != nil {
+		return fmt.Errorf("parent report: %w", err)
+	}
+	if sha(b) != parentReportSHA {
+		return fmt.Errorf("judge v2 snapshot: parent report hash differs")
+	}
+	var rep struct {
+		Overall *Block `json:"overall_all_cells"`
+	}
+	if err := json.Unmarshal(b, &rep); err != nil || rep.Overall == nil {
+		return fmt.Errorf("judge v2 snapshot: the parent report has no overall tally")
+	}
+	keys, err := e.Keys()
+	if err != nil {
+		return err
+	}
+	olds, err := e.JudgeRecords()
+	if err != nil {
+		return err
+	}
+	t, err := pilot.Tally(keys, olds)
+	if err != nil {
+		return err
+	}
+	if rep.Overall.JudgeTally != t {
+		return fmt.Errorf("judge v2 snapshot: the parent report tally differs from the old judgments")
 	}
 	return nil
 }
