@@ -162,7 +162,12 @@ func (s *Store) WriteMemory(ctx context.Context, auth model.Auth, w model.Memory
 	if err != nil {
 		return m, err
 	}
-	m = model.Memory{ID: id, SpaceID: w.SpaceID, Revision: rev, Kind: w.Kind, Status: status, Statement: w.Statement, Refs: w.Refs, Author: auth.Principal, Reason: w.Reason, RecordedAt: time.Now().UTC()}
+	// One normal form: empty evidence is nil in the first response and in every replay.
+	refs := w.Refs
+	if len(refs) == 0 {
+		refs = nil
+	}
+	m = model.Memory{ID: id, SpaceID: w.SpaceID, Revision: rev, Kind: w.Kind, Status: status, Statement: w.Statement, Refs: refs, Author: auth.Principal, Reason: w.Reason, RecordedAt: time.Now().UTC()}
 	body, err := json.Marshal(legacyBeliefBody(m))
 	if err != nil {
 		return m, err
