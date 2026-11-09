@@ -5,13 +5,16 @@
 -- All tables are new and empty on existing stores: no data is moved.
 
 -- Derived bodies are never read by bare sha: access and deletion go through the roots.
+-- The logical artifact identity is (content sha, space, principal, canonical dependency-set digest):
+-- identical bytes produced from different source sets are independent copies, each with its own
+-- closure, roots and tombstone state.
 CREATE TABLE extraction_artifacts (sha256 TEXT NOT NULL, space_id TEXT NOT NULL, principal TEXT NOT NULL, kind TEXT NOT NULL,
   source_deps_sha TEXT NOT NULL DEFAULT '',
   body BLOB, size INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'live',
-  PRIMARY KEY(sha256, space_id, principal));
-CREATE TABLE extraction_artifact_roots (sha256 TEXT NOT NULL, space_id TEXT NOT NULL, principal TEXT NOT NULL,
+  PRIMARY KEY(sha256, space_id, principal, source_deps_sha));
+CREATE TABLE extraction_artifact_roots (sha256 TEXT NOT NULL, space_id TEXT NOT NULL, principal TEXT NOT NULL, source_deps_sha TEXT NOT NULL DEFAULT '',
   root_kind TEXT NOT NULL, root_id TEXT NOT NULL,
-  PRIMARY KEY(sha256, space_id, principal, root_kind, root_id));
+  PRIMARY KEY(sha256, space_id, principal, source_deps_sha, root_kind, root_id));
 CREATE INDEX extraction_roots_root ON extraction_artifact_roots(root_kind, root_id);
 
 -- The ledger policy is pinned at first use; later jobs must present the identical policy.

@@ -95,8 +95,15 @@ func (s *Store) AcquireLease(ctx context.Context, auth model.Auth, jobID, owner 
 				if job.LeaseOwner != owner {
 					return reasoned(model.ErrConflict, model.ReasonLeaseLost)
 				}
-			} else if err := recoverJob(ctx, c, job.ID, now); err != nil {
-				return err
+			} else {
+				if err := recoverJob(ctx, c, job.ID, now); err != nil {
+					return err
+				}
+				// A new ownership term: every dispatch fence granted to the previous term (including the
+				// right to select an accepted result) is invalidated; the new term must ReclaimAccepted.
+				if _, err := c.ExecContext(ctx, "UPDATE extraction_epochs SET claim_seq=claim_seq+1 WHERE claim_job_id=? AND selected_attempt_id IS NULL", job.ID); err != nil {
+					return err
+				}
 			}
 		}
 		_, err = c.ExecContext(ctx, "UPDATE extraction_jobs SET lease_owner=?,lease_expires_at=?,state='leased' WHERE id=?", owner, ts(now.Add(ttl)), jobID)
@@ -246,7 +253,10 @@ func (s *Store) AdmitAndClaim(ctx context.Context, auth model.Auth, jobID string
 		if ep.GuardSHA != "" && ep.GuardSHA != guardSHA {
 			return reasoned(model.ErrConflict, model.ReasonRequestConflict) // the guard is immutable per epoch
 		}
-		if err := releaseOrHold(ctx, c, ep, now); err != nil {
+		if err := releaseOrHold(ctx, c, ep, now, job.ID); err != nil {
+			return err
+		}
+		if err := refuseLiveAccepted(ctx, c, work, ep, job.ID); err != nil {
 			return err
 		}
 		lg, err := loadLedger(ctx, c, job.LedgerID)
@@ -309,7 +319,7 @@ func (s *Store) AdmitAndClaim(ctx context.Context, auth model.Auth, jobID string
 
 // releaseOrHold looks at the unresolved attempt that currently holds the epoch's claim: a live
 // holder keeps it (claim_held); an expired one is recovered to unknown in this transaction.
-func releaseOrHold(ctx context.Context, c querier, ep epochRow, now time.Time) error {
+func releaseOrHold(ctx context.Context, c querier, ep epochRow, now time.Time, self string) error {
 	if ep.ClaimAttempt == "" {
 		return nil
 	}
@@ -317,17 +327,55 @@ func releaseOrHold(ctx context.Context, c querier, ep epochRow, now time.Time) e
 	if err != nil {
 		return err
 	}
-	if prev.Status != "intent" {
+	// An accepted, unselected result is processed under the claim as well: a live holder keeps it
+	// whatever the provider status says. A rejected result (not accepted) holds nothing.
+	pending := prev.Status == "intent" || (prev.Status == "ok" && prev.Accepted && ep.SelectedAttempt == "")
+	if !pending {
 		return nil
 	}
-	holder, err := loadJob(ctx, c, prev.JobID)
+	holderID := prev.JobID
+	if prev.Status != "intent" && ep.ClaimJob != "" {
+		holderID = ep.ClaimJob // a reclaim moves the processing right to another job
+	}
+	holder, err := loadJob(ctx, c, holderID)
 	if err != nil {
 		return err
 	}
 	if holder.live(now) {
+		if prev.Status != "intent" && holder.ID == self {
+			return nil // the live holder itself dispatches again: its own explicit choice
+		}
 		return reasoned(model.ErrConflict, model.ReasonClaimHeld)
 	}
-	return markUnknown(ctx, c, prev, now)
+	if prev.Status == "intent" {
+		return markUnknown(ctx, c, prev, now)
+	}
+	return nil
+}
+
+// refuseLiveAccepted stops a new paid attempt over an accepted, unselected result whose output is
+// still usable unless its own holder dispatches again: that result is recovered with ReclaimAccepted, or explicitly released by its
+// holder with ReleaseAccepted. A result whose output was tombstoned no longer blocks a retry.
+func refuseLiveAccepted(ctx context.Context, c querier, work workRow, ep epochRow, self string) error {
+	if ep.SelectedAttempt != "" || ep.ClaimJob == self {
+		return nil
+	}
+	atts, err := attemptsOf(ctx, c, ep.WorkKey, ep.Epoch)
+	if err != nil {
+		return err
+	}
+	for i := range atts {
+		if atts[i].Status == "ok" && atts[i].Accepted {
+			live, err := acceptedLive(ctx, c, work, ep, &atts[i])
+			if err != nil {
+				return err
+			}
+			if live {
+				return reasoned(model.ErrConflict, model.ReasonClaimHeld)
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Store) LoadWork(ctx context.Context, auth model.Auth, workKey string) (storage.WorkDetail, error) {

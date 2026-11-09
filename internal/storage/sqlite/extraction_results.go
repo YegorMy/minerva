@@ -87,7 +87,7 @@ func (s *Store) AcceptAttemptResult(ctx context.Context, auth model.Auth, res mo
 					return reasoned(model.ErrConflict, model.ReasonRequestConflict)
 				}
 				out = storage.AcceptOutcome{Accepted: att.Accepted, Disposition: model.ReasonCode(att.Disposition), Replayed: true}
-				if out.Disposition != model.ReasonLateUnselected && out.Disposition != model.ReasonDiscardedDup && out.Disposition != model.ReasonSourceTombstoned {
+				if out.Disposition != model.ReasonLateUnselected && out.Disposition != model.ReasonDiscardedDup && out.Disposition != model.ReasonSourceTombstoned && out.Disposition != model.ReasonGuardSourceDenied {
 					out.Disposition = ""
 				}
 				return nil
@@ -120,6 +120,11 @@ func (s *Store) AcceptAttemptResult(ctx context.Context, auth model.Auth, res mo
 			disposition = model.ReasonDiscardedDup
 		case res.Status == "ok":
 			live, err := s.depsLive(ctx, c, auth, work.Space, ep.GuardJSON)
+			if errors.Is(err, model.ErrDenied) {
+				// The attempt was legitimately claimed and its spend is real: account it, publish nothing.
+				disposition = model.ReasonGuardSourceDenied
+				break
+			}
 			if err != nil {
 				return err
 			}
@@ -278,9 +283,13 @@ func (s *Store) SelectOutput(ctx context.Context, auth model.Auth, we model.Work
 		if att.Status != "ok" || !att.Accepted || att.OutputSHA != outputSHA {
 			return model.ErrInvalid
 		}
+		depsSHA, err := guardDepsSHA(ep.GuardJSON)
+		if err != nil {
+			return err
+		}
 		var state string
 		var hasBody int
-		err = c.QueryRowContext(ctx, "SELECT state,body IS NOT NULL FROM extraction_artifacts WHERE sha256=? AND space_id=? AND principal=?", outputSHA, work.Space, work.Principal).Scan(&state, &hasBody)
+		err = c.QueryRowContext(ctx, "SELECT state,body IS NOT NULL FROM extraction_artifacts WHERE sha256=? AND space_id=? AND principal=? AND source_deps_sha=?", outputSHA, work.Space, work.Principal, depsSHA).Scan(&state, &hasBody)
 		if errors.Is(err, sql.ErrNoRows) {
 			return model.ErrNotFound
 		}
@@ -292,7 +301,7 @@ func (s *Store) SelectOutput(ctx context.Context, auth model.Auth, we model.Work
 		}
 		var linked int
 		root := model.EpochRoot(we)
-		if err := c.QueryRowContext(ctx, "SELECT count(*) FROM extraction_artifact_roots WHERE sha256=? AND space_id=? AND principal=? AND root_kind=? AND root_id=?", outputSHA, work.Space, work.Principal, root.Kind, root.ID).Scan(&linked); err != nil {
+		if err := c.QueryRowContext(ctx, "SELECT count(*) FROM extraction_artifact_roots WHERE sha256=? AND space_id=? AND principal=? AND source_deps_sha=? AND root_kind=? AND root_id=?", outputSHA, work.Space, work.Principal, depsSHA, root.Kind, root.ID).Scan(&linked); err != nil {
 			return err
 		}
 		if linked == 0 {
@@ -333,6 +342,18 @@ func (s *Store) SelectOutput(ctx context.Context, auth model.Auth, we model.Work
 		return false, err
 	}
 	return selected, nil
+}
+
+// acceptedLive reports whether the accepted attempt's output copy (identified by its sha and the
+// epoch guard's dependency digest) is still live with a body.
+func acceptedLive(ctx context.Context, c querier, work workRow, ep epochRow, acc *attemptRow) (bool, error) {
+	depsSHA, err := guardDepsSHA(ep.GuardJSON)
+	if err != nil {
+		return false, err
+	}
+	var n int
+	err = c.QueryRowContext(ctx, "SELECT count(*) FROM extraction_artifacts WHERE sha256=? AND space_id=? AND principal=? AND source_deps_sha=? AND state='live' AND body IS NOT NULL", acc.OutputSHA, work.Space, work.Principal, depsSHA).Scan(&n)
+	return n > 0, err
 }
 
 // ReclaimAccepted CAS-reclaims processing of an already accepted, unselected result once the
@@ -387,18 +408,18 @@ func (s *Store) ReclaimAccepted(ctx context.Context, auth model.Auth, jobID stri
 		if acc == nil {
 			return model.ErrConflict // nothing accepted: a new provider attempt is not a reclaim
 		}
-		var live int
-		if err := c.QueryRowContext(ctx, "SELECT count(*) FROM extraction_artifacts WHERE sha256=? AND space_id=? AND principal=? AND state='live' AND body IS NOT NULL", acc.OutputSHA, work.Space, work.Principal).Scan(&live); err != nil {
+		live, err := acceptedLive(ctx, c, work, ep, acc)
+		if err != nil {
 			return err
 		}
-		if live == 0 {
+		if !live {
 			return model.ErrDeleted
 		}
 		if ep.ClaimJob == job.ID && ep.ClaimAttempt == acc.ID {
 			token = model.ClaimToken(ep.ClaimSeq) // already ours: idempotent
 			return nil
 		}
-		if err := releaseOrHold(ctx, c, ep, now); err != nil {
+		if err := releaseOrHold(ctx, c, ep, now, job.ID); err != nil {
 			return err
 		}
 		if ep.ClaimJob != "" && ep.ClaimJob != job.ID {
@@ -418,6 +439,51 @@ func (s *Store) ReclaimAccepted(ctx context.Context, auth model.Auth, jobID stri
 		return nil
 	})
 	return token, err
+}
+
+// ReleaseAccepted is the holder's explicit, checkable release of its processing claim on an
+// accepted, unselected result (for a retry after a schema or guard failure). It requires the live
+// holder job and the current fence; the accepted result stops counting as accepted, the fence is
+// bumped and the claim cleared, so a retry or new epoch may follow. Anything else is refused.
+func (s *Store) ReleaseAccepted(ctx context.Context, auth model.Auth, jobID string, we model.WorkEpoch, fence model.ClaimToken) error {
+	if err := we.Validate(); err != nil {
+		return err
+	}
+	return s.txn(ctx, "release_accepted", func(c querier) error {
+		job, err := s.authJob(ctx, c, auth, jobID, true)
+		if err != nil {
+			return err
+		}
+		if !job.live(time.Now()) {
+			return reasoned(model.ErrConflict, model.ReasonLeaseLost)
+		}
+		work, err := loadWork(ctx, c, we.WorkKey)
+		if err != nil {
+			return err
+		}
+		if we.Epoch != work.CurrentEpoch {
+			return stale(model.ReasonSupersededEpoch)
+		}
+		ep, err := loadEpoch(ctx, c, we.WorkKey, we.Epoch)
+		if err != nil {
+			return err
+		}
+		if ep.SelectedAttempt != "" {
+			return reasoned(model.ErrConflict, model.ReasonReuseCompleted)
+		}
+		if ep.ClaimJob != job.ID || ep.ClaimSeq != int64(fence) {
+			return stale(model.ReasonFenceLost)
+		}
+		res, err := c.ExecContext(ctx, "UPDATE extraction_attempts SET accepted=0,disposition=? WHERE work_key=? AND epoch=? AND status='ok' AND accepted=1", string(model.ReasonClaimReleased), we.WorkKey, we.Epoch)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return model.ErrConflict // nothing accepted to release
+		}
+		_, err = c.ExecContext(ctx, "UPDATE extraction_epochs SET claim_seq=claim_seq+1,claim_job_id=NULL,claim_attempt_id=NULL,state='open' WHERE work_key=? AND epoch=? AND claim_seq=?", we.WorkKey, we.Epoch, ep.ClaimSeq)
+		return err
+	})
 }
 
 // retryReasons are the stale/guard reasons that may start an explicit retry epoch.
@@ -452,7 +518,7 @@ func (s *Store) NewEpoch(ctx context.Context, auth model.Auth, workKey string, r
 		if err != nil {
 			return err
 		}
-		if err := releaseOrHold(ctx, c, ep, time.Now()); err != nil {
+		if err := releaseOrHold(ctx, c, ep, time.Now(), ""); err != nil {
 			return err
 		}
 		next := work.CurrentEpoch + 1

@@ -12,7 +12,8 @@ import (
 	"aluna/minerva/policy"
 )
 
-// Derived bodies (outputs, guards) are content-addressed and keyed by (sha, space, principal).
+// Derived bodies (outputs, guards) are logical artifacts keyed by (sha, space, principal, source
+// dependency-set digest): identical bytes from different source sets are independent copies.
 // They are readable only through a root the caller owns, and only while EVERY recorded source
 // event dependency is still live and readable by the caller (AND semantics). Deleting any one
 // source event tombstones the body (applyDeletion calls tombstoneDerived); hashes and sizes stay.
@@ -161,9 +162,9 @@ func (s *Store) putArtifactTx(ctx context.Context, c querier, auth model.Auth, b
 		}
 	}
 	depsSHA := b.SourceDepsSHA256()
-	var kind, existingDeps, state string
+	var kind, state string
 	var size int64
-	err = c.QueryRowContext(ctx, "SELECT kind,source_deps_sha,state,size FROM extraction_artifacts WHERE sha256=? AND space_id=? AND principal=?", b.SHA256, b.SpaceID, b.Principal).Scan(&kind, &existingDeps, &state, &size)
+	err = c.QueryRowContext(ctx, "SELECT kind,state,size FROM extraction_artifacts WHERE sha256=? AND space_id=? AND principal=? AND source_deps_sha=?", b.SHA256, b.SpaceID, b.Principal, depsSHA).Scan(&kind, &state, &size)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if _, err := c.ExecContext(ctx, "INSERT INTO extraction_artifacts(sha256,space_id,principal,kind,source_deps_sha,body,size,state) VALUES(?,?,?,?,?,?,?,'live')",
@@ -176,16 +177,16 @@ func (s *Store) putArtifactTx(ctx context.Context, c querier, auth model.Auth, b
 		if state != "live" {
 			return model.ErrDeleted
 		}
-		if kind != b.Kind || existingDeps != depsSHA || size != int64(len(b.Body)) {
+		if kind != b.Kind || size != int64(len(b.Body)) {
 			return model.ErrConflict
 		}
 	}
 	for _, d := range b.SourceDeps {
-		if _, err := c.ExecContext(ctx, "INSERT OR IGNORE INTO extraction_artifact_roots(sha256,space_id,principal,root_kind,root_id) VALUES(?,?,?,?,?)", b.SHA256, b.SpaceID, b.Principal, d.Kind, d.ID); err != nil {
+		if _, err := c.ExecContext(ctx, "INSERT OR IGNORE INTO extraction_artifact_roots(sha256,space_id,principal,source_deps_sha,root_kind,root_id) VALUES(?,?,?,?,?,?)", b.SHA256, b.SpaceID, b.Principal, depsSHA, d.Kind, d.ID); err != nil {
 			return err
 		}
 	}
-	_, err = c.ExecContext(ctx, "INSERT OR IGNORE INTO extraction_artifact_roots(sha256,space_id,principal,root_kind,root_id) VALUES(?,?,?,?,?)", b.SHA256, b.SpaceID, b.Principal, root.Kind, root.ID)
+	_, err = c.ExecContext(ctx, "INSERT OR IGNORE INTO extraction_artifact_roots(sha256,space_id,principal,source_deps_sha,root_kind,root_id) VALUES(?,?,?,?,?,?)", b.SHA256, b.SpaceID, b.Principal, depsSHA, root.Kind, root.ID)
 	return err
 }
 
@@ -200,8 +201,8 @@ func (s *Store) ReadArtifact(ctx context.Context, auth model.Auth, sha256 string
 	var body []byte
 	err := s.snapshot(ctx, func(c querier) error {
 		rows, err := c.QueryContext(ctx, `SELECT a.space_id,a.source_deps_sha,a.state,a.body FROM extraction_artifacts a
- WHERE a.sha256=? AND a.principal=? AND EXISTS(SELECT 1 FROM extraction_artifact_roots r WHERE r.sha256=a.sha256 AND r.space_id=a.space_id AND r.principal=a.principal AND r.root_kind=? AND r.root_id=?)
- ORDER BY a.space_id`, sha256, auth.Principal, root.Kind, root.ID)
+ WHERE a.sha256=? AND a.principal=? AND EXISTS(SELECT 1 FROM extraction_artifact_roots r WHERE r.sha256=a.sha256 AND r.space_id=a.space_id AND r.principal=a.principal AND r.source_deps_sha=a.source_deps_sha AND r.root_kind=? AND r.root_id=?)
+ ORDER BY a.space_id,a.source_deps_sha`, sha256, auth.Principal, root.Kind, root.ID)
 		if err != nil {
 			return err
 		}
@@ -237,7 +238,7 @@ func (s *Store) ReadArtifact(ctx context.Context, auth model.Auth, sha256 string
 		if chosen.state != "live" {
 			return model.ErrDeleted
 		}
-		drows, err := c.QueryContext(ctx, "SELECT root_id FROM extraction_artifact_roots WHERE sha256=? AND space_id=? AND principal=? AND root_kind='source_event' ORDER BY root_id", sha256, chosen.space, auth.Principal)
+		drows, err := c.QueryContext(ctx, "SELECT root_id FROM extraction_artifact_roots WHERE sha256=? AND space_id=? AND principal=? AND source_deps_sha=? AND root_kind='source_event' ORDER BY root_id", sha256, chosen.space, auth.Principal, chosen.depsSHA)
 		if err != nil {
 			return err
 		}
@@ -280,9 +281,23 @@ func (s *Store) ReadArtifact(ctx context.Context, auth model.Auth, sha256 string
 func tombstoneDerived(ctx context.Context, q querier, events []string) error {
 	for _, id := range events {
 		if _, err := q.ExecContext(ctx, `UPDATE extraction_artifacts SET body=NULL,state='tombstoned' WHERE state<>'tombstoned' AND EXISTS(
- SELECT 1 FROM extraction_artifact_roots r WHERE r.sha256=extraction_artifacts.sha256 AND r.space_id=extraction_artifacts.space_id AND r.principal=extraction_artifacts.principal AND r.root_kind='source_event' AND r.root_id=?)`, id); err != nil {
+ SELECT 1 FROM extraction_artifact_roots r WHERE r.sha256=extraction_artifacts.sha256 AND r.space_id=extraction_artifacts.space_id AND r.principal=extraction_artifacts.principal AND r.source_deps_sha=extraction_artifacts.source_deps_sha AND r.root_kind='source_event' AND r.root_id=?)`, id); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// guardDepsSHA is the dependency-set digest of an epoch's guard: the second half of the logical
+// identity of every artifact produced under that guard.
+func guardDepsSHA(guardJSON string) (string, error) {
+	ids, err := guardClosure(guardJSON)
+	if err != nil {
+		return "", err
+	}
+	b := model.ArtifactBlob{}
+	for _, id := range ids {
+		b.SourceDeps = append(b.SourceDeps, model.ArtifactRoot{Kind: "source_event", ID: id})
+	}
+	return b.SourceDepsSHA256(), nil
 }

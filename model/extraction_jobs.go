@@ -10,6 +10,7 @@ const (
 	ReasonLedgerPolicyMismatch ReasonCode = "ledger_policy_mismatch"
 	ReasonBudgetInvalid        ReasonCode = "budget_invalid"
 	ReasonClaimHeld            ReasonCode = "claim_held"
+	ReasonClaimReleased        ReasonCode = "claim_released" // the holder explicitly released an accepted, unselected result
 )
 
 // ReasonError attaches a durable reason code to one of the error classes (ErrDenied,
