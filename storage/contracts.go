@@ -69,19 +69,21 @@ type DeleteReceipt struct {
 // a substitute. Mutations pass policy.IndexRebuild (owner); queries pass policy.SourceSearch;
 // the host gate still applies. Transactions are short and never span embedding calls.
 //
-// Belief kinds (RFC-014 §9 R4; NOT IMPLEMENTED YET, M1a.2; current implementations reject
-// model.GenerationBeliefLexical and model.GenerationBeliefVector). Signatures stay as they are;
-// once implemented, the contract extends as follows:
+// Belief kinds (RFC-014 §9 R4; model.GenerationBeliefLexical and model.GenerationBeliefVector).
+// The signatures are shared with the source kinds; the belief kinds behave as follows:
 //   - BeginGeneration, PutDocuments, PutVectors, PublishGeneration, QueryLexical, QueryVectors and
 //     DeleteGeneration accept the belief kinds.
-//   - PutDocuments for a belief kind does not require SourceSpans: it validates the exact belief
-//     revision named by IndexDocument.Memory and its accessibility (same space, not quarantined,
-//     inherited roots readable by the caller) and stores the target and roots in migration 005.
+//   - PutDocuments for a belief kind does not require SourceSpans: it validates, inside the write
+//     transaction, the exact belief revision named by IndexDocument.Memory (it must be the current
+//     head, in the same space, not quarantined or deleted) and recomputes the canonical evidence
+//     closure of the belief. The supplied Roots must equal that closure and never grant access.
+//     Target and roots are stored for purging.
 //   - QueryLexical and QueryVectors route by the generation's kind and return DocHit.Memory
-//     (the exact indexed revision) instead of Spans.
+//     (the exact indexed revision) without Spans.
 //   - Publishing a belief generation checks the memory and control watermarks taken at Begin,
 //     the seal and the CAS on the active generation in one transaction.
-//   - Source generations keep their current semantics; a Remember does not force a source rebuild.
+//   - Deletion purges belief documents by their target belief and by their inherited roots.
+//   - Source generations keep their semantics; a Remember does not force a source rebuild.
 type IndexStore interface {
 	// ScanSources reads one keyset batch of current event revisions of space in a single short
 	// read transaction together with both watermarks. An event larger than lim.MaxBytes is
@@ -141,7 +143,7 @@ type IndexStore interface {
 }
 
 // BeliefStore is the storage seam for beliefs and corrections (RFC-014). It is separate from
-// Repository: nothing implements it until M1a.1. Policy: MemoryWrite for Remember and Revise;
+// Repository. Policy: MemoryWrite for Remember and Revise;
 // MemoryHistory for OpenMemory, Evidence and BeliefHistory; quotes additionally pass SourceRead.
 // Premises, supersedes, targets and evidence must lie in the same space as the write.
 //
@@ -181,8 +183,7 @@ type BeliefStore interface {
 	BeliefHistory(ctx context.Context, auth model.Auth, id string) ([]model.Belief, error)
 }
 
-// BeliefWriter is the canonical write half of BeliefStore (M1a.1b): Remember and Revise. The
-// SQLite store implements this half only; the read half arrives in M1a.1c.
+// BeliefWriter is the canonical write half of BeliefStore (M1a.1b): Remember and Revise.
 type BeliefWriter interface {
 	// Remember writes one belief revision with CAS on ExpectedRevision (a CAS failure is a
 	// *model.ConflictError carrying the current head) and idempotency on (principal, RequestID):
@@ -196,7 +197,7 @@ type BeliefWriter interface {
 	Revise(ctx context.Context, auth model.Auth, r model.ReviseRequest) (model.CorrectionReceipt, error)
 }
 
-// BeliefIndexSource feeds the belief index (M1a.2). It is separate from IndexStore.
+// BeliefIndexSource feeds the belief index. It is separate from IndexStore.
 type BeliefIndexSource interface {
 	// ScanBeliefs reads one keyset batch of current heads of space (never quarantined) together
 	// with the memory and control watermarks in a single short read transaction. Items carry the

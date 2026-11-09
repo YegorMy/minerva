@@ -7,9 +7,8 @@ import (
 	"unicode/utf8"
 )
 
-// Recall types. The fields of RecallRequest, RecallItem and RecallResult are owned by the
-// retrieval architect (Sol) and may change in M1a.2; this file fixes the checkpoint shape of
-// RFC-014 §9. Coverage and limits reuse the evidence search types of index.go.
+// Recall types (RFC-014 §9) for recall over current canonical beliefs. Coverage and limits
+// reuse the evidence search types of index.go.
 //
 // The budget unit is utf8-bytes@1 (AppliedLimits.Tokenizer) over the serialized emitted
 // items, metadata included, not over Statement alone. Several queries share one output budget.
@@ -27,11 +26,13 @@ const (
 // RecallBudgetUnit is the unit of MaxTokens and AppliedLimits for recall.
 const RecallBudgetUnit = "utf8-bytes@1"
 
-// RecallKindBelief is the only recall kind in M1a.
+// RecallKindBelief is the only recall kind supported in v1.
 const RecallKindBelief = "belief"
 
 // RecallRequest asks for memory items. v1 supports the global route, mode current and
-// kind belief only. Zero MaxItems and MaxTokens mean the defaults (see Normalize).
+// kind belief only, over belief index generations. Strategy may be auto-v1, dense-only-v1 or
+// hybrid-rrf-v1; other strategies (rerank, identifier priority) fail with ErrInvalid at recall.
+// Zero MaxItems and MaxTokens mean the defaults (see Normalize).
 type RecallRequest struct {
 	SpaceID           string         `json:"space_id"`
 	Queries           []string       `json:"queries"`
@@ -147,7 +148,7 @@ type RecallItem struct {
 	Corrections   []MemoryRef `json:"corrections,omitempty"`
 }
 
-// RecallResult is one page of recall. Status: matches|no_matches_in_searched_slice|
+// RecallResult is the single page of recall; paging is unsupported and Coverage.NoContinuation says so. Status: matches|no_matches_in_searched_slice|
 // partial_index|budget_exhausted|route_failed; hits win over partial failures, which go to Coverage.
 type RecallResult struct {
 	Status   string         `json:"status"`

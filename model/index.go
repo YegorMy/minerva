@@ -191,7 +191,7 @@ const (
 	GenerationLexical GenerationKind = "lexical"
 	GenerationVector  GenerationKind = "vector"
 	// Belief kinds index memory targets, never source spans; the two families are not mixed
-	// in one generation. The evidence IndexStore does not support them yet and rejects them.
+	// in one generation. IndexStore stores them and returns hits with DocHit.Memory.
 	GenerationBeliefLexical GenerationKind = "belief_lexical"
 	GenerationBeliefVector  GenerationKind = "belief_vector"
 )
