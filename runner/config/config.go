@@ -250,9 +250,7 @@ func New(s Settings, o Options) (runner.Backend, error) {
 // newCLI builds a CLI backend. It runs the pinned "--version" probe (one short process) but
 // sends no text. The hosted guard has already passed.
 func newCLI(s Settings) (runner.Backend, error) {
-	timeout, _ := s.cliTimeout()
-	cc := common.Config{Bin: s.BinaryPath, Model: s.Model, ModelRevision: s.ModelRevision,
-		AllowHosted: true, SchemaMode: s.SchemaMode, Timeout: timeout}
+	cc := cliConfig(s)
 	ctx := context.Background()
 	switch s.Provider {
 	case ProviderClaudeCLI:
@@ -262,4 +260,22 @@ func newCLI(s Settings) (runner.Backend, error) {
 	default:
 		return opencode.New(ctx, opencode.Config{Config: cc})
 	}
+}
+
+func cliConfig(s Settings) common.Config {
+	timeout, _ := s.cliTimeout()
+	return common.Config{Bin: s.BinaryPath, Model: s.Model, ModelRevision: s.ModelRevision,
+		AllowHosted: true, SchemaMode: s.SchemaMode, Timeout: timeout}
+}
+
+// ClaudeCLIProfile is the profile New reports for claude-cli settings, derived from the settings
+// and the adapter pins alone. It starts no process and needs no client binary or credentials.
+func ClaudeCLIProfile(s Settings) (runner.Profile, error) {
+	if err := s.Validate(); err != nil {
+		return runner.Profile{}, err
+	}
+	if s.Provider != ProviderClaudeCLI {
+		return runner.Profile{}, fmt.Errorf("config: settings provider %q is not %s", s.Provider, ProviderClaudeCLI)
+	}
+	return claude.ProfileFor(claude.Config{Config: cliConfig(s)})
 }

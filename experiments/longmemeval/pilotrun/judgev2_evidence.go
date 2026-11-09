@@ -95,9 +95,6 @@ func (v *JudgeV2) evidence() ([]v2Item, string, string, error) {
 	if err := v.checkLedgerBinding(); err != nil {
 		return nil, "", "", err
 	}
-	if err := v.checkRootAndJournal(msha, ssha); err != nil {
-		return nil, "", "", err
-	}
 	rows, _, err := p.AnswerRows()
 	if err != nil {
 		return nil, "", "", err
@@ -115,6 +112,9 @@ func (v *JudgeV2) evidence() ([]v2Item, string, string, error) {
 		b := BlindID(p.BlindSeed, en.Key)
 		items = append(items, v2Item{Entry: en, Blind: b, Req: pilot.JudgeRequest{BlindID: b, PromptID: en.PromptID,
 			Question: p.CaseIn[en.Key.Case].Question.Question, Gold: pi.Gold, Hypothesis: byKey[en.Key].Hypothesis()}})
+	}
+	if err := v.checkRootAndJournal(msha, ssha, items); err != nil {
+		return nil, "", "", err
 	}
 	return items, msha, ssha, nil
 }
@@ -160,7 +160,7 @@ func (v *JudgeV2) checkLedgerBinding() error {
 // checkRootAndJournal verifies the root descriptor (when the root has one) and that the v2 journal
 // holds only the tasks of the eligible keys, each within the attempt limit. A journal without a
 // descriptor is unbound evidence and refused. A root that never started is valid.
-func (v *JudgeV2) checkRootAndJournal(msha, ssha string) error {
+func (v *JudgeV2) checkRootAndJournal(msha, ssha string, items []v2Item) error {
 	want, err := v.wantDescriptor(msha, ssha)
 	if err != nil {
 		return err
@@ -186,12 +186,24 @@ func (v *JudgeV2) checkRootAndJournal(msha, ssha string) error {
 			blinds[BlindID(v.Parent.BlindSeed, en.Key)] = true
 		}
 	}
+	// the expected request/task identity of every eligible task, built exactly as Run builds it
+	tasks, err := v.expectedTasks(items)
+	if err != nil {
+		return err
+	}
+	wantIdent := map[string]string{}
+	for _, t := range tasks {
+		wantIdent[t.ID] = t.Identity
+	}
 	for id, tv := range views {
 		if !hasDesc {
 			return errors.New("judge v2: the root holds a journal but no run descriptor")
 		}
 		if !blinds[id] {
 			return errors.New("judge v2: the v2 journal holds a task that is not an eligible scheduled key")
+		}
+		if tv.Identity != "" && tv.Identity != wantIdent[id] {
+			return errors.New("judge v2: a journal task differs from the expected v2 request identity (another judge or request)")
 		}
 		if len(tv.Attempts) > v.M.MaxAttempts {
 			return fmt.Errorf("judge v2: a journal task has %d attempts, above the limit %d", len(tv.Attempts), v.M.MaxAttempts)

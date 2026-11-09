@@ -46,10 +46,23 @@ func New(ctx context.Context, cfg Config) (*Backend, error) {
 	if err := common.PinVersion(ctx, cfg.Config, ClientVersion); err != nil {
 		return nil, err
 	}
-	return &Backend{cfg: cfg, profile: common.BuildProfile(cfg.Config, common.Identity{
+	return &Backend{cfg: cfg, profile: profileOf(cfg)}, nil
+}
+
+func profileOf(cfg Config) runner.Profile {
+	return common.BuildProfile(cfg.Config, common.Identity{
 		Kind: Kind, Short: "claude", AdapterName: AdapterName, AdapterRev: AdapterRevision,
 		Client: ClientVersion, Isolation: IsolationProfile, SchemaMode: cfg.Mode(),
-	})}, nil
+	})
+}
+
+// ProfileFor returns the profile New would report for cfg, from the pins alone: it validates cfg
+// but runs no process, so it needs no client binary and no credentials.
+func ProfileFor(cfg Config) (runner.Profile, error) {
+	if err := cfg.Validate(); err != nil {
+		return runner.Profile{}, err
+	}
+	return profileOf(cfg), nil
 }
 
 // Profile implements runner.Backend.

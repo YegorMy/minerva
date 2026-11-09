@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"syscall"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"aluna/minerva/experiments/e1/artifact"
 	"aluna/minerva/experiments/longmemeval/pilot"
 	"aluna/minerva/runner"
+	runnerconfig "aluna/minerva/runner/config"
 )
 
 // V2RootSchema is the schema of the immutable judge v2 run-root descriptor.
@@ -70,6 +72,12 @@ func (v *JudgeV2) Preflight() ([]v2Item, string, error) {
 	}
 	if err := v.Parent.checkProfile(prof, v.Backend, v.Parent.Settings[prof.ID]); err != nil {
 		return nil, "", fmt.Errorf("judge v2: actual judge backend: %w", err)
+	}
+	// the task identities embed the backend profile: the actual one must be the pinned one
+	if bp, err := v.expectedProfile(); err != nil {
+		return nil, "", err
+	} else if !reflect.DeepEqual(bp, v.Backend.Profile()) {
+		return nil, "", errors.New("judge v2: the actual judge backend profile differs from the profile the pinned settings produce")
 	}
 	return items, msha, nil
 }
@@ -154,22 +162,9 @@ func (v *JudgeV2) Run(ctx context.Context) (RunReport, error) {
 	runID, _ := artifact.HashArray("lme-judge-v2-run/1", msha)
 	ex := &Exec{Stage: v.M.Stage, RunID: runID[:32], Dir: v.dir(), Backend: v.Backend, Ledger: v.Parent.Ledger, Workers: v.M.Concurrency,
 		Timeout: time.Duration(v.M.TimeoutSeconds) * time.Second, Backoff: v.Backoff, Provider: "anthropic", Model: prof.Model, MaxCalls: v.M.MaxCalls}
-	var tasks []CallTask
-	for _, it := range items {
-		req, ident, err := JudgeCallRequestV2(it.Req)
-		if err != nil {
-			return RunReport{}, err
-		}
-		probe := req
-		probe.AttemptID = "identity"
-		fp, err := runner.Fingerprint(probe, v.Backend.Profile())
-		if err != nil {
-			return RunReport{}, err
-		}
-		if ident, err = artifact.HashArray("lme-judge-task/3", ident, v.M.IdentitySHA256, prof.ID, prof.ProfileSHA256, fp, it.Entry.ParentAttemptID, it.Entry.HypothesisSHA256); err != nil {
-			return RunReport{}, err
-		}
-		tasks = append(tasks, CallTask{ID: it.Blind, Identity: ident, Req: req, Accept: JudgeV2Accept, RetryOn: JudgeV2RetryOn, MaxAttempts: v.M.MaxAttempts})
+	tasks, err := v.expectedTasks(items)
+	if err != nil {
+		return RunReport{}, err
 	}
 	j, err := OpenJournal(ex.Dir)
 	if err != nil {
@@ -177,6 +172,52 @@ func (v *JudgeV2) Run(ctx context.Context) (RunReport, error) {
 	}
 	defer j.Close()
 	return ex.Run(ctx, j, tasks)
+}
+
+// expectedProfile is the judge backend profile the pinned settings produce, derived from the
+// verified settings bytes and the adapter pins alone: no backend, no process, no credentials.
+func (v *JudgeV2) expectedProfile() (runner.Profile, error) {
+	st, err := runnerconfig.Parse(v.Parent.Settings[v.M.ProfileID])
+	if err != nil {
+		return runner.Profile{}, fmt.Errorf("judge v2: judge profile settings: %w", err)
+	}
+	bp, err := runnerconfig.ClaudeCLIProfile(st)
+	if err != nil {
+		return runner.Profile{}, fmt.Errorf("judge v2: judge profile: %w", err)
+	}
+	return bp, nil
+}
+
+// expectedTasks is the single construction of the v2 call tasks (and so of every request/task
+// identity). Run executes exactly these tasks; the read-only evidence check compares the journal
+// with exactly these identities.
+func (v *JudgeV2) expectedTasks(items []v2Item) ([]CallTask, error) {
+	prof, err := v.Parent.profile(v.M.ProfileID)
+	if err != nil {
+		return nil, err
+	}
+	bp, err := v.expectedProfile()
+	if err != nil {
+		return nil, err
+	}
+	var tasks []CallTask
+	for _, it := range items {
+		req, ident, err := JudgeCallRequestV2(it.Req)
+		if err != nil {
+			return nil, err
+		}
+		probe := req
+		probe.AttemptID = "identity"
+		fp, err := runner.Fingerprint(probe, bp)
+		if err != nil {
+			return nil, err
+		}
+		if ident, err = artifact.HashArray("lme-judge-task/3", ident, v.M.IdentitySHA256, prof.ID, prof.ProfileSHA256, fp, it.Entry.ParentAttemptID, it.Entry.HypothesisSHA256); err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, CallTask{ID: it.Blind, Identity: ident, Req: req, Accept: JudgeV2Accept, RetryOn: JudgeV2RetryOn, MaxAttempts: v.M.MaxAttempts})
+	}
+	return tasks, nil
 }
 
 // Records derives the record of every scheduled key from the snapshot and the v2 journal: ok /

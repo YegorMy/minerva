@@ -27,9 +27,15 @@ type fakeBE struct {
 	calls       int
 	reqs        []runner.Request
 	fn          func(n int, req runner.Request) runner.Completion
+	prof        *runner.Profile // when set, the reported profile
 }
 
 func (f *fakeBE) Profile() runner.Profile {
+	if f.prof != nil { // the kind and model fields still override, so mismatch tests keep working
+		p := *f.prof
+		p.Kind, p.Model = f.kind, f.model
+		return p
+	}
 	k := f.kind
 	if k == "" {
 		k = "openai-compatible"

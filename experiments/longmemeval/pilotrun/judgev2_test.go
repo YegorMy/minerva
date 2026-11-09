@@ -13,6 +13,7 @@ import (
 
 	"aluna/minerva/experiments/longmemeval/pilot"
 	"aluna/minerva/runner"
+	runnerconfig "aluna/minerva/runner/config"
 )
 
 const v2HaikuSettings = `{"provider":"claude-cli","binary_path":"/x/bin","model":"haiku","model_revision":"r"}`
@@ -83,6 +84,16 @@ func newV2Fix(t *testing.T, oldCalls int) *v2Fix {
 	be := &fakeBE{kind: "claude-cli", model: "haiku", fn: func(int, runner.Request) runner.Completion {
 		return jsonCompletion(`{"explanation":"ok","verdict":"yes"}`)
 	}}
+	// the actual backend reports the profile the pinned settings produce
+	st, err := runnerconfig.Parse([]byte(v2HaikuSettings))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bp, err := runnerconfig.ClaudeCLIProfile(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	be.prof = &bp
 	f := &v2Fix{e: e, be: be, root: t.TempDir()}
 	f.writeParentReport(t)
 	snap, err := e.BuildV2Snapshot(f.reportSHA)
