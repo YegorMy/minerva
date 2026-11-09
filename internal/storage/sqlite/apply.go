@@ -26,19 +26,14 @@ var _ storage.ApplyStore = (*Store)(nil)
 
 // ---------------------------------------------------------------- mapping seam
 
-// decodeStoredMapping turns the stored mapping body bytes into the mapping outcome and its
-// accepted members. TODO(phase B): replaced by model.DecodeMappingBody; the provisional shape
-// below is what mappingBodyBytes in the tests writes.
-var decodeStoredMapping = func(body []byte) (string, []model.PlanMember, error) {
-	var b struct {
-		Version string             `json:"version"`
-		Outcome string             `json:"outcome"`
-		Members []model.PlanMember `json:"members"`
+// storedMappingBody decodes the stored mapping body strictly (model.DecodeMappingBody): version,
+// shape and the Members/Dispositions/Outcome consistency are enforced there.
+func storedMappingBody(raw []byte) (model.MappingBody, error) {
+	b, err := model.DecodeMappingBody(raw)
+	if err != nil {
+		return b, reasoned(model.ErrConflict, model.ReasonRequestConflict)
 	}
-	if err := json.Unmarshal(body, &b); err != nil || b.Version != "mapping_body/1" {
-		return "", nil, model.ErrConflict
-	}
-	return b.Outcome, b.Members, nil
+	return b, nil
 }
 
 // ---------------------------------------------------------------- rows
@@ -197,14 +192,14 @@ func (s *Store) storedUnitsTx(ctx context.Context, c querier, auth model.Auth, w
 	if err != nil {
 		return nil, err
 	}
-	outcome, members, err := decodeStoredMapping(body)
+	mb, err := storedMappingBody(body)
 	if err != nil {
 		return nil, err
 	}
-	if outcome != m.Outcome {
+	if mb.Outcome != m.Outcome {
 		return nil, model.ErrConflict
 	}
-	us, err := model.LayoutMembers(we, outputSHA, outcome, members)
+	us, err := model.LayoutUnits(we, outputSHA, mb)
 	if err != nil {
 		return nil, reasoned(model.ErrConflict, model.ReasonRequestConflict)
 	}

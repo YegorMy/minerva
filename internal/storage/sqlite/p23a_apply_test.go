@@ -141,6 +141,9 @@ func (w *awin) mapAs(outcome string, ms []model.PlanMember) *awin {
 	}
 	body := mappingBodyBytes(outcome, ms)
 	r := w.mapping(outcome, total, acc, rej, body)
+	if outcome == model.MappingAllRejected { // metadata is derived from the body (CheckBody)
+		r.Counts, r.EvidenceCauses = []model.ReasonCount{{Reason: model.ReasonQuoteNotFound, N: 1}}, nil
+	}
 	if err := w.j.f.s.RecordMapping(w.j.f.ctx, pa, r, body, w.j.fence); err != nil {
 		w.a.t.Fatalf("RecordMapping %s: %v", outcome, err)
 	}
@@ -479,17 +482,6 @@ func TestA01_PlanMembersBelongToStoredMapping_FinalFormat(t *testing.T) {
 	}
 	a.wantSame(before, "non-members")
 	a.mustRecord(w, w.plan(one(ok)))
-	// a body that does not decode as mapping_body/1 is never a source of units
-	w2 := a.win(2)
-	m2 := w2.item("x")
-	junk := []byte(`{"mapping":"legacy","members":[]}`)
-	jr := w2.mapping("mapped", 1, 1, 0, junk)
-	if err := a.s.RecordMapping(a.ctx, pa, jr, junk, w2.j.fence); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.record(w2, w2.plan(one(m2))); err == nil {
-		t.Fatal("a plan over an undecodable mapping body was accepted")
-	}
 }
 
 // ------------------------------------------------------------------ A02

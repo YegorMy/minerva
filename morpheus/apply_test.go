@@ -19,7 +19,7 @@ package morpheus
 //	A03 stale at apply: stale outcome recorded, stops at the first unit,
 //	    never retried                                                        TestB3_ApplyStaleStopsAndIsNotRetried
 //	R3  committed unit is verified by replay: a missing receipt is a hole;
-//	    no recapture is needed                                               TestB3_ApplyCommittedUnitIsVerifiedByReplay
+//	    no intent is rebuilt                                              TestB3_ApplyCommittedUnitIsVerifiedByReplay
 
 import (
 	"context"
@@ -285,11 +285,12 @@ func TestB3_ApplyCommittedUnitIsVerifiedByReplay(t *testing.T) {
 	e := newEnv(t, false)
 	we, gens := e.mappedWindow(0, "good")
 	e.applyOK(e.applier("ap1", e.st), we)
-	// the capture is not needed to verify a committed unit
-	if _, err := e.raw.ExecContext(e.ctx, "DELETE FROM extraction_captures WHERE work_key=?", we.WorkKey); err != nil {
-		t.Fatal(err)
+	// a second run verifies the committed unit by replay (no intent is rebuilt)
+	h := &hookApply{ApplyStore: e.st}
+	e.applyOK(e.applier("ap2", h), we)
+	if h.intents != 0 {
+		t.Fatalf("RecordApplyIntent called %d times for a committed unit", h.intents)
 	}
-	e.applyOK(e.applier("ap2", e.st), we)
 	// a missing receipt is a hole, never "skip + Complete"
 	if _, err := e.raw.ExecContext(e.ctx, "DELETE FROM request_receipts WHERE request_id LIKE 'xa2:%'"); err != nil {
 		t.Fatal(err)
