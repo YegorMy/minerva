@@ -157,6 +157,16 @@ text (build) or query (search) to a remote service and is refused unless you
 pass `--allow-hosted`. As elsewhere, imported text and the index are stored as
 plaintext, so keep the data directory on an encrypted volume.
 
+## G3 source projection
+
+`minerva source project` copies the scoped conversations of a Minerva snapshot into a new source-only store (current revisions of the active-path chain, verbatim; artifacts as hash-only placeholders) and prints a canonical manifest. The snapshot is opened read-only and immutable after a sha256 check and is never modified. `source project verify` recomputes the store hash of a baseline or an execution copy; `source scope` writes disjoint `<split>.ids` files from a split manifest. No model, no network.
+
+```
+minerva source scope --split-manifest ./split-manifest.json --out-dir ./scope --splits dev,cal --expect dev=40,cal=34
+minerva source project --snapshot ./minerva.db --expect-snapshot-sha $SHA --scope-file ./scope/dev.ids --split dev --time-zone Europe/Moscow --out ./g3-dev-store --manifest-out ./g3-dev.manifest.json
+minerva source project verify --store ./g3-dev-store --manifest ./g3-dev.manifest.json
+```
+
 ## Current scope and security
 
 - Supported sources: OpenCode V2 SQLite snapshots (not exports), Codex rollout JSONL, Claude Code JSONL, and the official ChatGPT export (`conversations.json`). Codex metadata databases may be captured but are not interpreted; database-only transcript import is not supported.

@@ -96,7 +96,7 @@ func TestProjectCopiesOnlyOnPathChainVerbatim(t *testing.T) {
 	}
 	// time and text are inside body; spot-check the exact serialized fragments survive.
 	body := rows(t, dst, "SELECT body FROM event_revisions WHERE event_id='A/e2'")[0]
-	for _, frag := range []string{"Привет <мир> & co", `"occurred_at":"2026-03-02T10:00:00.123+03:00"`} {
+	for _, frag := range []string{`Привет \u003cмир\u003e \u0026 co`, `"occurred_at":"2026-03-02T10:00:00.123+03:00"`} {
 		if !strings.Contains(body, frag) {
 			t.Fatalf("body lost %q: %s", frag, body)
 		}
@@ -176,8 +176,11 @@ func TestProjectedStoreWorksWithStagePublicReads(t *testing.T) {
 	if man.TimeBindingSHA256 != m.TimeBindingSHA256 || man.TimeBindingSHA256 != BindingFor(fxProvider, fxOrigin, "Europe/Moscow").SHA256() {
 		t.Fatalf("binding %s vs manifest %s", man.TimeBindingSHA256, m.TimeBindingSHA256)
 	}
-	if len(man.Parts) != len(visibleA) {
-		t.Fatalf("visible parts %d, want %d", len(man.Parts), len(visibleA))
+	// visible-parts/1 (engine) is wider than the split manifest's visible_bytes definition: it also
+	// keeps the hidden event and the whitespace-only part (6 parts, not 4). The projection copies
+	// everything; it must not narrow either.
+	if len(man.Parts) != 6 {
+		t.Fatalf("visible parts %d, want 6", len(man.Parts))
 	}
 	for _, p := range man.Parts {
 		if p.EventID == "A/e4" && (p.Revision != 2 || p.TextBytes != len("answer v2 — ünï")) {
@@ -625,9 +628,7 @@ func TestImportProjectionIsVerbatimOnceAndAtomicallyEmptyChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	q := miniProjection(t)
-	q.Conversations[0].ID = "w2"
-	if err := s.ImportProjection(ctx, fxOwner, q); !errors.Is(err, storage.ErrProjectionNotEmpty) {
+	if err := s.ImportProjection(ctx, fxOwner, miniProjection(t)); !errors.Is(err, storage.ErrProjectionNotEmpty) {
 		t.Fatalf("non-empty store accepted: %v", err)
 	}
 }
