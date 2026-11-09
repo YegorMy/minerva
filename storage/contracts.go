@@ -5,6 +5,7 @@ package storage
 import (
 	"aluna/minerva/model"
 	"context"
+	"time"
 )
 
 type Artifact struct {
@@ -215,4 +216,78 @@ type BeliefIndexSource interface {
 	// current; deleted and quarantined memory is unavailable; an exhausted freshness budget is
 	// unverified (model.ReasonTraversalLimit).
 	FilterCurrentMemory(ctx context.Context, auth model.Auth, space string, refs []model.MemoryRef) ([]model.MemoryCheck, error)
+}
+
+// SourceManifestReader is the read seam of extraction (RFC-014 P2.0 §4.1). Each call is one
+// short read transaction; authorization and SourceRead are checked inside. Declaration only:
+// no implementation exists in P2.0.
+type SourceManifestReader interface {
+	// ListConversationProbes pages the cheap change signals of a space's conversations.
+	ListConversationProbes(ctx context.Context, auth model.Auth, space string, cur string, limit int) ([]model.ConversationProbe, string, error)
+	// ReadManifest returns the manifest without Windows (they are cut by extraction/segment).
+	// denied, gone and tombstoned are a ReadStatus, never an empty manifest; unavailable is a
+	// temporary or incomplete read and is never gone.
+	ReadManifest(ctx context.Context, auth model.Auth, space, conversationID string) (model.SourceManifest, model.ReadStatus, error)
+	// ReadSlice returns the exact bytes of one slice; a PartSHA256 mismatch is
+	// model.ErrConflict (guard_source_changed).
+	ReadSlice(ctx context.Context, auth model.Auth, s model.WindowSlice) ([]byte, error)
+}
+
+// ExtractionStore is the job/work/attempt/apply record seam of extraction (RFC-014 §5.3). It
+// speaks only model types: storage never imports the extraction package. Declaration only:
+// the implementation is P2.1 (migration 006), the CLI P2.4.
+type ExtractionStore interface {
+	// jobs / lease
+	CreateJob(ctx context.Context, auth model.Auth, spec model.JobSpec) (model.JobRecord, error)
+	// AcquireLease is a CAS on the job only; it does not protect work between jobs.
+	AcquireLease(ctx context.Context, auth model.Auth, jobID, owner string, ttl time.Duration) error
+
+	// observation
+	RecordObserved(ctx context.Context, auth model.Auth, m model.SourceManifest, seq int64) (model.ConversationProgress, error)
+	// MarkSourceStatus records a gone/tombstoned/denied/unavailable disposition.
+	MarkSourceStatus(ctx context.Context, auth model.Auth, space, conversationID string, st model.ReadStatus) error
+	EnsureWork(ctx context.Context, auth model.Auth, jobID string, w model.WorkSpec) (rec model.WorkRecord, reused bool, err error)
+
+	// execution: ONE transaction admits, reserves, writes the attempt intent and guard, and claims the epoch.
+	AdmitAndClaim(ctx context.Context, auth model.Auth, jobID string, req model.AdmitRequest) (model.Claim, error)
+	// FinishAttempt is idempotent per (ledger_id, attempt_id, kind); a stale fence is accounted, never selected.
+	FinishAttempt(ctx context.Context, auth model.Auth, res model.AttemptResult, fence model.ClaimToken) error
+	// SelectOutput selects at most one output per (WorkKey, Epoch) by CAS on the claim token.
+	SelectOutput(ctx context.Context, auth model.Auth, we model.WorkEpoch, attemptID, outputSHA string, fence model.ClaimToken) (selected bool, err error)
+	// NewEpoch starts a new epoch explicitly (retry-stale or reactivation); it never edits the previous one.
+	NewEpoch(ctx context.Context, auth model.Auth, workKey string, reason model.ReasonCode, seedOutputSHA string) (model.WorkEpoch, error)
+	// PutArtifact stores an immutable content-addressed body linked to root; reading goes through ReadArtifact.
+	PutArtifact(ctx context.Context, auth model.Auth, blob model.ArtifactBlob, root model.ArtifactRoot) error
+
+	// apply
+	// RecordApplyIntent durably stores the ApplyPlan, PlanSHA256, ApplyGuard and the sorted
+	// []WorkFence (audit) before GuardedApplier is called; immutable.
+	RecordApplyIntent(ctx context.Context, auth model.Auth, rec model.ApplyRecord) error
+	// ClaimApply atomically claims or reclaims execution of a persisted apply (also retire-only);
+	// it never changes the plan, guard or identities.
+	ClaimApply(ctx context.Context, auth model.Auth, applyID, owner string, ttl time.Duration) (model.ApplyFence, error)
+	RecordApplyOutcome(ctx context.Context, auth model.Auth, applyID string, o model.ApplyOutcome) error
+
+	// authorized reads (resume works without a Runner)
+	Progress(ctx context.Context, auth model.Auth, space, conversationID string) (model.ConversationProgress, error)
+	Ownership(ctx context.Context, auth model.Auth, space, conversationID string) (model.OwnershipManifest, error)
+	// LoadSelectedOutput returns the model-level envelope; the extraction layer decodes and validates the bytes.
+	LoadSelectedOutput(ctx context.Context, auth model.Auth, we model.WorkEpoch) (model.SelectedOutput, error)
+	LoadApply(ctx context.Context, auth model.Auth, applyID string) (model.ApplyRecord, model.ApplyPlan, error)
+	// ReadArtifact needs a root the caller may read; a shared SHA grants nothing.
+	ReadArtifact(ctx context.Context, auth model.Auth, sha256 string, root model.ArtifactRoot) ([]byte, error)
+
+	// ledger: reads; writes happen inside AdmitAndClaim/FinishAttempt and the explicit reconcile.
+	LedgerTotals(ctx context.Context, auth model.Auth, ledgerID string) (model.LedgerTotals, error)
+	// ReconcileLedger is the operator seam (RFC-014 Q7): declared in P2.0, atomic idempotent
+	// append-only behaviour in P2.1, CLI in P2.4.
+	ReconcileLedger(ctx context.Context, auth model.Auth, req model.ReconcileRequest) (model.ReconcileResult, error)
+}
+
+// GuardedApplier is the new storage entry point for extraction writes (RFC-014 §6.3). The
+// caller passes only the apply ID and the ApplyFence (not the dispatch ClaimToken); the store
+// loads the persisted intent, materializes the plan itself and runs ONE transaction over the
+// same rememberTx logic as Remember. Declaration only.
+type GuardedApplier interface {
+	ApplyGuarded(ctx context.Context, auth model.Auth, applyID string, fence model.ApplyFence) (model.GuardedApplyResult, error)
 }
