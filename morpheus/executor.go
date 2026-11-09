@@ -1,0 +1,800 @@
+package morpheus
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"aluna/minerva/extraction"
+	"aluna/minerva/extraction/segment"
+	"aluna/minerva/model"
+	"aluna/minerva/runner"
+)
+
+// Defaults.
+const (
+	defaultLeaseTTL    = 60 * time.Second
+	defaultBound       = 15 * time.Second
+	defaultMaxAttempts = 5
+	defaultBackoff     = 50 * time.Millisecond
+)
+
+type systemClock struct{}
+
+func (systemClock) Now() time.Time { return time.Now() }
+
+// Executor drives windows. It is safe for concurrent use. The Auth is bound immutably and passed
+// to every store call; the store rechecks it each time.
+type Executor struct {
+	auth  model.Auth
+	st    Store
+	gen   Generator
+	ps    PriceSeam
+	clock Clock
+	cfg   Config
+	tmpl  *RequestTemplate
+
+	mu       sync.Mutex
+	fences   map[string]model.ProcessingFence // job -> fence of the lease this executor holds
+	inflight map[string]bool                  // work keys being driven by this executor
+}
+
+// New binds the Auth immutably. gen, ps and cfg.Template may be nil: such an Executor can
+// Resume and Finalize but RunWindow refuses with unsupported_mode before admission.
+func New(auth model.Auth, st Store, gen Generator, ps PriceSeam, clock Clock, c Config) (*Executor, error) {
+	if auth.Principal == "" {
+		return nil, fmt.Errorf("morpheus: an authenticated principal is required: %w", model.ErrInvalid)
+	}
+	if st == nil {
+		return nil, fmt.Errorf("morpheus: a store is required: %w", model.ErrInvalid)
+	}
+	if c.Owner == "" {
+		return nil, fmt.Errorf("morpheus: an owner name is required: %w", model.ErrInvalid)
+	}
+	if c.LeaseTTL <= 0 {
+		c.LeaseTTL = defaultLeaseTTL
+	}
+	if c.Heartbeat <= 0 {
+		c.Heartbeat = c.LeaseTTL / 3
+	}
+	if c.Cleanup.Bound <= 0 {
+		c.Cleanup.Bound = defaultBound
+	}
+	if c.Cleanup.MaxAttempts <= 0 {
+		c.Cleanup.MaxAttempts = defaultMaxAttempts
+	}
+	if c.Cleanup.Backoff <= 0 {
+		c.Cleanup.Backoff = defaultBackoff
+	}
+	if clock == nil {
+		clock = systemClock{}
+	}
+	e := &Executor{auth: auth, st: st, gen: gen, ps: ps, clock: clock, cfg: c, fences: map[string]model.ProcessingFence{}, inflight: map[string]bool{}}
+	if c.Template != nil {
+		t := *c.Template
+		t.Schema = append([]byte(nil), c.Template.Schema...)
+		e.tmpl = &t
+		e.cfg.Template = nil
+	}
+	return e, nil
+}
+
+// ------------------------------------------------------------------ errors and results
+
+func refusal(class error, reason model.ReasonCode) (RunResult, error) {
+	return RunResult{Disposition: DispRefused, Reason: reason}, model.Reasoned(class, reason)
+}
+
+func refusedBy(err error, reason model.ReasonCode) (RunResult, error) {
+	if reason == "" {
+		reason = model.ReasonOf(err)
+	}
+	return RunResult{Disposition: DispRefused, Reason: reason}, err
+}
+
+func isBusy(err error) bool {
+	if !errors.Is(err, model.ErrConflict) {
+		return false
+	}
+	r := model.ReasonOf(err)
+	return r == model.ReasonClaimHeld || r == model.ReasonLeaseLost
+}
+
+func isFenceLoss(err error) bool {
+	r := model.ReasonOf(err)
+	return r == model.ReasonLeaseLost || r == model.ReasonFenceLost
+}
+
+func (e *Executor) claimWork(workKey string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.inflight[workKey] {
+		return false
+	}
+	e.inflight[workKey] = true
+	return true
+}
+
+func (e *Executor) releaseWork(workKey string) {
+	e.mu.Lock()
+	delete(e.inflight, workKey)
+	e.mu.Unlock()
+}
+
+// cleanupCtx survives cancellation of ctx and is bounded.
+func (e *Executor) cleanupCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), e.cfg.Cleanup.Bound)
+}
+
+// ------------------------------------------------------------------ lease session
+
+// session is one holding of the processing lease with a heartbeat. After a loss of the lease
+// nothing may be published; accounting (Accept/Finish with the dispatch token) stays allowed.
+type session struct {
+	e      *Executor
+	jobID  string
+	fence  model.ProcessingFence
+	lost   atomic.Bool
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func (e *Executor) begin(ctx context.Context, jobID string) (*session, error) {
+	e.mu.Lock()
+	cached, ok := e.fences[jobID]
+	e.mu.Unlock()
+	var fence model.ProcessingFence
+	if ok {
+		err := e.st.RenewLease(ctx, e.auth, cached, e.cfg.LeaseTTL)
+		switch {
+		case err == nil:
+			fence = cached
+		case isFenceLoss(err):
+			e.dropFence(jobID, cached)
+		default:
+			return nil, err
+		}
+	}
+	if fence.LeaseTerm == 0 {
+		f, err := e.st.AcquireProcessingLease(ctx, e.auth, jobID, e.cfg.Owner, e.cfg.LeaseTTL)
+		if err != nil {
+			return nil, err
+		}
+		fence = f
+		e.mu.Lock()
+		e.fences[jobID] = f
+		e.mu.Unlock()
+	}
+	s := &session{e: e, jobID: jobID, fence: fence, done: make(chan struct{})}
+	hctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	s.cancel = cancel
+	go s.heartbeat(hctx)
+	return s, nil
+}
+
+func (e *Executor) dropFence(jobID string, f model.ProcessingFence) {
+	e.mu.Lock()
+	if e.fences[jobID] == f {
+		delete(e.fences, jobID)
+	}
+	e.mu.Unlock()
+}
+
+func (s *session) heartbeat(ctx context.Context) {
+	defer close(s.done)
+	t := time.NewTicker(s.e.cfg.Heartbeat)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := s.e.st.RenewLease(ctx, s.e.auth, s.fence, s.e.cfg.LeaseTTL); err != nil && isFenceLoss(err) {
+				s.lost.Store(true)
+				s.e.dropFence(s.jobID, s.fence)
+				return
+			}
+		}
+	}
+}
+
+func (s *session) close() {
+	s.cancel()
+	<-s.done
+}
+
+// check is the synchronous renewal before every publication step.
+func (s *session) check(ctx context.Context) error {
+	if s.lost.Load() {
+		return model.Reasoned(model.ErrConflict, model.ReasonLeaseLost)
+	}
+	if err := s.e.st.RenewLease(ctx, s.e.auth, s.fence, s.e.cfg.LeaseTTL); err != nil {
+		if isFenceLoss(err) {
+			s.lost.Store(true)
+			s.e.dropFence(s.jobID, s.fence)
+			return model.Reasoned(model.ErrConflict, model.ReasonLeaseLost)
+		}
+		return err
+	}
+	return nil
+}
+
+// ------------------------------------------------------------------ entry points
+
+func (e *Executor) unsupported() (RunResult, bool, error) {
+	if e.cfg.Explicit != RetryNone {
+		r, err := refusal(model.ErrInvalid, model.ReasonUnsupportedMode)
+		return r, true, err
+	}
+	if e.gen == nil || e.ps == nil || e.tmpl == nil {
+		r, err := refusal(model.ErrInvalid, model.ReasonUnsupportedMode)
+		return r, true, err
+	}
+	return RunResult{}, false, nil
+}
+
+// RunWindow is the fresh path: one Generator call on the exact captured bytes, never a retry.
+// A window that already has durable attempts is driven from that state instead (no dispatch).
+func (e *Executor) RunWindow(ctx context.Context, jobID string, we model.WorkEpoch) (RunResult, error) {
+	if r, bad, err := e.unsupported(); bad {
+		return r, err
+	}
+	return e.drive(ctx, jobID, we, true)
+}
+
+// Resume completes a window from durable state only: no Generator call, no recapture.
+func (e *Executor) Resume(ctx context.Context, jobID string, we model.WorkEpoch) (RunResult, error) {
+	return e.drive(ctx, jobID, we, false)
+}
+
+// jobWork is everything loaded about the window before routing.
+type jobWork struct {
+	job      model.JobRecord
+	work     model.WorkRecord
+	attempts []model.AttemptRecord
+	selected string
+}
+
+func (e *Executor) load(ctx context.Context, jobID string, we model.WorkEpoch) (jobWork, error) {
+	if err := we.Validate(); err != nil {
+		return jobWork{}, err
+	}
+	job, err := e.st.LoadJob(ctx, e.auth, jobID)
+	if err != nil {
+		return jobWork{}, err
+	}
+	wd, err := e.st.LoadWork(ctx, e.auth, we.WorkKey)
+	if err != nil {
+		return jobWork{}, err
+	}
+	if wd.Work.ConfigID != job.ConfigID {
+		return jobWork{}, model.Reasoned(model.ErrConflict, model.ReasonConfigMismatch)
+	}
+	if wd.Work.CurrentEpoch != we.Epoch {
+		return jobWork{}, &model.StaleError{Reason: model.ReasonSupersededEpoch}
+	}
+	jw := jobWork{job: job, work: wd.Work}
+	for _, ep := range wd.Epochs {
+		if ep.Epoch == we.Epoch {
+			jw.attempts, jw.selected = ep.Attempts, ep.SelectedAttemptID
+		}
+	}
+	return jw, nil
+}
+
+func (e *Executor) drive(ctx context.Context, jobID string, we model.WorkEpoch, fresh bool) (RunResult, error) {
+	if !e.claimWork(we.WorkKey) {
+		return RunResult{Disposition: DispBusy}, nil
+	}
+	defer e.releaseWork(we.WorkKey)
+	jw, err := e.load(ctx, jobID, we)
+	if err != nil {
+		return refusedBy(err, "")
+	}
+	if len(jw.attempts) == 0 && jw.selected == "" {
+		if !fresh {
+			return refusedBy(fmt.Errorf("morpheus: nothing durable to resume: %w", model.ErrNotFound), "")
+		}
+		return e.fresh(ctx, jw, we)
+	}
+	return e.durable(ctx, jw, we)
+}
+
+func (e *Executor) outcomeResult(ctx context.Context, we model.WorkEpoch) (RunResult, error) {
+	o, err := e.st.LoadOutcome(ctx, e.auth, we)
+	if err != nil {
+		return refusedBy(err, "")
+	}
+	r := RunResult{Disposition: DispDone, Outcome: o}
+	if o.Class == model.OutcomeUnknown {
+		r.Disposition = DispNeedsRecover
+	}
+	return r, nil
+}
+
+// durable routes a window with durable state; it never dispatches.
+func (e *Executor) durable(ctx context.Context, jw jobWork, we model.WorkEpoch) (RunResult, error) {
+	o, err := e.st.LoadOutcome(ctx, e.auth, we)
+	if err != nil {
+		return refusedBy(err, "")
+	}
+	switch o.Class {
+	case model.OutcomeEmpty, model.OutcomeAllRejected, model.OutcomePartial, model.OutcomeMapped, model.OutcomeStale, model.OutcomeDenied, model.OutcomeUnavailable,
+		model.OutcomeFailed, model.OutcomeCancelled, model.OutcomeSchemaInvalid:
+		return RunResult{Disposition: DispDone, Outcome: o}, nil
+	case model.OutcomeUnknown:
+		return RunResult{Disposition: DispNeedsRecover, Outcome: o}, nil
+	case model.OutcomeSelected:
+		return e.withSession(ctx, jw, we, func(s *session) (RunResult, error) { return e.postSelected(ctx, s, jw, we) })
+	}
+	last := jw.attempts[len(jw.attempts)-1]
+	switch {
+	case last.Status == "intent":
+		if last.JobID != jw.job.ID {
+			return RunResult{Disposition: DispBusy, Outcome: o}, nil // another job holds the dispatch claim
+		}
+		s, err := e.begin(ctx, jw.job.ID)
+		if err != nil {
+			if isBusy(err) {
+				return RunResult{Disposition: DispBusy, Outcome: o}, nil
+			}
+			return refusedBy(err, "")
+		}
+		s.close()
+		return e.outcomeResult(ctx, we) // taking the lease turns a dead intent into unknown
+	case last.Status == "ok" && last.Accepted:
+		return e.withSession(ctx, jw, we, func(s *session) (RunResult, error) { return e.postAccepted(ctx, s, jw, we, last) })
+	}
+	return RunResult{Disposition: DispNeedsRecover, Outcome: o, Reason: model.ReasonCode(last.Disposition)}, nil
+}
+
+func (e *Executor) withSession(ctx context.Context, jw jobWork, we model.WorkEpoch, f func(*session) (RunResult, error)) (RunResult, error) {
+	s, err := e.begin(ctx, jw.job.ID)
+	if err != nil {
+		if isBusy(err) {
+			return RunResult{Disposition: DispBusy}, nil
+		}
+		return refusedBy(err, "")
+	}
+	defer s.close()
+	return f(s)
+}
+
+// ------------------------------------------------------------------ post-accept processing
+
+func homeOf(input []byte) string {
+	var w model.WireConversation
+	if json.Unmarshal(input, &w) != nil {
+		return ""
+	}
+	return w.ContextID
+}
+
+func holeResult(err error) (RunResult, error) {
+	return refusedBy(err, model.ReasonRawUnavailable)
+}
+
+func (e *Executor) postAccepted(ctx context.Context, s *session, jw jobWork, we model.WorkEpoch, att model.AttemptRecord) (RunResult, error) {
+	if err := s.check(ctx); err != nil {
+		return refusedBy(err, model.ReasonLeaseLost)
+	}
+	token, err := e.st.ReclaimAcceptedFenced(ctx, e.auth, s.fence, we)
+	if err != nil {
+		if isBusy(err) {
+			return RunResult{Disposition: DispBusy}, nil
+		}
+		if isFenceLoss(err) {
+			return refusedBy(err, model.ReasonLeaseLost)
+		}
+		return holeResult(err)
+	}
+	payload, err := e.st.ReadArtifact(ctx, e.auth, att.OutputSHA, model.EpochRoot(we))
+	if err != nil {
+		return holeResult(err)
+	}
+	if sha(payload) != att.OutputSHA {
+		return holeResult(fmt.Errorf("morpheus: stored output does not match its digest: %w", model.ErrConflict))
+	}
+	cp, err := e.st.LoadCapture(ctx, e.auth, we)
+	if err != nil {
+		return holeResult(err)
+	}
+	return e.publish(ctx, s, jw.job, we, att.ID, att.OutputSHA, payload, token, cp.Window, homeOf(cp.Input))
+}
+
+func (e *Executor) postSelected(ctx context.Context, s *session, jw jobWork, we model.WorkEpoch) (RunResult, error) {
+	so, err := e.st.LoadSelectedOutput(ctx, e.auth, we)
+	if err != nil {
+		return holeResult(err)
+	}
+	cp, err := e.st.LoadCapture(ctx, e.auth, we)
+	if err != nil {
+		return holeResult(err)
+	}
+	return e.mapAndRecord(ctx, s, jw.job, we, so.OutputSHA256, so.Bytes, cp.Window, homeOf(cp.Input))
+}
+
+// publish validates an accepted output and either rejects it atomically (schema_invalid, the
+// spend stays) or selects and maps it. Every publication step is preceded by a lease check.
+func (e *Executor) publish(ctx context.Context, s *session, job model.JobRecord, we model.WorkEpoch, attemptID, outSHA string, payload []byte, token model.ClaimToken, w model.WindowRef, home string) (RunResult, error) {
+	out, derr := extraction.DecodeOutput(payload)
+	if derr == nil {
+		_, derr = out.Validate(w)
+	}
+	if derr != nil {
+		var oe *extraction.OutputError
+		if !errors.As(derr, &oe) {
+			return refusedBy(derr, "")
+		}
+		if err := s.check(ctx); err != nil {
+			return refusedBy(err, model.ReasonLeaseLost)
+		}
+		rec := model.SchemaInvalid{WorkEpoch: we, AttemptID: attemptID, OutputSHA256: outSHA, Reason: oe.Reason, Cause: oe.Cause}
+		if err := e.st.RejectAccepted(ctx, e.auth, rec, s.fence); err != nil {
+			return refusedBy(err, "")
+		}
+		return e.outcomeResult(ctx, we)
+	}
+	if err := s.check(ctx); err != nil {
+		return refusedBy(err, model.ReasonLeaseLost)
+	}
+	ok, err := e.st.SelectOutput(ctx, e.auth, we, attemptID, outSHA, token)
+	if err != nil {
+		return refusedBy(err, "")
+	}
+	if !ok {
+		return refusal(model.ErrConflict, model.ReasonDiscardedDup)
+	}
+	return e.mapAndRecord(ctx, s, job, we, outSHA, payload, w, home)
+}
+
+func (e *Executor) mapAndRecord(ctx context.Context, s *session, job model.JobRecord, we model.WorkEpoch, outSHA string, payload []byte, w model.WindowRef, home string) (RunResult, error) {
+	out, err := extraction.DecodeOutput(payload)
+	if err != nil {
+		return refusedBy(err, "")
+	}
+	mo, err := extraction.MapOutput(out, extraction.MapParams{SpaceID: job.SpaceID, HomeContext: home, WorkKey: we.WorkKey, Epoch: we.Epoch, Window: w,
+		Read: func(sl model.WindowSlice) ([]byte, error) { return e.st.ReadSlice(ctx, e.auth, sl) }})
+	if err != nil {
+		var se *model.StaleError
+		if errors.As(err, &se) {
+			return refusedBy(err, se.Reason)
+		}
+		return holeResult(err)
+	}
+	body := model.MappingBody{Version: model.MappingBodyVersion, Outcome: mo.State}
+	for _, it := range mo.Items {
+		v := it.Verdict
+		d := model.MappingDisposition{LocalID: v.LocalID, Rejected: v.Rejected}
+		if v.Rejected {
+			d.Reason, d.Cause = v.Reason, v.Cause
+		} else {
+			d.Notes = v.Notes
+			body.Members = append(body.Members, model.MappingMember{Member: *it.Member, Spans: it.Spans})
+		}
+		body.Dispositions = append(body.Dispositions, d)
+	}
+	meta, err := body.Meta()
+	if err != nil {
+		return refusedBy(fmt.Errorf("morpheus: mapping is inconsistent: %w", model.ErrInvalid), "")
+	}
+	raw, err := model.EncodeMappingBody(body)
+	if err != nil {
+		return refusedBy(err, "")
+	}
+	rec := model.MappingRecord{WorkEpoch: we, OutputSHA256: outSHA, MapperID: job.Config.MapperID(), ConfigID: job.ConfigID, BodySHA256: sha(raw), Outcome: meta.Outcome,
+		ItemsTotal: meta.ItemsTotal, ItemsAccepted: meta.ItemsAccepted, ItemsRejected: meta.ItemsRejected, Counts: meta.Counts, EvidenceCauses: meta.EvidenceCauses}
+	if err := s.check(ctx); err != nil {
+		return refusedBy(err, model.ReasonLeaseLost)
+	}
+	if err := e.st.RecordMapping(ctx, e.auth, rec, raw, s.fence); err != nil {
+		return refusedBy(err, "")
+	}
+	return e.outcomeResult(ctx, we)
+}
+
+func sha(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+// ------------------------------------------------------------------ fresh path
+
+func attemptID(we model.WorkEpoch) string {
+	return sha([]byte("morpheus-dispatch/1|" + we.WorkKey + "|" + strconv.FormatInt(we.Epoch, 10)))
+}
+
+func (e *Executor) preflight(job model.JobRecord) (runner.Profile, error) {
+	cfg := job.Config
+	prof := e.gen.Profile()
+	if model.RunnerProfileDigest(prof) != cfg.RunnerProfileID || model.RunnerProfileDigest(cfg.RunnerProfile) != cfg.RunnerProfileID {
+		return prof, model.Reasoned(model.ErrConflict, model.ReasonConfigMismatch)
+	}
+	if sha([]byte(e.tmpl.Instructions)) != cfg.PromptSHA256 {
+		return prof, model.Reasoned(model.ErrConflict, model.ReasonConfigMismatch)
+	}
+	if e.tmpl.Limits.MaxTotalTokens != 0 || e.tmpl.Limits.MaxCost != "" {
+		return prof, model.Reasoned(model.ErrInvalid, model.ReasonUnsupportedMode)
+	}
+	cs, err := runner.CompileSchema(e.tmpl.Schema)
+	if err != nil {
+		return prof, model.Reasoned(model.ErrInvalid, model.ReasonUnsupportedMode)
+	}
+	if sha(cs.Canonical()) != cfg.SchemaSHA256 {
+		return prof, model.Reasoned(model.ErrConflict, model.ReasonConfigMismatch)
+	}
+	if cfg.SegmentationSpec != segment.SpecSHA256() || cfg.WireFormat != model.WireFormatVersion {
+		return prof, model.Reasoned(model.ErrConflict, model.ReasonConfigMismatch)
+	}
+	if job.Budget.Mode == model.BudgetMetered && e.ps.PriceTableID() != job.PriceTableID {
+		return prof, model.Reasoned(model.ErrConflict, model.ReasonLedgerPolicyMismatch)
+	}
+	return prof, nil
+}
+
+func (e *Executor) fresh(ctx context.Context, jw jobWork, we model.WorkEpoch) (RunResult, error) {
+	job := jw.job
+	prof, err := e.preflight(job)
+	if err != nil {
+		return refusedBy(err, "")
+	}
+	cp, err := e.st.LoadCapture(ctx, e.auth, we)
+	have := err == nil
+	switch {
+	case have:
+		if cp.Window.Key != jw.work.WindowKey || cp.ConfigID != job.ConfigID {
+			return refusal(model.ErrConflict, model.ReasonCaptureMismatch)
+		}
+	case errors.Is(err, model.ErrNotFound):
+		if cp, err = e.buildWindow(ctx, jw, we); err != nil {
+			return refusedBy(err, "")
+		}
+	default:
+		return holeResult(err)
+	}
+	req := runner.Request{TaskID: we.WorkKey, AttemptID: attemptID(we), Instructions: e.tmpl.Instructions, Input: string(cp.Input),
+		Schema: append([]byte(nil), e.tmpl.Schema...), Limits: e.tmpl.Limits}
+	if _, _, err := runner.Prepare(req); err != nil {
+		return refusal(model.ErrInvalid, model.ReasonUnsupportedMode)
+	}
+	fp, err := runner.Fingerprint(req, prof)
+	if err != nil {
+		return refusal(model.ErrInvalid, model.ReasonUnsupportedMode)
+	}
+	reserve, rerr := e.ps.Reserve(prof, req)
+	if rerr != nil || reserve < 0 || (job.Budget.Mode == model.BudgetMetered && reserve <= 0) {
+		return refusal(model.ErrConflict, model.ReasonBudgetUnknown)
+	}
+	s, err := e.begin(ctx, job.ID)
+	if err != nil {
+		if isBusy(err) {
+			return RunResult{Disposition: DispBusy}, nil
+		}
+		return refusedBy(err, "")
+	}
+	defer s.close()
+	guard := cp.Guard
+	if !have {
+		ref, err := e.st.CaptureWindow(ctx, e.auth, job.ID, cp)
+		if err != nil {
+			return refusedBy(err, "")
+		}
+		guard = ref.Guard
+	}
+	claim, err := e.st.AdmitAndClaimFenced(ctx, e.auth, s.fence, model.AdmitRequest{WorkEpoch: we, AttemptID: req.AttemptID, Fingerprint: fp, ReservePicoUSD: reserve, Guard: guard})
+	if err != nil {
+		switch {
+		case model.ReasonOf(err) == model.ReasonClaimHeld:
+			return RunResult{Disposition: DispBusy}, nil
+		case isFenceLoss(err):
+			return refusedBy(err, model.ReasonLeaseLost)
+		}
+		return refusedBy(err, "")
+	}
+	if claim.Attempt.Status != "intent" {
+		jw2, lerr := e.load(ctx, job.ID, we)
+		if lerr != nil {
+			return refusedBy(lerr, "")
+		}
+		return e.durable(ctx, jw2, we) // an earlier admission of this attempt: never dispatch twice
+	}
+
+	res, rerr2 := e.gen.Run(ctx, req)
+	ar, payload := e.attemptResult(prof, req, res, rerr2)
+	pend := model.PendingFinalize{AttemptID: ar.AttemptID, Fence: claim.Token, Processing: s.fence, Result: ar, Payload: payload, PriceTableID: job.PriceTableID}
+
+	cctx, cancel := e.cleanupCtx(ctx)
+	defer cancel()
+	var out struct {
+		accepted bool
+		disp     model.ReasonCode
+	}
+	var aerr error
+	if ar.Status == "ok" {
+		o, err := e.st.AcceptAttemptResult(cctx, e.auth, ar, payload, claim.Token)
+		aerr, out.accepted, out.disp = err, o.Accepted, o.Disposition
+	} else {
+		aerr = e.st.FinishAttempt(cctx, e.auth, ar, claim.Token)
+	}
+	if aerr != nil {
+		return RunResult{Disposition: DispNeedsRecover, Pending: &pend, Reason: model.ReasonFinalizeUnconfirmed}, nil
+	}
+	if ar.Status != "ok" {
+		return e.outcomeResult(cctx, we)
+	}
+	if !out.accepted {
+		switch out.disp {
+		case model.ReasonGuardSourceDenied:
+			return refusal(model.ErrDenied, out.disp)
+		case model.ReasonSourceTombstoned:
+			return refusal(model.ErrDeleted, out.disp)
+		case model.ReasonDiscardedDup:
+			return refusal(model.ErrConflict, out.disp)
+		}
+		return refusal(model.ErrConflict, model.ReasonLeaseLost) // late_unselected: the claim was taken over
+	}
+	return e.publish(ctx, s, job, we, ar.AttemptID, ar.OutputSHA, payload, claim.Token, cp.Window, homeOf(cp.Input))
+}
+
+func (e *Executor) attemptResult(prof runner.Profile, req runner.Request, res runner.Result, rerr error) (model.AttemptResult, []byte) {
+	ar := model.AttemptResult{AttemptID: req.AttemptID, Usage: res.Usage, ErrorCode: string(res.ErrorCode)}
+	switch res.Status {
+	case runner.StatusOK:
+		ar.Status = "ok"
+	case runner.StatusFailed:
+		ar.Status = "failed"
+	case runner.StatusCancelled:
+		ar.Status = "cancelled"
+	default:
+		ar.Status = "unknown"
+	}
+	if rerr != nil && res.Status == "" {
+		ar.Status, ar.ErrorCode = "failed", string(runner.CodeInvalidRequest)
+	}
+	var payload []byte
+	if ar.Status == "ok" {
+		payload = []byte(res.Payload)
+		if len(payload) == 0 {
+			ar.Status, ar.ErrorCode = "failed", string(runner.CodeMalformedResponse)
+			payload = nil
+		} else {
+			ar.OutputSHA = sha(payload)
+			ar.ErrorCode = ""
+		}
+	}
+	if c, ok := e.ps.Cost(prof, res.Usage); ok {
+		ar.Cost = &c
+	}
+	return ar, payload
+}
+
+// buildWindow reads the source, cuts it with segment.Build and returns the capture request of
+// the window named by the work (an exact WindowKey match; no match is a stale refusal).
+func (e *Executor) buildWindow(ctx context.Context, jw jobWork, we model.WorkEpoch) (model.WindowCapture, error) {
+	cfg := jw.job.Config
+	obs, err := e.st.ReadObservation(ctx, e.auth, jw.job.SpaceID, jw.work.ConversationID)
+	if err != nil {
+		return model.WindowCapture{}, err
+	}
+	if obs.Status != model.ReadOK {
+		if obs.Status == model.ReadDenied {
+			return model.WindowCapture{}, fmt.Errorf("morpheus: source read denied: %w", model.ErrDenied)
+		}
+		return model.WindowCapture{}, &model.StaleError{Reason: model.ReasonGuardSourceChanged}
+	}
+	m := obs.Manifest
+	if m.TimeBindingSHA256 != cfg.TimeBindingSHA256 {
+		return model.WindowCapture{}, model.Reasoned(model.ErrConflict, model.ReasonConfigMismatch)
+	}
+	events := map[string]model.ManifestEvent{}
+	for _, ev := range m.Path {
+		events[ev.EventID] = ev
+	}
+	var parts []segment.Part
+	for _, p := range m.Parts {
+		ev := events[p.EventID]
+		text, err := e.st.ReadSlice(ctx, e.auth, model.WindowSlice{EventID: p.EventID, Role: ev.Role, EventRevision: p.Revision, PartIndex: p.PartIndex, End: p.TextBytes, PartSHA256: p.TextSHA256})
+		if err != nil {
+			return model.WindowCapture{}, err
+		}
+		parts = append(parts, segment.Part{EventID: p.EventID, Revision: p.Revision, PartIndex: p.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireTime(ev.OccurredAt), Text: text})
+	}
+	res, err := segment.Build(m.ContextID, parts, cfg.SegmentBytes)
+	if err != nil {
+		return model.WindowCapture{}, &model.StaleError{Reason: model.ReasonGuardSourceChanged}
+	}
+	var wins []model.WindowRef
+	var wires [][]byte
+	for i, sg := range res.Segments {
+		w := model.WindowRef{Ordinal: i + 1, WireSHA256: sha(sg.Wire), WireBytes: len(sg.Wire)}
+		for _, ev := range sg.Events {
+			mp := m.Parts[ev.PartPos]
+			me := events[mp.EventID]
+			w.Slices = append(w.Slices, model.WindowSlice{Alias: ev.Alias, EventID: mp.EventID, Role: me.Role, EventRevision: mp.Revision, PartIndex: mp.PartIndex,
+				Start: ev.Start, End: ev.End, Sliced: ev.Sliced, PartSHA256: mp.TextSHA256, OccurredAt: me.OccurredAt, Zone: me.Zone})
+		}
+		w.Key = model.ComputeWindowKey(model.WindowKeyInput{SegmentationSpec: cfg.SegmentationSpec, SegmentBytes: cfg.SegmentBytes, WireFormat: cfg.WireFormat,
+			ConversationID: m.ConversationID, ContextID: m.ContextID, WireSHA256: w.WireSHA256, Slices: w.KeySlices()})
+		wins = append(wins, w)
+		wires = append(wires, sg.Wire)
+	}
+	idx := -1
+	for i, w := range wins {
+		if w.Key == jw.work.WindowKey {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		return model.WindowCapture{}, &model.StaleError{Reason: model.ReasonGuardSourceChanged}
+	}
+	setDigest := model.ComputeWindowSetDigest(m.SourceDigest, cfg.SegmentationSpec, cfg.SegmentBytes, cfg.WireFormat, wins)
+	return model.WindowCapture{WorkEpoch: we, ConfigID: jw.job.ConfigID, Window: wins[idx], WindowSet: wins, Input: wires[idx],
+		Guard: model.JobGuard{SpaceID: m.SpaceID, Principal: e.auth.Principal, ConversationID: jw.work.ConversationID, WorkKey: we.WorkKey, Epoch: we.Epoch,
+			SourceDigest: m.SourceDigest, WindowSetDigest: setDigest, WindowKey: wins[idx].Key, ProbeSHA256: m.ProbeSHA256, ActiveLeaf: m.ActiveLeafEventID,
+			Sources: guardSources(wins[idx])}}, nil
+}
+
+// guardSources derives the guard sources of a window: one entry per event in order, the part
+// hashes indexed by part index ("" for parts of the event outside the window).
+func guardSources(w model.WindowRef) []model.GuardSource {
+	var out []model.GuardSource
+	for _, sl := range w.Slices {
+		if n := len(out); n == 0 || out[n-1].EventID != sl.EventID {
+			out = append(out, model.GuardSource{EventID: sl.EventID, Revision: sl.EventRevision})
+		}
+		g := &out[len(out)-1]
+		for len(g.PartSHA256) <= sl.PartIndex {
+			g.PartSHA256 = append(g.PartSHA256, "")
+		}
+		g.PartSHA256[sl.PartIndex] = sl.PartSHA256
+	}
+	return out
+}
+
+// ------------------------------------------------------------------ finalize
+
+// Finalize repeats the identical acceptance of an unconfirmed result, bounded, on a context
+// that survives cancellation. It never dispatches and never reprices.
+func (e *Executor) Finalize(ctx context.Context, p model.PendingFinalize) (RunResult, error) {
+	cctx, cancel := e.cleanupCtx(ctx)
+	defer cancel()
+	job, err := e.st.LoadJob(cctx, e.auth, p.Processing.JobID)
+	if err != nil {
+		return refusedBy(err, "")
+	}
+	if p.PriceTableID != job.PriceTableID {
+		return refusal(model.ErrConflict, model.ReasonLedgerPolicyMismatch)
+	}
+	var last error
+	for i := 0; i < e.cfg.Cleanup.MaxAttempts && cctx.Err() == nil; i++ {
+		if i > 0 {
+			select {
+			case <-cctx.Done():
+			case <-time.After(e.cfg.Cleanup.Backoff):
+			}
+			if cctx.Err() != nil {
+				break
+			}
+		}
+		if p.Result.Status == "ok" {
+			_, last = e.st.AcceptAttemptResult(cctx, e.auth, p.Result, p.Payload, p.Fence)
+		} else {
+			last = e.st.FinishAttempt(cctx, e.auth, p.Result, p.Fence)
+		}
+		if last == nil {
+			return RunResult{Disposition: DispDone}, nil
+		}
+		if errors.Is(last, model.ErrDenied) || errors.Is(last, model.ErrInvalid) {
+			return refusedBy(last, "")
+		}
+	}
+	pend := p
+	return RunResult{Disposition: DispNeedsRecover, Pending: &pend, Reason: model.ReasonFinalizeUnconfirmed}, nil
+}

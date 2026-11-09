@@ -47,7 +47,7 @@ func TestMappingBodyEncodeIsCanonical(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := EncodeMappingBody(sampleBody())
-	if !bytes.Equal(a, b) || bytes.HasSuffix(a, []byte("\n")) || bytes.Contains(a, []byte(`<`)) {
+	if !bytes.Equal(a, b) || bytes.HasSuffix(a, []byte("\n")) || bytes.Contains(a, []byte(`\u003c`)) || !bytes.Contains(a, []byte("<&>")) {
 		t.Fatalf("not canonical: %s", a)
 	}
 	empty, err := EncodeMappingBody(MappingBody{Version: MappingBodyVersion, Outcome: MappingEmpty})
@@ -63,7 +63,7 @@ func TestMappingBodyEncodeIsCanonical(t *testing.T) {
 }
 
 func TestMappingBodyRoundTripIsByteStable(t *testing.T) {
-	for name, b := range map[string]MappingBody{"sample": sampleBody(), "empty": {Version: MappingBodyVersion}} {
+	for name, b := range map[string]MappingBody{"sample": sampleBody(), "empty": {Version: MappingBodyVersion, Outcome: MappingEmpty}} {
 		first, err := EncodeMappingBody(b)
 		if err != nil {
 			t.Fatal(err)

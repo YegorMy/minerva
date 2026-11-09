@@ -7,7 +7,6 @@ package morpheus
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"aluna/minerva/model"
@@ -118,31 +117,4 @@ type RunResult struct {
 	Outcome     model.WindowOutcome
 	Pending     *model.PendingFinalize // acceptance unconfirmed (reason finalize_unconfirmed)
 	Reason      model.ReasonCode
-}
-
-// Executor drives windows. It is safe for concurrent use.
-type Executor struct{}
-
-var errStub = errors.New("morpheus: not implemented")
-
-// New binds the Auth immutably. gen, ps and cfg.Template may be nil: such an Executor can
-// Resume and Finalize but RunWindow refuses with unsupported_mode before admission.
-func New(auth model.Auth, st Store, gen Generator, ps PriceSeam, clock Clock, c Config) (*Executor, error) {
-	return nil, errStub
-}
-
-// RunWindow is the fresh path. See the package tests for the vector list.
-func (e *Executor) RunWindow(ctx context.Context, jobID string, we model.WorkEpoch) (RunResult, error) {
-	return RunResult{}, errStub
-}
-
-// Resume completes a window from durable state only: no Generator call, no recapture.
-func (e *Executor) Resume(ctx context.Context, jobID string, we model.WorkEpoch) (RunResult, error) {
-	return RunResult{}, errStub
-}
-
-// Finalize repeats the identical acceptance of an unconfirmed result, bounded, on a context
-// that survives cancellation. It never dispatches and never reprices.
-func (e *Executor) Finalize(ctx context.Context, p model.PendingFinalize) (RunResult, error) {
-	return RunResult{}, errStub
 }
