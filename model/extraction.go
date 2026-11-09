@@ -1570,7 +1570,7 @@ type JobSpec struct {
 	SpaceID, Principal string
 	Config             ExtractionConfig
 	ConfigID           string
-	Scope              []string // conversation ids (or split id) in scope; sorted by the store
+	Scope              []string // conversation ids in scope; sorted by the store
 	LedgerID           string
 	PriceTableID       string
 	Budget             BudgetLimits
