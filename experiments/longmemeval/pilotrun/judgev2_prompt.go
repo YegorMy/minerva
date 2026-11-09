@@ -36,10 +36,10 @@ var judgePromptsV2 = func() map[string]string {
 
 // JudgeV2Schema is the response schema. "verdict" stays a bounded free string so an off-protocol
 // verdict reaches ParseVerdict and is retained as unparsed evidence. "explanation" is optional
-// and unconstrained beyond its type, and extra properties are allowed, so a diagnostic defect
+// and unconstrained (any JSON value is kept as a diagnostic), and extra properties are allowed, so a diagnostic defect
 // can never make the runner discard an envelope that carries a parsed verdict; the wire size is
 // bounded by Limits.MaxOutputBytes (an oversize response is a terminal output_too_large).
-var JudgeV2Schema = []byte(`{"type":"object","additionalProperties":true,"required":["verdict"],"properties":{"explanation":{"type":"string"},"verdict":{"type":"string","maxLength":512}}}`)
+var JudgeV2Schema = []byte(`{"type":"object","additionalProperties":true,"required":["verdict"],"properties":{"explanation":{},"verdict":{"type":"string","maxLength":512}}}`)
 
 // JudgeV2MaxOutputBytes is the wire bound of a judge v2 response.
 const JudgeV2MaxOutputBytes = 8 << 10
