@@ -385,6 +385,18 @@ type CallTask struct {
 	// backoff. When false, a non-ok attempt ends the task (the judge: its record model has no
 	// retry after a missing response).
 	RetryNonOK bool
+	// RetryOn retries ONLY non-ok attempts whose status and error code it confirms as a
+	// protocol failure (e.g. malformed_json); any other non-ok attempt (transport, unknown, ...)
+	// still ends the task. Ignored when RetryNonOK is set. Nil: no non-ok retry.
+	RetryOn func(status runner.Status, code runner.ErrorCode) bool
+}
+
+// retriable reports whether a finished non-ok attempt may be followed by another attempt.
+func (t CallTask) retriable(a AttemptView) bool {
+	if t.RetryNonOK {
+		return true
+	}
+	return t.RetryOn != nil && a.Finished && a.Status != runner.StatusOK && t.RetryOn(a.Status, runner.ErrorCode(a.ErrorCode))
 }
 
 // Exec runs CallTasks of one stage with a durable journal, the shared ledger and a shared gate.
@@ -544,7 +556,7 @@ func (e *Exec) runTask(ctx context.Context, j *Journal, t CallTask, rep *RunRepo
 		used = len(v.Attempts)
 		if used > 0 && !t.RetryNonOK {
 			// A previous non-ok attempt ended a no-retry task; an unaccepted ok result continues.
-			if last := v.Attempts[used-1]; last.Status != runner.StatusOK {
+			if last := v.Attempts[used-1]; last.Status != runner.StatusOK && !t.retriable(last) {
 				return "", nil
 			}
 		}
@@ -568,7 +580,10 @@ func (e *Exec) runTask(ctx context.Context, j *Journal, t CallTask, rep *RunRepo
 			return "", nil
 		}
 		if !ok && !t.RetryNonOK {
-			return "", nil
+			v := j.Task(t.ID)
+			if v == nil || len(v.Attempts) == 0 || !t.retriable(v.Attempts[len(v.Attempts)-1]) {
+				return "", nil
+			}
 		}
 		if !ok && used+1 < t.MaxAttempts {
 			select {
