@@ -164,9 +164,9 @@ func TestExportDeniedMemoryReferenceDoesNotPublish(t *testing.T) {
 		`INSERT INTO conversations(id,space_id,provider,origin,external_id,title,parent_id) VALUES('conv','a','','','','','')`,
 		`INSERT INTO events(id,conversation_id,current_revision) VALUES('event','conv',1)`,
 		`INSERT INTO event_revisions(event_id,revision,artifact_id,digest,body,raw,part_raw) VALUES('event',1,'art','d','{}',X'','[]')`,
-		`INSERT INTO memory_items(id,space_id,current_revision) VALUES('mem','a',1)`,
-		`INSERT INTO memory_revisions(item_id,revision,body) VALUES('mem',1,'{"id":"mem","space_id":"a","revision":1,"kind":"fact","status":"active","statement":"private","source_refs":[{"event_id":"event","revision":1}]}')`,
-		`INSERT INTO memory_refs(item_id,item_revision,event_id,event_revision) VALUES('mem',1,'event',1)`,
+		`INSERT INTO beliefs(id,space_id,current_revision,legacy) VALUES('mem','a',1,1)`,
+		`INSERT INTO belief_revisions(belief_id,revision,body,status,basis,record_kind,attribution,author,recorded_at) VALUES('mem',1,'{"id":"mem","space_id":"a","revision":1,"statement":"private","record_kind":"fact","attribution":"unknown","basis":"unclassified","status":"active","scope":{},"evidence":[{"event":{"event_id":"event","revision":1}}],"recorded_at":"2026-01-01T00:00:00Z","author":"x","legacy":true}','active','unclassified','fact','unknown','x','2026-01-01T00:00:00Z')`,
+		`INSERT INTO belief_evidence(belief_id,revision,ord,event_id,event_revision) VALUES('mem',1,0,'event',1)`,
 	}
 	for _, q := range stmts {
 		if _, err = s.db.Exec(q); err != nil {

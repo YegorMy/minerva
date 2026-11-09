@@ -181,7 +181,7 @@ func TestMigrationV3ToV4KeepsDataAndWatermarks(t *testing.T) {
 	var title string
 	s.db.QueryRow("PRAGMA user_version").Scan(&v)
 	s.db.QueryRow("SELECT title FROM conversations").Scan(&title)
-	if v != 4 || title != "kept" {
+	if v != migrations.Version || title != "kept" {
 		t.Fatalf("v=%d title=%q", v, title)
 	}
 	if c, k, err := s.Watermarks(ctx, owner, "a"); err != nil || c != 0 || k != 0 {

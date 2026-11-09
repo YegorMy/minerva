@@ -23,7 +23,7 @@ type exportRecord struct {
 	Body          json.RawMessage     `json:"body,omitempty"`
 	RawBase64     string              `json:"raw_base64,omitempty"`
 	PartRawBase64 string              `json:"part_raw_base64,omitempty"`
-	Memory        *model.Memory       `json:"memory,omitempty"`
+	Belief        *model.Belief       `json:"belief,omitempty"`
 }
 
 // Export writes a portable, versioned JSONL package for one authorized space.
@@ -89,7 +89,7 @@ func (s *Store) Export(ctx context.Context, auth model.Auth, space, destination 
 		}
 		return w.WriteByte('\n')
 	}
-	manifest := map[string]any{"type": "manifest", "format": "minerva-jsonl", "version": 1, "space_id": space, "raw_artifact_blobs_included": false, "reconstruction_limitations": []string{"Original SQLite database state, import metadata, and raw source artifact blobs are not included.", "Use a verified backup for complete custody."}}
+	manifest := map[string]any{"type": "manifest", "format": "minerva-jsonl", "version": 2, "space_id": space, "raw_artifact_blobs_included": false, "reconstruction_limitations": []string{"Original SQLite database state, import metadata, and raw source artifact blobs are not included.", "Use a verified backup for complete custody."}}
 	if err = write(manifest); err != nil {
 		return err
 	}
@@ -156,7 +156,7 @@ func (s *Store) Export(ctx context.Context, auth model.Auth, space, destination 
 	// Stream and authorize every provenance ref in a single pass before any
 	// memory body can be emitted. No nested query runs while Rows owns the sole
 	// SQLite connection, and no corpus-sized IDs/ref arrays are built.
-	refs, err := s.db.QueryContext(ctx, `SELECT DISTINCT i.id,mr.event_id,CASE WHEN c.space_id=? AND c.deleted=0 AND e.deleted=0 AND NOT EXISTS(SELECT 1 FROM tombstones t WHERE t.kind='event' AND t.id=e.id) THEN 1 ELSE 0 END FROM memory_items i JOIN memory_refs mr ON mr.item_id=i.id LEFT JOIN events e ON e.id=mr.event_id LEFT JOIN conversations c ON c.id=e.conversation_id WHERE i.space_id=? AND i.quarantined=0 ORDER BY i.id,mr.event_id`, space, space)
+	refs, err := s.db.QueryContext(ctx, `SELECT DISTINCT i.id,mr.event_id,CASE WHEN c.space_id=? AND c.deleted=0 AND e.deleted=0 AND NOT EXISTS(SELECT 1 FROM tombstones t WHERE t.kind='event' AND t.id=e.id) THEN 1 ELSE 0 END FROM beliefs i JOIN belief_evidence mr ON mr.belief_id=i.id LEFT JOIN events e ON e.id=mr.event_id LEFT JOIN conversations c ON c.id=e.conversation_id WHERE i.space_id=? AND i.quarantined=0 ORDER BY i.id,mr.event_id`, space, space)
 	if err != nil {
 		return err
 	}
@@ -190,7 +190,7 @@ func (s *Store) Export(ctx context.Context, auth model.Auth, space, destination 
 		return err
 	}
 
-	memories, err := s.db.QueryContext(ctx, `SELECT mr.item_id,mr.revision,mr.body FROM memory_revisions mr JOIN memory_items i ON i.id=mr.item_id WHERE i.space_id=? AND i.quarantined=0 ORDER BY mr.item_id,mr.revision`, space)
+	memories, err := s.db.QueryContext(ctx, `SELECT mr.belief_id,mr.revision,mr.body FROM belief_revisions mr JOIN beliefs i ON i.id=mr.belief_id WHERE i.space_id=? AND i.quarantined=0 ORDER BY mr.belief_id,mr.revision`, space)
 	if err != nil {
 		return err
 	}
@@ -214,12 +214,12 @@ func (s *Store) Export(ctx context.Context, auth model.Auth, space, destination 
 			}
 			lastMemory = id
 		}
-		var m model.Memory
+		var m model.Belief
 		if err = json.Unmarshal(body, &m); err != nil {
 			memories.Close()
 			return err
 		}
-		if err = write(exportRecord{Type: "memory_revision", Memory: &m}); err != nil {
+		if err = write(exportRecord{Type: "belief_revision", Belief: &m}); err != nil {
 			memories.Close()
 			return err
 		}

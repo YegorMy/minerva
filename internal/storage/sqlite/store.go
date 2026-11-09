@@ -103,6 +103,13 @@ func Open(ctx context.Context, root string, blobs app.BlobStore, gates ...policy
 			tx.Rollback()
 			return nil, err
 		}
+		if version == 4 {
+			// 005 moves legacy memory into beliefs and drops the old tables in the SAME transaction.
+			if err = transferLegacyMemory(ctx, tx); err != nil {
+				tx.Rollback()
+				return nil, fmt.Errorf("migration 005: %w", err)
+			}
+		}
 		if err = tx.Commit(); err != nil {
 			return nil, err
 		}

@@ -86,7 +86,13 @@ func (s *Store) DeleteArtifact(ctx context.Context, auth model.Auth, id string) 
 		entry.Artifacts = []string{id}
 	}
 	// The entire dependency history is protected, not just currently cited refs.
-	rows, err = s.db.QueryContext(ctx, `SELECT DISTINCT m.item_id FROM memory_refs m JOIN occurrences o ON o.event_id=m.event_id WHERE o.artifact_id=?`, id)
+	// Protection is inherited: beliefs resting (any revision) on a premise belief that is itself
+	// affected are quarantined too.
+	rows, err = s.db.QueryContext(ctx, `WITH RECURSIVE hit(id) AS (
+ SELECT m.belief_id FROM belief_evidence m JOIN occurrences o ON o.event_id=m.event_id WHERE o.artifact_id=?
+ UNION
+ SELECT p.belief_id FROM belief_premises p JOIN hit ON p.premise_kind='belief' AND p.premise_id=hit.id
+) SELECT id FROM hit ORDER BY id`, id)
 	if err != nil {
 		return r, err
 	}
@@ -176,16 +182,38 @@ func (s *Store) applyDeletion(ctx context.Context, e deletionEntry) error {
 			return err
 		}
 	}
+	// Entries written by v4 name legacy memory IDs; those IDs are belief IDs after migration 005.
+	beliefsChanged := false
 	for _, id := range e.Memories {
-		if _, err := tx.ExecContext(ctx, "UPDATE memory_items SET quarantined=1 WHERE id=?", id); err != nil {
+		res, err := tx.ExecContext(ctx, "UPDATE beliefs SET quarantined=1 WHERE id=? AND quarantined=0", id)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE memory_revisions SET body='{}' WHERE item_id=?", id); err != nil {
+		if n, _ := res.RowsAffected(); n > 0 {
+			beliefsChanged = true
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE belief_revisions SET body='{}' WHERE belief_id=? AND body<>'{}'", id); err != nil {
 			return err
+		}
+	}
+	// A correction anchored on a denied event loses its text; its guard rows stay in force.
+	for _, id := range e.Events {
+		res, err := tx.ExecContext(ctx, `UPDATE corrections SET quarantined=1, body='{}' WHERE quarantined=0 AND id IN
+ (SELECT correction_id FROM correction_guard WHERE event_id=?)`, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			beliefsChanged = true
 		}
 	}
 	if changed {
 		if err := bumpWatermark(ctx, tx, "control"); err != nil {
+			return err
+		}
+	}
+	if beliefsChanged {
+		if err := bumpWatermark(ctx, tx, "memory"); err != nil {
 			return err
 		}
 	}
