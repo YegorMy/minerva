@@ -689,9 +689,9 @@ type PlanRetire struct {
 // is the exact installation being retired; WorkKey must be the work of (ConversationID,
 // WindowKey) under the plan's space, principal and the configuration of the retired
 // installation. ConfigID is that OLD configuration (a config change A->B retires A's work
-// while the plan itself is for B); when set, WorkKey is verified against it. When empty the
-// old configuration is not asserted and only the structural checks apply (the transactional
-// ownership join proves membership).
+// while the plan itself is for B) and is mandatory: Validate refuses an empty or malformed
+// ConfigID and recomputes WorkKey from (conversation, window, ConfigID). It is never
+// defaulted to the plan's or the current configuration.
 type PlanUninstall struct {
 	ConversationID string `json:"conversation_id"`
 	WindowKey      string `json:"window_key"`
@@ -956,8 +956,8 @@ func (p ApplyPlan) Validate() error {
 		if !seenSrc[u.ConversationID] || u.WindowKey == "" || owner[u.WorkEpoch()] || uninstalled[u.WorkEpoch()] {
 			return invalid("apply plan: malformed, duplicate or unsourced uninstall")
 		}
-		if u.ConfigID != "" && (!isHex64(u.ConfigID) || u.WorkKey != WorkKey(c.SpaceID, c.Principal, u.ConversationID, WindowKey(u.WindowKey), ConfigID(u.ConfigID))) {
-			return invalid("apply plan: uninstall work key does not belong to its conversation and window")
+		if !isHex64(u.ConfigID) || u.WorkKey != WorkKey(c.SpaceID, c.Principal, u.ConversationID, WindowKey(u.WindowKey), ConfigID(u.ConfigID)) {
+			return invalid("apply plan: uninstall needs the old config id and its work key does not belong to its conversation and window")
 		}
 		for o := range owner {
 			if o.WorkKey == u.WorkKey {

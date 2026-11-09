@@ -14,7 +14,7 @@ var planCfg = sh("plan-cfg")
 func pwk(key string) string { return model.WorkKey("sp", "alice", "c1", model.WindowKey(key), planCfg) }
 
 func ownedWin(key string, items int, install string, complete bool) model.OwnedWindow {
-	w := model.OwnedWindow{WorkKey: pwk(key), WindowKey: key, Epoch: 1, Install: install, Complete: complete, Outcome: model.OutcomeApplied}
+	w := model.OwnedWindow{WorkKey: pwk(key), WindowKey: key, Epoch: 1, Install: install, Complete: complete, Outcome: model.OutcomeApplied, ConfigID: planCfg}
 	for i := 0; i < items; i++ {
 		w.Items = append(w.Items, model.OwnedItem{Key: model.MemberKey{WorkKey: pwk(key), Epoch: 1, Kind: "write", Local: fmt.Sprintf("i%d", i)}})
 	}

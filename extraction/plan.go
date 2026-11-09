@@ -245,6 +245,12 @@ func PlanReplacement(old model.OwnershipManifest, new model.SourceManifest, cfg 
 				continue
 			}
 		}
+		// An uninstall must name the old configuration (its WorkKey is recomputed from it).
+		// A retired window without a valid ConfigID is never retired: hold as incomplete.
+		if (install == model.InstallActive || protectedState(install)) && !validConfigID(ow.ConfigID) {
+			d.Holds = append(d.Holds, WindowHold{WorkKey: ow.WorkKey, Reason: model.ReasonHeldInstallationIncomplete})
+			continue
+		}
 		switch {
 		case install == model.InstallActive && complete:
 			d.Retired = append(d.Retired, RetiredWindow{WorkKey: ow.WorkKey, WindowKey: ow.WindowKey, Epoch: ow.Epoch, Items: len(ow.Items), ConfigID: ow.ConfigID})
@@ -280,6 +286,18 @@ func PlanReplacement(old model.OwnershipManifest, new model.SourceManifest, cfg 
 		sort.Strings(d.OrphanedActive)
 	}
 	return d
+}
+
+func validConfigID(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func protectedState(install string) bool {

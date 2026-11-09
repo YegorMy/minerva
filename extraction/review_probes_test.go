@@ -52,7 +52,7 @@ func TestReactivationRequiresNewEpoch(t *testing.T) {
 func TestRetirementOfEmptyInstallationHasAPlan(t *testing.T) {
 	cfg := h("cfg")
 	wk := m.WorkKey("sp", "alice", "c1", m.WindowKey(h("window")), cfg)
-	old := m.OwnershipManifest{ConversationID: "c1", Version: 3, Windows: []m.OwnedWindow{{WorkKey: wk, WindowKey: h("window"), Epoch: 1, Install: m.InstallActive, Complete: true, Outcome: m.OutcomeEmptyApplied}}}
+	old := m.OwnershipManifest{ConversationID: "c1", Version: 3, Windows: []m.OwnedWindow{{WorkKey: wk, WindowKey: h("window"), Epoch: 1, Install: m.InstallActive, Complete: true, Outcome: m.OutcomeEmptyApplied, ConfigID: cfg}}}
 	src := m.SourceManifest{ConversationID: "c1"}
 	d := x.PlanReplacement(old, src, cfg, "sp", "alice", map[string]m.WorkView{wk: {SizeKnown: true}}, x.WithReplacementPolicy(true))
 	if d.Mode != x.ModeReplacement || len(d.Retired) != 1 || d.Writes != 0 {
@@ -84,7 +84,7 @@ func TestBudgetRejectsCorruptNegativeTotals(t *testing.T) {
 func TestRetireHonorsCurrentProtectedWorkView(t *testing.T) {
 	cfg := h("cfg")
 	kw := func(k string) string { return m.WorkKey("sp", "alice", "c1", m.WindowKey(h(k)), cfg) }
-	old := m.OwnershipManifest{ConversationID: "c1", Version: 3, Windows: []m.OwnedWindow{{WorkKey: kw("old"), WindowKey: h("old"), Epoch: 1, Install: m.InstallActive, Complete: true, Items: []m.OwnedItem{{Ref: m.MemoryRef{Kind: m.RefBelief, ID: "b", Revision: 1}}}}}}
+	old := m.OwnershipManifest{ConversationID: "c1", Version: 3, Windows: []m.OwnedWindow{{WorkKey: kw("old"), WindowKey: h("old"), Epoch: 1, Install: m.InstallActive, Complete: true, ConfigID: cfg, Items: []m.OwnedItem{{Ref: m.MemoryRef{Kind: m.RefBelief, ID: "b", Revision: 1}}}}}}
 	src := m.SourceManifest{ConversationID: "c1", Windows: []m.WindowRef{{Key: m.WindowKey(h("new"))}}}
 	views := map[string]m.WorkView{kw("old"): {Epoch: 1, Install: m.InstallProtected, Complete: true, SizeKnown: true, SizeBytes: 100}, kw("new"): {Epoch: 1, Selected: true, Mapped: true, Writes: 1, SizeKnown: true, SizeBytes: 100}}
 	d := x.PlanReplacement(old, src, cfg, "sp", "alice", views, x.WithReplacementPolicy(true))

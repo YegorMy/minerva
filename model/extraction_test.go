@@ -1079,6 +1079,18 @@ func TestUninstallOnlyPlan(t *testing.T) {
 			p.Uninstall = append(p.Uninstall, p.Uninstall[0])
 			p.SetID = ComputeSetID(nil, nil, p.Uninstall...)
 		},
+		"empty config id": func(p *ApplyPlan) {
+			p.Uninstall[0].ConfigID = ""
+			p.SetID = ComputeSetID(nil, nil, p.Uninstall...)
+		},
+		"malformed config id": func(p *ApplyPlan) {
+			p.Uninstall[0].ConfigID = "zz"
+			p.SetID = ComputeSetID(nil, nil, p.Uninstall...)
+		},
+		"mismatched config id": func(p *ApplyPlan) {
+			p.Uninstall[0].ConfigID = xh("other-cfg")
+			p.SetID = ComputeSetID(nil, nil, p.Uninstall...)
+		},
 		"stale set id":             func(p *ApplyPlan) { p.SetID = ComputeSetID(nil, nil) },
 		"item plan with uninstall": func(p *ApplyPlan) { p.Kind = PlanItem },
 	}
@@ -1131,17 +1143,23 @@ func TestUninstallOfPriorConfigNonEmptyWindow(t *testing.T) {
 	a, b := xh("cfg-a"), xh("cfg-b")
 	win := xh("win")
 	wa := WorkKey("sp", "alice", "c1", WindowKey(win), a)
+	ref := MemoryRef{Kind: RefBelief, ID: "b1", Revision: 1}
+	ret := PlanRetire{Ref: ref, ExpectedRevision: 1, Key: MemberKey{WorkKey: wa, Epoch: 1, Kind: MemberRetire, Local: RetireLocal(ref)}}
 	u := PlanUninstall{ConversationID: "c1", WindowKey: win, WorkKey: wa, Epoch: 1, ConfigID: a}
 	p := ApplyPlan{Version: ApplyPlanVersion, Kind: PlanReplacement, SpaceID: "sp", Principal: "alice", ConfigID: b,
-		Uninstall: []PlanUninstall{u}, Sources: []PlanSource{{ConversationID: "c1", SourceDigest: xh("src")}}, OwnershipVersion: 3}
-	p.SetID = ComputeSetID(nil, nil, u)
+		Retire: []PlanRetire{ret}, Uninstall: []PlanUninstall{u}, Sources: []PlanSource{{ConversationID: "c1", SourceDigest: xh("src")}}, OwnershipVersion: 3}
+	p.SetID = ComputeSetID(nil, p.Retire, u)
 	if err := p.Validate(); err != nil {
-		t.Fatalf("prior-config uninstall: %v", err)
+		t.Fatalf("prior-config uninstall with a retire row owned by A: %v", err)
 	}
-	// claiming the wrong old config is rejected
-	p.Uninstall[0].ConfigID = b
-	p.SetID = ComputeSetID(nil, nil, p.Uninstall...)
-	if p.Validate() == nil {
-		t.Fatal("uninstall with a mismatching old config validated")
+	// the old config is mandatory and must reproduce the work key
+	for name, cfg := range map[string]string{"empty": "", "malformed": "not-a-sha", "uppercase": strings.ToUpper(a), "mismatched (plan config)": b, "mismatched (other)": xh("cfg-c")} {
+		q := p
+		q.Uninstall = []PlanUninstall{u}
+		q.Uninstall[0].ConfigID = cfg
+		q.SetID = ComputeSetID(nil, q.Retire, q.Uninstall...)
+		if q.Validate() == nil {
+			t.Errorf("%s ConfigID on an uninstall validated", name)
+		}
 	}
 }

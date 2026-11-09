@@ -13,7 +13,7 @@ func TestConfigSwitchCanUninstallPriorConfiguration(t *testing.T) {
 	a, b := hh("config-a"), hh("config-b")
 	win := m.WindowKey(hh("window"))
 	wa, wb := m.WorkKey("sp", "alice", "c1", win, a), m.WorkKey("sp", "alice", "c1", win, b)
-	old := m.OwnershipManifest{ConversationID: "c1", Version: 3, Windows: []m.OwnedWindow{{WorkKey: wa, WindowKey: string(win), Epoch: 1, Install: m.InstallActive, Complete: true, Outcome: m.OutcomeEmptyApplied}}}
+	old := m.OwnershipManifest{ConversationID: "c1", Version: 3, Windows: []m.OwnedWindow{{WorkKey: wa, WindowKey: string(win), Epoch: 1, Install: m.InstallActive, Complete: true, Outcome: m.OutcomeEmptyApplied, ConfigID: a}}}
 	src := m.SourceManifest{ConversationID: "c1", Windows: []m.WindowRef{{Key: win}}}
 	views := map[string]m.WorkView{wa: {Epoch: 1, SizeKnown: true}, wb: {Epoch: 1, Selected: true, Mapped: true, SizeKnown: true}}
 	d := x.PlanReplacement(old, src, b, "sp", "alice", views, x.WithReplacementPolicy(true))
@@ -41,5 +41,28 @@ func TestStaleSeededEpochIsNotReadyToApply(t *testing.T) {
 	d := x.PlanReplacement(old, src, cfg, "sp", "alice", map[string]m.WorkView{wk: view}, x.WithReplacementPolicy(true))
 	if d.Mode == x.ModeReplacement || len(d.Reactivate) != 0 {
 		t.Fatalf("stale current epoch released: mode=%s held=%s action=%s", d.Mode, d.Held, d.Reactivate[0].Action)
+	}
+}
+
+func TestUninstallWithoutOldConfigIsHeldAndRefused(t *testing.T) {
+	a, b := hh("config-a"), hh("config-b")
+	win := m.WindowKey(hh("window"))
+	wa, wb := m.WorkKey("sp", "alice", "c1", win, a), m.WorkKey("sp", "alice", "c1", win, b)
+	src := m.SourceManifest{ConversationID: "c1", Windows: []m.WindowRef{{Key: win}}}
+	views := map[string]m.WorkView{wa: {Epoch: 1, SizeKnown: true}, wb: {Epoch: 1, Selected: true, Mapped: true, SizeKnown: true}}
+	sources := []m.PlanSource{{ConversationID: "c1", SourceDigest: hh("source")}}
+	for name, cfg := range map[string]string{"missing": "", "malformed": "xyz"} {
+		old := m.OwnershipManifest{ConversationID: "c1", Version: 3, Windows: []m.OwnedWindow{{WorkKey: wa, WindowKey: string(win), Epoch: 1, Install: m.InstallActive, Complete: true, Outcome: m.OutcomeEmptyApplied, ConfigID: cfg}}}
+		d := x.PlanReplacement(old, src, b, "sp", "alice", views, x.WithReplacementPolicy(true))
+		if len(d.Retired) != 0 || len(d.Holds) != 1 || d.Holds[0].Reason != m.ReasonHeldInstallationIncomplete {
+			t.Fatalf("%s old config: window must be held as installation incomplete: %+v", name, d)
+		}
+	}
+	// hand-built uninstalls with a wrong or missing old config are refused by the plan builder
+	for name, cfg := range map[string]string{"missing": "", "wrong": b} {
+		u := m.PlanUninstall{ConversationID: "c1", WindowKey: string(win), WorkKey: wa, Epoch: 1, ConfigID: cfg}
+		if _, err := x.NewApplyPlan(m.PlanReplacement, "sp", "alice", b, nil, nil, nil, sources, 3, u); err == nil {
+			t.Fatalf("%s old config accepted", name)
+		}
 	}
 }
