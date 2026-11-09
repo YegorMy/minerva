@@ -257,10 +257,15 @@ type SourceBatch struct {
 }
 
 // DocHit is a retrieval hit without text.
+//
+// Exactly one of Spans and Memory is set. A source document hit carries Spans. A belief
+// document hit carries Memory, the exact belief revision that was indexed. The evidence roots
+// of a belief are never placed in Spans: they are not a document quote.
 type DocHit struct {
-	DocID string    `json:"doc_id"`
-	Rank  int       `json:"rank"`
-	Spans []SpanRef `json:"spans"`
+	DocID  string     `json:"doc_id"`
+	Rank   int        `json:"rank"`
+	Spans  []SpanRef  `json:"spans"`
+	Memory *MemoryRef `json:"memory,omitempty"`
 }
 
 // QueryPage is a top-k result from one generation. Exhausted means fewer than k exist.
@@ -357,6 +362,9 @@ type RouteStatus struct {
 	ProfileID        string `json:"profile_id,omitempty"`
 	CorpusWatermark  int64  `json:"corpus_watermark"`
 	ControlWatermark int64  `json:"control_watermark"`
+	// MemoryWatermark is the memory watermark a belief route observed; omitted (0) for
+	// source routes, so the JSON of every existing source route is unchanged.
+	MemoryWatermark int64 `json:"memory_watermark,omitempty"`
 }
 
 type AppliedLimits struct {

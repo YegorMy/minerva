@@ -68,6 +68,20 @@ type DeleteReceipt struct {
 // always addressed by its exact ID and a missing or deleted one yields ErrNotFound, never
 // a substitute. Mutations pass policy.IndexRebuild (owner); queries pass policy.SourceSearch;
 // the host gate still applies. Transactions are short and never span embedding calls.
+//
+// Belief kinds (RFC-014 §9 R4; NOT IMPLEMENTED YET, M1a.2; current implementations reject
+// model.GenerationBeliefLexical and model.GenerationBeliefVector). Signatures stay as they are;
+// once implemented, the contract extends as follows:
+//   - BeginGeneration, PutDocuments, PutVectors, PublishGeneration, QueryLexical, QueryVectors and
+//     DeleteGeneration accept the belief kinds.
+//   - PutDocuments for a belief kind does not require SourceSpans: it validates the exact belief
+//     revision named by IndexDocument.Memory and its accessibility (same space, not quarantined,
+//     inherited roots readable by the caller) and stores the target and roots in migration 005.
+//   - QueryLexical and QueryVectors route by the generation's kind and return DocHit.Memory
+//     (the exact indexed revision) instead of Spans.
+//   - Publishing a belief generation checks the memory and control watermarks taken at Begin,
+//     the seal and the CAS on the active generation in one transaction.
+//   - Source generations keep their current semantics; a Remember does not force a source rebuild.
 type IndexStore interface {
 	// ScanSources reads one keyset batch of current event revisions of space in a single short
 	// read transaction together with both watermarks. An event larger than lim.MaxBytes is
@@ -130,6 +144,30 @@ type IndexStore interface {
 // Repository: nothing implements it until M1a.1. Policy: MemoryWrite for Remember and Revise;
 // MemoryHistory for OpenMemory, Evidence and BeliefHistory; quotes additionally pass SourceRead.
 // Premises, supersedes, targets and evidence must lie in the same space as the write.
+//
+// Rules fixed by RFC-014 §9:
+//   - R1 root protection. Derived text (Statement, Correction.Rejected/Corrected/Reason, history,
+//     export, index projection, embedder or reranker input) is released only if the caller passes
+//     MemoryHistory AND may read every inherited source root. Roots are inherited transitively
+//     through Premises; for a correction they are its Anchors plus the roots of its Targets, and
+//     earlier revisions count too. Dropping a reference in a later revision never declassifies.
+//     A deleted, missing or quarantined root makes the derived text unavailable; a root the caller
+//     may not read is model.ErrDenied. Neither releases text anywhere.
+//   - R2 freshness. A revision is current only after the whole premise closure was checked within
+//     model.FreshnessBudget (MaxNodes, default 4096, separate from EvidenceRequest.MaxDepth).
+//     Budget exhaustion yields model.FreshnessUnverified with ReasonTraversalLimit, never current,
+//     and unverified text is not served by recall.
+//   - R3 guard. The guarded set of a correction is its Anchors plus the transitive roots of its
+//     Targets, with event revisions stored; an incoming write's own transitive roots are compared
+//     with model.EvidenceOverlaps, so an inferred belief with premises cannot bypass the guard.
+//     Acknowledges must name existing corrections of the same space visible to the caller and is
+//     part of the digest. Terminal statuses (retracted, superseded, archived, expired) are never
+//     revived by the guard; Revise checks its outcome AFTER the guard and rolls everything back on
+//     incompatibility.
+//   - R5 digests. Receipts of all writers share one (principal, request_id) namespace and are
+//     tagged with a scheme: model.DigestLegacyMemoryV1, model.DigestBeliefV1, model.DigestReviseV1.
+//   - R6 Revise. One outer SpaceID and RequestID, one outer receipt; nested writes have no own
+//     request id and no own receipt. Remember requires a RequestID (BeliefWrite.ValidateForRemember).
 type BeliefStore interface {
 	// Remember writes one belief revision with CAS on ExpectedRevision (a CAS failure is a
 	// *model.ConflictError carrying the current head) and idempotency on (principal, RequestID):
@@ -157,8 +195,13 @@ type BeliefIndexSource interface {
 	// ScanBeliefs reads one keyset batch of current heads of space (never quarantined) together
 	// with the memory and control watermarks in a single short read transaction.
 	ScanBeliefs(ctx context.Context, auth model.Auth, space string, cur model.BeliefCursor, lim model.ScanLimits) (model.BeliefBatch, error)
-	// FilterCurrentMemory is the authoritative output filter: result[i] is the freshness of
-	// refs[i] at serving time. A revision that is not the head is never current; deleted and
-	// quarantined memory is unavailable.
-	FilterCurrentMemory(ctx context.Context, auth model.Auth, space string, refs []model.MemoryRef) ([]model.Freshness, error)
+	// MemoryWatermarks returns the current monotonic memory (belief, correction and quarantine
+	// commits; never an idempotent replay) and control counters of space, so a caller can report a
+	// lagging belief index even when a query returns nothing. A correction moves both.
+	MemoryWatermarks(ctx context.Context, auth model.Auth, space string) (memory, control int64, err error)
+	// FilterCurrentMemory is the authoritative output filter: result[i] answers refs[i] with its
+	// current head, freshness and reason at serving time. A revision that is not the head is never
+	// current; deleted and quarantined memory is unavailable; an exhausted freshness budget is
+	// unverified (model.ReasonTraversalLimit).
+	FilterCurrentMemory(ctx context.Context, auth model.Auth, space string, refs []model.MemoryRef) ([]model.MemoryCheck, error)
 }

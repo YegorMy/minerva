@@ -282,3 +282,23 @@ func TestBeliefGenerationKinds(t *testing.T) {
 		t.Fatalf("manifest json: %s %v", b, err)
 	}
 }
+
+func TestDocHitAndRouteStatusJSON(t *testing.T) {
+	// Source hits and routes marshal exactly as before the memory fields existed.
+	b, err := json.Marshal(DocHit{DocID: "d", Rank: 1, Spans: []SpanRef{}})
+	if err != nil || string(b) != `{"doc_id":"d","rank":1,"spans":[]}` {
+		t.Fatalf("source hit: %s %v", b, err)
+	}
+	b, err = json.Marshal(RouteStatus{Name: "lexical", Status: "ok", CorpusWatermark: 3, ControlWatermark: 4})
+	if err != nil || string(b) != `{"name":"lexical","status":"ok","corpus_watermark":3,"control_watermark":4}` {
+		t.Fatalf("source route: %s %v", b, err)
+	}
+	b, err = json.Marshal(DocHit{DocID: "d", Rank: 1, Memory: &MemoryRef{Kind: RefBelief, ID: "b", Revision: 2}})
+	if err != nil || !strings.Contains(string(b), `"memory":{"kind":"belief","id":"b","revision":2}`) {
+		t.Fatalf("belief hit: %s %v", b, err)
+	}
+	b, err = json.Marshal(RouteStatus{Name: "belief_lexical", Status: "ok", MemoryWatermark: 9})
+	if err != nil || !strings.Contains(string(b), `"memory_watermark":9`) {
+		t.Fatalf("belief route: %s %v", b, err)
+	}
+}

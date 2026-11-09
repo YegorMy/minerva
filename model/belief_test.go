@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
 	"strings"
@@ -10,6 +11,10 @@ import (
 
 func evSpan(ev string, part, start, end int) EvidenceRef {
 	return EvidenceRef{Span: &SpanRef{EventID: ev, Revision: 1, PartIndex: part, Start: start, End: end}}
+}
+
+func evSpanRev(ev string, rev int64, part, start, end int) EvidenceRef {
+	return EvidenceRef{Span: &SpanRef{EventID: ev, Revision: rev, PartIndex: part, Start: start, End: end}}
 }
 
 func evEvent(ev string) EvidenceRef { return EvidenceRef{Event: &SourceRef{EventID: ev, Revision: 1}} }
@@ -75,6 +80,10 @@ func TestScopeValidate(t *testing.T) {
 func TestBeliefWriteValidate(t *testing.T) {
 	f := 0.5
 	nan := math.NaN()
+	inf := math.Inf(1)
+	ninf := math.Inf(-1)
+	neg := -0.1
+	zero, one := 0.0, 1.0
 	over := 1.5
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	t1 := t0.Add(time.Hour)
@@ -153,6 +162,11 @@ func TestBeliefWriteValidate(t *testing.T) {
 		{"confidence 0.5", mut(func(w *BeliefWrite) { w.Confidence = &f }), true},
 		{"confidence above 1", mut(func(w *BeliefWrite) { w.Confidence = &over }), false},
 		{"confidence NaN", mut(func(w *BeliefWrite) { w.Confidence = &nan }), false},
+		{"confidence +Inf", mut(func(w *BeliefWrite) { w.Confidence = &inf }), false},
+		{"confidence -Inf", mut(func(w *BeliefWrite) { w.Confidence = &ninf }), false},
+		{"confidence negative", mut(func(w *BeliefWrite) { w.Confidence = &neg }), false},
+		{"confidence 0", mut(func(w *BeliefWrite) { w.Confidence = &zero }), true},
+		{"confidence 1", mut(func(w *BeliefWrite) { w.Confidence = &one }), true},
 		{"valid from before until", mut(func(w *BeliefWrite) { w.ValidFrom, w.ValidUntil = &t0, &t1 }), true},
 		{"valid from equals until", mut(func(w *BeliefWrite) { w.ValidFrom, w.ValidUntil = &t0, &t0 }), true},
 		{"valid from after until", mut(func(w *BeliefWrite) { w.ValidFrom, w.ValidUntil = &t1, &t0 }), false},
@@ -168,12 +182,110 @@ func TestBeliefWriteValidate(t *testing.T) {
 		{"existing without expected revision", mut(func(w *BeliefWrite) { w.ID = "b1" }), false},
 		{"existing with expected revision", mut(func(w *BeliefWrite) { w.ID, w.ExpectedRevision = "b1", 4 }), true},
 		{"negative expected revision", mut(func(w *BeliefWrite) { w.ID, w.ExpectedRevision = "b1", -1 }), false},
+		{"new with negative expected revision", mut(func(w *BeliefWrite) { w.ExpectedRevision = -1 }), false},
+		{"existing with zero expected revision", mut(func(w *BeliefWrite) { w.ID, w.ExpectedRevision = "b1", 0 }), false},
+		// duplicates
+		{"duplicate premises", mut(func(w *BeliefWrite) { w.Premises = []MemoryRef{bref("p", 1), bref("p", 1)} }), false},
+		{"premises same id different revision", mut(func(w *BeliefWrite) { w.Premises = []MemoryRef{bref("p", 1), bref("p", 2)} }), true},
+		{"duplicate supersedes", mut(func(w *BeliefWrite) { w.Supersedes = []MemoryRef{bref("p", 1), bref("p", 1)} }), false},
+		{"duplicate acknowledges", mut(func(w *BeliefWrite) {
+			c := MemoryRef{Kind: RefCorrection, ID: "c", Revision: 1}
+			w.Acknowledges = []MemoryRef{c, c}
+		}), false},
 		// acknowledges
 		{"acknowledges correction", mut(func(w *BeliefWrite) { w.Acknowledges = []MemoryRef{{Kind: RefCorrection, ID: "c", Revision: 1}} }), true},
 		{"acknowledges belief", mut(func(w *BeliefWrite) { w.Acknowledges = []MemoryRef{bref("b", 1)} }), false},
 	}
 	for _, tc := range tests {
 		err := tc.w.Validate()
+		if (err == nil) != tc.ok || (err != nil && !errors.Is(err, ErrInvalid)) {
+			t.Errorf("%s: err=%v", tc.name, err)
+		}
+	}
+}
+
+func TestBeliefWriteValidateForRemember(t *testing.T) {
+	mut := func(f func(*BeliefWrite)) BeliefWrite { w := goodWrite(); f(&w); return w }
+	tests := []struct {
+		name string
+		w    BeliefWrite
+		ok   bool
+	}{
+		{"request id set", mut(func(w *BeliefWrite) { w.RequestID = "r1" }), true},
+		{"request id 256", mut(func(w *BeliefWrite) { w.RequestID = strings.Repeat("r", 256) }), true},
+		{"request id 257", mut(func(w *BeliefWrite) { w.RequestID = strings.Repeat("r", 257) }), false},
+		{"request id missing", goodWrite(), false},
+		{"request id set but write invalid", mut(func(w *BeliefWrite) { w.RequestID = "r1"; w.Statement = "" }), false},
+	}
+	for _, tc := range tests {
+		err := tc.w.ValidateForRemember()
+		if (err == nil) != tc.ok || (err != nil && !errors.Is(err, ErrInvalid)) {
+			t.Errorf("%s: err=%v", tc.name, err)
+		}
+	}
+	if err := goodWrite().Validate(); err != nil {
+		t.Fatalf("Validate must stay usable without a request id: %v", err)
+	}
+}
+
+func TestDigestSchemes(t *testing.T) {
+	if DigestLegacyMemoryV1 != "legacy_memory_v1" || DigestBeliefV1 != "belief_v1" || DigestReviseV1 != "revise_v1" {
+		t.Fatal("digest scheme names")
+	}
+}
+
+func TestFreshnessBudget(t *testing.T) {
+	if n := (FreshnessBudget{}).Normalize().MaxNodes; n != 4096 {
+		t.Fatalf("default: %d", n)
+	}
+	if n := (FreshnessBudget{MaxNodes: 7}).Normalize().MaxNodes; n != 7 {
+		t.Fatalf("set value must be kept: %d", n)
+	}
+	tests := []struct {
+		name string
+		b    FreshnessBudget
+		ok   bool
+	}{
+		{"zero is default", FreshnessBudget{}, true},
+		{"one", FreshnessBudget{MaxNodes: 1}, true},
+		{"maximum", FreshnessBudget{MaxNodes: MaxFreshnessNodes}, true},
+		{"over maximum", FreshnessBudget{MaxNodes: MaxFreshnessNodes + 1}, false},
+		{"negative", FreshnessBudget{MaxNodes: -1}, false},
+	}
+	for _, tc := range tests {
+		err := tc.b.Validate()
+		if (err == nil) != tc.ok || (err != nil && !errors.Is(err, ErrInvalid)) {
+			t.Errorf("%s: err=%v", tc.name, err)
+		}
+	}
+	if FreshnessUnverified != "unverified" || ReasonTraversalLimit != "traversal_limit" ||
+		ReasonRootUnavailable != "root_unavailable" || ReasonDenied != "denied" {
+		t.Fatal("freshness values")
+	}
+}
+
+func TestMemoryCheckJSON(t *testing.T) {
+	b, err := json.Marshal(MemoryCheck{Ref: bref("b", 2), Head: 3, Freshness: FreshnessUnverified, Reason: ReasonTraversalLimit})
+	if err != nil || string(b) != `{"ref":{"kind":"belief","id":"b","revision":2},"head":3,"freshness":"unverified","reason":"traversal_limit"}` {
+		t.Fatalf("%s %v", b, err)
+	}
+}
+
+func TestBeliefBatchItemValidate(t *testing.T) {
+	tests := []struct {
+		name string
+		i    BeliefBatchItem
+		ok   bool
+	}{
+		{"belief present", BeliefBatchItem{Ref: bref("b", 1), Belief: &Belief{ID: "b", Revision: 1}}, true},
+		{"oversized without belief", BeliefBatchItem{Ref: bref("b", 1), Oversized: true}, true},
+		{"oversized with belief", BeliefBatchItem{Ref: bref("b", 1), Belief: &Belief{}, Oversized: true}, false},
+		{"neither", BeliefBatchItem{Ref: bref("b", 1)}, false},
+		{"bad ref", BeliefBatchItem{Ref: bref("", 1), Oversized: true}, false},
+		{"correction ref", BeliefBatchItem{Ref: MemoryRef{Kind: RefCorrection, ID: "c", Revision: 1}, Oversized: true}, false},
+	}
+	for _, tc := range tests {
+		err := tc.i.Validate()
 		if (err == nil) != tc.ok || (err != nil && !errors.Is(err, ErrInvalid)) {
 			t.Errorf("%s: err=%v", tc.name, err)
 		}
@@ -228,12 +340,21 @@ func TestCorrectionWriteValidate(t *testing.T) {
 		}
 		return out
 	}
+	targets := func(n int) []MemoryRef {
+		out := make([]MemoryRef, n)
+		for i := range out {
+			out[i] = bref("b", int64(i+1))
+		}
+		return out
+	}
 	tests := []struct {
 		name string
 		c    CorrectionWrite
 		ok   bool
 	}{
 		{"good", goodCorrection(), true},
+		{"64 targets", mut(func(c *CorrectionWrite) { c.Targets = targets(64) }), true},
+		{"65 targets", mut(func(c *CorrectionWrite) { c.Targets = targets(65) }), false},
 		{"no targets", mut(func(c *CorrectionWrite) { c.Targets = nil }), false},
 		{"two targets", mut(func(c *CorrectionWrite) { c.Targets = []MemoryRef{bref("b1", 2), bref("b2", 1)} }), true},
 		{"same belief other revision", mut(func(c *CorrectionWrite) { c.Targets = []MemoryRef{bref("b1", 2), bref("b1", 1)} }), true},
@@ -297,6 +418,26 @@ func TestReviseRequestValidate(t *testing.T) {
 	noReq.RequestID = ""
 	noSpace := req(OutcomeRetracted, nil, headWrite(tgt, StatusRetracted, Scope{}))
 	noSpace.SpaceID = ""
+	nestedReq := headWrite(tgt, StatusRetracted, Scope{})
+	nestedReq.RequestID = "inner"
+	nestedNoSpace := headWrite(tgt, StatusRetracted, Scope{})
+	nestedNoSpace.SpaceID = ""
+	bigWrites := func(n int) []BeliefWrite {
+		out := []BeliefWrite{headWrite(tgt, StatusRetracted, Scope{})}
+		for i := 0; i < n; i++ {
+			w := goodWrite()
+			w.Statement = strings.Repeat("a", 64<<10)
+			out = append(out, w)
+		}
+		return out
+	}
+	sixtyFour := append([]BeliefWrite{headWrite(tgt, StatusRetracted, Scope{})}, many[:63]...)
+	sixtyFive := append([]BeliefWrite{headWrite(tgt, StatusRetracted, Scope{})}, many[:64]...)
+	manyTargets := req(OutcomeRetracted, nil, headWrite(tgt, StatusRetracted, Scope{}))
+	for i := 0; i < 64; i++ {
+		manyTargets.Correction.Targets = append(manyTargets.Correction.Targets, bref("t", int64(i+1)))
+	}
+	dupNewBeliefs := req(OutcomeRetracted, nil, headWrite(tgt, StatusRetracted, Scope{}), goodWrite(), goodWrite())
 	tests := []struct {
 		name string
 		r    ReviseRequest
@@ -331,6 +472,14 @@ func TestReviseRequestValidate(t *testing.T) {
 		{"invalid write", req(OutcomeRetracted, nil, badWrite), false},
 		{"write in another space", req(OutcomeRetracted, nil, otherSpace), false},
 		{"65 writes", req(OutcomeRetracted, nil, many...), false},
+		{"64 writes", req(OutcomeRetracted, nil, sixtyFour...), true},
+		{"head plus 64 writes is 65", req(OutcomeRetracted, nil, sixtyFive...), false},
+		{"nested request id", req(OutcomeRetracted, nil, nestedReq), false},
+		{"nested empty space inherits outer", req(OutcomeRetracted, nil, nestedNoSpace), true},
+		{"statements exactly within 1 MiB", req(OutcomeRetracted, nil, bigWrites(15)...), true},
+		{"statements over 1 MiB", req(OutcomeRetracted, nil, bigWrites(16)...), false},
+		{"target count over bound", manyTargets, false},
+		{"several new beliefs allowed", dupNewBeliefs, true},
 	}
 	for _, tc := range tests {
 		err := tc.r.Validate()
@@ -382,6 +531,10 @@ func TestEvidenceResultValidate(t *testing.T) {
 		{"truncated without cursor with no_continuation", EvidenceResult{Truncated: true, TruncationReason: "depth", NoContinuation: "depth limit"}, true},
 		{"truncated unknown reason", EvidenceResult{Truncated: true, TruncationReason: "x", Cursor: "c"}, false},
 		{"cursor without truncation", EvidenceResult{Cursor: "c"}, false},
+		{"oversized quote with no_continuation", EvidenceResult{Truncated: true, TruncationReason: TruncatedOversizedQuote, NoContinuation: "quote over max_bytes"}, true},
+		{"oversized quote without no_continuation", EvidenceResult{Truncated: true, TruncationReason: TruncatedOversizedQuote}, false},
+		{"oversized quote with cursor", EvidenceResult{Truncated: true, TruncationReason: TruncatedOversizedQuote, Cursor: "c", NoContinuation: "x"}, false},
+		{"oversized quote reason without truncation", EvidenceResult{TruncationReason: TruncatedOversizedQuote}, false},
 	}
 	for _, tc := range tests {
 		if err := tc.r.Validate(); (err == nil) != tc.ok {
@@ -412,8 +565,15 @@ func TestEvidenceOverlaps(t *testing.T) {
 		{"span different events", evSpan("e1", 0, 0, 10), other, false},
 		{"event vs event same", evEvent("e1"), evEvent("e1"), true},
 		{"event vs event different", evEvent("e1"), evEvent("e2"), false},
-		{"event revision ignored", EvidenceRef{Event: &SourceRef{EventID: "e1", Revision: 5}}, evEvent("e1"), true},
-		{"span revision ignored", evSpan("e1", 0, 0, 10), laterRev, true},
+		{"event-level different revision", EvidenceRef{Event: &SourceRef{EventID: "e1", Revision: 5}}, evEvent("e1"), true},
+		{"different span revisions of one event overlap", evSpan("e1", 0, 0, 10), laterRev, true},
+		{"different revisions, disjoint ranges still overlap", evSpanRev("e1", 1, 0, 0, 5), evSpanRev("e1", 2, 0, 50, 60), true},
+		{"different revisions, different parts still overlap", evSpanRev("e1", 1, 0, 0, 5), evSpanRev("e1", 2, 3, 0, 5), true},
+		{"same revision, same part, disjoint", evSpanRev("e1", 4, 0, 0, 5), evSpanRev("e1", 4, 0, 6, 9), false},
+		{"same revision, same part, intersecting", evSpanRev("e1", 4, 2, 0, 5), evSpanRev("e1", 4, 2, 4, 9), true},
+		{"same revision, different parts, same bytes", evSpanRev("e1", 4, 0, 0, 5), evSpanRev("e1", 4, 1, 0, 5), false},
+		{"event revision vs span of other revision", EvidenceRef{Event: &SourceRef{EventID: "e1", Revision: 7}}, evSpanRev("e1", 2, 0, 0, 1), true},
+		{"event-level with revision zero", EvidenceRef{Event: &SourceRef{EventID: "e1"}}, evSpanRev("e1", 2, 0, 0, 1), true},
 		{"malformed overlaps nothing", EvidenceRef{}, evEvent("e1"), false},
 		{"empty event id overlaps nothing", EvidenceRef{Event: &SourceRef{}}, EvidenceRef{Event: &SourceRef{}}, false},
 	}

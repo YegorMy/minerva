@@ -131,6 +131,22 @@ const (
 	MaxCorrectedBytes = 64 << 10
 	MaxAnchors        = 64
 	MaxReviseWrites   = 64
+	MaxTargets        = 64
+	// MaxReviseStatementBytes bounds the sum of Statement bytes over all writes of one Revise.
+	MaxReviseStatementBytes = 1 << 20
+)
+
+// Digest schemes of request receipts. Receipts of Remember, Revise and the legacy
+// WriteMemory wrapper live in ONE namespace, (principal, request_id); the scheme names which
+// canonical form the stored digest was computed over. The same key with the same scheme and
+// digest replays the stored receipt; any other scheme or digest under that key is ErrConflict.
+// legacy_memory_v1 is the pre-belief SHA-256 of the JSON MemoryWrite and must keep verifying
+// old receipts after migration. This package defines the names only; digests are computed by
+// storage.
+const (
+	DigestLegacyMemoryV1 = "legacy_memory_v1"
+	DigestBeliefV1       = "belief_v1"
+	DigestReviseV1       = "revise_v1"
 )
 
 // Scope limits where a belief holds. The zero Scope is unknown, never global.
@@ -257,7 +273,29 @@ func validBeliefRef(r MemoryRef) error {
 	return nil
 }
 
-// Validate implements the storage-free rules of RFC-014 §2.
+// ValidateForRemember is Validate plus the top-level rule of Remember: a non-empty RequestID
+// of at most 256 bytes. Writes nested in a ReviseRequest use Validate and carry no RequestID.
+func (w BeliefWrite) ValidateForRemember() error {
+	if w.RequestID == "" || len(w.RequestID) > MaxRequestIDBytes {
+		return fmt.Errorf("belief write: remember needs a request id of 1..%d bytes: %w", MaxRequestIDBytes, ErrInvalid)
+	}
+	return w.Validate()
+}
+
+// hasDuplicateRef reports whether refs contains the same MemoryRef twice.
+func hasDuplicateRef(refs []MemoryRef) bool {
+	seen := make(map[MemoryRef]bool, len(refs))
+	for _, r := range refs {
+		if seen[r] {
+			return true
+		}
+		seen[r] = true
+	}
+	return false
+}
+
+// Validate implements the storage-free rules of RFC-014 §2 and §9. RequestID is optional
+// here (see ValidateForRemember).
 func (w BeliefWrite) Validate() error {
 	bad := func(format string, a ...any) error {
 		return fmt.Errorf("belief write: "+format+": %w", append(a, ErrInvalid)...)
@@ -265,8 +303,11 @@ func (w BeliefWrite) Validate() error {
 	if w.SpaceID == "" {
 		return bad("empty space id")
 	}
-	if (w.ID == "") != (w.ExpectedRevision == 0) || w.ExpectedRevision < 0 {
-		return bad("id and expected revision must be both empty/zero (new) or both set (revision)")
+	if w.ID != "" && w.ExpectedRevision <= 0 {
+		return bad("an existing belief needs expected revision > 0")
+	}
+	if w.ID == "" && w.ExpectedRevision != 0 {
+		return bad("a new belief must have expected revision 0")
 	}
 	if len(w.RequestID) > MaxRequestIDBytes {
 		return bad("request id over %d bytes", MaxRequestIDBytes)
@@ -321,6 +362,9 @@ func (w BeliefWrite) Validate() error {
 			return bad("supersedes references the belief itself")
 		}
 	}
+	if hasDuplicateRef(w.Premises) || hasDuplicateRef(w.Supersedes) || hasDuplicateRef(w.Acknowledges) {
+		return bad("duplicate ref in premises, supersedes or acknowledges")
+	}
 	for _, a := range w.Acknowledges {
 		if err := a.Validate(); err != nil {
 			return err
@@ -348,8 +392,8 @@ func (w BeliefWrite) Validate() error {
 		return bad("reason over %d bytes or not UTF-8", MaxReasonBytes)
 	}
 	if w.Confidence != nil {
-		if c := *w.Confidence; math.IsNaN(c) || c < 0 || c > 1 {
-			return bad("confidence outside [0,1]")
+		if c := *w.Confidence; math.IsNaN(c) || math.IsInf(c, 0) || c < 0 || c > 1 {
+			return bad("confidence must be finite and within [0,1]")
 		}
 	}
 	if w.ValidFrom != nil && w.ValidUntil != nil && w.ValidFrom.After(*w.ValidUntil) {
@@ -430,6 +474,9 @@ func (c CorrectionWrite) Validate() error {
 	if len(c.Targets) < 1 {
 		return bad("at least one target is required")
 	}
+	if len(c.Targets) > MaxTargets {
+		return bad("more than %d targets", MaxTargets)
+	}
 	seen := map[MemoryRef]bool{}
 	for _, t := range c.Targets {
 		if err := validBeliefRef(t); err != nil {
@@ -484,6 +531,13 @@ type ReviseRequest struct {
 // heads carry Correction.Scope, retracted heads are retracted, uncertain heads are
 // disputed, and replaced targets are superseded by a write that lists them in Supersedes.
 // Whether each target is still the head is storage's job.
+//
+// Nested writes are not requests of their own: they must have an empty RequestID and a
+// SpaceID that is empty or equal to the outer one; the outer SpaceID and RequestID apply and
+// Revise returns one outer receipt. At most MaxReviseWrites writes, at most
+// MaxReviseStatementBytes of Statement bytes in total, and at most one write per belief ID.
+// The outcome is checked against the writes as given, after (and independent of) the
+// storage-side guard, which must not turn a terminal status back into a live one.
 func (r ReviseRequest) Validate() error {
 	bad := func(format string, a ...any) error {
 		return fmt.Errorf("revise: "+format+": %w", append(a, ErrInvalid)...)
@@ -498,12 +552,22 @@ func (r ReviseRequest) Validate() error {
 		return bad("more than %d writes", MaxReviseWrites)
 	}
 	ids := map[string]bool{}
+	total := 0
 	for _, w := range r.Writes {
-		if err := w.Validate(); err != nil {
+		if w.RequestID != "" {
+			return bad("a nested write must not carry its own request id")
+		}
+		if w.SpaceID != "" && w.SpaceID != r.SpaceID {
+			return bad("write in another space")
+		}
+		nested := w
+		nested.SpaceID = r.SpaceID
+		if err := nested.Validate(); err != nil {
 			return err
 		}
-		if w.SpaceID != r.SpaceID {
-			return bad("write in another space")
+		total += len(w.Statement)
+		if total > MaxReviseStatementBytes {
+			return bad("statements over %d bytes in total", MaxReviseStatementBytes)
 		}
 		if w.ID != "" {
 			if ids[w.ID] {
@@ -570,6 +634,9 @@ const (
 	FreshnessCurrent     Freshness = "current"
 	FreshnessStale       Freshness = "stale"
 	FreshnessUnavailable Freshness = "unavailable"
+	// FreshnessUnverified means the freshness check ran out of its FreshnessBudget before it
+	// could prove the revision current. It is never current: the text is not served as such.
+	FreshnessUnverified Freshness = "unverified"
 )
 
 // Reasons of a MemoryView.
@@ -579,7 +646,48 @@ const (
 	ReasonPremiseStale       = "premise_stale"
 	ReasonPremiseUnavailable = "premise_unavailable"
 	ReasonQuarantined        = "quarantined"
+	ReasonTraversalLimit     = "traversal_limit"  // with FreshnessUnverified
+	ReasonRootUnavailable    = "root_unavailable" // an inherited evidence root is deleted or missing
+	ReasonDenied             = "denied"           // an inherited evidence root is not accessible to the caller
 )
+
+// Freshness budget. The check that a revision is current walks its premises transitively; its
+// node budget is separate from EvidenceRequest.MaxDepth, which only bounds explanation.
+const (
+	DefaultFreshnessNodes = 4096
+	MaxFreshnessNodes     = 1 << 16
+)
+
+// FreshnessBudget bounds the premise walk of one freshness computation by visited nodes.
+// Exhausting it yields FreshnessUnverified with ReasonTraversalLimit, never current.
+type FreshnessBudget struct {
+	MaxNodes int `json:"max_nodes,omitempty"` // 0 = DefaultFreshnessNodes
+}
+
+// Normalize fills the default for a zero MaxNodes.
+func (b FreshnessBudget) Normalize() FreshnessBudget {
+	if b.MaxNodes == 0 {
+		b.MaxNodes = DefaultFreshnessNodes
+	}
+	return b
+}
+
+// Validate checks the budget as it would look after Normalize; negative or over-maximum
+// values are rejected, not clamped.
+func (b FreshnessBudget) Validate() error {
+	if n := b.Normalize().MaxNodes; n < 1 || n > MaxFreshnessNodes {
+		return fmt.Errorf("freshness budget: max nodes must be 1..%d: %w", MaxFreshnessNodes, ErrInvalid)
+	}
+	return nil
+}
+
+// MemoryCheck is the serving-time verdict for one input ref of FilterCurrentMemory.
+type MemoryCheck struct {
+	Ref       MemoryRef `json:"ref"`
+	Head      int64     `json:"head"`
+	Freshness Freshness `json:"freshness"`
+	Reason    string    `json:"reason,omitempty"` // one of the Reason* values when not current
+}
 
 // MemoryView is the exact requested revision plus its freshness. For unavailable memory
 // no text is returned.
@@ -603,7 +711,22 @@ const (
 	MaxEvidenceDepth     = 32
 )
 
+// EvidenceTraversalVersion names the walk order a Cursor is valid for.
+const EvidenceTraversalVersion = "bfs/1"
+
+// Truncation reasons of an EvidenceResult.
+const (
+	TruncatedItems          = "items"
+	TruncatedBytes          = "bytes"
+	TruncatedDepth          = "depth"
+	TruncatedOversizedQuote = "oversized_quote" // one quote exceeds MaxBytes; never truncated; no cursor
+)
+
 // EvidenceRequest pages the deterministic BFS from an exact revision to its roots.
+//
+// A Cursor is bound to the authenticated principal, the space, Ref, MaxDepth and
+// EvidenceTraversalVersion ("bfs/1"); any mismatch is ErrInvalid. Deletion and access are
+// rechecked on every page. MaxBytes counts quote bytes only, not the wire size.
 type EvidenceRequest struct {
 	Ref      MemoryRef `json:"ref"`
 	Cursor   string    `json:"cursor,omitempty"`
@@ -663,7 +786,7 @@ type EvidenceResult struct {
 	Ref              MemoryRef      `json:"ref"`
 	Items            []EvidenceItem `json:"items"`
 	Truncated        bool           `json:"truncated"`
-	TruncationReason string         `json:"truncation_reason,omitempty"` // items|bytes|depth|""
+	TruncationReason string         `json:"truncation_reason,omitempty"` // items|bytes|depth|oversized_quote|""
 	Cursor           string         `json:"cursor,omitempty"`
 	NoContinuation   string         `json:"no_continuation,omitempty"` // required when Truncated && Cursor == ""
 }
@@ -675,7 +798,11 @@ func (r EvidenceResult) Validate() error {
 	}
 	if r.Truncated {
 		switch r.TruncationReason {
-		case "items", "bytes", "depth":
+		case TruncatedItems, TruncatedBytes, TruncatedDepth:
+		case TruncatedOversizedQuote:
+			if r.Cursor != "" || r.NoContinuation == "" {
+				return fmt.Errorf("evidence result: oversized_quote has no cursor and needs no_continuation: %w", ErrInvalid)
+			}
 		default:
 			return fmt.Errorf("evidence result: truncated needs a known reason: %w", ErrInvalid)
 		}
@@ -695,12 +822,16 @@ func evidenceEvent(e EvidenceRef) (string, bool) {
 	return "", false
 }
 
-// EvidenceOverlaps is the guard rule of RFC-014 §3. Refs overlap only if they name the
-// same event_id. The event REVISION is deliberately not compared: a correction guards the
-// message the user pointed at, and a later revision of the same event must not make a
-// re-extraction slip past the guard. Two spans overlap only when they have the same
-// PartIndex and their half-open byte ranges [Start, End) intersect; adjacent spans do not.
-// An event-level ref overlaps any ref of the same event. Malformed refs overlap nothing.
+// EvidenceOverlaps is the guard rule of RFC-014 §3 as amended by §9 (R3), conservative v1:
+//   - different event_id: false;
+//   - any event-level ref of the same event: true;
+//   - two spans of different revisions of the same event: true (byte ranges of different
+//     versions are never compared by guess);
+//   - two spans of the same revision and the same PartIndex: half-open byte intersection of
+//     [Start, End), so adjacent spans do not overlap;
+//   - two spans of the same revision and different parts: false.
+//
+// Two disjoint spans of one revision therefore do not overlap. Malformed refs overlap nothing.
 func EvidenceOverlaps(a, b EvidenceRef) bool {
 	ae, ok := evidenceEvent(a)
 	if !ok {
@@ -713,6 +844,9 @@ func EvidenceOverlaps(a, b EvidenceRef) bool {
 	if a.Span == nil || b.Span == nil {
 		return true
 	}
+	if a.Span.Revision != b.Span.Revision {
+		return true
+	}
 	return a.Span.PartIndex == b.Span.PartIndex && a.Span.Start < b.Span.End && b.Span.Start < a.Span.End
 }
 
@@ -721,11 +855,30 @@ type BeliefCursor struct {
 	AfterBeliefID string `json:"after_belief_id"`
 }
 
-// BeliefBatch is read in one short transaction together with both watermarks. Items are
-// current heads (never quarantined). Next is nil at the end.
+// BeliefBatchItem is one scanned current head. An oversized belief carries no body: Belief
+// is nil if and only if Oversized is true, and Ref still names the exact revision.
+type BeliefBatchItem struct {
+	Ref       MemoryRef `json:"ref"`
+	Belief    *Belief   `json:"belief,omitempty"`
+	Oversized bool      `json:"oversized,omitempty"`
+}
+
+// Validate checks the nil-iff-oversized rule and the ref.
+func (i BeliefBatchItem) Validate() error {
+	if err := validBeliefRef(i.Ref); err != nil {
+		return err
+	}
+	if (i.Belief == nil) != i.Oversized {
+		return fmt.Errorf("belief batch item: belief is nil if and only if oversized: %w", ErrInvalid)
+	}
+	return nil
+}
+
+// BeliefBatch is read in one short transaction together with both watermarks (also when it
+// is empty). Items are current heads (never quarantined). Next is nil at the end.
 type BeliefBatch struct {
-	Items            []Belief      `json:"items"`
-	Next             *BeliefCursor `json:"next,omitempty"`
-	MemoryWatermark  int64         `json:"memory_watermark"`
-	ControlWatermark int64         `json:"control_watermark"`
+	Items            []BeliefBatchItem `json:"items"`
+	Next             *BeliefCursor     `json:"next,omitempty"`
+	MemoryWatermark  int64             `json:"memory_watermark"`
+	ControlWatermark int64             `json:"control_watermark"`
 }

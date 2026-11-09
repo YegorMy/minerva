@@ -1,55 +1,143 @@
 package model
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+	"unicode/utf8"
+)
 
 // Recall types. The fields of RecallRequest, RecallItem and RecallResult are owned by the
-// retrieval architect (Sol) and may change in M1a.2; this file only fixes the checkpoint
-// shape of RFC-012 §5 as amended by §11. Routes, coverage and limits reuse the evidence
-// search types of index.go.
+// retrieval architect (Sol) and may change in M1a.2; this file fixes the checkpoint shape of
+// RFC-014 §9. Coverage and limits reuse the evidence search types of index.go.
+//
+// The budget unit is utf8-bytes@1 (AppliedLimits.Tokenizer) over the serialized emitted
+// items, metadata included, not over Statement alone. Several queries share one output budget.
 
-// RecallRequest asks for memory items. v1 supports the global route only.
+// Recall limits.
+const (
+	DefaultRecallItems  = 20
+	DefaultRecallTokens = 8192
+	MaxRecallItems      = 100
+	MaxRecallTokens     = 65536
+	MaxRecallQueries    = 8
+	MaxRecallQueryBytes = 2 << 10
+)
+
+// RecallBudgetUnit is the unit of MaxTokens and AppliedLimits for recall.
+const RecallBudgetUnit = "utf8-bytes@1"
+
+// RecallKindBelief is the only recall kind in M1a.
+const RecallKindBelief = "belief"
+
+// RecallRequest asks for memory items. v1 supports the global route, mode current and
+// kind belief only. Zero MaxItems and MaxTokens mean the defaults (see Normalize).
 type RecallRequest struct {
-	SpaceID      string   `json:"space_id"`
-	Queries      []string `json:"queries"`            // any language; RU, EN and mixed accepted directly
-	Position     string   `json:"position,omitempty"` // context id; "" = unknown position (global route only)
-	Mode         string   `json:"mode,omitempty"`     // current (default); historical is not supported in v1
-	Kinds        []string `json:"kinds,omitempty"`    // belief|summary|source_card
-	MaxItems     int      `json:"max_items"`
-	MaxTokens    int      `json:"max_tokens"`
-	Continuation string   `json:"continuation,omitempty"`
+	SpaceID           string         `json:"space_id"`
+	Queries           []string       `json:"queries"`
+	Position          string         `json:"position,omitempty"` // must be empty in v1: Distance stays nil, reason position_unknown
+	Mode              string         `json:"mode,omitempty"`     // "" or current; historical is unsupported
+	Kinds             []string       `json:"kinds,omitempty"`    // empty or belief
+	Statuses          []string       `json:"statuses,omitempty"` // current-head statuses to include; default active, disputed, completed
+	MaxItems          int            `json:"max_items,omitempty"`
+	MaxTokens         int            `json:"max_tokens,omitempty"`
+	Continuation      string         `json:"continuation,omitempty"` // paging is unsupported: non-empty is rejected
+	LexicalGeneration string         `json:"lexical_generation,omitempty"`
+	VectorGeneration  string         `json:"vector_generation,omitempty"`
+	Strategy          SearchStrategy `json:"strategy,omitempty"`
 }
 
-// Validate rejects what v1 cannot honour: a position and any mode other than current.
+// DefaultRecallStatuses are the statuses recalled when Statuses is empty.
+func DefaultRecallStatuses() []string {
+	return []string{StatusActive, StatusDisputed, StatusCompleted}
+}
+
+// Normalize applies the defaults: Statuses, MaxItems and MaxTokens.
+func (r RecallRequest) Normalize() RecallRequest {
+	if len(r.Statuses) == 0 {
+		r.Statuses = DefaultRecallStatuses()
+	}
+	if r.MaxItems == 0 {
+		r.MaxItems = DefaultRecallItems
+	}
+	if r.MaxTokens == 0 {
+		r.MaxTokens = DefaultRecallTokens
+	}
+	return r
+}
+
+// Validate rejects what v1 cannot honour. Negative or over-maximum budgets are rejected,
+// not clamped.
 func (r RecallRequest) Validate() error {
-	if r.Position != "" {
-		return fmt.Errorf("recall: position is not supported in v1: %w", ErrInvalid)
+	bad := func(format string, a ...any) error {
+		return fmt.Errorf("recall: "+format+": %w", append(a, ErrInvalid)...)
 	}
 	if r.Mode != "" && r.Mode != "current" {
-		return fmt.Errorf("recall: mode %q is not supported in v1: %w", r.Mode, ErrInvalid)
+		return bad("mode %q is not supported in v1", r.Mode)
+	}
+	for _, k := range r.Kinds {
+		if k != RecallKindBelief {
+			return bad("kind %q is not supported in v1", k)
+		}
+	}
+	if r.Position != "" {
+		return bad("position is not supported in v1")
+	}
+	if r.Continuation != "" {
+		return bad("continuation is not supported in v1")
+	}
+	if n := len(r.Queries); n < 1 || n > MaxRecallQueries {
+		return bad("1..%d queries are required", MaxRecallQueries)
+	}
+	for _, q := range r.Queries {
+		if n := len(q); n < 1 || n > MaxRecallQueryBytes || !utf8.ValidString(q) {
+			return bad("a query must be 1..%d bytes of UTF-8", MaxRecallQueryBytes)
+		}
+	}
+	seen := map[string]bool{}
+	for _, s := range r.Statuses {
+		if !knownStatus(s) {
+			return bad("unknown status %q", s)
+		}
+		if seen[s] {
+			return bad("duplicate status %q", s)
+		}
+		seen[s] = true
+	}
+	n := r.Normalize()
+	if n.MaxItems < 1 || n.MaxItems > MaxRecallItems || n.MaxTokens < 1 || n.MaxTokens > MaxRecallTokens {
+		return bad("budget out of range")
+	}
+	if _, err := EffectiveStrategy(r.Strategy); err != nil {
+		return err
 	}
 	return nil
 }
 
-// RecallItem is one recalled memory without quotes.
+// RecallItem is one recalled memory without quotes. In v1 Resolution is "full" and Text is the
+// canonical Statement of Ref.
 type RecallItem struct {
 	Ref          MemoryRef `json:"ref"`
 	Kind         string    `json:"kind"`
-	Text         string    `json:"text"`       // statement or summary at Resolution
-	Resolution   string    `json:"resolution"` // full|brief|hint; brief keeps scope, attribution, status, negation
+	Text         string    `json:"text"`
+	Resolution   string    `json:"resolution"`
 	HomeContexts []string  `json:"home_context_ids,omitempty"`
 	Distance     *float64  `json:"distance,omitempty"` // nil = no context path / unknown
 	// DistanceReason explains a nil Distance: position_unknown|no_path|search_limit.
 	DistanceReason string `json:"distance_reason,omitempty"`
 	// DistanceExact is true only when Distance is a proven shortest path.
-	DistanceExact bool      `json:"distance_exact,omitempty"`
-	Status        string    `json:"status"`
-	Basis         Basis     `json:"basis,omitempty"`
-	RecordKind    string    `json:"record_kind,omitempty"`
-	Scope         *Scope    `json:"scope,omitempty"`
-	Freshness     Freshness `json:"freshness"`
-	Routes        []string  `json:"routes"` // lexical|vector|entity|context|assoc
-	CanDrillDown  bool      `json:"can_drill_down"`
-	Corrections   []string  `json:"correction_ids,omitempty"`
+	DistanceExact bool        `json:"distance_exact,omitempty"`
+	Status        string      `json:"status"`
+	Basis         Basis       `json:"basis,omitempty"`
+	Attribution   Attribution `json:"attribution,omitempty"`
+	RecordKind    string      `json:"record_kind,omitempty"`
+	Scope         Scope       `json:"scope"`
+	ValidFrom     *time.Time  `json:"valid_from,omitempty"`
+	ValidUntil    *time.Time  `json:"valid_until,omitempty"`
+	OccurredAt    *time.Time  `json:"occurred_at,omitempty"`
+	Freshness     Freshness   `json:"freshness"`
+	Routes        []string    `json:"routes"` // lexical|vector|entity|context|assoc
+	CanDrillDown  bool        `json:"can_drill_down"`
+	Corrections   []MemoryRef `json:"corrections,omitempty"`
 }
 
 // RecallResult is one page of recall. Status: matches|no_matches_in_searched_slice|
