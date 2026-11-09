@@ -31,6 +31,7 @@ type Store struct {
 	root        string
 	quarantined bool
 	gate        policy.Gate
+	freshness   model.FreshnessBudget
 }
 
 func Open(ctx context.Context, root string, blobs app.BlobStore, gates ...policy.Gate) (_ *Store, err error) {

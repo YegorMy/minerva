@@ -212,46 +212,17 @@ func (s *Store) MemoryHistory(ctx context.Context, auth model.Auth, id string) (
 	if err := s.ready(); err != nil {
 		return nil, err
 	}
-	var space string
-	var quarantined int
-	err := s.db.QueryRowContext(ctx, "SELECT space_id,quarantined FROM beliefs WHERE id=?", id).Scan(&space, &quarantined)
-	if errors.Is(err, sql.ErrNoRows) {
-		if !auth.Owner {
-			return nil, model.ErrDenied
-		}
-		return nil, model.ErrNotFound
-	}
+	bodies, err := s.historyBodies(ctx, s.db, auth, id, 1000)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.authorize(ctx, auth, space, policy.MemoryHistory, id); err != nil {
-		return nil, err
-	}
-	if quarantined != 0 {
-		return nil, model.ErrDeleted
-	}
-	if err := s.authorizeBeliefRoots(ctx, s.db, auth, id); err != nil {
-		return nil, err
-	}
-	rows, err := s.db.QueryContext(ctx, "SELECT body FROM belief_revisions WHERE belief_id=? ORDER BY revision LIMIT 1001", id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := []model.Memory{}
-	for rows.Next() {
-		if len(result) == 1000 {
-			return nil, model.ErrInvalid
-		}
-		var body []byte
-		if err := rows.Scan(&body); err != nil {
-			return nil, err
-		}
+	result := make([]model.Memory, 0, len(bodies))
+	for _, body := range bodies {
 		m, err := decodeLegacyBody(body)
 		if err != nil {
 			return nil, err
 		}
 		result = append(result, m)
 	}
-	return result, rows.Err()
+	return result, nil
 }

@@ -907,8 +907,12 @@ func (i BeliefBatchItem) Validate() error {
 // BeliefBatch is read in one short transaction together with both watermarks (also when it
 // is empty). Items are current heads (never quarantined). Next is nil at the end.
 type BeliefBatch struct {
-	Items            []BeliefBatchItem `json:"items"`
-	Next             *BeliefCursor     `json:"next,omitempty"`
-	MemoryWatermark  int64             `json:"memory_watermark"`
-	ControlWatermark int64             `json:"control_watermark"`
+	Items []BeliefBatchItem `json:"items"`
+	Next  *BeliefCursor     `json:"next,omitempty"`
+	// Skipped counts heads examined by this batch but not released: quarantined, protected
+	// (denied, deleted or unverified roots) or of an unknown status. Examined = len(Items)+Skipped,
+	// so a caller can prove that a full keyset walk covered every head.
+	Skipped          int   `json:"skipped,omitempty"`
+	MemoryWatermark  int64 `json:"memory_watermark"`
+	ControlWatermark int64 `json:"control_watermark"`
 }

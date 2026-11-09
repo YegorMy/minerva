@@ -30,6 +30,7 @@ type Service struct {
 	gate    policy.Gate
 	engine  *retrieval.Engine
 	beliefs storage.BeliefWriter
+	reader  storage.BeliefStore
 }
 
 var _ retrieval.EvidenceReader = (*Service)(nil)
@@ -152,6 +153,9 @@ func New(repo storage.Repository, search storage.SearchBackend, blobs storage.Bl
 	s := &Service{core: core}
 	if w, ok := repo.(storage.BeliefWriter); ok {
 		s.beliefs = w
+	}
+	if r, ok := repo.(storage.BeliefStore); ok {
+		s.reader = r
 	}
 	if store, ok := repo.(storage.IndexStore); ok {
 		s.engine = retrieval.New(store, s, nil)
@@ -301,6 +305,35 @@ func (s *Service) Revise(ctx context.Context, auth model.Auth, r model.ReviseReq
 		return model.CorrectionReceipt{}, err
 	}
 	return s.beliefs.Revise(ctx, auth, r)
+}
+
+// OpenMemory returns exactly the requested belief or correction revision with freshness computed
+// now (policy MemoryHistory, applied by the store against the ref's own space; the space of a ref
+// is not known here, and an unknown or foreign ref is ErrDenied). Unavailable and unverified
+// results carry no text.
+func (s *Service) OpenMemory(ctx context.Context, auth model.Auth, ref model.MemoryRef) (model.MemoryView, error) {
+	if s.reader == nil {
+		return model.MemoryView{}, fmt.Errorf("belief store unavailable: %w", model.ErrInvalid)
+	}
+	return s.reader.OpenMemory(ctx, auth, ref)
+}
+
+// BeliefHistory returns every revision of a belief (policy MemoryHistory plus the transitive
+// source-root protection of the store).
+func (s *Service) BeliefHistory(ctx context.Context, auth model.Auth, id string) ([]model.Belief, error) {
+	if s.reader == nil {
+		return nil, fmt.Errorf("belief store unavailable: %w", model.ErrInvalid)
+	}
+	return s.reader.BeliefHistory(ctx, auth, id)
+}
+
+// Evidence pages the deterministic walk from an exact belief revision to its source supports
+// (policy MemoryHistory; every quote additionally passes SourceRead on its event).
+func (s *Service) Evidence(ctx context.Context, auth model.Auth, req model.EvidenceRequest) (model.EvidenceResult, error) {
+	if s.reader == nil {
+		return model.EvidenceResult{}, fmt.Errorf("belief store unavailable: %w", model.ErrInvalid)
+	}
+	return s.reader.Evidence(ctx, auth, req)
 }
 
 func (s *Service) MemoryHistory(ctx context.Context, auth model.Auth, id string) ([]model.Memory, error) {

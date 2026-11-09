@@ -267,17 +267,57 @@ func (s *Store) authorizeBeliefRoots(ctx context.Context, q querier, auth model.
 	return s.authorizeClosure(ctx, q, auth, c)
 }
 
-func (s *Store) authorizeClosure(ctx context.Context, q querier, auth model.Auth, c closure) error {
-	if !c.Complete {
+// protection is the verdict of the shared R1 core over one root closure. Open, History, Filter
+// and Scan all classify through it; none of them re-implements the rules.
+type protection int
+
+const (
+	protOK         protection = iota
+	protDenied                // a root is not readable by the caller (denial wins over deletion)
+	protRootGone              // a root event is deleted or missing
+	protMissing               // a belief of the closure is missing or quarantined
+	protUnverified            // a closure bound was hit: nothing is released
+)
+
+func (p protection) err() error {
+	switch p {
+	case protDenied:
+		return model.ErrDenied
+	case protRootGone, protMissing:
+		return model.ErrDeleted
+	case protUnverified:
 		return errClosureUnverified
 	}
+	return nil
+}
+
+// classifyClosure decides a complete or partial closure. Only infrastructure errors are returned
+// as err.
+func (s *Store) classifyClosure(ctx context.Context, q querier, auth model.Auth, c closure) (protection, error) {
+	if !c.Complete {
+		return protUnverified, nil
+	}
 	if err := s.rootsAccess(ctx, q, auth, c.Roots); err != nil {
-		return err
+		switch {
+		case errors.Is(err, model.ErrDenied):
+			return protDenied, nil
+		case errors.Is(err, model.ErrDeleted):
+			return protRootGone, nil
+		}
+		return protOK, err
 	}
 	if c.Missing {
-		return model.ErrDeleted
+		return protMissing, nil
 	}
-	return nil
+	return protOK, nil
+}
+
+func (s *Store) authorizeClosure(ctx context.Context, q querier, auth model.Auth, c closure) error {
+	p, err := s.classifyClosure(ctx, q, auth, c)
+	if err != nil {
+		return err
+	}
+	return p.err()
 }
 
 func (s *Store) authorizeCorrectionRoots(ctx context.Context, q querier, auth model.Auth, id string) error {

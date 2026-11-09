@@ -75,3 +75,67 @@ func TestServiceRememberReviseWiring(t *testing.T) {
 		t.Fatalf("revise replay after restart %+v %v", cr2, err)
 	}
 }
+
+func TestServiceReadPathWiring(t *testing.T) {
+	ctx := context.Background()
+	var ops []string
+	deny := false
+	gate := policy.GateFunc(func(_ context.Context, r policy.Request) error {
+		ops = append(ops, string(r.Operation))
+		if deny && r.Operation == policy.MemoryHistory {
+			return errors.New("private reason")
+		}
+		return nil
+	})
+	s, err := minerva.Open(ctx, t.TempDir(), minerva.WithPolicyGate(gate))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	w := model.BeliefWrite{SpaceID: "sp", RequestID: "r1", Statement: "owner prefers tea", RecordKind: model.RecordPreference,
+		Basis: model.BasisUnsupported, Status: model.StatusActive}
+	r, err := s.Remember(ctx, owner, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops = nil
+	v, err := s.OpenMemory(ctx, owner, r.Ref)
+	if err != nil || v.Freshness != model.FreshnessCurrent || v.Belief == nil || v.Belief.Statement != "owner prefers tea" || v.CanDrillDown {
+		t.Fatalf("%+v %v", v, err)
+	}
+	h, err := s.BeliefHistory(ctx, owner, r.Ref.ID)
+	if err != nil || len(h) != 1 {
+		t.Fatalf("%+v %v", h, err)
+	}
+	ev, err := s.Evidence(ctx, owner, model.EvidenceRequest{Ref: r.Ref})
+	if err != nil || len(ev.Items) != 0 || ev.Truncated {
+		t.Fatalf("%+v %v", ev, err)
+	}
+	n := 0
+	for _, o := range ops {
+		if o == string(policy.MemoryHistory) {
+			n++
+		}
+	}
+	if n < 3 {
+		t.Fatalf("MemoryHistory consulted %d times: %v", n, ops)
+	}
+	// Space scope and gate are enforced, the gate's reason never leaks.
+	if _, err := s.OpenMemory(ctx, model.Auth{Principal: "far", Spaces: []string{"other"}}, r.Ref); !errors.Is(err, model.ErrDenied) {
+		t.Fatalf("foreign space: %v", err)
+	}
+	reader := model.Auth{Principal: "ro", Spaces: []string{"sp"}}
+	if v, err := s.OpenMemory(ctx, reader, r.Ref); err != nil || v.Belief == nil {
+		t.Fatalf("read-only reader: %v", err)
+	}
+	deny = true
+	if v, err := s.OpenMemory(ctx, owner, r.Ref); !errors.Is(err, model.ErrDenied) || v.Belief != nil {
+		t.Fatalf("gate: %v", err)
+	}
+	if _, err := s.BeliefHistory(ctx, owner, r.Ref.ID); !errors.Is(err, model.ErrDenied) {
+		t.Fatalf("gate history: %v", err)
+	}
+	if _, err := s.Evidence(ctx, owner, model.EvidenceRequest{Ref: r.Ref}); !errors.Is(err, model.ErrDenied) {
+		t.Fatalf("gate evidence: %v", err)
+	}
+}
