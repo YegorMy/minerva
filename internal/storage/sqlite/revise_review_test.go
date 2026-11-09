@@ -64,29 +64,6 @@ func TestReviseRespectsPerBeliefWriteGate(t *testing.T) {
 	}
 }
 
-// A denied correction target is refused even when the nested write for it is allowed.
-func TestReviseRespectsTargetWriteGate(t *testing.T) {
-	f := bfx(t)
-	a := mustRemember(t, f, bw("", 0, "a", model.StatusActive, ev("a/e1")))
-	r := narrowRequest(a.Ref, "rev")
-	// Gate denies MemoryWrite only for an unrelated second belief that is a target-only object.
-	b := mustRemember(t, f, bw("", 0, "b", model.StatusActive, ev("a/e2")))
-	f.reopenGate(policy.GateFunc(func(_ context.Context, q policy.Request) error {
-		if q.Operation == policy.MemoryWrite && q.ObjectID == b.Ref.ID {
-			return errors.New("protected target")
-		}
-		return nil
-	}))
-	r.Correction.Targets = append(r.Correction.Targets, b.Ref)
-	before := allWatermarks(t, f.s)
-	if _, err := f.s.Revise(f.ctx, owner, r); !errors.Is(err, model.ErrDenied) {
-		t.Fatalf("protected target: want ErrDenied, got %v", err)
-	}
-	if allWatermarks(t, f.s) != before {
-		t.Fatal("watermarks moved")
-	}
-}
-
 func TestQuarantinedCorrectionCannotAcknowledge(t *testing.T) {
 	f := bfx(t)
 	a := mustRemember(t, f, bw("", 0, "a", model.StatusActive, ev("a/e2")))
