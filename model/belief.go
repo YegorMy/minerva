@@ -890,10 +890,17 @@ type BeliefCursor struct {
 
 // BeliefBatchItem is one scanned current head. An oversized belief carries no body: Belief
 // is nil if and only if Oversized is true, and Ref still names the exact revision.
+//
+// Roots are the transitive source roots of ALL revisions of the belief (the verified R1 closure of
+// the scan), deduplicated and ordered by event_id, revision, part index (-1 for an event-level
+// root), utf8_start. They are empty when Oversized, and may also be empty for a belief with no
+// source roots at all (for example an unsupported belief). Roots are informational for index
+// building and not an authority: the index writer must verify them itself.
 type BeliefBatchItem struct {
-	Ref       MemoryRef `json:"ref"`
-	Belief    *Belief   `json:"belief,omitempty"`
-	Oversized bool      `json:"oversized,omitempty"`
+	Ref       MemoryRef     `json:"ref"`
+	Belief    *Belief       `json:"belief,omitempty"`
+	Oversized bool          `json:"oversized,omitempty"`
+	Roots     []EvidenceRef `json:"roots,omitempty"`
 }
 
 // Validate checks the nil-iff-oversized rule and the ref.
@@ -903,6 +910,14 @@ func (i BeliefBatchItem) Validate() error {
 	}
 	if (i.Belief == nil) != i.Oversized {
 		return fmt.Errorf("belief batch item: belief is nil if and only if oversized: %w", ErrInvalid)
+	}
+	if i.Oversized && len(i.Roots) > 0 {
+		return fmt.Errorf("belief batch item: oversized item carries no roots: %w", ErrInvalid)
+	}
+	for _, r := range i.Roots {
+		if err := r.Validate(); err != nil {
+			return err
+		}
 	}
 	if i.Belief != nil && (i.Belief.ID != i.Ref.ID || i.Belief.Revision != i.Ref.Revision) {
 		return fmt.Errorf("belief batch item: belief body does not match ref: %w", ErrInvalid)
@@ -915,9 +930,12 @@ func (i BeliefBatchItem) Validate() error {
 type BeliefBatch struct {
 	Items []BeliefBatchItem `json:"items"`
 	Next  *BeliefCursor     `json:"next,omitempty"`
-	// Skipped counts heads examined by this batch but not released: quarantined, protected
-	// (denied, deleted or unverified roots) or of an unknown status. Examined = len(Items)+Skipped,
-	// so a caller can prove that a full keyset walk covered every head.
+	// Ineligible counts heads known to be ineligible: quarantined, any transitive root deleted or
+	// missing, or a missing exact revision. They are correctly absent from an index.
+	Ineligible int `json:"ineligible"`
+	// Skipped counts heads examined but not proven: denied, unverified (traversal limit), of an
+	// unknown status or with an erased body. Invariant: examined heads =
+	// len(Items)+Ineligible+Skipped, so a caller can prove that a full keyset walk covered every head.
 	Skipped          int   `json:"skipped,omitempty"`
 	MemoryWatermark  int64 `json:"memory_watermark"`
 	ControlWatermark int64 `json:"control_watermark"`

@@ -567,7 +567,7 @@ func TestBeliefHistoryAllRevisions(t *testing.T) {
 
 // ---- ScanBeliefs / MemoryWatermarks ----
 
-func scanAll(t *testing.T, f *fx, auth model.Auth, space string, lim model.ScanLimits) (items []model.BeliefBatchItem, skipped, batches int) {
+func scanAll(t *testing.T, f *fx, auth model.Auth, space string, lim model.ScanLimits) (items []model.BeliefBatchItem, skipped, batches, ineligible int) {
 	t.Helper()
 	cur := model.BeliefCursor{}
 	for {
@@ -578,6 +578,7 @@ func scanAll(t *testing.T, f *fx, auth model.Auth, space string, lim model.ScanL
 		batches++
 		items = append(items, b.Items...)
 		skipped += b.Skipped
+		ineligible += b.Ineligible
 		for _, it := range b.Items {
 			if err := it.Validate(); err != nil {
 				t.Fatal(err)
@@ -620,7 +621,7 @@ func TestScanBeliefsKeysetOversizedQuarantinedAndStatuses(t *testing.T) {
 	}
 	total := len(want) + 2
 	for _, lim := range []model.ScanLimits{{MaxItems: 1, MaxBytes: 1 << 20}, {MaxItems: 3, MaxBytes: 1 << 20}, {MaxItems: 100, MaxBytes: 1200}, {MaxItems: 2, MaxBytes: 700}} {
-		items, skipped, batches := scanAll(t, f, owner, "a", lim)
+		items, skipped, batches, ineligible := scanAll(t, f, owner, "a", lim)
 		seen := map[string]bool{}
 		oversized := 0
 		for _, it := range items {
@@ -642,8 +643,8 @@ func TestScanBeliefsKeysetOversizedQuarantinedAndStatuses(t *testing.T) {
 				t.Fatalf("%+v: item %+v", lim, it)
 			}
 		}
-		if len(items)+skipped != total || skipped != 2 || len(items) != len(want) {
-			t.Fatalf("%+v: items %d skipped %d want %d examined", lim, len(items), skipped, total)
+		if len(items)+skipped+ineligible != total || ineligible != 2 || skipped != 0 || len(items) != len(want) {
+			t.Fatalf("%+v: items %d ineligible %d skipped %d want %d examined", lim, len(items), ineligible, skipped, total)
 		}
 		if lim.MaxBytes < 3000 && oversized != 1 {
 			t.Fatalf("%+v: oversized %d", lim, oversized)
@@ -673,12 +674,12 @@ func TestScanBeliefsSkipsProtectedAndEmptySpace(t *testing.T) {
 		}
 		return nil
 	}))
-	items, skipped, _ := scanAll(t, f, owner, "a", model.ScanLimits{MaxItems: 10, MaxBytes: 1 << 20})
+	items, skipped, _, _ := scanAll(t, f, owner, "a", model.ScanLimits{MaxItems: 10, MaxBytes: 1 << 20})
 	if len(items) != 1 || skipped != 1 || items[0].Belief.Statement != "stmt p2" {
 		t.Fatalf("%d items, %d skipped", len(items), skipped)
 	}
 	deny = false
-	items, skipped, _ = scanAll(t, f, owner, "a", model.ScanLimits{MaxItems: 10, MaxBytes: 1 << 20})
+	items, skipped, _, _ = scanAll(t, f, owner, "a", model.ScanLimits{MaxItems: 10, MaxBytes: 1 << 20})
 	if len(items) != 2 || skipped != 0 {
 		t.Fatalf("%d items, %d skipped", len(items), skipped)
 	}
@@ -718,7 +719,7 @@ func TestScanWatermarksMoveWithMemoryChanges(t *testing.T) {
 		t.Fatalf("correction (%d,%d) from (%d,%d)", m, c, m1, c1)
 	}
 	// The scan sees the new head only.
-	items, _, _ := scanAll(t, f, owner, "a", model.ScanLimits{MaxItems: 10, MaxBytes: 1 << 20})
+	items, _, _, _ := scanAll(t, f, owner, "a", model.ScanLimits{MaxItems: 10, MaxBytes: 1 << 20})
 	if len(items) != 1 || items[0].Ref.Revision != 2 {
 		t.Fatalf("%+v", items)
 	}

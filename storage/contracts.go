@@ -199,7 +199,11 @@ type BeliefWriter interface {
 // BeliefIndexSource feeds the belief index (M1a.2). It is separate from IndexStore.
 type BeliefIndexSource interface {
 	// ScanBeliefs reads one keyset batch of current heads of space (never quarantined) together
-	// with the memory and control watermarks in a single short read transaction.
+	// with the memory and control watermarks in a single short read transaction. Items carry the
+	// verified source Roots (informational; PutDocuments must verify itself). Examined heads =
+	// len(Items)+Ineligible+Skipped. An index build may publish as complete only when Skipped == 0
+	// across the whole scan; Ineligible beliefs (quarantined, deleted or missing root or revision)
+	// are correctly absent.
 	ScanBeliefs(ctx context.Context, auth model.Auth, space string, cur model.BeliefCursor, lim model.ScanLimits) (model.BeliefBatch, error)
 	// MemoryWatermarks returns the current monotonic memory (belief, correction and quarantine
 	// commits; never an idempotent replay) and control counters of space, so a caller can report a
