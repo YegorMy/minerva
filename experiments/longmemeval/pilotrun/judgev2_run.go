@@ -166,6 +166,17 @@ func (v *JudgeV2) Run(ctx context.Context) (RunReport, error) {
 	if err != nil {
 		return RunReport{}, err
 	}
+	// v2 is strict: a journaled task must carry exactly the expected identity (the generic Exec
+	// tolerates an empty one, which would let identity-free v1 judgments resume as v2 work).
+	views, err := ReadTasks(ex.Dir)
+	if err != nil {
+		return RunReport{}, err
+	}
+	for _, t := range tasks {
+		if tv, ok := views[t.ID]; ok && tv.Identity != t.Identity {
+			return RunReport{}, errors.New("judge v2: a journal task lacks or differs from the expected v2 request identity")
+		}
+	}
 	j, err := OpenJournal(ex.Dir)
 	if err != nil {
 		return RunReport{}, err

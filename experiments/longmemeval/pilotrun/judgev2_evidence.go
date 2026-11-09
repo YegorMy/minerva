@@ -202,7 +202,7 @@ func (v *JudgeV2) checkRootAndJournal(msha, ssha string, items []v2Item) error {
 		if !blinds[id] {
 			return errors.New("judge v2: the v2 journal holds a task that is not an eligible scheduled key")
 		}
-		if tv.Identity != "" && tv.Identity != wantIdent[id] {
+		if tv.Identity != wantIdent[id] {
 			return errors.New("judge v2: a journal task differs from the expected v2 request identity (another judge or request)")
 		}
 		if len(tv.Attempts) > v.M.MaxAttempts {
