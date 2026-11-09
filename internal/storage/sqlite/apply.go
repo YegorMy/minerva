@@ -206,6 +206,114 @@ func (s *Store) storedUnitsTx(ctx context.Context, c querier, auth model.Auth, w
 	return us, nil
 }
 
+// jobPolicyTx requires the pinned configuration of the job to carry an ApplyPolicy this
+// implementation supports. The pinned config_json is read, never an external config.
+func jobPolicyTx(ctx context.Context, c querier, jobID string) error {
+	var cfgJSON string
+	if err := c.QueryRowContext(ctx, "SELECT config_json FROM extraction_jobs WHERE id=?", jobID).Scan(&cfgJSON); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return model.ErrNotFound
+		}
+		return err
+	}
+	var cfg model.ExtractionConfig
+	if json.Unmarshal([]byte(cfgJSON), &cfg) != nil || cfg.ApplyPolicy != model.ApplyPolicyVersion {
+		return heldPolicy()
+	}
+	return nil
+}
+
+// applyJobTx proves, in the caller's transaction, that the job exists, is the caller's, matches
+// the configuration of the work and that the work belongs to the job (a task row, registered by
+// EnsureWork) and to its scope. It writes nothing.
+func (s *Store) applyJobTx(ctx context.Context, c querier, auth model.Auth, jobID, workKey string) (jobRow, workRow, error) {
+	job, err := s.authJob(ctx, c, auth, jobID, true)
+	if err != nil {
+		return job, workRow{}, err
+	}
+	work, err := loadWork(ctx, c, workKey)
+	if err != nil {
+		return job, work, err
+	}
+	if work.Principal != job.Principal || work.Space != job.Space {
+		return job, work, model.ErrDenied
+	}
+	if work.ConfigID != job.ConfigID {
+		return job, work, reasoned(model.ErrConflict, model.ReasonConfigMismatch)
+	}
+	if ok, err := taskExists(ctx, c, job.ID, workKey); err != nil {
+		return job, work, err
+	} else if !ok {
+		return job, work, model.ErrDenied
+	}
+	var scopeJSON string
+	if err := c.QueryRowContext(ctx, "SELECT scope_json FROM extraction_jobs WHERE id=?", job.ID).Scan(&scopeJSON); err != nil {
+		return job, work, err
+	}
+	var scope []string
+	if json.Unmarshal([]byte(scopeJSON), &scope) != nil {
+		return job, work, model.ErrConflict
+	}
+	if len(scope) > 0 {
+		in := false
+		for _, sc := range scope {
+			if sc == work.Conversation {
+				in = true
+			}
+		}
+		if !in {
+			return job, work, model.ErrDenied
+		}
+	}
+	return job, work, nil
+}
+
+// VerifyApplyJob is the read-only job check of a window before any unit is driven.
+func (s *Store) VerifyApplyJob(ctx context.Context, auth model.Auth, jobID string, we model.WorkEpoch) error {
+	if err := we.Validate(); err != nil {
+		return err
+	}
+	return s.snapshot(ctx, func(c querier) error {
+		if _, _, err := s.applyJobTx(ctx, c, auth, jobID, we.WorkKey); err != nil {
+			return err
+		}
+		return jobPolicyTx(ctx, c, jobID)
+	})
+}
+
+// checkLayoutTx requires the persisted unit rows of the window to equal the authoritative layout
+// of the stored mapping exactly. A missing row is never read as "already done".
+func (s *Store) checkLayoutTx(ctx context.Context, c querier, auth model.Auth, we model.WorkEpoch, outputSHA string) error {
+	us, err := s.storedUnitsTx(ctx, c, auth, we, outputSHA)
+	if err != nil {
+		return err
+	}
+	rows, err := c.QueryContext(ctx, "SELECT unit_ix,unit_id,output_sha FROM extraction_window_units WHERE work_key=? AND epoch=? ORDER BY unit_ix", we.WorkKey, we.Epoch)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	i := 0
+	for rows.Next() {
+		var ix int
+		var id, sha string
+		if err := rows.Scan(&ix, &id, &sha); err != nil {
+			return err
+		}
+		if i >= len(us) || us[i].Ix != ix || us[i].UnitID != id || sha != outputSHA {
+			return partial()
+		}
+		i++
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if i != len(us) {
+		return partial()
+	}
+	return nil
+}
+
 // ---------------------------------------------------------------- RecordApplyIntent (D1)
 
 func (s *Store) RecordApplyIntent(ctx context.Context, auth model.Auth, in model.ApplyIntent) (model.ApplyRecord, error) {
@@ -229,7 +337,7 @@ func (s *Store) RecordApplyIntent(ctx context.Context, auth model.Auth, in model
 	applyID := model.ApplyID(p)
 	var out model.ApplyRecord
 	err := s.txn(ctx, "apply_intent", func(c querier) error {
-		job, err := s.authJob(ctx, c, auth, in.JobID, true)
+		job, work, err := s.applyJobTx(ctx, c, auth, in.JobID, p.Outputs[0].WorkKey)
 		if err != nil {
 			return err
 		}
@@ -238,6 +346,9 @@ func (s *Store) RecordApplyIntent(ctx context.Context, auth model.Auth, in model
 		}
 		if job.ConfigID != p.ConfigID {
 			return reasoned(model.ErrConflict, model.ReasonConfigMismatch)
+		}
+		if err := jobPolicyTx(ctx, c, job.ID); err != nil {
+			return err
 		}
 		if ex, err := loadApplyRow(ctx, c, applyID); err == nil {
 			if ex.Principal != auth.Principal {
@@ -253,10 +364,6 @@ func (s *Store) RecordApplyIntent(ctx context.Context, auth model.Auth, in model
 		}
 		o := p.Outputs[0]
 		we := model.WorkEpoch{WorkKey: o.WorkKey, Epoch: o.Epoch}
-		work, err := loadWork(ctx, c, o.WorkKey)
-		if err != nil {
-			return err
-		}
 		if work.Principal != job.Principal || work.Space != job.Space || work.ConfigID != p.ConfigID || work.Conversation != p.Sources[0].ConversationID {
 			return model.ErrDenied
 		}
@@ -557,6 +664,14 @@ func (s *Store) applyGuardedTx(ctx context.Context, c querier, auth model.Auth, 
 	}
 	we := model.WorkEpoch{WorkKey: guard.Parts[0].WorkKey, Epoch: guard.Parts[0].Epoch}
 	// the persisted guard against the world, in this very transaction
+	if cur, err := loadWork(ctx, c, we.WorkKey); err != nil {
+		return zero, err
+	} else if cur.CurrentEpoch != we.Epoch {
+		return zero, stale(model.ReasonSupersededEpoch) // a first commit of a superseded epoch writes nothing
+	}
+	if err := jobPolicyTx(ctx, c, r.JobID); err != nil {
+		return zero, err
+	}
 	chk, err := s.recheckTx(ctx, c, auth, we)
 	if err != nil {
 		return zero, err
@@ -566,6 +681,12 @@ func (s *Store) applyGuardedTx(ctx context.Context, c querier, auth model.Auth, 
 	}
 	p, err := s.readPlanTx(ctx, c, auth, r)
 	if err != nil {
+		return zero, err
+	}
+	if len(p.Outputs) != 1 {
+		return zero, model.ErrInvalid
+	}
+	if err := s.checkLayoutTx(ctx, c, auth, we, p.Outputs[0].OutputSHA256); err != nil {
 		return zero, err
 	}
 	if err := staticShape(p); err != nil {
@@ -767,6 +888,9 @@ func (s *Store) replayApplyTx(ctx context.Context, c querier, auth model.Auth, r
 	if installs != 1 {
 		return zero, partial()
 	}
+	if err := installConsistentTx(ctx, c, we, len(cp.Members) == 0); err != nil {
+		return zero, err
+	}
 	if len(cp.Members) == 0 {
 		if r.Outcome != model.OutcomeEmptyApplied {
 			return zero, partial()
@@ -814,6 +938,45 @@ func (s *Store) replayApplyTx(ctx context.Context, c querier, auth model.Auth, r
 		receipts = append(receipts, model.MemberReceipt{Key: m.Key, BeliefReceipt: br})
 	}
 	return model.GuardedApplyResult{Receipts: receipts, Outcome: r.Outcome, Replayed: true}, nil
+}
+
+// installConsistentTx checks marker, unit and installation rows of one window against each
+// other. It only detects; it never repairs. A complete installation needs every unit committed
+// and active/applied|empty_applied by the owned rows; otherwise it must be empty and incomplete.
+func installConsistentTx(ctx context.Context, c querier, we model.WorkEpoch, emptyUnit bool) error {
+	var total, committed int
+	if err := c.QueryRowContext(ctx, "SELECT count(*),coalesce(sum(state='committed'),0) FROM extraction_window_units WHERE work_key=? AND epoch=?", we.WorkKey, we.Epoch).Scan(&total, &committed); err != nil {
+		return err
+	}
+	var owned int
+	if err := c.QueryRowContext(ctx, "SELECT count(*) FROM extraction_owned WHERE work_key=? AND epoch=?", we.WorkKey, we.Epoch).Scan(&owned); err != nil {
+		return err
+	}
+	var install, outcome string
+	var complete int
+	if err := c.QueryRowContext(ctx, "SELECT install,outcome,complete FROM extraction_window_install WHERE work_key=? AND epoch=?", we.WorkKey, we.Epoch).Scan(&install, &outcome, &complete); err != nil {
+		return err
+	}
+	if emptyUnit && total != 1 {
+		return partial()
+	}
+	if total == 0 || committed == 0 {
+		return partial()
+	}
+	if committed == total {
+		want := model.OutcomeApplied
+		if owned == 0 {
+			want = model.OutcomeEmptyApplied
+		}
+		if complete != 1 || install != model.InstallActive || outcome != want {
+			return partial()
+		}
+		return nil
+	}
+	if complete != 0 || install != "" || outcome != "" {
+		return partial()
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------- reads

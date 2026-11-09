@@ -53,50 +53,61 @@ func (e *Executor) ApplyWindow(ctx context.Context, jobID string, we model.WorkE
 	}
 	defer e.releaseWork(we.WorkKey)
 
-	o, err := e.st.LoadOutcome(ctx, e.auth, we)
-	if err != nil {
-		return ApplyResult{}, err
-	}
-	switch o.Class {
-	case model.OutcomeEmpty, model.OutcomeMapped, model.OutcomePartial, model.OutcomeStale:
-	case model.OutcomeAllRejected:
-		return hole(model.ReasonAllItemsRejected, nil)
-	case model.OutcomeDenied, model.OutcomeUnavailable:
-		return hole(o.Reason, nil)
-	default:
-		return hole(model.ReasonUnsupportedMode, nil) // nothing mapped yet: not an apply candidate
-	}
-	if o.Mapping == nil {
-		return hole(model.ReasonUnsupportedMode, nil)
-	}
-	raw, err := e.st.ReadArtifact(ctx, e.auth, o.Mapping.BodySHA256, model.EpochRoot(we))
-	if err != nil {
-		if r, ok := holeReason(err); ok {
-			return hole(r, nil)
+	// the job must exist, be the caller's and own this window, also when resuming
+	if err := e.cfg.Apply.VerifyApplyJob(ctx, e.auth, jobID, we); err != nil {
+		if d, r, ok := classify(err); ok {
+			return ApplyResult{Disposition: d, Reason: r}, nil
 		}
 		return ApplyResult{}, err
-	}
-	body, err := model.DecodeMappingBody(raw)
-	if err != nil {
-		return hole(model.ReasonRequestConflict, nil)
-	}
-	units, err := model.LayoutUnits(we, o.OutputSHA256, body)
-	if err != nil {
-		return hole(model.ReasonRequestConflict, nil)
 	}
 	inst, err := e.cfg.Apply.LoadWindowInstall(ctx, e.auth, we)
 	if err != nil {
 		return ApplyResult{}, err
 	}
 
+	// Persisted intents are driven first: capture and mapping are needed only for a unit that
+	// has no ApplyID yet, never to replay one that has.
+	var layout []model.ApplyUnit
+	var outcome model.WindowOutcome
+	loaded := false
+	var loadErr error
+	load := func() (ApplyResult, bool) {
+		if loaded {
+			return ApplyResult{}, true
+		}
+		o, us, res, err := e.layoutOf(ctx, we)
+		if err != nil {
+			loadErr = err
+			return ApplyResult{}, false
+		}
+		if res.Disposition != "" {
+			return res, false
+		}
+		outcome, layout, loaded = o, us, true
+		return ApplyResult{}, true
+	}
+	n := len(inst.Units)
+	if n == 0 {
+		if res, ok := load(); !ok {
+			return res, loadErr
+		}
+		n = len(layout)
+	}
 	var ids []string
-	for _, u := range units {
+	for ix := 0; ix < n; ix++ {
 		applyID := ""
-		if u.Ix < len(inst.Units) {
-			applyID = inst.Units[u.Ix].ApplyID
+		if ix < len(inst.Units) {
+			applyID = inst.Units[ix].ApplyID
 		}
 		if applyID == "" {
-			rec, res, ok := e.recordIntent(ctx, jobID, we, o, u)
+			if res, ok := load(); !ok {
+				res.ApplyIDs = ids
+				return res, loadErr
+			}
+			if len(layout) != n {
+				return hole(model.ReasonRequestConflict, ids)
+			}
+			rec, res, ok := e.recordIntent(ctx, jobID, we, outcome, layout[ix])
 			if !ok {
 				res.ApplyIDs = ids
 				return res, nil
@@ -117,6 +128,47 @@ func (e *Executor) ApplyWindow(ctx context.Context, jobID string, we model.WorkE
 		return ApplyResult{Disposition: ApplyHeld, Reason: model.ReasonHeldInstallationIncomplete, Install: inst, ApplyIDs: ids}, nil
 	}
 	return ApplyResult{Disposition: ApplyDone, Install: inst, ApplyIDs: ids}, nil
+}
+
+// layoutOf reads the selected outcome and lays out the units of its stored mapping. ok=false
+// carries the hole to return.
+func (e *Executor) layoutOf(ctx context.Context, we model.WorkEpoch) (model.WindowOutcome, []model.ApplyUnit, ApplyResult, error) {
+	var zero model.WindowOutcome
+	holeOf := func(r model.ReasonCode) (model.WindowOutcome, []model.ApplyUnit, ApplyResult, error) {
+		return zero, nil, ApplyResult{Disposition: ApplyHole, Reason: r}, nil
+	}
+	o, err := e.st.LoadOutcome(ctx, e.auth, we)
+	if err != nil {
+		return zero, nil, ApplyResult{}, err
+	}
+	switch o.Class {
+	case model.OutcomeEmpty, model.OutcomeMapped, model.OutcomePartial, model.OutcomeStale:
+	case model.OutcomeAllRejected:
+		return holeOf(model.ReasonAllItemsRejected)
+	case model.OutcomeDenied, model.OutcomeUnavailable:
+		return holeOf(o.Reason)
+	default:
+		return holeOf(model.ReasonUnsupportedMode) // nothing mapped yet: not an apply candidate
+	}
+	if o.Mapping == nil {
+		return holeOf(model.ReasonUnsupportedMode)
+	}
+	raw, err := e.st.ReadArtifact(ctx, e.auth, o.Mapping.BodySHA256, model.EpochRoot(we))
+	if err != nil {
+		if r, ok := holeReason(err); ok {
+			return holeOf(r)
+		}
+		return zero, nil, ApplyResult{}, err
+	}
+	body, err := model.DecodeMappingBody(raw)
+	if err != nil {
+		return holeOf(model.ReasonRequestConflict)
+	}
+	us, err := model.LayoutUnits(we, o.OutputSHA256, body)
+	if err != nil {
+		return holeOf(model.ReasonRequestConflict)
+	}
+	return o, us, ApplyResult{}, nil
 }
 
 // holeReason maps an unreadable-source error to the reason of a hole.
