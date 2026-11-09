@@ -979,3 +979,6 @@ type BeliefBatch struct {
 	MemoryWatermark  int64 `json:"memory_watermark"`
 	ControlWatermark int64 `json:"control_watermark"`
 }
+
+// ValidLang reports whether s is an acceptable statement language tag ("" = unknown is valid).
+func ValidLang(s string) bool { return validLang(s) }
