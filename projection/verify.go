@@ -97,6 +97,11 @@ func Verify(ctx context.Context, req VerifyRequest) (VerifyReport, error) {
 		if ss.Counts != m.Counts || !reflect.DeepEqual(ss.Entries, m.PerConversation) {
 			return rep, refuse("snapshot_content_mismatch")
 		}
+		// the copied LOGICAL ROWS (bytes, ordinals, occurrences, revisions, placeholders, conversation
+		// rows) must equal the snapshot's, independently of the candidate's own hash.
+		if !reflect.DeepEqual(sc.Conversations, ss.Conversations) || !reflect.DeepEqual(sc.Events, ss.Events) || !reflect.DeepEqual(sc.Artifacts, ss.Artifacts) {
+			return rep, refuse("snapshot_content_mismatch")
+		}
 	}
 	return VerifyReport{Status: "ok", StoreManifestSHA256: sha, Conversations: len(m.PerConversation), Events: want.Events}, nil
 }

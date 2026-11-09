@@ -49,6 +49,20 @@ func readLimited(path string, code string) ([]byte, error) {
 	return b, nil
 }
 
+// validID is the single conversation-ID rule shared by the scope reader, the scope generator and
+// manifest validation: non-empty valid UTF-8 without any Unicode space or control character.
+func validID(id string) bool {
+	if id == "" || !utf8.ValidString(id) {
+		return false
+	}
+	for _, r := range id {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
 // ReadScope reads a UTF-8 file with one conversation ID per LF-terminated line. Blank lines,
 // CR, spaces/control characters inside an ID and duplicates are refused; order is irrelevant.
 func ReadScope(path string) (Scope, error) {
@@ -70,10 +84,8 @@ func ReadScope(path string) (Scope, error) {
 		if line == "" {
 			return Scope{}, refuse("scope_format")
 		}
-		for _, r := range line {
-			if unicode.IsSpace(r) || unicode.IsControl(r) {
-				return Scope{}, refuse("scope_format")
-			}
+		if !validID(line) {
+			return Scope{}, refuse("scope_format")
 		}
 		if seen[line] {
 			dup = true

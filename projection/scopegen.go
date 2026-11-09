@@ -75,7 +75,7 @@ func GenerateScopes(ctx context.Context, req ScopeRequest) (ScopeReport, error) 
 	bySplit := map[string][]string{}
 	for _, f := range man.Families {
 		for _, id := range f.ConversationIDs {
-			if id == "" || strings.ContainsAny(id, " \t\r\n") {
+			if !validID(id) {
 				return rep, refuse("split_manifest_invalid")
 			}
 			bySplit[f.Split] = append(bySplit[f.Split], id)

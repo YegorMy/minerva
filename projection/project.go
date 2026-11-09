@@ -152,7 +152,7 @@ func Project(ctx context.Context, req Request) (m Manifest, err error) {
 		return m, err
 	}
 	m = Manifest{
-		Schema: ManifestSchema, ProjectionVersion: ProjectionVersion, VisibleBytesDef: VisibleBytesDefinition, Split: req.Split,
+		Schema: ManifestSchema, ProjectionVersion: ProjectionVersion, VisibleBytesDef: VisibleBytesDefinition, EngineVisibleDef: model.VisiblePartsVersion, Split: req.Split,
 		SnapshotSHA256: rd.SHA256(), ScopeSHA256: scope.SHA256, ScopeCount: len(scope.IDs),
 		TimeBindingSHA256: binding.SHA256(), Zone: req.Zone, SourceNamespace: ns,
 		SpaceID: c.Space, Provider: c.Provider, Origin: c.Origin,

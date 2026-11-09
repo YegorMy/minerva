@@ -23,14 +23,17 @@ const (
 
 // Counts are the measured sizes of a projection; VisibleBytes follows VisibleBytesDefinition.
 type Counts struct {
-	Conversations  int   `json:"conversations"`
-	Events         int   `json:"events"`
-	Occurrences    int   `json:"occurrences"`
-	Artifacts      int   `json:"artifacts"`
-	Parts          int   `json:"parts"`
-	VisibleParts   int   `json:"visible_parts"`
-	VisibleBytes   int64 `json:"visible_bytes"`
-	OffPathSkipped int   `json:"off_path_skipped"`
+	Conversations int `json:"conversations"`
+	Events        int `json:"events"`
+	Occurrences   int `json:"occurrences"`
+	Artifacts     int `json:"artifacts"`
+	Parts         int `json:"parts"`
+	VisibleParts  int `json:"visible_parts"`
+	// EngineVisibleParts counts parts under the engine's visible-parts/1 (hidden events and
+	// whitespace-only parts included); it, not visible_bytes, determines extractor input.
+	EngineVisibleParts int   `json:"engine_visible_parts"`
+	VisibleBytes       int64 `json:"visible_bytes"`
+	OffPathSkipped     int   `json:"off_path_skipped"`
 }
 
 type ConversationEntry struct {
@@ -45,6 +48,7 @@ type Manifest struct {
 	Schema              string              `json:"schema"`
 	ProjectionVersion   string              `json:"projection_version"`
 	VisibleBytesDef     string              `json:"visible_bytes_definition"`
+	EngineVisibleDef    string              `json:"engine_visible_parts_definition"`
 	Split               string              `json:"split"`
 	SnapshotSHA256      string              `json:"snapshot_sha256"`
 	ScopeSHA256         string              `json:"scope_sha256"`
@@ -81,6 +85,19 @@ func (m Manifest) CanonicalJSON() ([]byte, error) {
 func validSplit(s string) bool { return s == "dev" || s == "cal" || s == "eval" }
 
 func (m Manifest) validate() error {
+	if len(m.PerConversation) == 0 || m.VisibleBytesDef != VisibleBytesDefinition || m.EngineVisibleDef != model.VisiblePartsVersion {
+		return refuse("manifest_invalid")
+	}
+	ids := make([]string, len(m.PerConversation))
+	for i, e := range m.PerConversation {
+		if !validID(e.ID) || (i > 0 && e.ID <= ids[i-1]) {
+			return refuse("manifest_invalid")
+		}
+		ids[i] = e.ID
+	}
+	if m.ScopeSHA256 != ScopeSHA(ids) {
+		return refuse("manifest_invalid")
+	}
 	if m.Schema != ManifestSchema || m.ProjectionVersion != ProjectionVersion || !validSplit(m.Split) ||
 		!isHex64(m.SnapshotSHA256) || !isHex64(m.ScopeSHA256) || !isHex64(m.TimeBindingSHA256) || !isHex64(m.StoreManifestSHA256) ||
 		m.ScopeCount != len(m.PerConversation) || m.ScopeCount != m.Counts.Conversations {

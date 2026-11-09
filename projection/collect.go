@@ -73,6 +73,9 @@ func visibleRow(e model.Event, raw []byte) bool {
 // audio_transcription parts of visible user/assistant text events on the active path, joined
 // with LF per conversation.
 func collect(ctx context.Context, r *Reader, ids []string) (*collected, error) {
+	if len(ids) == 0 {
+		return nil, refuse("scope_empty")
+	}
 	c := &collected{}
 	var convs []model.Conversation
 	for _, id := range ids {
@@ -104,6 +107,7 @@ func collect(ctx context.Context, r *Reader, ids []string) (*collected, error) {
 		}
 		h := sha256.New()
 		var visible []string
+		engineParts := 0
 		for _, p := range path {
 			h.Write([]byte(p.Row.ID + "\x00" + strconv.FormatInt(p.Row.Revision, 10) + "\x00" + p.Row.Digest + "\n"))
 			c.Events = append(c.Events, p.Row)
@@ -112,6 +116,13 @@ func collect(ctx context.Context, r *Reader, ids []string) (*collected, error) {
 			arts[p.Row.ArtifactID] = true
 			for _, o := range p.Row.Occurrences {
 				arts[o.ArtifactID] = true
+			}
+			if engineVisibleRole(p.Event) {
+				for _, pt := range p.Event.Parts {
+					if (pt.Kind == "text" || pt.Kind == "audio_transcription") && pt.Text != "" {
+						engineParts++
+					}
+				}
 			}
 			if visibleRow(p.Event, p.Row.Raw) {
 				for _, pt := range p.Event.Parts {
@@ -129,6 +140,7 @@ func collect(ctx context.Context, r *Reader, ids []string) (*collected, error) {
 			c.Counts.VisibleBytes += n
 		}
 		c.Counts.VisibleParts += len(visible)
+		c.Counts.EngineVisibleParts += engineParts
 		c.Counts.OffPathSkipped += total - len(path)
 		c.Entries = append(c.Entries, ConversationEntry{ID: cv.ID, PathEvents: len(path), PathSHA256: hex.EncodeToString(h.Sum(nil))})
 	}
@@ -151,4 +163,10 @@ func collect(ctx context.Context, r *Reader, ids []string) (*collected, error) {
 	c.Counts.Events = len(c.Events)
 	c.Counts.Artifacts = len(c.Artifacts)
 	return c, nil
+}
+
+// engineVisibleRole follows the engine's visible-parts/1 (user/assistant; text, multimodal_text or
+// audio_transcription events), which does not drop hidden events or whitespace-only parts.
+func engineVisibleRole(e model.Event) bool {
+	return (e.Role == "user" || e.Role == "assistant") && (e.Kind == "text" || e.Kind == "multimodal_text" || e.Kind == "audio_transcription")
 }
