@@ -28,13 +28,13 @@ func TestE04TimeBindingIdentityUnchanged(t *testing.T) {
 func TestE04RenderWireBytes(t *testing.T) {
 	sp, tm := "Alice", "2026-03-02T10:15:00Z"
 	got, err := RenderWire(WireConversation{ConversationID: "c", ContextID: "c", Events: []WireEvent{
-		{EventID: "e1#1/0", Role: "user", Speaker: &sp, Time: &tm, Text: "a<b>& \"\n"},
+		{EventID: "e1#1/0", Role: "user", Speaker: &sp, Time: &tm, Text: "a<b>&\u2028\"\n"},
 		{EventID: "e2#1/0@0-3", Role: "assistant", Text: "世é"},
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"conversation_id":"c","context_id":"c","events":[{"event_id":"e1#1/0","role":"user","speaker":"Alice","time":"2026-03-02T10:15:00Z","text":"a<b>& \"\n"},{"event_id":"e2#1/0@0-3","role":"assistant","speaker":null,"time":null,"text":"世é"}]}`
+	want := `{"conversation_id":"c","context_id":"c","events":[{"event_id":"e1#1/0","role":"user","speaker":"Alice","time":"2026-03-02T10:15:00Z","text":"a<b>&\u2028\"\n"},{"event_id":"e2#1/0@0-3","role":"assistant","speaker":null,"time":null,"text":"世é"}]}`
 	if string(got) != want {
 		t.Fatalf("wire bytes\n got %s\nwant %s", got, want)
 	}

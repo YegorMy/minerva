@@ -65,7 +65,7 @@ func TestJ01UpgradeV5PopulatedToV6(t *testing.T) {
 		names = append(names, n)
 	}
 	rows.Close()
-	if migrations.Version != 6 || len(names) == 0 {
+	if migrations.Version < 6 || len(names) == 0 {
 		t.Fatalf("migration 006 is not registered: version=%d extraction tables=%v", migrations.Version, names)
 	}
 	for _, n := range names {
@@ -80,7 +80,7 @@ func TestJ01UpgradeV5PopulatedToV6(t *testing.T) {
 	for round := 0; round < 2; round++ {
 		f.open()
 		var v int
-		if err := f.s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 6 {
+		if err := f.s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != migrations.Version {
 			t.Fatalf("round %d: version %d %v", round, v, err)
 		}
 		r2 := mustRemember(t, f, w)
@@ -1448,7 +1448,17 @@ func TestJ18ObservedProgressAndHoles(t *testing.T) {
 	}
 	// denied / unavailable are neither empty nor gone
 	for _, st := range []model.ReadStatus{model.ReadDenied, model.ReadUnavailable} {
-		if err := j.s.MarkSourceStatus(j.ctx, pa, "a", "conv-a", st, "", 100); err != nil {
+		if st == model.ReadDenied { // a denied status is re-verified against the source (P2.2a): make it true
+			j.s.gate = policy.GateFunc(func(_ context.Context, r policy.Request) error {
+				if r.Operation == policy.SourceRead && r.ObjectID == "conv-a" {
+					return errors.New("denied")
+				}
+				return nil
+			})
+		}
+		err := j.s.MarkSourceStatus(j.ctx, pa, "a", "conv-a", st, "", 100)
+		j.s.gate = nil
+		if err != nil {
 			t.Fatal(err)
 		}
 		p, err := j.s.Progress(j.ctx, pa, "a", "conv-a")
@@ -1459,11 +1469,11 @@ func TestJ18ObservedProgressAndHoles(t *testing.T) {
 	if err := j.s.MarkSourceStatus(j.ctx, pa, "a", "conv-a", "mystery", "", 100); !errors.Is(err, model.ErrInvalid) {
 		t.Fatalf("bad status: %v", err)
 	}
-	// a fresh successful observation restores ok
+	// a fresh (newer than every status write above) successful observation restores ok
 	m2 := j.manifest(string(s1.WindowKey), string(s2.WindowKey))
 	m2.ActiveLeafEventID = "a/e1"
 	m2.SourceDigest = m2.ComputeSourceDigest()
-	if p, err := j.s.RecordObserved(j.ctx, pa, m2, 6); err != nil || p.SourceStatus != model.ReadOK || p.ObservedSeq != 6 {
+	if p, err := j.s.RecordObserved(j.ctx, pa, m2, 101); err != nil || p.SourceStatus != model.ReadOK || p.ObservedSeq != 101 {
 		t.Fatalf("re-observe %+v %v", p, err)
 	}
 }

@@ -206,9 +206,9 @@ func TestE03SnapshotIgnoresMidScanChange(t *testing.T) {
 	h2 := (&jfx{fx: f.fx, t: t}).handle()
 	fired := false
 	f.s.gate = policy.GateFunc(func(_ context.Context, r policy.Request) error {
-		if !fired && r.Operation == policy.SourceRead && r.ObjectID == "sc2" {
-			fired = true // the leaf of sc changes through another handle in the middle of the scan
-			if _, err := h2.db.ExecContext(f.ctx, "UPDATE conversations SET active_leaf_event_id='a/x2' WHERE id='sc'"); err != nil {
+		if !fired && r.Operation == policy.SourceRead && r.ObjectID == "sc" {
+			fired = true // while sc is probed (before sc2), sc2 changes through another handle
+			if _, err := h2.db.ExecContext(f.ctx, "UPDATE conversations SET active_leaf_event_id='' WHERE id='sc2'"); err != nil {
 				t.Error(err)
 			}
 		}
@@ -223,7 +223,7 @@ func TestE03SnapshotIgnoresMidScanChange(t *testing.T) {
 	if d.Unchanged != 2 || len(d.Changed) != 0 {
 		t.Fatalf("the scan must show one consistent snapshot, not a mix: %+v", d)
 	}
-	if d := f.diff(pa, "a"); !sameSet(d.Changed, "sc") {
+	if d := f.diff(pa, "a"); !sameSet(d.Changed, "sc2") {
 		t.Fatalf("the next scan finds the change: %+v", d)
 	}
 }

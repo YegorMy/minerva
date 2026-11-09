@@ -19,8 +19,9 @@ import (
 // source event tombstones the body (applyDeletion calls tombstoneDerived); hashes and sizes stay.
 
 const (
-	artifactOutput = "output"
-	artifactGuard  = "guard"
+	artifactOutput      = "output"
+	artifactGuard       = "guard"
+	artifactWindowInput = "window_input" // P2.2a: the exact wire bytes of a captured window
 )
 
 type srcEventInfo struct {
@@ -105,7 +106,7 @@ func normalizeDeps(b model.ArtifactBlob) (model.ArtifactBlob, []string, error) {
 }
 
 func (s *Store) putArtifactTx(ctx context.Context, c querier, auth model.Auth, b model.ArtifactBlob, root model.ArtifactRoot) error {
-	if !isHex64(b.SHA256) || shaHex(b.Body) != b.SHA256 || (b.Kind != artifactOutput && b.Kind != artifactGuard) || b.SpaceID == "" || b.Principal == "" {
+	if !isHex64(b.SHA256) || shaHex(b.Body) != b.SHA256 || (b.Kind != artifactOutput && b.Kind != artifactGuard && b.Kind != artifactWindowInput) || b.SpaceID == "" || b.Principal == "" {
 		return model.ErrInvalid
 	}
 	if root.Kind != "epoch" && root.Kind != "attempt" {
@@ -195,11 +196,25 @@ func (s *Store) PutArtifact(ctx context.Context, auth model.Auth, blob model.Art
 }
 
 func (s *Store) ReadArtifact(ctx context.Context, auth model.Auth, sha256 string, root model.ArtifactRoot) ([]byte, error) {
+	var body []byte
+	err := s.snapshot(ctx, func(c querier) error {
+		var err error
+		body, err = s.readArtifactTx(ctx, c, auth, sha256, root)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+// readArtifactTx is ReadArtifact inside the caller's transaction.
+func (s *Store) readArtifactTx(ctx context.Context, c querier, auth model.Auth, sha256 string, root model.ArtifactRoot) ([]byte, error) {
 	if root.Kind != "epoch" && root.Kind != "attempt" {
 		return nil, model.ErrDenied
 	}
 	var body []byte
-	err := s.snapshot(ctx, func(c querier) error {
+	err := func() error {
 		rows, err := c.QueryContext(ctx, `SELECT a.space_id,a.source_deps_sha,a.state,a.body FROM extraction_artifacts a
  WHERE a.sha256=? AND a.principal=? AND EXISTS(SELECT 1 FROM extraction_artifact_roots r WHERE r.sha256=a.sha256 AND r.space_id=a.space_id AND r.principal=a.principal AND r.source_deps_sha=a.source_deps_sha AND r.root_kind=? AND r.root_id=?)
  ORDER BY a.space_id,a.source_deps_sha`, sha256, auth.Principal, root.Kind, root.ID)
@@ -269,7 +284,7 @@ func (s *Store) ReadArtifact(ctx context.Context, auth model.Auth, sha256 string
 		}
 		body = chosen.body
 		return nil
-	})
+	}()
 	if err != nil {
 		return nil, err
 	}

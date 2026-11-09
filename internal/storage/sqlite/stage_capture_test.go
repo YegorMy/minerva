@@ -519,9 +519,10 @@ func TestE05CaptureIsIdempotentAndRefusesForeignGuard(t *testing.T) {
 func TestE05ReopenReadsTheSameCapture(t *testing.T) {
 	f := newSFX(t)
 	c := f.captureSetup(1)
-	f.addCorrection("c-before", "a/n2")
+	inWindow := c.cr.Windows[1].Slices[0].EventID
+	f.addCorrection("c-before", inWindow)
 	ref := c.mustCapture()
-	f.addCorrection("c-after", "a/n2")
+	f.addCorrection("c-after", inWindow)
 	f.reopen()
 	got, err := f.s.LoadCapture(f.ctx, pa, c.we)
 	if err != nil {
@@ -545,7 +546,7 @@ func TestE05ReopenReadsTheSameCapture(t *testing.T) {
 		}
 	}
 	// current authorization applies to the stored text
-	f.deny("a/n2")
+	f.deny(inWindow)
 	if g, err := f.s.LoadCapture(f.ctx, pa, c.we); !errors.Is(err, model.ErrDenied) || g.Input != nil {
 		t.Fatalf("revoked source: %v", err)
 	}

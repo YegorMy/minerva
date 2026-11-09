@@ -12,8 +12,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"strconv"
 	"unicode/utf8"
+
+	"aluna/minerva/model"
 )
 
 // SpecVersion names the segmentation spec; its canonical text and hash go into the G3 manifest.
@@ -83,11 +84,7 @@ type Result struct {
 
 // Alias returns the wire event_id of a part or of a slice of it.
 func Alias(eventID string, revision int64, part int, sliced bool, start, end int) string {
-	a := eventID + "#" + strconv.FormatInt(revision, 10) + "/" + strconv.Itoa(part)
-	if sliced {
-		a += "@" + strconv.Itoa(start) + "-" + strconv.Itoa(end)
-	}
-	return a
+	return model.WireAlias(eventID, revision, part, sliced, start, end)
 }
 
 type builder struct {

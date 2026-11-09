@@ -3,7 +3,6 @@ package model
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"strconv"
 	"time"
 )
@@ -29,15 +28,24 @@ type WireConversation struct {
 	Events         []WireEvent `json:"events"`
 }
 
-// errWireStub marks the not-yet-implemented renderer (red phase of P2.2a).
-var errWireStub = errors.New("model: RenderWire not implemented")
+// CanonicalWireJSON encodes v as compact JSON without HTML escaping and without a trailing LF.
+func CanonicalWireJSON(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	e := json.NewEncoder(&buf)
+	e.SetEscapeHTML(false)
+	if err := e.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
 
 // RenderWire serialises the conversation with encoding/json, no HTML escaping, no trailing LF,
 // and an empty (not null) event list.
 func RenderWire(c WireConversation) ([]byte, error) {
-	_ = bytes.TrimSuffix
-	_ = json.Marshal
-	return nil, errWireStub
+	if c.Events == nil {
+		c.Events = []WireEvent{}
+	}
+	return CanonicalWireJSON(c)
 }
 
 // WireAlias is the wire event_id of a whole part ("<event>#<revision>/<part>") or of a slice of

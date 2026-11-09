@@ -3,7 +3,7 @@ package migrations
 
 import _ "embed"
 
-const Version = 6
+const Version = 7
 
 //go:embed 001_initial.sql
 var Initial string
@@ -23,6 +23,9 @@ var beliefs string
 //go:embed 006_extraction_jobs.sql
 var extractionJobs string
 
+//go:embed 007_extraction_stage.sql
+var extractionStage string
+
 // DropLegacyMemory removes the version-4 memory tables. It is NOT part of Ordered: the storage
 // layer runs it after transferring their rows into the belief tables, inside the same
 // transaction as the 005 schema.
@@ -30,4 +33,4 @@ var extractionJobs string
 //go:embed 005_drop_legacy_memory.sql
 var DropLegacyMemory string
 
-var Ordered = []string{Initial, occurrenceOrder, contexts, index, beliefs, extractionJobs}
+var Ordered = []string{Initial, occurrenceOrder, contexts, index, beliefs, extractionJobs, extractionStage}

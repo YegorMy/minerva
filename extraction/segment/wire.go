@@ -7,6 +7,7 @@ import (
 	"io"
 	"reflect"
 
+	"aluna/minerva/model"
 	"aluna/minerva/runner"
 )
 
@@ -16,40 +17,18 @@ const WireFormat = "e1-opus-input-format/1"
 // maxJSONDepth bounds nesting for the strict reader.
 const maxJSONDepth = 32
 
-// WireEvent is one event in the wire input (user message).
-type WireEvent struct {
-	EventID string  `json:"event_id"`
-	Role    string  `json:"role"`
-	Speaker *string `json:"speaker"`
-	Time    *string `json:"time"`
-	Text    string  `json:"text"`
-}
-
-// WireConversation is the user message of one extraction call, fields in this order.
-type WireConversation struct {
-	ConversationID string      `json:"conversation_id"`
-	ContextID      string      `json:"context_id"`
-	Events         []WireEvent `json:"events"`
-}
+// WireEvent and WireConversation are the model types: the wire is rendered by the pure
+// model.RenderWire, which storage also uses to re-render a captured window from the source.
+type (
+	WireEvent        = model.WireEvent
+	WireConversation = model.WireConversation
+)
 
 // marshal encodes v as compact JSON without HTML escaping and without a trailing LF.
-func marshal(v any) ([]byte, error) {
-	var buf bytes.Buffer
-	e := json.NewEncoder(&buf)
-	e.SetEscapeHTML(false)
-	if err := e.Encode(v); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
-}
+func marshal(v any) ([]byte, error) { return model.CanonicalWireJSON(v) }
 
-// MarshalWire serialises the conversation with encoding/json, no HTML escaping, no LF.
-func MarshalWire(c WireConversation) ([]byte, error) {
-	if c.Events == nil {
-		c.Events = []WireEvent{}
-	}
-	return marshal(c)
-}
+// MarshalWire serialises the conversation (model.RenderWire).
+func MarshalWire(c WireConversation) ([]byte, error) { return model.RenderWire(c) }
 
 var errWire = errors.New("segmentation: wire is not canonical strict JSON")
 

@@ -188,6 +188,7 @@ func TestE06DeletedSourceLeavesNoTextCopy(t *testing.T) {
 	}
 	f.allow()
 	// a backup taken BEFORE the deletion is out of scope (external copy); everything after is checked
+	f.materializeBlobs()
 	if _, err := f.s.DeleteArtifact(f.ctx, owner, "artS9"); err != nil {
 		t.Fatal(err)
 	}
@@ -250,4 +251,34 @@ func TestE06DeletedSourceLeavesNoTextCopy(t *testing.T) {
 		t.Fatal("the new export carries deleted text")
 	}
 	_ = sql.ErrNoRows
+}
+
+// materializeBlobs gives every artifact row a real blob file with a matching digest, so that Backup
+// (which verifies active blobs) works on the synthetic fixture.
+func (f *sfx) materializeBlobs() {
+	f.t.Helper()
+	rows, err := f.s.db.QueryContext(f.ctx, "SELECT id,blob FROM artifacts WHERE deleted=0")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	type a struct{ id, ref string }
+	var as []a
+	for rows.Next() {
+		var x a
+		rows.Scan(&x.id, &x.ref)
+		as = append(as, x)
+	}
+	rows.Close()
+	for _, x := range as {
+		content := []byte("blob of " + x.id)
+		p := filepath.Join(f.root, "blobs", filepath.FromSlash(x.ref))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			f.t.Fatal(err)
+		}
+		if err := os.WriteFile(p, content, 0o600); err != nil {
+			f.t.Fatal(err)
+		}
+		sum := sha256.Sum256(content)
+		f.exec("UPDATE artifacts SET digest=?,size=? WHERE id=?", hex.EncodeToString(sum[:]), len(content), x.id)
+	}
 }
