@@ -69,6 +69,7 @@ type AttemptView struct {
 	N         int
 	Ref       string // durable journal reference
 	Finished  bool
+	Intent    bool // durable intent only: no started record yet, so the ledger decides whether a call was possible
 	Status    runner.Status
 	ErrorCode string
 	Payload   json.RawMessage // verbatim normalized payload (ok only)
@@ -148,7 +149,7 @@ func OpenJournal(dir string) (*Journal, error) {
 	}
 	for _, id := range append([]string(nil), j.order...) {
 		for _, a := range j.tasks[id].Attempts {
-			if !a.Finished {
+			if !a.Finished && !a.Intent { // a bare intent is reconciled against the ledger by Exec.Run
 				if err := j.append(jrec{Type: "finished", Task: id, Attempt: a.N, AttemptID: a.Ref, Status: string(runner.StatusUnknown),
 					ErrorCode: string(runner.CodeUnknownOutcome)}); err != nil {
 					return nil, err
@@ -264,12 +265,14 @@ func (j *Journal) apply(r jrec) {
 	case "intent":
 		t.Identity = r.Identity
 		t.Stop = ""
-		t.Attempts = append(t.Attempts, AttemptView{N: r.Attempt, Ref: r.AttemptID})
+		t.Attempts = append(t.Attempts, AttemptView{N: r.Attempt, Ref: r.AttemptID, Intent: true})
 	case "started":
 		t.Identity = r.Identity
 		t.Stop = ""
 		if len(t.Attempts) < r.Attempt {
 			t.Attempts = append(t.Attempts, AttemptView{N: r.Attempt, Ref: r.AttemptID})
+		} else {
+			t.Attempts[r.Attempt-1].Intent = false
 		}
 	case "void":
 		t.Attempts = t.Attempts[:len(t.Attempts)-1]
@@ -318,9 +321,55 @@ func (j *Journal) Task(id string) *TaskView {
 	if t == nil {
 		return nil
 	}
+	return visible(t)
+}
+
+// visible copies a task view without a trailing bare-intent attempt: until it is reconciled with
+// the ledger it is neither a call nor a consumed attempt.
+func visible(t *TaskView) *TaskView {
 	c := *t
 	c.Attempts = append([]AttemptView(nil), t.Attempts...)
+	if n := len(c.Attempts); n > 0 && c.Attempts[n-1].Intent && !c.Attempts[n-1].Finished {
+		c.Attempts = c.Attempts[:n-1]
+	}
 	return &c
+}
+
+// reconcile settles every bare intent left by a crash against the authoritative ledger. Without
+// a used reservation id the provider could not have been dispatched: the intent is voided (no
+// call, no attempt consumed). With a used id the reservation stays counted and the attempt
+// becomes an explicit unknown outcome.
+func (e *Exec) reconcile(j *Journal) error {
+	j.mu.Lock()
+	var pend []AttemptView
+	var ids []string
+	for _, id := range j.order {
+		if as := j.tasks[id].Attempts; len(as) > 0 && as[len(as)-1].Intent && !as[len(as)-1].Finished {
+			pend, ids = append(pend, as[len(as)-1]), append(ids, id)
+		}
+	}
+	j.mu.Unlock()
+	if len(pend) == 0 {
+		return nil
+	}
+	tot, err := e.Ledger.Totals()
+	if err != nil {
+		return err
+	}
+	for i, a := range pend {
+		rid, err := artifact.ReservationID(e.RunID, a.Ref)
+		if err != nil {
+			return err
+		}
+		rec := jrec{Type: "void", Task: ids[i], Attempt: a.N, AttemptID: a.Ref}
+		if tot.UsedID(rid) {
+			rec = jrec{Type: "finished", Task: ids[i], Attempt: a.N, AttemptID: a.Ref, Status: string(runner.StatusUnknown), ErrorCode: string(runner.CodeUnknownOutcome)}
+		}
+		if err := j.append(rec); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // CallTask is one unit of work: a request and the acceptance rule of its result.
@@ -400,6 +449,9 @@ func (e *Exec) Run(ctx context.Context, j *Journal, tasks []CallTask) (RunReport
 	}
 	if e.Timeout == 0 {
 		e.Timeout = 300 * time.Second
+	}
+	if err := e.reconcile(j); err != nil {
+		return rep, err
 	}
 	seen := map[string]bool{}
 	for _, t := range tasks {
@@ -672,6 +724,9 @@ func ReadTasks(dir string) (map[string]*TaskView, error) {
 	}
 	if _, _, _, err := j.replay(b); err != nil {
 		return nil, fmt.Errorf("pilotrun: journal %s is corrupt: %w", dir, err)
+	}
+	for id, t := range j.tasks {
+		j.tasks[id] = visible(t)
 	}
 	return j.tasks, nil
 }

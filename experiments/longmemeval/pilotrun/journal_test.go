@@ -159,18 +159,67 @@ func TestOrphanReservationIsConsumedAsUnknownMeteredAndSubscription(t *testing.T
 	}
 }
 
-// Crash after the durable intent but before the reservation: reopening makes it an unknown outcome.
-func TestIntentWithoutReservationBecomesUnknownOnReopen(t *testing.T) {
+// Crash after the durable intent. Before the reservation (no used id in the ledger) no provider
+// call was possible: the intent is voided without consuming a call or an attempt. After the
+// reservation (used id) the attempt stays a consumed unknown. Metered and subscription paths.
+func TestIntentCrashReconciledWithLedger(t *testing.T) {
+	for _, sub := range []bool{false, true} {
+		for _, reserved := range []bool{false, true} {
+			e, luna, haiku := testEnv(t)
+			be := luna
+			if sub {
+				be = haiku
+			}
+			ex := orphanExec(e, be, filepath.Join(e.RunRoot, "intent"))
+			task := orphanTask()
+			aid, _ := attemptID(task.ID, 1)
+			rid, _ := artifact.ReservationID(ex.RunID, aid)
+			os.MkdirAll(ex.Dir, 0o755)
+			writeFile(t, filepath.Join(ex.Dir, journalName), jline(t, jrec{Type: "intent", Task: task.ID, Attempt: 1, AttemptID: aid, Identity: task.Identity}))
+			if reserved {
+				res := artifact.Reservation{ReservationID: rid, Stage: ex.Stage, Provider: ex.Provider, Model: ex.Model, RunID: ex.RunID, AttemptID: aid, Amount: artifact.MustMoney("0.01")}
+				var err error
+				if sub {
+					err = e.Ledger.StartSubscriptionCall(res, 10)
+				} else {
+					err = e.Ledger.Reserve(res, ex.Ceiling)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			j, err := OpenJournal(ex.Dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v := j.Task(task.ID); v == nil || len(v.Attempts) != 0 {
+				t.Fatalf("sub=%v reserved=%v: a bare intent must not look like an attempt: %+v", sub, reserved, v)
+			}
+			if _, err = ex.Run(context.Background(), j, []CallTask{task}); err != nil {
+				t.Fatal(err)
+			}
+			v := j.Task(task.ID)
+			j.Close()
+			if !reserved {
+				if len(v.Attempts) != 1 || !v.Attempts[0].Accepted || be.Calls() != 1 {
+					t.Fatalf("sub=%v: void intent must not consume an attempt: %+v calls=%d", sub, v.Attempts, be.Calls())
+				}
+				continue
+			}
+			if len(v.Attempts) != 2 || v.Attempts[0].Status != runner.StatusUnknown || !v.Attempts[1].Accepted || be.Calls() != 1 {
+				t.Fatalf("sub=%v: reserved intent must be a consumed unknown then a retry: %+v", sub, v.Attempts)
+			}
+		}
+	}
+}
+
+// ReadTasks of an unreconciled bare intent shows no attempt.
+func TestReadTasksHidesBareIntent(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, journalName), jline(t, jrec{Type: "intent", Task: "t", Attempt: 1, AttemptID: "a", Identity: "i"}))
-	j, err := OpenJournal(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer j.Close()
-	v := j.Task("t")
-	if len(v.Attempts) != 1 || !v.Attempts[0].Finished || v.Attempts[0].Status != runner.StatusUnknown {
-		t.Fatalf("%+v", v)
+	v, err := ReadTasks(dir)
+	if err != nil || len(v["t"].Attempts) != 0 {
+		t.Fatalf("%+v %v", v, err)
 	}
 }
 
