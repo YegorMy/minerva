@@ -15,7 +15,7 @@ import (
 	"aluna/minerva/runner"
 )
 
-const v2ReportSHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const v2HaikuSettings = `{"provider":"claude-cli","binary_path":"/x/bin","model":"haiku","model_revision":"r"}`
 
 func jsonCompletion(payload string) runner.Completion {
 	return runner.Completion{Status: runner.StatusOK, Content: []byte(payload), Usage: runner.Usage{InputTokens: i64(60), OutputTokens: i64(30)}, ActualModel: "haiku-x"}
@@ -29,6 +29,25 @@ type v2Fix struct {
 	v    *JudgeV2
 	be   *fakeBE
 	root string
+	// reportSHA is the hash of the real parent report written by writeParentReport
+	reportSHA string
+}
+
+// writeParentReport writes the parent's real report.json (built from its answers and old judgments).
+func (f *v2Fix) writeParentReport(t *testing.T) {
+	t.Helper()
+	r, err := f.e.BuildReport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteReport(filepath.Join(f.e.RunRoot, "report"), r); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(f.e.RunRoot, "report", "report.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.reportSHA = sha(b)
 }
 
 // newV2Fix builds the parent evidence. oldCalls > 0 caps the old judge's calls (the rest stay
@@ -36,6 +55,11 @@ type v2Fix struct {
 func newV2Fix(t *testing.T, oldCalls int) *v2Fix {
 	t.Helper()
 	e, _, haiku := testEnv(t)
+	// the pinned judge profile: exact settings bytes, and the ledger pin of the parent budget (an
+	// empty historical prefix, so the ledger is pinned by path and by the parent-call accounting)
+	e.Settings = map[string][]byte{"haiku": []byte(v2HaikuSettings)}
+	e.M.Profiles[1].ProfileSHA256 = sha([]byte(v2HaikuSettings))
+	e.M.Budget.LedgerPath, e.M.Budget.LedgerSHA256 = "ledger.jsonl", sha(nil)
 	haiku.fn = func(_ int, req runner.Request) runner.Completion {
 		if strings.Contains(req.Instructions, "unanswerable") {
 			return jsonCompletion(`{"verdict":"No"}`)
@@ -60,17 +84,18 @@ func newV2Fix(t *testing.T, oldCalls int) *v2Fix {
 		return jsonCompletion(`{"explanation":"ok","verdict":"yes"}`)
 	}}
 	f := &v2Fix{e: e, be: be, root: t.TempDir()}
-	snap, err := e.BuildV2Snapshot(v2ReportSHA)
+	f.writeParentReport(t)
+	snap, err := e.BuildV2Snapshot(f.reportSHA)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.v = &JudgeV2{Parent: e, Root: filepath.Join(f.root, "v2"), Snap: snap, ParentReportSHA: v2ReportSHA, Backend: be, Backoff: []time.Duration{time.Millisecond}}
+	f.v = &JudgeV2{Parent: e, Root: filepath.Join(f.root, "v2"), Snap: snap, ParentReportSHA: f.reportSHA, Backend: be, Backoff: []time.Duration{time.Millisecond}}
 	id, err := JudgeV2IdentitySHA256()
 	if err != nil {
 		t.Fatal(err)
 	}
 	prof, _ := e.profile("haiku")
-	f.v.M = pilot.JudgeV2Manifest{Schema: pilot.JudgeV2ManifestSchema, ParentManifestSHA256: e.ManifestSHA, ParentReportSHA256: v2ReportSHA,
+	f.v.M = pilot.JudgeV2Manifest{Schema: pilot.JudgeV2ManifestSchema, ParentManifestSHA256: e.ManifestSHA, ParentReportSHA256: f.reportSHA,
 		Scheduled: len(snap.Entries), Eligible: snap.Eligible(), ProfileID: prof.ID, ProfileSHA256: prof.ProfileSHA256, Model: prof.Model, Label: pilot.JudgeLabel,
 		PromptSetSHA256: PromptSetV2SHA256(), InputTemplateSHA256: InputTemplateV2SHA256(), SchemaSHA256: JudgeV2SchemaSHA256(), ParserID: JudgeV2ParserID,
 		EnvelopeID: pilot.JudgeV2EnvelopeID, GoldFormatID: pilot.GoldFormatID, RetryPolicyID: pilot.JudgeV2RetryPolicyID, IdentitySHA256: id,
@@ -487,7 +512,7 @@ func TestV2SnapshotReflectsEligibleAndUnrunAndLinkage(t *testing.T) {
 	if len(s.Entries) != 10 || s.Eligible() != 6 {
 		t.Fatalf("entries %d eligible %d", len(s.Entries), s.Eligible())
 	}
-	if err := f.e.VerifyV2Snapshot(s, v2ReportSHA); err != nil {
+	if err := f.e.VerifyV2Snapshot(s, f.reportSHA); err != nil {
 		t.Fatal(err)
 	}
 	for _, en := range s.Entries {
@@ -515,7 +540,7 @@ func TestV2SnapshotNeverReadsHTMLOrAttributionPackets(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s, err := f.e.BuildV2Snapshot(v2ReportSHA)
+	s, err := f.e.BuildV2Snapshot(f.reportSHA)
 	if err != nil {
 		t.Fatal(err)
 	}

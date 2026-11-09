@@ -14,6 +14,7 @@ import (
 	"aluna/minerva/experiments/e1/artifact"
 	"aluna/minerva/experiments/e1/extract"
 	"aluna/minerva/experiments/longmemeval/pilot"
+	"aluna/minerva/runner"
 	runnerconfig "aluna/minerva/runner/config"
 )
 
@@ -171,43 +172,55 @@ func (e *Env) crossCheckFreeze(c pilot.Cell, lf *extract.LoadedFreeze) error {
 // will make the calls. A hashed-but-different settings file cannot pass as the declared model.
 func (e *Env) checkProfiles() error {
 	for _, p := range e.M.Profiles {
-		be := e.Backends[p.ID]
-		if be == nil {
-			return fmt.Errorf("profile %s has no backend", p.ID)
-		}
-		sb := e.Settings[p.ID]
-		if sha(sb) != p.ProfileSHA256 {
-			return fmt.Errorf("profile %s settings differ from the manifest pin", p.ID)
-		}
-		bp := be.Profile()
-		wantKind := map[string]string{pilot.BackendAPI: "openai-compatible", pilot.BackendCLI: "claude-cli"}[p.Backend]
-		if wantKind == "" || bp.Kind != wantKind {
-			return fmt.Errorf("profile %s declares backend %q but the actual backend is %q", p.ID, p.Backend, bp.Kind)
-		}
-		if bp.Model != p.Model {
-			return fmt.Errorf("profile %s declares model %q but the actual backend uses %q", p.ID, p.Model, bp.Model)
-		}
-		if bp.ReasoningEffort != p.Effort {
-			return fmt.Errorf("profile %s declares effort %q but the actual backend uses %q", p.ID, p.Effort, bp.ReasoningEffort)
-		}
-		st, err := runnerconfig.Parse(sb)
-		if err != nil {
-			return fmt.Errorf("profile %s settings: %w", p.ID, err)
-		}
-		if err := declaredMatchesSettings(p, st); err != nil {
+		if err := e.checkProfile(p, e.Backends[p.ID], e.Settings[p.ID]); err != nil {
 			return err
-		}
-		if p.Role == pilot.RoleJudge {
-			continue
-		}
-		if e.Price == nil {
-			return errors.New("environment has no price table")
-		}
-		if _, ok := e.Price.Models[p.PriceKey]; !ok {
-			return fmt.Errorf("profile %s price key %q is not in the price table", p.ID, p.PriceKey)
 		}
 	}
 	return nil
+}
+
+// checkProfile checks one declared profile against its settings bytes and the actual backend.
+func (e *Env) checkProfile(p pilot.ModelProfile, be runner.Backend, sb []byte) error {
+	if be == nil {
+		return fmt.Errorf("profile %s has no backend", p.ID)
+	}
+	if err := checkProfileSettings(p, sb); err != nil {
+		return err
+	}
+	bp := be.Profile()
+	wantKind := map[string]string{pilot.BackendAPI: "openai-compatible", pilot.BackendCLI: "claude-cli"}[p.Backend]
+	if wantKind == "" || bp.Kind != wantKind {
+		return fmt.Errorf("profile %s declares backend %q but the actual backend is %q", p.ID, p.Backend, bp.Kind)
+	}
+	if bp.Model != p.Model {
+		return fmt.Errorf("profile %s declares model %q but the actual backend uses %q", p.ID, p.Model, bp.Model)
+	}
+	if bp.ReasoningEffort != p.Effort {
+		return fmt.Errorf("profile %s declares effort %q but the actual backend uses %q", p.ID, p.Effort, bp.ReasoningEffort)
+	}
+	if p.Role == pilot.RoleJudge {
+		return nil
+	}
+	if e.Price == nil {
+		return errors.New("environment has no price table")
+	}
+	if _, ok := e.Price.Models[p.PriceKey]; !ok {
+		return fmt.Errorf("profile %s price key %q is not in the price table", p.ID, p.PriceKey)
+	}
+	return nil
+}
+
+// checkProfileSettings checks the exact settings bytes of a profile against its pin and its
+// declaration, without any backend.
+func checkProfileSettings(p pilot.ModelProfile, sb []byte) error {
+	if sha(sb) != p.ProfileSHA256 {
+		return fmt.Errorf("profile %s settings differ from the manifest pin", p.ID)
+	}
+	st, err := runnerconfig.Parse(sb)
+	if err != nil {
+		return fmt.Errorf("profile %s settings: %w", p.ID, err)
+	}
+	return declaredMatchesSettings(p, st)
 }
 
 // declaredMatchesSettings checks a manifest profile declaration against parsed runner settings.

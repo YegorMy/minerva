@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"aluna/minerva/experiments/longmemeval/pilot"
+	runnerconfig "aluna/minerva/runner/config"
 )
 
 // Files of a judge v2 run root. The manifest and the snapshot are immutable once written; the
@@ -188,11 +189,27 @@ func LoadJudgeV2(parent *Env, root string) (*JudgeV2, error) {
 		return nil, err
 	}
 	v.ParentReportSHA = rsha
-	v.Backend = parent.Backends[v.M.ProfileID]
-	if v.Backend == nil {
-		return nil, errors.New("judge v2: the judge profile has no backend in the parent config")
-	}
+	v.Backend = parent.Backends[v.M.ProfileID] // nil for an offline (no-backend) parent environment
 	return v, nil
+}
+
+// AttachBackend builds the judge backend, and only that, from the settings bytes the offline
+// loader verified against the manifest pin. The live Preflight then binds it to the profile.
+func (v *JudgeV2) AttachBackend() error {
+	sb := v.Parent.Settings[v.M.ProfileID]
+	if len(sb) == 0 {
+		return errors.New("judge v2: the judge profile has no verified settings")
+	}
+	st, err := runnerconfig.Parse(sb)
+	if err != nil {
+		return err
+	}
+	be, err := runnerconfig.New(st, runnerconfig.Options{AllowHosted: v.Parent.AllowHosted})
+	if err != nil {
+		return err
+	}
+	v.Backend = be
+	return nil
 }
 
 // PreflightFull runs the complete preflight and a build check (the running binary must be the
@@ -202,11 +219,22 @@ func (v *JudgeV2) PreflightFull(running pilot.BuildPin) (V2Summary, error) {
 	if running.Dirty || running.SourceRev == "" || running != v.M.Build {
 		return s, errors.New("judge v2: the running binary differs from the manifest build pin (build from the committed, clean revision)")
 	}
-	items, msha, err := v.Preflight()
+	var items []v2Item
+	var msha, ssha string
+	var err error
+	if v.Backend != nil {
+		// the live path: the actual judge backend is bound to the pinned judge profile
+		if items, msha, err = v.Preflight(); err == nil {
+			ssha, err = v.Snap.SHA256()
+		}
+	} else {
+		// offline: the same evidence proof; the settings bytes of the judge profile are checked
+		// without building any backend
+		items, msha, ssha, err = v.evidence()
+	}
 	if err != nil {
 		return s, err
 	}
-	ssha, _ := v.Snap.SHA256()
 	t, err := v.Parent.Ledger.Totals()
 	if err != nil {
 		return s, fmt.Errorf("judge v2: ledger cannot be read or replayed: %w", err)

@@ -35,7 +35,9 @@ run: its journals, report and ledger entries are only read. Output is counts and
       Refuses without a matching preflight receipt and re-runs the full preflight first. A root
       that already holds a v2 journal requires --resume.
   minerva-lme judge-v2 report    --root DIR
-      Offline. Writes DIR/report/report.json and report.md from the journals: denominator 250, old
+      Offline, needs no credentials and stays available after the call cap is reached. Validates
+      the stored manifest, snapshot, parent report/baseline pins, ledger and journal tasks first,
+      then writes DIR/report/report.json and report.md from the journals: denominator 250, old
       vs new per cell and overall, both flip directions, old failures separately, unparsed/failed
       and the accounting of both phases.
 `
@@ -44,8 +46,10 @@ func isJudgeV2Command(c string) bool { return c == "judge-v2" }
 
 // Seams for tests.
 var (
-	loadV2Env    = func(cfg string) (*pilotrun.Env, error) { return pilotrun.LoadEnv(cfg, false, false) }
-	runningBuild = pilotrun.BuildPinOfExecutable
+	// Offline commands load the pinned evidence only: no backend, no key, no created file.
+	loadV2Env       = func(cfg string) (*pilotrun.Env, error) { return pilotrun.LoadEnvOffline(cfg) }
+	attachV2Backend = func(v *pilotrun.JudgeV2) error { return v.AttachBackend() }
+	runningBuild    = pilotrun.BuildPinOfExecutable
 )
 
 func runJudgeV2Command(ctx context.Context, args []string, out io.Writer) error {
@@ -199,6 +203,10 @@ func printSummary(out io.Writer, s pilotrun.V2Summary, head string) {
 }
 
 func cmdV2Run(ctx context.Context, v *pilotrun.JudgeV2, resume bool, out io.Writer) error {
+	// only the verified judge backend is built; Preflight binds it to the pinned judge profile
+	if err := attachV2Backend(v); err != nil {
+		return err
+	}
 	s, err := v.PreflightFull(mustBuild())
 	if err != nil {
 		return err

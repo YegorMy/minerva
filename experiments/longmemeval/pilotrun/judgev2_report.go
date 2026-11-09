@@ -84,6 +84,9 @@ func oldOutcome(r pilot.JudgeRecord) string {
 // BuildReport reads the parent evidence and the v2 journals (read-only) and compares old and new
 // judgments over the exact scheduled set. A damaged or incomplete evidence set refuses the report.
 func (v *JudgeV2) BuildReport() (*V2Report, error) {
+	if err := v.ValidateEvidence(); err != nil {
+		return nil, err
+	}
 	msha, err := v.M.SHA256()
 	if err != nil {
 		return nil, err

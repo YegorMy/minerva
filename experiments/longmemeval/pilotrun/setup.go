@@ -528,6 +528,18 @@ type RunConfig struct {
 // environment (runner backends, local embedder and reranker, ledger, shared per-model gates).
 // It reads settings files but never an API key value; backends read their key variable by name.
 func LoadEnv(cfgPath string, dev, checkBuild bool) (*Env, error) {
+	return loadEnv(cfgPath, dev, checkBuild, false)
+}
+
+// LoadEnvOffline loads the same pinned evidence as LoadEnv for a read-only, no-backend use (judge
+// v2 snapshot, preflight and report): every pin is verified, the settings bytes of each profile are
+// read, hashed and parsed, but no runner backend, embedder or reranker is built, no key variable is
+// looked at, and the blind seed of the finished parent run must already exist (it is never created).
+func LoadEnvOffline(cfgPath string) (*Env, error) {
+	return loadEnv(cfgPath, false, false, true)
+}
+
+func loadEnv(cfgPath string, dev, checkBuild, offline bool) (*Env, error) {
 	var cfg RunConfig
 	b, err := os.ReadFile(cfgPath)
 	if err != nil {
@@ -626,8 +638,10 @@ func LoadEnv(cfgPath string, dev, checkBuild bool) (*Env, error) {
 		if err != nil {
 			return nil, err
 		}
-		if e.Backends[pr.ID], err = runnerconfig.New(st, runnerconfig.Options{AllowHosted: cfg.AllowHosted}); err != nil {
-			return nil, err
+		if !offline {
+			if e.Backends[pr.ID], err = runnerconfig.New(st, runnerconfig.Options{AllowHosted: cfg.AllowHosted}); err != nil {
+				return nil, err
+			}
 		}
 		e.Settings[pr.ID] = sb
 		if pr.Role != pilot.RoleJudge && slots[pr.Model] == nil {
@@ -651,14 +665,16 @@ func LoadEnv(cfgPath string, dev, checkBuild bool) (*Env, error) {
 	if err != nil || sha(rb) != m.Answer.RerankerSHA {
 		return nil, errors.New("reranker settings differ from the manifest pin")
 	}
-	emb, rk, sp, err := buildRanker(eb, rb, cfg.AllowHosted)
-	if err != nil {
-		return nil, err
+	if !offline {
+		emb, rk, sp, err := buildRanker(eb, rb, cfg.AllowHosted)
+		if err != nil {
+			return nil, err
+		}
+		if model.EmbeddingProfileID(emb.Profile()) != m.Answer.EmbeddingID || model.RerankerProfileID(rk.Profile()) != m.Answer.RerankerID {
+			return nil, errors.New("embedding or reranker profile id differs from the manifest")
+		}
+		e.Ranker = LocalRanker{Embedder: emb, Reranker: rk, Embedding: emb.Profile(), Search: sp}
 	}
-	if model.EmbeddingProfileID(emb.Profile()) != m.Answer.EmbeddingID || model.RerankerProfileID(rk.Profile()) != m.Answer.RerankerID {
-		return nil, errors.New("embedding or reranker profile id differs from the manifest")
-	}
-	e.Ranker = LocalRanker{Embedder: emb, Reranker: rk, Embedding: emb.Profile(), Search: sp}
 
 	// Evaluator side: gold, types and evidence flags, pinned and used for judging/reports only.
 	if e.Private, err = ParsePrivate(privBytes); err != nil {
@@ -704,7 +720,9 @@ func LoadEnv(cfgPath string, dev, checkBuild bool) (*Env, error) {
 	if cfg.BlindSeed == "" {
 		seed = filepath.Join(e.RunRoot, "private", "blind-seed")
 	}
-	if e.BlindSeed, err = os.ReadFile(seed); os.IsNotExist(err) {
+	if e.BlindSeed, err = os.ReadFile(seed); os.IsNotExist(err) && offline {
+		return nil, errors.New("the parent blind seed is missing: refusing to create one for a read-only load")
+	} else if os.IsNotExist(err) {
 		e.BlindSeed = make([]byte, 32)
 		if _, err := rand.Read(e.BlindSeed); err != nil {
 			return nil, err

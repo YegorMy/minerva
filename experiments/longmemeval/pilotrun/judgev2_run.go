@@ -50,84 +50,26 @@ type v2Item struct {
 }
 
 // Preflight completes EVERY check before the first call and returns the task items of the
-// eligible keys: manifest and pins, identity of prompts/template/schema/parser, snapshot against
-// the live parent evidence, judge profile and backend, ledger, and root separation.
+// eligible keys: everything ValidateEvidence proves, plus the ACTUAL judge backend against the
+// pinned judge profile (kind, model, effort, settings bytes). A backend of another model or CLI
+// kind is refused here, before any call.
 func (v *JudgeV2) Preflight() ([]v2Item, string, error) {
-	p := v.Parent
-	if p == nil || p.Ledger == nil || len(p.BlindSeed) < 16 || v.Backend == nil || v.Root == "" {
-		return nil, "", errors.New("judge v2: environment is incomplete")
+	if v.Backend == nil {
+		return nil, "", errors.New("judge v2: environment is incomplete (no judge backend)")
 	}
-	if err := v.M.Validate(); err != nil {
-		return nil, "", err
-	}
-	msha, err := v.M.SHA256()
+	items, msha, _, err := v.evidence()
 	if err != nil {
 		return nil, "", err
 	}
-	if err := v.Snap.Validate(); err != nil {
-		return nil, "", err
-	}
-	ssha, err := v.Snap.SHA256()
+	prof, err := v.Parent.profile(v.M.ProfileID)
 	if err != nil {
 		return nil, "", err
-	}
-	switch {
-	case v.M.SnapshotSHA256 != ssha:
-		return nil, "", errors.New("judge v2: manifest does not pin this snapshot")
-	case v.M.ParentManifestSHA256 != p.ManifestSHA || v.M.ParentReportSHA256 != v.ParentReportSHA:
-		return nil, "", errors.New("judge v2: manifest does not pin the live parent manifest/report")
-	case v.M.Scheduled != len(v.Snap.Entries) || v.M.Eligible != v.Snap.Eligible():
-		return nil, "", errors.New("judge v2: manifest counts differ from the snapshot")
-	}
-	id, err := JudgeV2IdentitySHA256()
-	if err != nil {
-		return nil, "", err
-	}
-	if v.M.PromptSetSHA256 != PromptSetV2SHA256() || v.M.InputTemplateSHA256 != InputTemplateV2SHA256() || v.M.SchemaSHA256 != JudgeV2SchemaSHA256() ||
-		v.M.ParserID != JudgeV2ParserID || v.M.EnvelopeID != pilot.JudgeV2EnvelopeID || v.M.GoldFormatID != pilot.GoldFormatID ||
-		v.M.RetryPolicyID != pilot.JudgeV2RetryPolicyID || v.M.IdentitySHA256 != id {
-		return nil, "", errors.New("judge v2: prompt/template/schema/parser identity differs from this build")
 	}
 	if k := v.Backend.Profile().Kind; len(k) <= 4 || k[len(k)-4:] != "-cli" {
 		return nil, "", errors.New("judge v2: the judge backend must be a subscription (-cli) backend")
 	}
-	prof, err := p.profile(v.M.ProfileID)
-	if err != nil {
-		return nil, "", err
-	}
-	if prof.Role != pilot.RoleJudge || prof.ProfileSHA256 != v.M.ProfileSHA256 || prof.Model != v.M.Model {
-		return nil, "", errors.New("judge v2: judge profile differs from the parent manifest")
-	}
-	if root, perr := canonPath(v.Root); perr == nil {
-		if parent, perr := canonPath(p.RunRoot); perr == nil && root == parent {
-			return nil, "", errors.New("judge v2: the judge v2 root must differ from the parent run root")
-		}
-	}
-	for _, f := range []string{"RUN-pilot.json", "RUN-dev.json"} {
-		if _, err := os.Stat(filepath.Join(v.Root, f)); err == nil {
-			return nil, "", errors.New("judge v2: the root is a pilot run root")
-		}
-	}
-	if err := p.VerifyV2Snapshot(v.Snap, v.ParentReportSHA); err != nil {
-		return nil, "", err
-	}
-	rows, _, err := p.AnswerRows()
-	if err != nil {
-		return nil, "", err
-	}
-	byKey := map[pilot.CellKey]AnswerRow{}
-	for _, r := range rows {
-		byKey[r.Key] = r
-	}
-	var items []v2Item
-	for _, en := range v.Snap.Entries {
-		if !en.Eligible {
-			continue
-		}
-		pi := p.Private[en.Key.Case]
-		b := BlindID(p.BlindSeed, en.Key)
-		items = append(items, v2Item{Entry: en, Blind: b, Req: pilot.JudgeRequest{BlindID: b, PromptID: en.PromptID,
-			Question: p.CaseIn[en.Key.Case].Question.Question, Gold: pi.Gold, Hypothesis: byKey[en.Key].Hypothesis()}})
+	if err := v.Parent.checkProfile(prof, v.Backend, v.Parent.Settings[prof.ID]); err != nil {
+		return nil, "", fmt.Errorf("judge v2: actual judge backend: %w", err)
 	}
 	return items, msha, nil
 }
@@ -146,12 +88,11 @@ func (v *JudgeV2) bindRoot(msha, ssha string) (func(), error) {
 		return nil, fmt.Errorf("judge v2: root %s is held by another launcher", v.Root)
 	}
 	unlock := func() { syscall.Flock(int(lk.Fd()), syscall.LOCK_UN); lk.Close() }
-	ledger, err := canonPath(v.Parent.Ledger.Path)
+	want, err := v.wantDescriptor(msha, ssha)
 	if err != nil {
 		unlock()
 		return nil, err
 	}
-	want := v2Descriptor{Schema: V2RootSchema, ManifestSHA: msha, ParentManifest: v.M.ParentManifestSHA256, SnapshotSHA: ssha, Ledger: ledger}
 	path := filepath.Join(v.Root, "RUN-judge-v2.json")
 	b, err := os.ReadFile(path)
 	switch {

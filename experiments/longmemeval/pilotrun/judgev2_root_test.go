@@ -18,12 +18,6 @@ func v2RootFix(t *testing.T) (*v2Fix, *JudgeV2, V2Input) {
 	t.Helper()
 	f := newV2Fix(t, 4)
 	f.e.Backends["haiku"] = f.be
-	if err := os.MkdirAll(filepath.Join(f.e.RunRoot, "report"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(f.e.RunRoot, "report", "report.json"), []byte(`{"parent":"report"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	root := filepath.Join(f.root, "v2root")
 	v, err := f.e.NewJudgeV2(root, v2TestBuild)
 	if err != nil {
