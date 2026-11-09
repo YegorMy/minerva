@@ -22,7 +22,6 @@ type fakeExtraction struct{}
 var (
 	_ SourceManifestReader = fakeExtraction{}
 	_ ExtractionStore      = fakeExtraction{}
-	_ GuardedApplier       = fakeExtraction{}
 )
 
 func (fakeExtraction) ListConversationProbes(context.Context, model.Auth, string, string, int) ([]model.ConversationProbe, string, error) {
@@ -62,15 +61,6 @@ func (fakeExtraction) NewEpoch(context.Context, model.Auth, string, model.Reason
 	return model.WorkEpoch{}, errFake
 }
 func (fakeExtraction) PutArtifact(context.Context, model.Auth, model.ArtifactBlob, model.ArtifactRoot) error {
-	return errFake
-}
-func (fakeExtraction) RecordApplyIntent(context.Context, model.Auth, model.ApplyRecord) error {
-	return errFake
-}
-func (fakeExtraction) ClaimApply(context.Context, model.Auth, string, string, time.Duration) (model.ApplyFence, error) {
-	return model.ApplyFence{}, errFake
-}
-func (fakeExtraction) RecordApplyOutcome(context.Context, model.Auth, string, model.ApplyOutcome) error {
 	return errFake
 }
 func (fakeExtraction) Progress(context.Context, model.Auth, string, string) (model.ConversationProgress, error) {

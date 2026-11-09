@@ -356,6 +356,19 @@ func putReceipt(ctx context.Context, tx *sql.Tx, principal, request, digest, sch
 	return err
 }
 
+// rememberOpts selects the side effects of rememberTx. Remember sets both flags; an apply
+// leaves them off and bumps the memory watermark once per transaction itself.
+type rememberOpts struct {
+	Now                 time.Time
+	BumpMemoryWatermark bool
+	Audit               bool
+}
+
+// rememberTx is the body of Remember without lock, begin or commit (P2.3a D2). Stub.
+func (s *Store) rememberTx(ctx context.Context, c querier, auth model.Auth, w model.BeliefWrite, o rememberOpts) (model.BeliefReceipt, error) {
+	return model.BeliefReceipt{}, errNotImplemented
+}
+
 // Remember writes one belief revision.
 func (s *Store) Remember(ctx context.Context, auth model.Auth, w model.BeliefWrite) (model.BeliefReceipt, error) {
 	s.mu.Lock()

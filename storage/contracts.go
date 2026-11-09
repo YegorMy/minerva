@@ -259,21 +259,13 @@ type ExtractionStore interface {
 	// PutArtifact stores an immutable content-addressed body linked to root; reading goes through ReadArtifact.
 	PutArtifact(ctx context.Context, auth model.Auth, blob model.ArtifactBlob, root model.ArtifactRoot) error
 
-	// apply
-	// RecordApplyIntent durably stores the ApplyPlan, PlanSHA256, ApplyGuard and the sorted
-	// []WorkFence (audit) before GuardedApplier is called; immutable.
-	RecordApplyIntent(ctx context.Context, auth model.Auth, rec model.ApplyRecord) error
-	// ClaimApply atomically claims or reclaims execution of a persisted apply (also retire-only);
-	// it never changes the plan, guard or identities.
-	ClaimApply(ctx context.Context, auth model.Auth, applyID, owner string, ttl time.Duration) (model.ApplyFence, error)
-	RecordApplyOutcome(ctx context.Context, auth model.Auth, applyID string, o model.ApplyOutcome) error
+	// apply: see ApplyStore (P2.3a)
 
 	// authorized reads (resume works without a Runner)
 	Progress(ctx context.Context, auth model.Auth, space, conversationID string) (model.ConversationProgress, error)
 	Ownership(ctx context.Context, auth model.Auth, space, conversationID string) (model.OwnershipManifest, error)
 	// LoadSelectedOutput returns the model-level envelope; the extraction layer decodes and validates the bytes.
 	LoadSelectedOutput(ctx context.Context, auth model.Auth, we model.WorkEpoch) (model.SelectedOutput, error)
-	LoadApply(ctx context.Context, auth model.Auth, applyID string) (model.ApplyRecord, model.ApplyPlan, error)
 	// ReadArtifact needs a root the caller may read; a shared SHA grants nothing.
 	ReadArtifact(ctx context.Context, auth model.Auth, sha256 string, root model.ArtifactRoot) ([]byte, error)
 
@@ -282,12 +274,4 @@ type ExtractionStore interface {
 	// ReconcileLedger is the operator seam (RFC-014 Q7): declared in P2.0, atomic idempotent
 	// append-only behaviour in P2.1, CLI in P2.4.
 	ReconcileLedger(ctx context.Context, auth model.Auth, req model.ReconcileRequest) (model.ReconcileResult, error)
-}
-
-// GuardedApplier is the new storage entry point for extraction writes (RFC-014 §6.3). The
-// caller passes only the apply ID and the ApplyFence (not the dispatch ClaimToken); the store
-// loads the persisted intent, materializes the plan itself and runs ONE transaction over the
-// same rememberTx logic as Remember. Declaration only.
-type GuardedApplier interface {
-	ApplyGuarded(ctx context.Context, auth model.Auth, applyID string, fence model.ApplyFence) (model.GuardedApplyResult, error)
 }
