@@ -34,14 +34,98 @@ type ApplyUnit struct {
 // order and are ordered by their first member. It is a pure helper shared by the executor and
 // storage (storage must not import the extraction package).
 func SplitUnits(members []PlanMember) [][]PlanMember {
-	return nil // P2.3a phase A stub
+	idx := make(map[MemberKey]int, len(members))
+	for i, m := range members {
+		idx[m.Key] = i
+	}
+	parent := make([]int, len(members))
+	for i := range parent {
+		parent[i] = i
+	}
+	find := func(i int) int {
+		for parent[i] != i {
+			parent[i] = parent[parent[i]]
+			i = parent[i]
+		}
+		return i
+	}
+	for i, m := range members {
+		for _, k := range m.SupersedesKeys {
+			if j, ok := idx[k]; ok {
+				if a, b := find(i), find(j); a != b {
+					if a < b {
+						parent[b] = a
+					} else {
+						parent[a] = b
+					}
+				}
+			}
+		}
+	}
+	order := []int{}
+	groups := map[int][]PlanMember{}
+	for i, m := range members {
+		r := find(i)
+		if _, ok := groups[r]; !ok {
+			order = append(order, r)
+		}
+		groups[r] = append(groups[r], m)
+	}
+	out := make([][]PlanMember, 0, len(order))
+	for _, r := range order {
+		out = append(out, groups[r])
+	}
+	return out
+}
+
+type unitIDInput struct {
+	WorkKey      string      `json:"work_key"`
+	Epoch        int64       `json:"epoch"`
+	OutputSHA256 string      `json:"output_sha256"`
+	Ix           int         `json:"ix"`
+	Members      []MemberKey `json:"members"`
 }
 
 // LayoutMembers is the deterministic unit layout of one mapped output: outcome "empty" is one
 // unit without members, "mapped" is SplitUnits of the accepted members, "all_rejected" (or an
-// inconsistent outcome/members pair) is ErrInvalid. Pure.
+// inconsistent outcome/members pair, or a member of another work epoch) is ErrInvalid. Pure.
+// UnitID is the "apply-unit/1" digest of the output, index and member keys.
 func LayoutMembers(we WorkEpoch, outputSHA, outcome string, members []PlanMember) ([]ApplyUnit, error) {
-	return nil, nil // P2.3a phase A stub
+	if err := we.Validate(); err != nil {
+		return nil, err
+	}
+	if !isHex64(outputSHA) {
+		return nil, invalid("layout: need the selected output sha")
+	}
+	for _, m := range members {
+		if m.Key.WorkKey != we.WorkKey || m.Key.Epoch != we.Epoch {
+			return nil, invalid("layout: member of another work epoch")
+		}
+	}
+	id := func(ix int, ms []PlanMember) string {
+		keys := make([]MemberKey, len(ms))
+		for i, m := range ms {
+			keys[i] = m.Key
+		}
+		return domainDigest("apply-unit/1", unitIDInput{we.WorkKey, we.Epoch, outputSHA, ix, keys})
+	}
+	switch outcome {
+	case "empty":
+		if len(members) != 0 {
+			return nil, invalid("layout: an empty output has no members")
+		}
+		return []ApplyUnit{{Ix: 0, UnitID: id(0, nil)}}, nil
+	case "mapped":
+		if len(members) == 0 {
+			return nil, invalid("layout: a mapped output needs members")
+		}
+		var out []ApplyUnit
+		for i, u := range SplitUnits(members) {
+			out = append(out, ApplyUnit{Ix: i, UnitID: id(i, u), Members: u})
+		}
+		return out, nil
+	}
+	return nil, invalid("layout: outcome %q has no apply units", outcome)
 }
 
 // WindowInstall is the authorized read of the installation of one (WorkKey, Epoch).

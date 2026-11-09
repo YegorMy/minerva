@@ -23,6 +23,7 @@ const (
 	artifactGuard       = "guard"
 	artifactWindowInput = "window_input" // P2.2a: the exact wire bytes of a captured window
 	artifactMapping     = "mapping"      // P2.2b: the mapping body of one selected output
+	artifactApplyPlan   = "apply_plan"   // P2.3a: the canonical plan of one apply, root kind "apply"
 )
 
 type srcEventInfo struct {
@@ -57,6 +58,18 @@ func guardClosure(guardJSON string) ([]string, error) {
 // resolveRoot checks that root names something owned by principal and returns its epoch.
 func resolveRoot(ctx context.Context, c querier, root model.ArtifactRoot, principal string) (workKey string, epoch int64, err error) {
 	switch root.Kind {
+	case "apply":
+		var owner string
+		if e := c.QueryRowContext(ctx, "SELECT principal FROM extraction_applies WHERE apply_id=?", root.ID).Scan(&owner); e != nil {
+			if errors.Is(e, sql.ErrNoRows) {
+				return "", 0, model.ErrNotFound
+			}
+			return "", 0, e
+		}
+		if owner != principal {
+			return "", 0, model.ErrDenied
+		}
+		return "", 0, nil
 	case "epoch":
 		i := strings.LastIndexByte(root.ID, ':')
 		if i < 0 {
@@ -148,25 +161,39 @@ func (s *Store) putArtifactTx(ctx context.Context, c querier, auth model.Auth, b
 	if strings.Join(closure, "\x00") != strings.Join(ids, "\x00") {
 		return model.ErrConflict // a caller may not narrow (or widen) the authoritative closure
 	}
+	if err := s.checkDepEventsTx(ctx, c, auth, b.SpaceID, ids); err != nil {
+		return err
+	}
+	return insertArtifactTx(ctx, c, b, root)
+}
+
+// checkDepEventsTx requires every dependency event to be readable by auth, in the space and live.
+func (s *Store) checkDepEventsTx(ctx context.Context, c querier, auth model.Auth, space string, ids []string) error {
 	for _, id := range ids {
-		if err := s.authorize(ctx, auth, b.SpaceID, policy.SourceRead, id); err != nil {
+		if err := s.authorize(ctx, auth, space, policy.SourceRead, id); err != nil {
 			return err
 		}
 		st, err := srcEventState(ctx, c, id)
 		if err != nil {
 			return err
 		}
-		if st.Space != b.SpaceID {
+		if st.Space != space {
 			return model.ErrDenied
 		}
 		if st.Deleted {
 			return model.ErrDeleted
 		}
 	}
+	return nil
+}
+
+// insertArtifactTx stores the (already authorized and normalized) body and links it to its
+// dependencies and root.
+func insertArtifactTx(ctx context.Context, c querier, b model.ArtifactBlob, root model.ArtifactRoot) error {
 	depsSHA := b.SourceDepsSHA256()
 	var kind, state string
 	var size int64
-	err = c.QueryRowContext(ctx, "SELECT kind,state,size FROM extraction_artifacts WHERE sha256=? AND space_id=? AND principal=? AND source_deps_sha=?", b.SHA256, b.SpaceID, b.Principal, depsSHA).Scan(&kind, &state, &size)
+	err := c.QueryRowContext(ctx, "SELECT kind,state,size FROM extraction_artifacts WHERE sha256=? AND space_id=? AND principal=? AND source_deps_sha=?", b.SHA256, b.SpaceID, b.Principal, depsSHA).Scan(&kind, &state, &size)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if _, err := c.ExecContext(ctx, "INSERT INTO extraction_artifacts(sha256,space_id,principal,kind,source_deps_sha,body,size,state) VALUES(?,?,?,?,?,?,?,'live')",
@@ -211,7 +238,7 @@ func (s *Store) ReadArtifact(ctx context.Context, auth model.Auth, sha256 string
 
 // readArtifactTx is ReadArtifact inside the caller's transaction.
 func (s *Store) readArtifactTx(ctx context.Context, c querier, auth model.Auth, sha256 string, root model.ArtifactRoot) ([]byte, error) {
-	if root.Kind != "epoch" && root.Kind != "attempt" {
+	if root.Kind != "epoch" && root.Kind != "attempt" && root.Kind != "apply" {
 		return nil, model.ErrDenied
 	}
 	var body []byte

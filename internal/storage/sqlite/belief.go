@@ -52,7 +52,7 @@ func canonicalWrite(w model.BeliefWrite) model.BeliefWrite {
 
 type wctx struct {
 	s     *Store
-	tx    *sql.Tx
+	tx    querier
 	auth  model.Auth
 	space string
 	now   time.Time
@@ -342,12 +342,12 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 }
 
 // replayLookup returns the stored receipt of (principal, request) or sql.ErrNoRows.
-func replayLookup(ctx context.Context, tx *sql.Tx, principal, request string) (digest, scheme, kind, receipt string, err error) {
+func replayLookup(ctx context.Context, tx querier, principal, request string) (digest, scheme, kind, receipt string, err error) {
 	err = tx.QueryRowContext(ctx, "SELECT digest,scheme,kind,receipt FROM request_receipts WHERE principal=? AND request_id=?", principal, request).Scan(&digest, &scheme, &kind, &receipt)
 	return
 }
 
-func putReceipt(ctx context.Context, tx *sql.Tx, principal, request, digest, scheme, kind string, receipt any) error {
+func putReceipt(ctx context.Context, tx querier, principal, request, digest, scheme, kind string, receipt any) error {
 	b, err := json.Marshal(receipt)
 	if err != nil {
 		return err
@@ -364,19 +364,11 @@ type rememberOpts struct {
 	Audit               bool
 }
 
-// rememberTx is the body of Remember without lock, begin or commit (P2.3a D2). Stub.
+// rememberTx is the body of Remember without lock, begin or commit (P2.3a D2): authorize,
+// normalize, validate, belief_v1 digest, replay lookup, canonical write, receipt and the optional
+// watermark/audit. The caller owns the transaction, so several members can share one.
 func (s *Store) rememberTx(ctx context.Context, c querier, auth model.Auth, w model.BeliefWrite, o rememberOpts) (model.BeliefReceipt, error) {
-	return model.BeliefReceipt{}, errNotImplemented
-}
-
-// Remember writes one belief revision.
-func (s *Store) Remember(ctx context.Context, auth model.Auth, w model.BeliefWrite) (model.BeliefReceipt, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	var zero model.BeliefReceipt
-	if err := s.ready(); err != nil {
-		return zero, err
-	}
 	if err := s.authorize(ctx, auth, w.SpaceID, policy.MemoryWrite, w.ID); err != nil {
 		return zero, err
 	}
@@ -388,12 +380,7 @@ func (s *Store) Remember(ctx context.Context, auth model.Auth, w model.BeliefWri
 	if err != nil {
 		return zero, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return zero, err
-	}
-	defer tx.Rollback()
-	prior, scheme, kind, receipt, err := replayLookup(ctx, tx, auth.Principal, w.RequestID)
+	prior, scheme, kind, receipt, err := replayLookup(ctx, c, auth.Principal, w.RequestID)
 	if err == nil {
 		if scheme != model.DigestBeliefV1 || kind != "belief" || prior != digest {
 			return zero, model.ErrConflict
@@ -403,8 +390,8 @@ func (s *Store) Remember(ctx context.Context, auth model.Auth, w model.BeliefWri
 			return zero, err
 		}
 		// Replay returns the stored receipt only under current authorization and deletion state.
-		c := &wctx{s: s, tx: tx, auth: auth, space: w.SpaceID}
-		if _, quarantined, _, err := c.loadHead(ctx, r.Ref.ID); err != nil {
+		wc := &wctx{s: s, tx: c, auth: auth, space: w.SpaceID}
+		if _, quarantined, _, err := wc.loadHead(ctx, r.Ref.ID); err != nil {
 			return zero, err
 		} else if quarantined {
 			return zero, model.ErrDeleted
@@ -412,7 +399,7 @@ func (s *Store) Remember(ctx context.Context, auth model.Auth, w model.BeliefWri
 		if err := s.authorize(ctx, auth, w.SpaceID, policy.MemoryHistory, r.Ref.ID); err != nil {
 			return zero, err
 		}
-		if err := s.authorizeBeliefRoots(ctx, tx, auth, r.Ref.ID); err != nil {
+		if err := s.authorizeBeliefRoots(ctx, c, auth, r.Ref.ID); err != nil {
 			return zero, err
 		}
 		r.Replayed = true
@@ -421,19 +408,47 @@ func (s *Store) Remember(ctx context.Context, auth model.Auth, w model.BeliefWri
 	if !errors.Is(err, sql.ErrNoRows) {
 		return zero, err
 	}
-	c := &wctx{s: s, tx: tx, auth: auth, space: w.SpaceID, now: time.Now().UTC()}
-	res, err := c.beliefWrite(ctx, w, "")
+	now := o.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	wc := &wctx{s: s, tx: c, auth: auth, space: w.SpaceID, now: now.UTC()}
+	res, err := wc.beliefWrite(ctx, w, "")
 	if err != nil {
 		return zero, err
 	}
 	r := model.BeliefReceipt{Ref: res.Ref, Status: res.Status, ForcedCandidate: res.Forced}
-	if err := putReceipt(ctx, tx, auth.Principal, w.RequestID, digest, model.DigestBeliefV1, "belief", r); err != nil {
+	if err := putReceipt(ctx, c, auth.Principal, w.RequestID, digest, model.DigestBeliefV1, "belief", r); err != nil {
 		return zero, err
 	}
-	if err := bumpWatermark(ctx, tx, "memory"); err != nil {
+	if o.BumpMemoryWatermark {
+		if err := bumpWatermark(ctx, c, "memory"); err != nil {
+			return zero, err
+		}
+	}
+	if o.Audit {
+		if err := audit(ctx, c, auth.Principal, "belief.remember", res.Ref.ID); err != nil {
+			return zero, err
+		}
+	}
+	return r, nil
+}
+
+// Remember writes one belief revision.
+func (s *Store) Remember(ctx context.Context, auth model.Auth, w model.BeliefWrite) (model.BeliefReceipt, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var zero model.BeliefReceipt
+	if err := s.ready(); err != nil {
 		return zero, err
 	}
-	if err := audit(ctx, tx, auth.Principal, "belief.remember", res.Ref.ID); err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return zero, err
+	}
+	defer tx.Rollback()
+	r, err := s.rememberTx(ctx, tx, auth, w, rememberOpts{Now: time.Now(), BumpMemoryWatermark: true, Audit: true})
+	if err != nil {
 		return zero, err
 	}
 	if err := tx.Commit(); err != nil {
