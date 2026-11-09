@@ -11,6 +11,10 @@ import (
 // declared RecordApplyIntent/ClaimApply/RecordApplyOutcome/LoadApply of ExtractionStore and
 // GuardedApplier. It speaks only model types; *sqlite.Store implements it.
 type ApplyStore interface {
+	// VerifyApplyJob (R4/R5): read-only. The job exists, belongs to the caller, matches the
+	// configuration of the work and owns the work (EnsureWork) within its scope, and its pinned
+	// ApplyPolicy is supported. Used before any unit of a window is driven, resume included.
+	VerifyApplyJob(ctx context.Context, auth model.Auth, jobID string, we model.WorkEpoch) error
 	// RecordApplyIntent (D1): ONE transaction authorizes, runs Plan.Validate and
 	// Guard.CheckCompatible, the static refusals (held_policy_disabled over the whole
 	// conversation), checks that PlanOutput equals the stored selected output sha, that the

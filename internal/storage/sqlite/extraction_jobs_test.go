@@ -1482,7 +1482,7 @@ func TestJ18ObservedProgressAndHoles(t *testing.T) {
 
 // p23aApplyStoreMethods are the storage.ApplyStore methods P2.3a adds on purpose.
 var p23aApplyStoreMethods = map[string]bool{"RecordApplyIntent": true, "ClaimApply": true, "ApplyGuarded": true,
-	"RecordApplyOutcome": true, "LoadApply": true, "LoadWindowInstall": true}
+	"RecordApplyOutcome": true, "LoadApply": true, "LoadWindowInstall": true, "VerifyApplyJob": true}
 
 func TestNoApplyStateWriterInJobsCore(t *testing.T) {
 	typ := reflect.TypeOf(&Store{})
