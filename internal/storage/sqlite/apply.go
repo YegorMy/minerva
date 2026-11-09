@@ -274,10 +274,8 @@ func (s *Store) VerifyApplyJob(ctx context.Context, auth model.Auth, jobID strin
 		return err
 	}
 	return s.snapshot(ctx, func(c querier) error {
-		if _, _, err := s.applyJobTx(ctx, c, auth, jobID, we.WorkKey); err != nil {
-			return err
-		}
-		return jobPolicyTx(ctx, c, jobID)
+		_, _, err := s.applyJobTx(ctx, c, auth, jobID, we.WorkKey)
+		return err
 	})
 }
 
@@ -947,6 +945,15 @@ func installConsistentTx(ctx context.Context, c querier, we model.WorkEpoch, emp
 	var total, committed int
 	if err := c.QueryRowContext(ctx, "SELECT count(*),coalesce(sum(state='committed'),0) FROM extraction_window_units WHERE work_key=? AND epoch=?", we.WorkKey, we.Epoch).Scan(&total, &committed); err != nil {
 		return err
+	}
+	// reverse linkage: every apply that owns members of this window has its committed unit row
+	var orphan int
+	if err := c.QueryRowContext(ctx, `SELECT count(DISTINCT o.apply_id) FROM extraction_owned o WHERE o.work_key=? AND o.epoch=?
+ AND NOT EXISTS(SELECT 1 FROM extraction_window_units u WHERE u.work_key=o.work_key AND u.epoch=o.epoch AND u.apply_id=o.apply_id AND u.state='committed')`, we.WorkKey, we.Epoch).Scan(&orphan); err != nil {
+		return err
+	}
+	if orphan != 0 {
+		return partial()
 	}
 	var owned int
 	if err := c.QueryRowContext(ctx, "SELECT count(*) FROM extraction_owned WHERE work_key=? AND epoch=?", we.WorkKey, we.Epoch).Scan(&owned); err != nil {
