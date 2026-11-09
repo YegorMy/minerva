@@ -16,6 +16,7 @@ import (
 	"aluna/minerva/extraction/segment"
 	"aluna/minerva/model"
 	"aluna/minerva/runner"
+	"aluna/minerva/storage"
 )
 
 // Defaults.
@@ -381,7 +382,21 @@ func holeResult(err error) (RunResult, error) {
 	return refusedBy(err, model.ReasonRawUnavailable)
 }
 
+// checkSemantic refuses a pinned config whose semantic versions this code does not implement:
+// the mapping would otherwise be recorded under a MapperID/ConfigID it was not produced by.
+// It reads only the stored config: no live dependency is needed.
+func checkSemantic(cfg model.ExtractionConfig) error {
+	if cfg.MappingVersion != model.MappingVersion || cfg.ResolverVersion != model.ResolverVersion || cfg.TimePolicy != model.TimePolicyVersion ||
+		cfg.OutputSchemaVer != extraction.OutputSchemaVersion || cfg.VisibleParts != model.VisiblePartsVersion {
+		return model.Reasoned(model.ErrInvalid, model.ReasonUnsupportedMode)
+	}
+	return nil
+}
+
 func (e *Executor) postAccepted(ctx context.Context, s *session, jw jobWork, we model.WorkEpoch, att model.AttemptRecord) (RunResult, error) {
+	if err := checkSemantic(jw.job.Config); err != nil {
+		return refusedBy(err, "")
+	}
 	if err := s.check(ctx); err != nil {
 		return refusedBy(err, model.ReasonLeaseLost)
 	}
@@ -410,6 +425,9 @@ func (e *Executor) postAccepted(ctx context.Context, s *session, jw jobWork, we 
 }
 
 func (e *Executor) postSelected(ctx context.Context, s *session, jw jobWork, we model.WorkEpoch) (RunResult, error) {
+	if err := checkSemantic(jw.job.Config); err != nil {
+		return refusedBy(err, "")
+	}
 	so, err := e.st.LoadSelectedOutput(ctx, e.auth, we)
 	if err != nil {
 		return holeResult(err)
@@ -513,6 +531,9 @@ func attemptID(we model.WorkEpoch) string {
 
 func (e *Executor) preflight(job model.JobRecord) (runner.Profile, error) {
 	cfg := job.Config
+	if err := checkSemantic(cfg); err != nil {
+		return runner.Profile{}, err
+	}
 	prof := e.gen.Profile()
 	if model.RunnerProfileDigest(prof) != cfg.RunnerProfileID || model.RunnerProfileDigest(cfg.RunnerProfile) != cfg.RunnerProfileID {
 		return prof, model.Reasoned(model.ErrConflict, model.ReasonConfigMismatch)
@@ -608,7 +629,7 @@ func (e *Executor) fresh(ctx context.Context, jw jobWork, we model.WorkEpoch) (R
 
 	res, rerr2 := e.gen.Run(ctx, req)
 	ar, payload := e.attemptResult(prof, req, res, rerr2)
-	pend := model.PendingFinalize{AttemptID: ar.AttemptID, Fence: claim.Token, Processing: s.fence, Result: ar, Payload: payload, PriceTableID: job.PriceTableID}
+	pend := model.PendingFinalize{WorkEpoch: we, AttemptID: ar.AttemptID, Fence: claim.Token, Processing: s.fence, Result: ar, Payload: payload, PriceTableID: job.PriceTableID}
 
 	cctx, cancel := e.cleanupCtx(ctx)
 	defer cancel()
@@ -624,23 +645,50 @@ func (e *Executor) fresh(ctx context.Context, jw jobWork, we model.WorkEpoch) (R
 		aerr = e.st.FinishAttempt(cctx, e.auth, ar, claim.Token)
 	}
 	if aerr != nil {
+		if definiteRefusal(aerr) {
+			r, err := refusedBy(aerr, "") // the measured result stays available for a lawful recovery
+			r.Pending = &pend
+			return r, err
+		}
 		return RunResult{Disposition: DispNeedsRecover, Pending: &pend, Reason: model.ReasonFinalizeUnconfirmed}, nil
 	}
 	if ar.Status != "ok" {
 		return e.outcomeResult(cctx, we)
 	}
 	if !out.accepted {
-		switch out.disp {
-		case model.ReasonGuardSourceDenied:
-			return refusal(model.ErrDenied, out.disp)
-		case model.ReasonSourceTombstoned:
-			return refusal(model.ErrDeleted, out.disp)
-		case model.ReasonDiscardedDup:
-			return refusal(model.ErrConflict, out.disp)
-		}
-		return refusal(model.ErrConflict, model.ReasonLeaseLost) // late_unselected: the claim was taken over
+		return unacceptedRefusal(out.disp)
 	}
 	return e.publish(ctx, s, job, we, ar.AttemptID, ar.OutputSHA, payload, claim.Token, cp.Window, homeOf(cp.Input))
+}
+
+// definiteRefusal tells a storage answer that refused the write (and would refuse it again)
+// from an ambiguous failure (lost reply, transport, cancellation, commit unknown).
+func definiteRefusal(err error) bool {
+	for _, c := range []error{model.ErrDenied, model.ErrInvalid, model.ErrConflict, model.ErrNotFound, model.ErrStale, model.ErrDeleted} {
+		if errors.Is(err, c) {
+			return true
+		}
+	}
+	return false
+}
+
+// unacceptedRefusal maps an AcceptOutcome with Accepted=false to its refusal.
+func unacceptedRefusal(disp model.ReasonCode) (RunResult, error) {
+	switch disp {
+	case model.ReasonGuardSourceDenied:
+		return refusal(model.ErrDenied, disp)
+	case model.ReasonSourceTombstoned:
+		return refusal(model.ErrDeleted, disp)
+	case model.ReasonDiscardedDup:
+		return refusal(model.ErrConflict, disp)
+	}
+	return refusal(model.ErrConflict, model.ReasonLeaseLost) // late_unselected: the claim was taken over
+}
+
+// provenNoCall is the Runner's own evidence that nothing reached a provider: no adapter attempt
+// and a known zero count of provider requests. A cancelled context alone is not such evidence.
+func provenNoCall(u runner.Usage) bool {
+	return u.AdapterAttempts == 0 && u.ProviderRequests != nil && *u.ProviderRequests == 0
 }
 
 func (e *Executor) attemptResult(prof runner.Profile, req runner.Request, res runner.Result, rerr error) (model.AttemptResult, []byte) {
@@ -669,8 +717,14 @@ func (e *Executor) attemptResult(prof runner.Profile, req runner.Request, res ru
 			ar.ErrorCode = ""
 		}
 	}
-	if c, ok := e.ps.Cost(prof, res.Usage); ok {
-		ar.Cost = &c
+	switch {
+	case ar.Status != "ok" && provenNoCall(res.Usage):
+		zero := int64(0)
+		ar.Cost = &zero // a proven no-call is a known zero spend, not an unknown one
+	default:
+		if c, ok := e.ps.Cost(prof, res.Usage); ok {
+			ar.Cost = &c
+		}
 	}
 	return ar, payload
 }
@@ -760,19 +814,64 @@ func guardSources(w model.WindowRef) []model.GuardSource {
 
 // ------------------------------------------------------------------ finalize
 
+// verifyPending binds a pending result to the persisted attempt: the attempt ID repeats
+// consistently, the attempt exists in the named (possibly old) epoch of the named work, it was
+// admitted by the job named in Processing, and the price table is the one pinned by THAT job.
+// An old epoch or a lost lease do not matter: late accounting stays allowed.
+func (e *Executor) verifyPending(ctx context.Context, p model.PendingFinalize) (model.AttemptRecord, error) {
+	mismatch := func() (model.AttemptRecord, error) {
+		return model.AttemptRecord{}, fmt.Errorf("morpheus: pending result does not match its persisted attempt: %w", model.ErrConflict)
+	}
+	if err := p.WorkEpoch.Validate(); err != nil {
+		return model.AttemptRecord{}, err
+	}
+	if p.AttemptID == "" || p.Result.AttemptID != p.AttemptID {
+		return mismatch()
+	}
+	wd, err := e.st.LoadWork(ctx, e.auth, p.WorkEpoch.WorkKey)
+	if err != nil {
+		return model.AttemptRecord{}, err
+	}
+	var att model.AttemptRecord
+	found := false
+	for _, ep := range wd.Epochs {
+		if ep.Epoch != p.WorkEpoch.Epoch {
+			continue
+		}
+		for _, a := range ep.Attempts {
+			if a.ID == p.AttemptID {
+				att, found = a, true
+			}
+		}
+	}
+	if !found || att.WorkEpoch != p.WorkEpoch || att.JobID == "" || att.JobID != p.Processing.JobID {
+		return mismatch()
+	}
+	job, err := e.st.LoadJob(ctx, e.auth, att.JobID)
+	if err != nil {
+		return model.AttemptRecord{}, err
+	}
+	if p.PriceTableID != job.PriceTableID {
+		return model.AttemptRecord{}, model.Reasoned(model.ErrConflict, model.ReasonLedgerPolicyMismatch)
+	}
+	return att, nil
+}
+
 // Finalize repeats the identical acceptance of an unconfirmed result, bounded, on a context
-// that survives cancellation. It never dispatches and never reprices.
+// that survives cancellation. It never dispatches and never reprices. A definite storage
+// refusal is returned as such; only an ambiguous failure stays pending. A confirmed write
+// returns the verified identity and the durable outcome: it is accounting, not completion of
+// the window (an unknown outcome stays needs_recover, a selected output still needs Resume).
 func (e *Executor) Finalize(ctx context.Context, p model.PendingFinalize) (RunResult, error) {
 	cctx, cancel := e.cleanupCtx(ctx)
 	defer cancel()
-	job, err := e.st.LoadJob(cctx, e.auth, p.Processing.JobID)
+	att, err := e.verifyPending(cctx, p)
 	if err != nil {
 		return refusedBy(err, "")
 	}
-	if p.PriceTableID != job.PriceTableID {
-		return refusal(model.ErrConflict, model.ReasonLedgerPolicyMismatch)
-	}
-	var last error
+	we := att.WorkEpoch
+	last := errors.New("morpheus: finalize not attempted")
+	var out storage.AcceptOutcome
 	for i := 0; i < e.cfg.Cleanup.MaxAttempts && cctx.Err() == nil; i++ {
 		if i > 0 {
 			select {
@@ -784,17 +883,45 @@ func (e *Executor) Finalize(ctx context.Context, p model.PendingFinalize) (RunRe
 			}
 		}
 		if p.Result.Status == "ok" {
-			_, last = e.st.AcceptAttemptResult(cctx, e.auth, p.Result, p.Payload, p.Fence)
+			out, last = e.st.AcceptAttemptResult(cctx, e.auth, p.Result, p.Payload, p.Fence)
 		} else {
 			last = e.st.FinishAttempt(cctx, e.auth, p.Result, p.Fence)
 		}
 		if last == nil {
-			return RunResult{Disposition: DispDone}, nil
+			break
 		}
-		if errors.Is(last, model.ErrDenied) || errors.Is(last, model.ErrInvalid) {
-			return refusedBy(last, "")
+		if definiteRefusal(last) {
+			r, err := refusedBy(last, "")
+			r.Outcome.WorkEpoch = we
+			pend := p
+			r.Pending = &pend
+			return r, err
 		}
 	}
-	pend := p
-	return RunResult{Disposition: DispNeedsRecover, Pending: &pend, Reason: model.ReasonFinalizeUnconfirmed}, nil
+	if last != nil {
+		pend := p
+		return RunResult{Disposition: DispNeedsRecover, Outcome: model.WindowOutcome{WorkEpoch: we}, Pending: &pend, Reason: model.ReasonFinalizeUnconfirmed}, nil
+	}
+	if p.Result.Status == "ok" && !out.Accepted {
+		r, err := unacceptedRefusal(out.Disposition)
+		r.Outcome.WorkEpoch = we
+		return r, err
+	}
+	o, lerr := e.st.LoadOutcome(cctx, e.auth, we)
+	if lerr != nil {
+		// the accounting write is confirmed; only the read-back failed
+		return RunResult{Disposition: DispNeedsRecover, Outcome: model.WindowOutcome{WorkEpoch: we}}, nil
+	}
+	return RunResult{Disposition: dispositionOf(o), Outcome: o}, nil
+}
+
+// dispositionOf: terminal outcomes are done; unknown and any non-terminal state need recovery
+// or a Resume, never a claim of completion.
+func dispositionOf(o model.WindowOutcome) Disposition {
+	switch o.Class {
+	case model.OutcomeEmpty, model.OutcomeAllRejected, model.OutcomePartial, model.OutcomeMapped, model.OutcomeStale, model.OutcomeDenied, model.OutcomeUnavailable,
+		model.OutcomeFailed, model.OutcomeCancelled, model.OutcomeSchemaInvalid:
+		return DispDone
+	}
+	return DispNeedsRecover
 }
