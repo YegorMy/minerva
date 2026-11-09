@@ -54,6 +54,17 @@ func (e *Env) bindRunRoot() (func(), error) {
 		return nil, err
 	}
 	want := runDescriptor{Schema: RunRootSchema, Mode: e.mode(), ManifestSHA: e.ManifestSHA, Ledger: ledger}
+	other := "dev"
+	if e.Dev {
+		other = "pilot"
+	}
+	if _, err := os.Stat(filepath.Join(e.RunRoot, "RUN-"+other+".json")); err == nil {
+		unlock()
+		return nil, fmt.Errorf("pilotrun: run root %s is already bound in %s mode; a %s launch needs a new run root", e.RunRoot, other, e.mode())
+	} else if !os.IsNotExist(err) {
+		unlock()
+		return nil, err
+	}
 	path := filepath.Join(e.RunRoot, "RUN-"+e.mode()+".json")
 	b, err := os.ReadFile(path)
 	switch {
