@@ -1,0 +1,64 @@
+// Package report builds the versioned extract report (RFC-014 P2.4a, report v1) from one
+// read snapshot. It performs no reads and no file access, and it never carries Statement,
+// prompt, output or source text: the snapshot DTOs hold metadata only.
+package report
+
+import (
+	"time"
+
+	"aluna/minerva/model"
+)
+
+// Version is the report_version of every report this package builds.
+const Version = 1
+
+// PrecisionAggregates are metadata counts (precision -> count) computed by the storage layer
+// inside the same read transaction from the authorized mapping body. No Members or text.
+type PrecisionAggregates struct {
+	ValidFrom  map[string]int
+	OccurredAt map[string]int
+}
+
+// InstallView is the metadata of a window installation (the part-2 adapter maps
+// model.WindowInstall onto it). Install is the install state name, Outcome the window outcome
+// it was made for; Complete is true only when every unit is committed.
+type InstallView struct {
+	Install        string
+	Outcome        string
+	Complete       bool
+	UnitsTotal     int
+	UnitsCommitted int
+}
+
+// WindowSnapshot is one window of the job.
+type WindowSnapshot struct {
+	Work         model.WorkRecord // ConversationID, WindowKey, WorkKey, ConfigID: identity of every row
+	Outcome      model.WindowOutcome
+	Install      *InstallView
+	Dispositions []model.MappingDisposition // no Statement, no Members
+	Precision    *PrecisionAggregates       // nil when the body is unavailable or denied: a hole, never a zero distribution
+}
+
+// SourceHole is a conversation- or work-level status that is not ok.
+type SourceHole struct {
+	ConversationID string
+	WorkKey        string // "" when no work was ever created
+	Status         model.ReadStatus
+	Reason         model.ReasonCode
+}
+
+// JobSnapshot is everything the report needs, read in ONE authorized read transaction.
+type JobSnapshot struct {
+	SchemaVersion int // store schema version at the time of the snapshot
+	Job           model.JobRecord
+	Windows       []WindowSnapshot
+	Sources       []SourceHole
+	Ledger        model.LedgerTotals
+}
+
+// ReportMeta is the caller-supplied part of a report.
+type ReportMeta struct {
+	Command        string
+	GeneratedAt    time.Time
+	DeclaredFreeze *string // JSON object text; nil (resume without a stored freeze): absent, never guessed
+}

@@ -30,7 +30,7 @@ const maxMemoryFile = 1 << 20
 func main() {
 	if err := execute(os.Args[1:], os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "minerva:", err)
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
 }
 
@@ -112,7 +112,12 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 	return f
 }
 
-func execute(args []string, out, errOut io.Writer) (err error) {
+func execute(args []string, out, errOut io.Writer) error {
+	return executeWith(args, out, errOut, prodExtractDeps())
+}
+
+// executeWith is execute with injectable extract dependencies (RFC-014 P2.4a §3.6).
+func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error) {
 	global := flag.NewFlagSet("minerva", flag.ContinueOnError)
 	global.SetOutput(io.Discard)
 	data := global.String("data", "", "Minerva data directory; must precede command")
