@@ -49,7 +49,10 @@ whole request, without clipping, query concatenation or fallback.
 
 Within-query scores sort descending, ties by the canonical MemoryRef JSON key.
 Across queries only these ranks enter RRF k=60; raw scores are never mixed, even
-for the same profile. The final fusion cap remains 512, with `fusion_candidates`
+for the same profile. RRF uses float64 sums in the fixed sorted-query order. The
+MemoryRef tie-break applies to exactly equal computed sums; mathematically equal
+sums can differ by floating-point rounding and then follow the computed order.
+The final fusion cap remains 512, with `fusion_candidates`
 coverage if exceeded. Required candidate-route or reranker failure in any query
 clears all output, including earlier successful queries. Auto remains unchanged.
 Snapshot identity includes normalized request, SearchProfile ID, generation and
@@ -64,6 +67,11 @@ fusion/output-budget cuts do not count as post-filtering. A moving watermark
 invalidates every submitted pair for this response. Usage is summed field by field;
 any unknown/invalid/overflowing contribution makes that field unknown, never zero.
 Empty calls are skipped with known zero work. The source-span observer is not used.
+A canonical `ErrNotFound` or `ErrConflict` is classified as a stale candidate
+(`freshness_stale` cut), while explicit denial/deletion gives `protected_candidates`.
+This classification also applies to plain Recall through the shared reader.
+An identity mismatch, empty/non-UTF-8 Statement or unexpected canonical read error
+aborts the whole response; before a reranker call this reports `canonical_read_failed`.
 
 Every final candidate is opened canonically and checked again before emission,
 including after reranking. Only current heads with verified freshness and the requested status survive. Defaults
