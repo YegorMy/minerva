@@ -1,6 +1,7 @@
 package extraction
 
 import (
+	"math"
 	"sort"
 
 	"aluna/minerva/model"
@@ -46,6 +47,33 @@ type ReactivateWindow struct {
 	WindowKey model.WindowKey
 	Action    WindowAction
 	Proof     model.ReactivationProof
+}
+
+type reactStage int
+
+const (
+	stageUnproven reactStage = iota
+	stageSeed                // proof is valid and no new epoch was seeded from it yet
+	stageSeeded              // a later epoch of this WorkKey is verifiably seeded from the proof
+)
+
+// reactivationStage decides how far a reactivation has come. The proof must be a proven one
+// of this very WorkKey. The view is the archived epoch itself (Epoch <= SeedFrom.Epoch) until
+// a new epoch exists; a later epoch counts as seeded only with a matching SeededFrom link
+// (same WorkEpoch and output digest as the proof). Anything else (stale, unknown, unrelated
+// or unlinked later epoch) is unproven.
+func reactivationStage(wk string, v model.WorkView) reactStage {
+	pr := v.Reactivation
+	if pr == nil || !pr.Proven() || pr.SeedFrom.WorkKey != wk {
+		return stageUnproven
+	}
+	switch {
+	case v.Epoch <= pr.SeedFrom.Epoch:
+		return stageSeed
+	case v.SeededFrom != nil && *v.SeededFrom == pr.SeedFrom && v.SeededOutputSHA256 == pr.OutputSHA256:
+		return stageSeeded
+	}
+	return stageUnproven
 }
 
 // WindowHold is a window-level state that is neither Fresh, Kept nor Reactivate.
@@ -172,10 +200,18 @@ func PlanReplacement(old model.OwnershipManifest, new model.SourceManifest, cfg 
 		case install == model.InstallActive:
 			hold(model.ReasonHeldInstallationIncomplete)
 		case install == model.InstallArchived:
-			if v.Reactivation != nil && v.Reactivation.Proven() {
-				d.Reactivate = append(d.Reactivate, ReactivateWindow{WorkKey: wk, WindowKey: w.Key, Action: action(true), Proof: *v.Reactivation})
+			switch reactivationStage(wk, v) {
+			case stageSeed:
+				// The committed epoch of the proof is archived; its Selected/Mapped/Output say
+				// nothing about a new epoch. Seed first; never replay the old epoch's receipts.
+				sv := v
+				sv.Selected, sv.Mapped, sv.Writes, sv.MappingFailures, sv.AllRejected, sv.GroupForcedCandidate = false, false, 0, 0, false, false
+				d.Reactivate = append(d.Reactivate, ReactivateWindow{WorkKey: wk, WindowKey: w.Key, Action: ActionSeed, Proof: *v.Reactivation})
+				views[wk] = sv
+			case stageSeeded:
+				d.Reactivate = append(d.Reactivate, ReactivateWindow{WorkKey: wk, WindowKey: w.Key, Action: action(false), Proof: *v.Reactivation})
 				views[wk] = v
-			} else {
+			default:
 				hold(model.ReasonHeldReactivationUnproven)
 			}
 		case install == model.InstallProtectedPartial || install == model.InstallProtected || install == model.InstallMoved || install == model.InstallQuarantined:
@@ -192,18 +228,30 @@ func PlanReplacement(old model.OwnershipManifest, new model.SourceManifest, cfg 
 		if inNew[ow.WorkKey] {
 			continue
 		}
+		// Same precedence as for windows of the new manifest: a current WorkView installation
+		// state wins over the ownership snapshot. A snapshot that says protected while the
+		// view says otherwise cannot be reconciled safely: hold as incomplete (stale).
+		v := work[ow.WorkKey]
+		install, complete := ow.Install, ow.Complete
+		if v.Install != "" {
+			install, complete = v.Install, v.Complete
+			if ow.Protected() && !protectedState(v.Install) {
+				d.Holds = append(d.Holds, WindowHold{WorkKey: ow.WorkKey, Reason: model.ReasonHeldInstallationIncomplete})
+				continue
+			}
+		}
 		switch {
-		case ow.Install == model.InstallActive && ow.Complete:
+		case install == model.InstallActive && complete:
 			d.Retired = append(d.Retired, RetiredWindow{WorkKey: ow.WorkKey, WindowKey: ow.WindowKey, Epoch: ow.Epoch, Items: len(ow.Items)})
 			retireItems += len(ow.Items)
-			views[ow.WorkKey] = work[ow.WorkKey]
-		case ow.Install == model.InstallActive: // installed, but not completely: never retired half-way
+			views[ow.WorkKey] = v
+		case install == model.InstallActive: // installed, but not completely: never retired half-way
 			d.Holds = append(d.Holds, WindowHold{WorkKey: ow.WorkKey, Reason: model.ReasonHeldInstallationIncomplete})
-		case ow.Protected():
+		case protectedState(install):
 			d.Retired = append(d.Retired, RetiredWindow{WorkKey: ow.WorkKey, WindowKey: ow.WindowKey, Epoch: ow.Epoch, Items: len(ow.Items), Protected: true})
 			retireItems += len(ow.Items)
-			views[ow.WorkKey] = work[ow.WorkKey]
-		case ow.Install == model.InstallOrphaned:
+			views[ow.WorkKey] = v
+		case install == model.InstallOrphaned:
 			d.OrphanedActive = append(d.OrphanedActive, ow.WorkKey)
 		}
 	}
@@ -220,13 +268,27 @@ func PlanReplacement(old model.OwnershipManifest, new model.SourceManifest, cfg 
 	for _, r := range d.Retired {
 		retiredKeys = append(retiredKeys, r.WorkKey)
 	}
-	reason := setHold(&d, o, work, retireItems)
+	reason := setHold(&d, o, views, retireItems)
 	if reason != "" {
 		d.Mode, d.Held = ModeHeld, reason
 		d.OrphanedActive = append(d.OrphanedActive, retiredKeys...)
 		sort.Strings(d.OrphanedActive)
 	}
 	return d
+}
+
+func protectedState(install string) bool {
+	return model.OwnedWindow{Install: install}.Protected()
+}
+
+// Uninstalls returns the canonical uninstall entries for the Retired windows of d, one per
+// installation (empty ones included), ready for NewApplyPlan.
+func (d Disposition) Uninstalls(conversationID string) []model.PlanUninstall {
+	out := make([]model.PlanUninstall, 0, len(d.Retired))
+	for _, r := range d.Retired {
+		out = append(out, model.PlanUninstall{ConversationID: conversationID, WindowKey: r.WindowKey, WorkKey: r.WorkKey, Epoch: r.Epoch})
+	}
+	return out
 }
 
 func held(d Disposition, r model.ReasonCode) Disposition {
@@ -297,20 +359,24 @@ func setHold(d *Disposition, o planOptions, work map[string]model.WorkView, reti
 		}
 	}
 	d.Writes = retireItems
-	for _, wk := range inSet {
-		d.Writes += work[wk].Writes
-		if v := work[wk]; v.SizeKnown {
-			d.Bytes += v.SizeBytes
-		} else {
+	addBytes := func(v model.WorkView) {
+		if !v.SizeKnown || v.SizeBytes < 0 { // negative is as unknown as unset
 			d.BytesKnown = false
+			return
 		}
+		d.Bytes = satAdd(d.Bytes, v.SizeBytes)
+	}
+	for _, wk := range inSet {
+		v := work[wk]
+		if v.Writes < 0 || v.Writes > math.MaxInt32 { // implausible counts never shrink the bound
+			d.Writes = model.MaxReplacementWrites + 1
+		} else if d.Writes <= model.MaxReplacementWrites {
+			d.Writes += v.Writes
+		}
+		addBytes(v)
 	}
 	for _, r := range d.Retired {
-		if v := work[r.WorkKey]; v.SizeKnown {
-			d.Bytes += v.SizeBytes
-		} else {
-			d.BytesKnown = false
-		}
+		addBytes(work[r.WorkKey])
 	}
 	if d.Writes > model.MaxReplacementWrites || !d.BytesKnown || d.Bytes > model.MaxReplacementBytes {
 		return model.ReasonHeldTooLarge
@@ -318,22 +384,36 @@ func setHold(d *Disposition, o planOptions, work map[string]model.WorkView, reti
 	return ""
 }
 
+// satAdd adds non-negative values and saturates at MaxInt64 instead of wrapping; a negative
+// operand saturates too (it is never allowed to lower a bound).
+func satAdd(a, b int64) int64 {
+	if a < 0 || b < 0 || a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
+}
+
 // ReplacementBytes is the bound-of-the-apply-operation metric: UTF-8 bytes of the canonical
 // ApplyPlan plus the canonical ApplyGuard plus fully materialized Retire write bodies not
-// already contained in the plan.
+// already contained in the plan. The sum saturates at MaxInt64; negative bodies saturate.
 func ReplacementBytes(plan model.ApplyPlan, guard model.ApplyGuard, retireBodies []int64) int64 {
-	n := int64(len(plan.CanonicalJSON())) + int64(len(guard.CanonicalJSON()))
+	n := satAdd(int64(len(plan.CanonicalJSON())), int64(len(guard.CanonicalJSON())))
 	for _, b := range retireBodies {
-		n += b
+		n = satAdd(n, b)
 	}
 	return n
 }
 
 // CheckReplacementLimits applies the 512-writes and 8 MiB bounds (version apply-policy/1) to a
-// built plan. Unknown sizes (negative) fail closed.
+// built plan. retireBodies must cover every plan Retire exactly, positionally in the plan's
+// canonical Retire order (sorted by ref), with the materialized body size in UTF-8 bytes.
+// Missing or extra coverage, negative (unknown) or individually over-limit entries fail closed.
 func CheckReplacementLimits(plan model.ApplyPlan, guard model.ApplyGuard, retireBodies []int64) model.ReasonCode {
+	if len(retireBodies) != len(plan.Retire) {
+		return model.ReasonHeldTooLarge
+	}
 	for _, b := range retireBodies {
-		if b < 0 {
+		if b < 0 || b > model.MaxReplacementBytes {
 			return model.ReasonHeldTooLarge
 		}
 	}
@@ -344,11 +424,11 @@ func CheckReplacementLimits(plan model.ApplyPlan, guard model.ApplyGuard, retire
 }
 
 // NewApplyPlan fills Version and, for a replacement, SetID, and validates the result.
-func NewApplyPlan(kind, space, principal, cfg string, outputs []model.PlanOutput, members []model.PlanMember, retire []model.PlanRetire, sources []model.PlanSource, ownershipVersion int64) (model.ApplyPlan, error) {
+func NewApplyPlan(kind, space, principal, cfg string, outputs []model.PlanOutput, members []model.PlanMember, retire []model.PlanRetire, sources []model.PlanSource, ownershipVersion int64, uninstall ...model.PlanUninstall) (model.ApplyPlan, error) {
 	p := model.ApplyPlan{Version: model.ApplyPlanVersion, Kind: kind, SpaceID: space, Principal: principal, ConfigID: cfg,
-		Outputs: outputs, Members: members, Retire: retire, Sources: sources, OwnershipVersion: ownershipVersion}
+		Outputs: outputs, Members: members, Retire: retire, Uninstall: uninstall, Sources: sources, OwnershipVersion: ownershipVersion}
 	if kind == model.PlanReplacement {
-		p.SetID = model.ComputeSetID(outputs, retire)
+		p.SetID = model.ComputeSetID(outputs, retire, uninstall...)
 	}
 	if err := p.Validate(); err != nil {
 		return model.ApplyPlan{}, err

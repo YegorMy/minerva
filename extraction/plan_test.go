@@ -2,6 +2,7 @@ package extraction
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -45,7 +46,7 @@ func mapped(writes int) model.WorkView {
 }
 
 func proof() *model.ReactivationProof {
-	return &model.ReactivationProof{SeedFrom: model.WorkEpoch{WorkKey: sh("old"), Epoch: 1}, ApplyID: sh("apply"), OutputSHA256: sh("out"),
+	return &model.ReactivationProof{SeedFrom: model.WorkEpoch{WorkKey: pwk("w2"), Epoch: 1}, ApplyID: sh("apply"), OutputSHA256: sh("out"),
 		ArchivedByReplacement: true, NoLaterMovement: true, SameInputs: true, DependenciesAuthorized: true}
 }
 
@@ -280,7 +281,8 @@ func TestPlanReplacementBranchABA(t *testing.T) {
 		w := views{}.with("w2", v).with("x2", mapped(0)).with("x3", mapped(0))
 		return PlanReplacement(old, source("w1", "w2"), planCfg, "sp", "alice", w, on)
 	}
-	seeded := model.WorkView{Epoch: 2, Selected: true, Mapped: true, Writes: 2, SizeKnown: true, SizeBytes: 100}
+	link := &model.WorkEpoch{WorkKey: pwk("w2"), Epoch: 1}
+	seeded := model.WorkView{Epoch: 2, Selected: true, Mapped: true, Writes: 2, SizeKnown: true, SizeBytes: 100, SeededFrom: link, SeededOutputSHA256: sh("out")}
 
 	t.Run("proven: seeded reactivation, B retired, no model call", func(t *testing.T) {
 		d := build(proof(), model.InstallArchived, seeded)
@@ -298,7 +300,7 @@ func TestPlanReplacementBranchABA(t *testing.T) {
 		}
 	})
 	t.Run("seeded but not remapped", func(t *testing.T) {
-		d := build(proof(), model.InstallArchived, model.WorkView{Selected: true})
+		d := build(proof(), model.InstallArchived, model.WorkView{Epoch: 2, Selected: true, SeededFrom: link, SeededOutputSHA256: sh("out")})
 		if d.Reactivate[0].Action != ActionRemap {
 			t.Fatalf("%+v", d.Reactivate[0])
 		}
@@ -467,7 +469,8 @@ func TestPlanReplacementMappingAndLimits(t *testing.T) {
 }
 
 func replacementFixtures() (model.ApplyPlan, model.ApplyGuard) {
-	wk := sh("work")
+	win := model.WindowKey(sh("window"))
+	wk := model.WorkKey("sp", "alice", "c1", win, planCfg)
 	mk := func(local string) model.PlanMember {
 		return model.PlanMember{Key: model.MemberKey{WorkKey: wk, Epoch: 1, Kind: model.MemberWrite, Local: local},
 			Write: model.BeliefWrite{SpaceID: "sp", Statement: "s", RecordKind: model.RecordFact, Basis: model.BasisReported, Status: model.StatusActive,
@@ -479,7 +482,7 @@ func replacementFixtures() (model.ApplyPlan, model.ApplyGuard) {
 	if err != nil {
 		panic(err)
 	}
-	g := model.ApplyGuard{Parts: []model.JobGuard{{SpaceID: "sp", Principal: "alice", WorkKey: wk, Epoch: 1, SourceDigest: sh("src"), WindowSetDigest: sh("ws")}},
+	g := model.ApplyGuard{Parts: []model.JobGuard{{SpaceID: "sp", Principal: "alice", ConversationID: "c1", WindowKey: win, WorkKey: wk, Epoch: 1, SourceDigest: sh("src"), WindowSetDigest: sh("ws")}},
 		Set: model.SetGuard{SpaceID: "sp", Principal: "alice", ConfigID: planCfg, SetID: p.SetID, OwnershipVersion: 3,
 			Sources: []model.SourceConfirm{{ConversationID: "c1", SourceDigest: sh("src"), Status: model.ReadOK}}, Retire: []model.OwnedCAS{{Ref: ret.Ref, ExpectedRevision: 1}}}}
 	return p, g
@@ -491,10 +494,11 @@ func TestReplacementBytesAndLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := ReplacementBytes(p, g, nil)
+	one := func(n int64) []int64 { return []int64{n} }
 	if base != int64(len(p.CanonicalJSON())+len(g.CanonicalJSON())) || base <= 0 {
 		t.Fatalf("bytes %d", base)
 	}
-	if ReplacementBytes(p, g, []int64{100, 23}) != base+123 {
+	if ReplacementBytes(p, g, []int64{100, 23}) != base+123 { // pure sum; coverage is checked by the limits
 		t.Fatal("retire bodies must add to the sum")
 	}
 	cases := []struct {
@@ -502,11 +506,14 @@ func TestReplacementBytesAndLimits(t *testing.T) {
 		bodies []int64
 		want   model.ReasonCode
 	}{
-		{"small", nil, ""},
-		{"exactly at the limit", []int64{model.MaxReplacementBytes - base}, ""},
-		{"one byte over", []int64{model.MaxReplacementBytes - base + 1}, model.ReasonHeldTooLarge},
-		{"unknown retire body size", []int64{-1}, model.ReasonHeldTooLarge},
-		{"several bodies sum up", []int64{model.MaxReplacementBytes / 2, model.MaxReplacementBytes / 2}, model.ReasonHeldTooLarge},
+		{"small", one(1000), ""},
+		{"missing body sizes", nil, model.ReasonHeldTooLarge},
+		{"extra body sizes", []int64{1, 2}, model.ReasonHeldTooLarge},
+		{"exactly at the limit", one(model.MaxReplacementBytes - base), ""},
+		{"one byte over", one(model.MaxReplacementBytes - base + 1), model.ReasonHeldTooLarge},
+		{"unknown retire body size", one(-1), model.ReasonHeldTooLarge},
+		{"huge body", one(math.MaxInt64), model.ReasonHeldTooLarge},
+		{"body over the bound alone", one(model.MaxReplacementBytes + 1), model.ReasonHeldTooLarge},
 	}
 	for _, c := range cases {
 		if got := CheckReplacementLimits(p, g, c.bodies); got != c.want {
@@ -520,14 +527,14 @@ func TestReplacementBytesAndLimits(t *testing.T) {
 		m := replMember(i)
 		big.Members = append(big.Members, m)
 	}
-	if got := CheckReplacementLimits(big, g, nil); got != "" && got != model.ReasonHeldTooLarge {
+	if got := CheckReplacementLimits(big, g, one(10)); got != "" && got != model.ReasonHeldTooLarge {
 		t.Fatal(got)
 	}
 	if len(big.Members)+len(big.Retire) != model.MaxReplacementWrites {
 		t.Fatal("fixture size")
 	}
 	big.Members = append(big.Members, replMember(9999))
-	if got := CheckReplacementLimits(big, g, nil); got != model.ReasonHeldTooLarge {
+	if got := CheckReplacementLimits(big, g, one(10)); got != model.ReasonHeldTooLarge {
 		t.Fatalf("513 writes: %q", got)
 	}
 	// the plan itself refuses more than 512 canonical writes
@@ -580,5 +587,142 @@ func TestNewApplyPlanSplitUnits(t *testing.T) {
 	}
 	if SplitUnits(nil) == nil || len(SplitUnits(nil)) != 0 {
 		t.Fatal("no members, no units")
+	}
+}
+
+func TestPlanReplacementReactivationEpochs(t *testing.T) {
+	on := WithReplacementPolicy(true)
+	run := func(v model.WorkView) Disposition {
+		old := ownership(ownedWin("w1", 1, model.InstallActive, true), ownedWin("w2", 1, model.InstallArchived, true), active("x2", 1))
+		w := views{}.with("w2", v).with("x2", mapped(0))
+		return PlanReplacement(old, source("w1", "w2"), planCfg, "sp", "alice", w, on)
+	}
+	link := &model.WorkEpoch{WorkKey: pwk("w2"), Epoch: 1}
+	t.Run("archived committed epoch selected+mapped still seeds a new epoch", func(t *testing.T) {
+		v := model.WorkView{Epoch: 1, Output: model.WorkApplied, Selected: true, Mapped: true, Writes: 2, SizeKnown: true, SizeBytes: 10, Reactivation: proof()}
+		d := run(v)
+		if len(d.Reactivate) != 1 || d.Reactivate[0].Action != ActionSeed || d.Held != model.ReasonHeldReplacementIncomplete {
+			t.Fatalf("%+v", d)
+		}
+	})
+	t.Run("later epoch without the seed link is unproven", func(t *testing.T) {
+		v := model.WorkView{Epoch: 2, Selected: true, Mapped: true, Writes: 2, SizeKnown: true, SizeBytes: 10, Reactivation: proof()}
+		if d := run(v); d.Held != model.ReasonHeldReactivationUnproven || len(d.Reactivate) != 0 {
+			t.Fatalf("%+v", d)
+		}
+	})
+	t.Run("link to another output or epoch is unproven", func(t *testing.T) {
+		for name, v := range map[string]model.WorkView{
+			"other output": {Epoch: 2, Selected: true, Mapped: true, SeededFrom: link, SeededOutputSHA256: sh("other"), Reactivation: proof()},
+			"other epoch":  {Epoch: 3, Selected: true, Mapped: true, SeededFrom: &model.WorkEpoch{WorkKey: pwk("w2"), Epoch: 2}, SeededOutputSHA256: sh("out"), Reactivation: proof()},
+			"other work":   {Epoch: 2, Selected: true, Mapped: true, SeededFrom: &model.WorkEpoch{WorkKey: pwk("w1"), Epoch: 1}, SeededOutputSHA256: sh("out"), Reactivation: proof()},
+		} {
+			if d := run(v); d.Held != model.ReasonHeldReactivationUnproven {
+				t.Errorf("%s: %+v", name, d)
+			}
+		}
+	})
+	t.Run("proof of another work key", func(t *testing.T) {
+		p := proof()
+		p.SeedFrom.WorkKey = pwk("w1")
+		if d := run(model.WorkView{Epoch: 1, Reactivation: p}); d.Held != model.ReasonHeldReactivationUnproven {
+			t.Fatalf("%+v", d)
+		}
+	})
+	t.Run("epoch older than the seed source is unproven", func(t *testing.T) {
+		p := proof()
+		p.SeedFrom.Epoch = 3
+		// Epoch 0 (nothing started) is fine; an explicit older epoch of a newer proof is not seeded by it
+		if d := run(model.WorkView{Epoch: 0, Reactivation: p}); len(d.Reactivate) != 1 || d.Reactivate[0].Action != ActionSeed {
+			t.Fatalf("%+v", d)
+		}
+	})
+}
+
+func TestPlanReplacementRetiredWindowsHonorCurrentView(t *testing.T) {
+	on := WithReplacementPolicy(true)
+	for _, c := range []struct {
+		name string
+		v    model.WorkView
+		opt  []Option
+		want model.ReasonCode
+	}{
+		{"protected", model.WorkView{Install: model.InstallProtected, Complete: true, SizeKnown: true}, nil, model.ReasonHeldProtectedOwned},
+		{"quarantined", model.WorkView{Install: model.InstallQuarantined, Complete: true, SizeKnown: true}, nil, model.ReasonHeldProtectedOwned},
+		{"moved", model.WorkView{Install: model.InstallMoved, Complete: true, SizeKnown: true}, nil, model.ReasonHeldProtectedOwned},
+		{"incomplete", model.WorkView{Install: model.InstallActive, Complete: false, SizeKnown: true}, nil, ""},
+		{"quarantined, terminal source", model.WorkView{Install: model.InstallQuarantined, Complete: true, SizeKnown: true}, []Option{WithSourceStatus(model.ReadGone)}, model.ReasonHeldProtectedOwned},
+		{"incomplete, terminal source", model.WorkView{Install: model.InstallActive, SizeKnown: true}, []Option{WithSourceStatus(model.ReadTombstoned)}, ""},
+		{"view active and complete retires", model.WorkView{Install: model.InstallActive, Complete: true, SizeKnown: true}, nil, ""},
+	} {
+		old := ownership(active("w1", 1))
+		d := PlanReplacement(old, source("w2"), planCfg, "sp", "alice", views{}.with("w1", c.v).with("w2", mapped(1)), append(c.opt, on)...)
+		if d.Held != c.want {
+			t.Errorf("%s: held=%q mode=%s", c.name, d.Held, d.Mode)
+		}
+		if c.v.Install == model.InstallActive && !c.v.Complete && (len(d.Retired) != 0 || holdOf(d, "w1") != model.ReasonHeldInstallationIncomplete) {
+			t.Errorf("%s: incomplete installation must hold and never retire: %+v", c.name, d)
+		}
+	}
+	t.Run("snapshot protected but view active is not reconciled", func(t *testing.T) {
+		old := ownership(ownedWin("w1", 1, model.InstallQuarantined, true))
+		d := PlanReplacement(old, source("w2"), planCfg, "sp", "alice", views{}.with("w1", model.WorkView{Install: model.InstallActive, Complete: true, SizeKnown: true}).with("w2", mapped(1)), on)
+		if len(d.Retired) != 0 || holdOf(d, "w1") != model.ReasonHeldInstallationIncomplete {
+			t.Fatalf("%+v", d)
+		}
+	})
+}
+
+func TestPlanReplacementEmptyInstallationRetirement(t *testing.T) {
+	on := WithReplacementPolicy(true)
+	empty := func(key string) model.OwnedWindow {
+		w := ownedWin(key, 0, model.InstallActive, true)
+		w.Outcome = model.OutcomeEmptyApplied
+		return w
+	}
+	known := model.WorkView{SizeKnown: true}
+	cases := map[string]struct {
+		old     model.OwnershipManifest
+		retired int
+		writes  int
+	}{
+		"one empty":          {ownership(empty("w1")), 1, 0},
+		"all empty":          {ownership(empty("w1"), empty("w2")), 2, 0},
+		"empty and nonempty": {ownership(empty("w1"), active("w2", 2)), 2, 2},
+	}
+	for name, c := range cases {
+		d := PlanReplacement(c.old, source(), planCfg, "sp", "alice", views{}.with("w1", known).with("w2", known), on)
+		if d.Mode != ModeReplacement || len(d.Retired) != c.retired || d.Writes != c.writes {
+			t.Fatalf("%s: %+v", name, d)
+		}
+		var ret []model.PlanRetire
+		for i := 0; i < c.writes; i++ {
+			ref := model.MemoryRef{Kind: model.RefBelief, ID: fmt.Sprintf("b%d", i), Revision: 1}
+			ret = append(ret, model.PlanRetire{Ref: ref, ExpectedRevision: 1, Key: model.MemberKey{WorkKey: pwk("w2"), Epoch: 1, Kind: model.MemberRetire, Local: model.RetireLocal(ref)}})
+		}
+		src := []model.PlanSource{{ConversationID: "c1", SourceDigest: sh("s")}}
+		if _, err := NewApplyPlan(model.PlanReplacement, "sp", "alice", planCfg, nil, nil, ret, src, 3); (err == nil) != (c.writes > 0) {
+			t.Fatalf("%s: plan without uninstall: %v", name, err)
+		}
+		p, err := NewApplyPlan(model.PlanReplacement, "sp", "alice", planCfg, nil, nil, ret, src, 3, d.Uninstalls("c1")...)
+		if err != nil || len(p.Uninstall) != c.retired {
+			t.Fatalf("%s: %v %+v", name, err, p.Uninstall)
+		}
+	}
+}
+
+func TestPlanReplacementByteAccountingIsChecked(t *testing.T) {
+	on := WithReplacementPolicy(true)
+	for name, v := range map[string]model.WorkView{
+		"negative size":         {Selected: true, Mapped: true, Writes: 1, SizeKnown: true, SizeBytes: -5},
+		"huge size":             {Selected: true, Mapped: true, Writes: 1, SizeKnown: true, SizeBytes: math.MaxInt64},
+		"negative writes":       {Selected: true, Mapped: true, Writes: -1, SizeKnown: true, SizeBytes: 1},
+		"writes beyond the cap": {Selected: true, Mapped: true, Writes: math.MaxInt, SizeKnown: true, SizeBytes: 1},
+	} {
+		old := ownership(active("w1", 1))
+		d := PlanReplacement(old, source("w2"), planCfg, "sp", "alice", views{}.with("w1", model.WorkView{SizeKnown: true, SizeBytes: math.MaxInt64}).with("w2", v), on)
+		if d.Held != model.ReasonHeldTooLarge {
+			t.Errorf("%s: %+v", name, d)
+		}
 	}
 }
