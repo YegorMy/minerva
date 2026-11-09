@@ -137,7 +137,12 @@ func (s *Store) MarkSourceStatus(ctx context.Context, auth model.Auth, space, co
 			return err
 		}
 		psha, pstatus, preason := pr.SHA, pr.Status, pr.Reason
-		if st == model.ReadUnavailable && pr.Status != model.ReadUnavailable {
+		if st == model.ReadDenied {
+			// A denial may be partly off the active path (or transient on it): the fresh probe can stay
+			// denied for a reason the recorded signal never covered. Always store the conservative
+			// sentinel so the next successful observation, not a coarse status match, clears it.
+			psha, pstatus, preason = "unobserved", model.ReadUnavailable, reason
+		} else if st == model.ReadUnavailable && pr.Status != model.ReadUnavailable {
 			// an uncertain read: the next successful probe of the very same bytes must be Changed
 			pstatus, preason = model.ReadUnavailable, reason
 		} else if st != model.ReadUnavailable && pr.Status != st {
