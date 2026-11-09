@@ -125,28 +125,64 @@ type Usage struct {
 // quotes come from the source spans via OpenSpan. The dense embedder input is the original
 // span text (with the profile's DocumentPrep), not LexicalText.
 type IndexDocument struct {
-	ID                  string    `json:"id"`
-	SourceSpans         []SpanRef `json:"source_spans"`
-	ProjectionProfileID string    `json:"projection_profile_id"`
-	LexicalText         string    `json:"lexical_text"`
-	LexicalSHA256       string    `json:"lexical_sha256"`
-	SourceSHA256        string    `json:"source_sha256"`
+	ID          string    `json:"id"`
+	SourceSpans []SpanRef `json:"source_spans"`
+	// Memory is the belief target of a belief document; exactly one of SourceSpans and Memory
+	// is set. For Memory, SourceSHA256 is the SHA-256 of that revision's Statement.
+	Memory *MemoryRef `json:"memory,omitempty"`
+	// Roots are the evidence roots of a belief document. They are not a document quote:
+	// citations of a belief come only from Evidence(ref).
+	Roots               []EvidenceRef `json:"roots,omitempty"`
+	ProjectionProfileID string        `json:"projection_profile_id"`
+	LexicalText         string        `json:"lexical_text"`
+	LexicalSHA256       string        `json:"lexical_sha256"`
+	SourceSHA256        string        `json:"source_sha256"`
+}
+
+// Validate checks the target shape: exactly one of non-empty SourceSpans and Memory, Roots
+// only with Memory, and a Memory target is a belief. It does not check the ID or hashes.
+func (d IndexDocument) Validate() error {
+	hasSpans := len(d.SourceSpans) > 0
+	if hasSpans == (d.Memory != nil) {
+		return fmt.Errorf("index document needs exactly one target, source spans or memory: %w", ErrInvalid)
+	}
+	if d.Memory == nil {
+		if len(d.Roots) > 0 {
+			return fmt.Errorf("index document: roots are only valid with a memory target: %w", ErrInvalid)
+		}
+		return nil
+	}
+	if d.Memory.Kind != RefBelief {
+		return fmt.Errorf("index document: memory target must be a belief: %w", ErrInvalid)
+	}
+	if err := d.Memory.Validate(); err != nil {
+		return err
+	}
+	for _, r := range d.Roots {
+		if err := r.Validate(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // IndexDocumentID is the content-addressed ID of d: hex SHA-256 of the encoding/json form of
-// {projection_profile_id, source_spans, lexical_sha256, source_sha256}. The document ID and
-// LexicalText do not participate; nil spans encode as an empty list.
+// {projection_profile_id, source_spans, lexical_sha256, source_sha256} plus, only when set,
+// memory and roots (omitempty, so the ID of every source-only document is unchanged). The
+// document ID and LexicalText do not participate; nil spans encode as an empty list.
 func IndexDocumentID(d IndexDocument) string {
 	spans := d.SourceSpans
 	if spans == nil {
 		spans = []SpanRef{}
 	}
 	return hashJSON(struct {
-		ProjectionProfileID string    `json:"projection_profile_id"`
-		SourceSpans         []SpanRef `json:"source_spans"`
-		LexicalSHA256       string    `json:"lexical_sha256"`
-		SourceSHA256        string    `json:"source_sha256"`
-	}{d.ProjectionProfileID, spans, d.LexicalSHA256, d.SourceSHA256})
+		ProjectionProfileID string        `json:"projection_profile_id"`
+		SourceSpans         []SpanRef     `json:"source_spans"`
+		LexicalSHA256       string        `json:"lexical_sha256"`
+		SourceSHA256        string        `json:"source_sha256"`
+		Memory              *MemoryRef    `json:"memory,omitempty"`
+		Roots               []EvidenceRef `json:"roots,omitempty"`
+	}{d.ProjectionProfileID, spans, d.LexicalSHA256, d.SourceSHA256, d.Memory, d.Roots})
 }
 
 type GenerationKind string
@@ -154,6 +190,10 @@ type GenerationKind string
 const (
 	GenerationLexical GenerationKind = "lexical"
 	GenerationVector  GenerationKind = "vector"
+	// Belief kinds index memory targets, never source spans; the two families are not mixed
+	// in one generation. The evidence IndexStore does not support them yet and rejects them.
+	GenerationBeliefLexical GenerationKind = "belief_lexical"
+	GenerationBeliefVector  GenerationKind = "belief_vector"
 )
 
 const (
@@ -174,6 +214,7 @@ type GenerationManifest struct {
 	EmbeddingProfileID  string         `json:"embedding_profile_id,omitempty"`
 	CorpusWatermark     int64          `json:"corpus_watermark"`
 	ControlWatermark    int64          `json:"control_watermark"`
+	MemoryWatermark     int64          `json:"memory_watermark"`
 	Documents           *int64         `json:"documents,omitempty"`
 	Vectors             *int64         `json:"vectors,omitempty"`
 	FailReason          string         `json:"fail_reason,omitempty"`

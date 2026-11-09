@@ -198,3 +198,87 @@ func TestIndexDocumentID(t *testing.T) {
 		t.Fatal("nil and empty spans differ")
 	}
 }
+
+func sourceDoc() IndexDocument {
+	return IndexDocument{SourceSpans: []SpanRef{{EventID: "ev1", Revision: 2, PartIndex: 1, Start: 3, End: 9}},
+		ProjectionProfileID: "proj1", LexicalText: "x", LexicalSHA256: "aa", SourceSHA256: "bb"}
+}
+
+func memoryDoc() IndexDocument {
+	return IndexDocument{Memory: &MemoryRef{Kind: RefBelief, ID: "b1", Revision: 2},
+		Roots:               []EvidenceRef{evSpan("ev1", 0, 0, 4)},
+		ProjectionProfileID: "proj1", LexicalText: "x", LexicalSHA256: "aa", SourceSHA256: "bb"}
+}
+
+// The golden values were computed with IndexDocumentID BEFORE memory and roots were added to
+// the hashed form; changing them means every stored source document would be rewritten.
+func TestIndexDocumentIDGolden(t *testing.T) {
+	if got, want := IndexDocumentID(sourceDoc()), "5ff7460098af8ad96f3ad68b398ebc4c5f49c85cee06f94609cf8feedf1d8604"; got != want {
+		t.Fatalf("source-only document ID changed: %s", got)
+	}
+	if got, want := IndexDocumentID(IndexDocument{ProjectionProfileID: "p"}), "4d59c35b20219ae86b6adf4c2b9e9f5640a59cada9bf415f78dd775db7e70af2"; got != want {
+		t.Fatalf("empty-span document ID changed: %s", got)
+	}
+}
+
+func TestIndexDocumentIDMemory(t *testing.T) {
+	m := memoryDoc()
+	id := IndexDocumentID(m)
+	if id == IndexDocumentID(sourceDoc()) {
+		t.Fatal("memory document must differ from a source document")
+	}
+	m2 := memoryDoc()
+	m2.Memory.Revision = 3
+	if IndexDocumentID(m2) == id {
+		t.Fatal("memory revision must change the ID")
+	}
+	m3 := memoryDoc()
+	m3.Roots = nil
+	if IndexDocumentID(m3) == id {
+		t.Fatal("roots must change the ID")
+	}
+	m4 := memoryDoc()
+	m4.ID, m4.LexicalText = "other", "other"
+	if IndexDocumentID(m4) != id {
+		t.Fatal("document ID and lexical text must not participate")
+	}
+}
+
+func TestIndexDocumentValidate(t *testing.T) {
+	mut := func(f func(*IndexDocument)) IndexDocument { d := memoryDoc(); f(&d); return d }
+	both := sourceDoc()
+	both.Memory = memoryDoc().Memory
+	rootsOnSource := sourceDoc()
+	rootsOnSource.Roots = []EvidenceRef{evEvent("e")}
+	tests := []struct {
+		name string
+		d    IndexDocument
+		ok   bool
+	}{
+		{"source only", sourceDoc(), true},
+		{"memory with roots", memoryDoc(), true},
+		{"memory without roots", mut(func(d *IndexDocument) { d.Roots = nil }), true},
+		{"neither target", IndexDocument{ProjectionProfileID: "p"}, false},
+		{"both targets", both, false},
+		{"roots with source target", rootsOnSource, false},
+		{"memory is a correction", mut(func(d *IndexDocument) { d.Memory = &MemoryRef{Kind: RefCorrection, ID: "c", Revision: 1} }), false},
+		{"memory ref malformed", mut(func(d *IndexDocument) { d.Memory = &MemoryRef{Kind: RefBelief, ID: "b"} }), false},
+		{"root malformed", mut(func(d *IndexDocument) { d.Roots = []EvidenceRef{{}} }), false},
+	}
+	for _, tc := range tests {
+		err := tc.d.Validate()
+		if (err == nil) != tc.ok || (err != nil && !errors.Is(err, ErrInvalid)) {
+			t.Errorf("%s: err=%v", tc.name, err)
+		}
+	}
+}
+
+func TestBeliefGenerationKinds(t *testing.T) {
+	if GenerationBeliefLexical != "belief_lexical" || GenerationBeliefVector != "belief_vector" {
+		t.Fatal("belief generation kind values")
+	}
+	b, err := json.Marshal(GenerationManifest{MemoryWatermark: 7})
+	if err != nil || !strings.Contains(string(b), `"memory_watermark":7`) {
+		t.Fatalf("manifest json: %s %v", b, err)
+	}
+}

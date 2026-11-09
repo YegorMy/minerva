@@ -125,3 +125,40 @@ type IndexStore interface {
 	// with the same scoping and tie-break as QueryLexical.
 	QueryVectors(ctx context.Context, auth model.Auth, space, gen string, vec []float32, k int) (model.QueryPage, error)
 }
+
+// BeliefStore is the storage seam for beliefs and corrections (RFC-014). It is separate from
+// Repository: nothing implements it until M1a.1. Policy: MemoryWrite for Remember and Revise;
+// MemoryHistory for OpenMemory, Evidence and BeliefHistory; quotes additionally pass SourceRead.
+// Premises, supersedes, targets and evidence must lie in the same space as the write.
+type BeliefStore interface {
+	// Remember writes one belief revision with CAS on ExpectedRevision (a CAS failure is a
+	// *model.ConflictError carrying the current head) and idempotency on (principal, RequestID):
+	// the same canonical digest returns the same receipt with Replayed=true, a different one is
+	// ErrConflict. The recorded status can be forced to candidate by the correction guard; the
+	// receipt names the corrections responsible.
+	Remember(ctx context.Context, auth model.Auth, w model.BeliefWrite) (model.BeliefReceipt, error)
+	// Revise stores an immutable correction and all its Writes in one transaction. Every target
+	// must be the current head, otherwise a *model.ConflictError. Writes implicitly acknowledge
+	// this correction. Idempotent on (principal, RequestID) like Remember.
+	Revise(ctx context.Context, auth model.Auth, r model.ReviseRequest) (model.CorrectionReceipt, error)
+	// OpenMemory returns exactly the requested revision with freshness computed at read time.
+	// Quarantined or tombstoned memory is unavailable and carries no text; another space is
+	// ErrDenied, never unavailable.
+	OpenMemory(ctx context.Context, auth model.Auth, ref model.MemoryRef) (model.MemoryView, error)
+	// Evidence walks the supports of an exact revision breadth-first and deterministically,
+	// bounded by the request budgets, rechecking deletion and access on every page.
+	Evidence(ctx context.Context, auth model.Auth, req model.EvidenceRequest) (model.EvidenceResult, error)
+	// BeliefHistory returns all revisions of a belief in revision order.
+	BeliefHistory(ctx context.Context, auth model.Auth, id string) ([]model.Belief, error)
+}
+
+// BeliefIndexSource feeds the belief index (M1a.2). It is separate from IndexStore.
+type BeliefIndexSource interface {
+	// ScanBeliefs reads one keyset batch of current heads of space (never quarantined) together
+	// with the memory and control watermarks in a single short read transaction.
+	ScanBeliefs(ctx context.Context, auth model.Auth, space string, cur model.BeliefCursor, lim model.ScanLimits) (model.BeliefBatch, error)
+	// FilterCurrentMemory is the authoritative output filter: result[i] is the freshness of
+	// refs[i] at serving time. A revision that is not the head is never current; deleted and
+	// quarantined memory is unavailable.
+	FilterCurrentMemory(ctx context.Context, auth model.Auth, space string, refs []model.MemoryRef) ([]model.Freshness, error)
+}
