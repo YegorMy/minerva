@@ -1610,3 +1610,31 @@ type GuardedApplyResult struct {
 	Outcome  string // applied | empty_applied
 	Replayed bool
 }
+
+func canonicalJSON(v any) []byte {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		panic("model: canonical encoding: " + err.Error())
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+}
+
+// CanonicalJSON is the UTF-8 form that PlanSHA256 hashes (after its domain tag).
+func (p ApplyPlan) CanonicalJSON() []byte { return canonicalJSON(p.Canonical()) }
+
+// CanonicalJSON is the UTF-8 form that ApplyGuard.SHA256 hashes (after its domain tag).
+func (g ApplyGuard) CanonicalJSON() []byte {
+	ps := make([]JobGuard, len(g.Parts))
+	for i, p := range g.Parts {
+		ps[i] = p.canonical()
+	}
+	sort.Slice(ps, func(i, j int) bool {
+		if ps[i].WorkKey != ps[j].WorkKey {
+			return ps[i].WorkKey < ps[j].WorkKey
+		}
+		return ps[i].Epoch < ps[j].Epoch
+	})
+	return canonicalJSON(ApplyGuard{nz(ps), g.Set.canonical()})
+}
