@@ -849,8 +849,22 @@ func (s *Store) LoadWindowInstall(ctx context.Context, auth model.Auth, we model
 	if err := we.Validate(); err != nil {
 		return model.WindowInstall{}, err
 	}
-	out := model.WindowInstall{WorkEpoch: we}
+	var out model.WindowInstall
 	err := s.snapshot(ctx, func(c querier) error {
+		var err error
+		out, err = s.installViewTx(ctx, c, auth, we)
+		return err
+	})
+	if err != nil {
+		return model.WindowInstall{}, err
+	}
+	return out, nil
+}
+
+// installViewTx is LoadWindowInstall inside the caller's transaction.
+func (s *Store) installViewTx(ctx context.Context, c querier, auth model.Auth, we model.WorkEpoch) (model.WindowInstall, error) {
+	out := model.WindowInstall{WorkEpoch: we}
+	err := func() error {
 		work, err := loadWork(ctx, c, we.WorkKey)
 		if errors.Is(err, model.ErrNotFound) {
 			return missingFor(auth)
@@ -898,7 +912,7 @@ func (s *Store) LoadWindowInstall(ctx context.Context, auth model.Auth, we model
 			out.Install, out.Outcome = install, outcome
 		}
 		return nil
-	})
+	}()
 	if err != nil {
 		return model.WindowInstall{}, err
 	}

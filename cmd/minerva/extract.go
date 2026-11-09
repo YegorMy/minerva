@@ -22,7 +22,6 @@ import (
 	"unicode/utf8"
 
 	"aluna/minerva/extractcfg"
-	"aluna/minerva/internal/storage/sqlite"
 	"aluna/minerva/model"
 	"aluna/minerva/morpheus"
 	"aluna/minerva/pricetable"
@@ -59,9 +58,6 @@ func exitCode(err error) int {
 	return 1
 }
 
-// errNotWired is returned by the production Run/Status until the driver is wired (part 2).
-var errNotWired = errors.New("extract: this step is not wired yet")
-
 // extractRequest is what the extract commands hand to the driver seam after every
 // pre-admission validation passed.
 type extractRequest struct {
@@ -94,25 +90,10 @@ func prodExtractDeps() extractDeps {
 			}
 			return morpheus.BackendGenerator(b), nil
 		},
-		Now: time.Now,
-		Run: func(context.Context, extractRequest, io.Writer) (report.Report, error) {
-			return report.Report{}, errNotWired
-		},
+		Now:    time.Now,
+		Run:    prodRun,
 		Status: prodStatus,
 	}
-}
-
-// prodStatus opens the store read-only (refusing an old or new schema) and reads the snapshot.
-func prodStatus(ctx context.Context, req extractRequest) (report.Report, error) {
-	rs, err := sqlite.OpenReadOnly(ctx, req.DataDir, nil)
-	if err != nil {
-		if errors.Is(err, model.ErrInvalid) {
-			return report.Report{}, &refusal{msg: err.Error()} // the store's refusals are written by Minerva
-		}
-		return report.Report{}, err
-	}
-	defer rs.Close()
-	return report.Report{}, errNotWired
 }
 
 func extractFlags(name string, f *flag.FlagSet, o *commandOptions) {
@@ -183,9 +164,10 @@ func failure(out io.Writer, err error) error {
 		}
 		writeErrorBody(out, code, reason, msg)
 		return &exitError{Code: 2, Msg: msg}
-	case errors.Is(err, errNotWired):
-		writeErrorBody(out, "not_wired", reason, "")
-		return &exitError{Code: 1, Msg: "extract: this step is not wired yet"}
+	case errors.Is(err, model.ErrNotFound):
+		msg := "job or store not found"
+		writeErrorBody(out, "not_found", reason, msg)
+		return &exitError{Code: 2, Msg: msg}
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		writeErrorBody(out, "interrupted", reason, "")
 		return &exitError{Code: 1, Msg: "extract interrupted"}

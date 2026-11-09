@@ -1,0 +1,136 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"sort"
+
+	"aluna/minerva/model"
+	"aluna/minerva/report"
+)
+
+// ReadJobSnapshot reads everything `extract status` reports in ONE authorized read transaction:
+// the job, every window of the job (work identity, current-epoch outcome, installation, item
+// dispositions and time-precision aggregates from the authorized mapping body), source-level
+// statuses of the scope (a conversation may have no work at all) and the ledger totals.
+// No mapping body member, Statement or text leaves this function.
+func (s *ReadStore) ReadJobSnapshot(ctx context.Context, auth model.Auth, jobID string) (report.JobSnapshot, error) {
+	var snap report.JobSnapshot
+	snap.SchemaVersion = s.version
+	err := s.ReadTx(ctx, func(tx *sql.Tx) error {
+		st := s.st
+		job, err := st.loadJobTx(ctx, tx, auth, jobID)
+		if err != nil {
+			return err
+		}
+		snap.Job = job
+		rows, err := tx.QueryContext(ctx, `SELECT w.work_key FROM extraction_tasks t JOIN extraction_work w ON w.work_key=t.work_key WHERE t.job_id=? ORDER BY w.conversation_id,w.ordinal,w.work_key`, jobID)
+		if err != nil {
+			return err
+		}
+		var keys []string
+		for rows.Next() {
+			var k string
+			if err := rows.Scan(&k); err != nil {
+				rows.Close()
+				return err
+			}
+			keys = append(keys, k)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		withWork := map[string]bool{}
+		for _, k := range keys {
+			w, err := loadWork(ctx, tx, k)
+			if err != nil {
+				return err
+			}
+			withWork[w.Conversation] = true
+			we := model.WorkEpoch{WorkKey: k, Epoch: w.CurrentEpoch}
+			ws := report.WindowSnapshot{Work: w.record()}
+			if ws.Outcome, err = st.outcomeTx(ctx, tx, auth, we); err != nil {
+				return err
+			}
+			inst, err := st.installViewTx(ctx, tx, auth, we)
+			if err != nil {
+				return err
+			}
+			if len(inst.Units) > 0 || inst.Install != "" {
+				v := &report.InstallView{Install: inst.Install, Outcome: inst.Outcome, Complete: inst.Complete, UnitsTotal: len(inst.Units)}
+				for _, u := range inst.Units {
+					if u.State == "committed" {
+						v.UnitsCommitted++
+					}
+				}
+				ws.Install = v
+			}
+			if ws.Outcome.Mapping != nil && ws.Outcome.BodyAvailable {
+				raw, err := st.readArtifactTx(ctx, tx, auth, ws.Outcome.Mapping.BodySHA256, model.EpochRoot(we))
+				switch {
+				case err == nil:
+					body, derr := model.DecodeMappingBody(raw)
+					if derr != nil {
+						return derr
+					}
+					ws.Dispositions = body.Dispositions
+					ws.Precision = &report.PrecisionAggregates{ValidFrom: map[string]int{}, OccurredAt: map[string]int{}}
+					for _, m := range body.Members {
+						ws.Precision.ValidFrom[precisionName(m.Member.Write.ValidFromPrecision)]++
+						ws.Precision.OccurredAt[precisionName(m.Member.Write.OccurredAtPrecision)]++
+					}
+				case errors.Is(err, model.ErrDenied), errors.Is(err, model.ErrDeleted):
+					// body unavailable: a hole, never a zero distribution
+				default:
+					return err
+				}
+			}
+			snap.Windows = append(snap.Windows, ws)
+		}
+		for _, conv := range job.Scope {
+			var src, probe, reason string
+			err := tx.QueryRowContext(ctx, "SELECT source_status,last_probe_status,last_probe_reason FROM extraction_progress WHERE space_id=? AND principal=? AND conversation_id=?", job.SpaceID, job.Principal, conv).Scan(&src, &probe, &reason)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				if !withWork[conv] {
+					snap.Sources = append(snap.Sources, report.SourceHole{ConversationID: conv, Status: model.ReadUnavailable, Reason: reasonWindowNotStarted})
+				}
+				continue
+			case err != nil:
+				return err
+			}
+			status := model.ReadStatus(src)
+			if status == model.ReadOK && probe != "" && model.ReadStatus(probe) != model.ReadOK {
+				status = model.ReadStatus(probe)
+			}
+			switch {
+			case status != model.ReadOK:
+				snap.Sources = append(snap.Sources, report.SourceHole{ConversationID: conv, Status: status, Reason: model.ReasonCode(reason)})
+			case !withWork[conv]:
+				snap.Sources = append(snap.Sources, report.SourceHole{ConversationID: conv, Status: model.ReadUnavailable, Reason: reasonWindowNotStarted})
+			}
+		}
+		sort.Slice(snap.Sources, func(i, j int) bool { return snap.Sources[i].ConversationID < snap.Sources[j].ConversationID })
+		if snap.Ledger, err = sumTotals(ctx, tx, job.LedgerID); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return report.JobSnapshot{}, err
+	}
+	return snap, nil
+}
+
+func precisionName(p model.TimePrecision) string {
+	if p == "" {
+		return "unknown"
+	}
+	return string(p)
+}
+
+// reasonWindowNotStarted marks a scope conversation that has no work yet (status only; it is
+// not a stored reason code).
+const reasonWindowNotStarted model.ReasonCode = "window_not_started"

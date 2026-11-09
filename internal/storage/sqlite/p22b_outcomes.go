@@ -68,6 +68,20 @@ func (s *Store) ReclaimAcceptedFenced(ctx context.Context, auth model.Auth, fenc
 func (s *Store) LoadJob(ctx context.Context, auth model.Auth, jobID string) (model.JobRecord, error) {
 	var rec model.JobRecord
 	err := s.snapshot(ctx, func(c querier) error {
+		var err error
+		rec, err = s.loadJobTx(ctx, c, auth, jobID)
+		return err
+	})
+	if err != nil {
+		return model.JobRecord{}, err
+	}
+	return rec, nil
+}
+
+// loadJobTx is LoadJob inside the caller's transaction.
+func (s *Store) loadJobTx(ctx context.Context, c querier, auth model.Auth, jobID string) (model.JobRecord, error) {
+	var rec model.JobRecord
+	err := func() error {
 		var cfg, scope, budget, created string
 		var apply int
 		err := c.QueryRowContext(ctx, "SELECT id,space_id,principal,config_id,config_json,scope_json,ledger_id,price_table_id,budget_json,apply_enabled,state,created_at FROM extraction_jobs WHERE id=?", jobID).
@@ -90,7 +104,7 @@ func (s *Store) LoadJob(ctx context.Context, auth model.Auth, jobID string) (mod
 		rec.ApplyEnabled = apply != 0
 		rec.CreatedAt = parseTS(created)
 		return nil
-	})
+	}()
 	if err != nil {
 		return model.JobRecord{}, err
 	}
@@ -369,8 +383,22 @@ func (s *Store) LoadOutcome(ctx context.Context, auth model.Auth, we model.WorkE
 	if err := we.Validate(); err != nil {
 		return model.WindowOutcome{}, err
 	}
-	out := model.WindowOutcome{WorkEpoch: we}
+	var out model.WindowOutcome
 	err := s.snapshot(ctx, func(c querier) error {
+		var err error
+		out, err = s.outcomeTx(ctx, c, auth, we)
+		return err
+	})
+	if err != nil {
+		return model.WindowOutcome{}, err
+	}
+	return out, nil
+}
+
+// outcomeTx is LoadOutcome inside the caller's transaction.
+func (s *Store) outcomeTx(ctx context.Context, c querier, auth model.Auth, we model.WorkEpoch) (model.WindowOutcome, error) {
+	out := model.WindowOutcome{WorkEpoch: we}
+	err := func() error {
 		work, err := loadWork(ctx, c, we.WorkKey)
 		if err != nil {
 			return err
@@ -428,7 +456,7 @@ func (s *Store) LoadOutcome(ctx context.Context, auth model.Auth, we model.WorkE
 			out.Class = model.OutcomeCancelled
 		}
 		return nil
-	})
+	}()
 	if err != nil {
 		return model.WindowOutcome{}, err
 	}

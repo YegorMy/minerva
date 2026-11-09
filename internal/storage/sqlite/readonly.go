@@ -23,6 +23,7 @@ type ReadStore struct {
 	blobs   app.BlobStore
 	gate    policy.Gate
 	version int
+	st      *Store // read-only wrapper over db: only its *Tx read helpers are used
 }
 
 // OpenReadOnly opens an existing database read-only (mode=ro, query_only). A schema version
@@ -58,6 +59,7 @@ func OpenReadOnly(ctx context.Context, root string, blobs app.BlobStore, gates .
 	if len(gates) == 1 {
 		s.gate = gates[0]
 	}
+	s.st = &Store{db: db, root: root, blobs: blobs, gate: s.gate}
 	db.SetMaxOpenConns(1)
 	fail := func(err error) (*ReadStore, error) { db.Close(); return nil, err }
 	if err := db.PingContext(ctx); err != nil {
