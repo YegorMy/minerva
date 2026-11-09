@@ -174,6 +174,32 @@ func bodyBearing(c model.OutcomeClass) bool {
 	return false
 }
 
+// ReasonWindowNotStarted marks a planned window that has no work yet (report only, not a stored code).
+const ReasonWindowNotStarted = "window_not_started"
+
+// ReasonUnrecorded marks a hole whose refusal reason was never stored: unknown, not invented.
+const ReasonUnrecorded = "reason_unrecorded"
+
+// holeReason is the recorded reason of a window hole: the outcome's own reason, then the
+// currency verdict of a stale window, then the reason stored with the work. An all_rejected
+// window is defined by its outcome. Nothing else is guessed.
+func holeReason(w WindowSnapshot) string {
+	o := w.Outcome
+	switch {
+	case o.Reason != "":
+		return string(o.Reason)
+	case o.Currency != "":
+		return string(o.Currency)
+	case w.Work.Reason != "":
+		return string(w.Work.Reason)
+	case o.Class == model.OutcomeAllRejected:
+		return string(model.ReasonAllItemsRejected)
+	case o.Class == model.OutcomeNone:
+		return ReasonWindowNotStarted
+	}
+	return ReasonUnrecorded
+}
+
 // needsInstall classes are applied by an installation; all_rejected has nothing to install.
 func needsInstall(c model.OutcomeClass) bool {
 	return c == model.OutcomeMapped || c == model.OutcomePartial || c == model.OutcomeEmpty
@@ -277,7 +303,7 @@ func BuildReport(s JobSnapshot, m ReportMeta) (Report, error) {
 			}
 		}
 		hole := func(class string) {
-			r.Holes = append(r.Holes, Hole{ConversationID: w.Work.ConversationID, WorkKey: w.Work.WorkKey, Class: class, Reason: string(o.Reason)})
+			r.Holes = append(r.Holes, Hole{ConversationID: w.Work.ConversationID, WorkKey: w.Work.WorkKey, Class: class, Reason: holeReason(w)})
 		}
 		switch {
 		case bodyBearing(o.Class) && w.Precision == nil:
@@ -287,10 +313,17 @@ func BuildReport(s JobSnapshot, m ReportMeta) (Report, error) {
 			if w.Install == nil || !w.Install.Complete {
 				hole("not_applied") // mapped is not applied
 			}
-		case o.Class == model.OutcomeAllRejected:
 		default:
 			hole(row.Class)
 		}
+	}
+	for _, u := range s.Unstarted {
+		if u.WorkKey == "" || seen[u.WorkKey] {
+			return Report{}, invalid("unstarted window work keys must be present and unique")
+		}
+		seen[u.WorkKey] = true
+		c.ByClass["not_started"]++
+		r.Holes = append(r.Holes, Hole{ConversationID: u.ConversationID, WorkKey: u.WorkKey, Class: "not_started", Reason: ReasonWindowNotStarted})
 	}
 	for _, h := range s.Sources {
 		r.Holes = append(r.Holes, Hole{ConversationID: h.ConversationID, WorkKey: h.WorkKey, Class: "source_" + string(h.Status), Reason: string(h.Reason)})
@@ -326,7 +359,7 @@ func BuildReport(s JobSnapshot, m ReportMeta) (Report, error) {
 	scope := append([]string(nil), s.Job.Scope...)
 	sort.Strings(scope)
 	sb, _ := json.Marshal(scope)
-	r.Scope = Scope{Space: s.Job.SpaceID, Conversations: scope, ScopeSHA256: hexSHA(sb), Windows: len(r.Windows)}
+	r.Scope = Scope{Space: s.Job.SpaceID, Conversations: scope, ScopeSHA256: hexSHA(sb), Windows: len(r.Windows) + len(s.Unstarted)}
 
 	t, b := s.Ledger, s.Job.Budget
 	r.Ledger = LedgerReport{SubscriptionCalls: t.SubscriptionCalls, MeteredPico: t.MeteredPicoUSD, UnknownAttempts: t.UnknownAttempts, OpenReservePico: t.OpenReservedPico,

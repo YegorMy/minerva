@@ -194,7 +194,8 @@ func TestAllRejectedAndEmptyNeedNoWrongInstall(t *testing.T) {
 		window("conv-b", 1, hex64("2"), model.OutcomeEmpty, &InstallView{Install: "empty_applied", Outcome: "empty", Complete: true, UnitsTotal: 1, UnitsCommitted: 1}, nil, &PrecisionAggregates{}),
 	}}
 	r := build(t, s, meta)
-	if r.Status != "ok" || len(r.Holes) != 0 || r.Counts.Items.Rejected != 1 {
+	// all_rejected installs nothing but is not a terminal success: it stays a hole with its reason.
+	if r.Status != "holes" || len(r.Holes) != 1 || r.Holes[0].Class != "all_rejected" || r.Holes[0].Reason != "all_items_rejected" || r.Counts.Items.Rejected != 1 {
 		t.Fatalf("%+v", r)
 	}
 	// An empty window whose marker is not installed yet is a hole: mapped/empty is not applied.

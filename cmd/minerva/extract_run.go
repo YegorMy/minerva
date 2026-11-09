@@ -96,7 +96,7 @@ func prodDrive(ctx context.Context, req extractRequest, progress io.Writer) (str
 		sum, err = d.Resume(ctx)
 	}
 	if progress != nil && sum.JobID != "" {
-		fmt.Fprintf(progress, "extract: job %s windows=%d dispatched=%d applied=%d skipped_sources=%d\n", sum.JobID, sum.Windows, sum.Dispatch, sum.Applied, len(sum.Skipped))
+		fmt.Fprintf(progress, "extract: job %s windows=%d dispatched=%d applied=%d skipped_sources=%d held=%d unconfirmed=%d lease_lost=%t\n", sum.JobID, sum.Windows, sum.Dispatch, sum.Applied, len(sum.Skipped), len(sum.Held), sum.Unconfirmed, sum.LeaseLost)
 	}
 	return sum.JobID, err
 }
@@ -124,6 +124,9 @@ func checkPins(ctx context.Context, st *sqlite.Store, req extractRequest) error 
 		if b.Mode != job.Budget.Mode || b.MaxCallsPerWork != job.Budget.MaxCallsPerWork {
 			return mismatch
 		}
+		if !sameCap(b.MaxUnknownAttempts, job.Budget.MaxUnknownAttempts) {
+			return mismatch
+		}
 		if b.MaxCalls != nil && (job.Budget.MaxCalls == nil || *b.MaxCalls != *job.Budget.MaxCalls) {
 			return mismatch
 		}
@@ -132,6 +135,13 @@ func checkPins(ctx context.Context, st *sqlite.Store, req extractRequest) error 
 		}
 	}
 	return nil
+}
+
+func sameCap(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 // prodStatus reads one consistent read-only snapshot and builds the report from it.

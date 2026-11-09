@@ -24,6 +24,10 @@ type DriverStore interface {
 	storage.ApplyStore
 	storage.SourceObserver
 	CreateJob(ctx context.Context, auth model.Auth, spec model.JobSpec) (model.JobRecord, error)
+	RecordObserved(ctx context.Context, auth model.Auth, m model.SourceManifest, seq int64) (model.ConversationProgress, error)
+	Progress(ctx context.Context, auth model.Auth, space, conversationID string) (model.ConversationProgress, error)
+	ListJobWork(ctx context.Context, auth model.Auth, jobID string) ([]model.WorkRecord, error)
+	RecordWindowReason(ctx context.Context, auth model.Auth, we model.WorkEpoch, reason model.ReasonCode) error
 	EnsureWork(ctx context.Context, auth model.Auth, jobID string, w model.WorkSpec) (model.WorkRecord, bool, error)
 }
 
@@ -55,6 +59,11 @@ type JobSummary struct {
 	Skipped   []SourceSkip
 	Refusals  map[model.ReasonCode]int // per-window refusals by reason
 	Interrupt bool
+
+	Unconfirmed int      // measured results whose accounting could not be confirmed (pending)
+	Held        []string // conversations held before admission (installed source changed)
+	LeaseLost   bool     // the job lease was lost: the run stopped, the rest of the plan stays holes
+	Busy        bool     // another live holder owns the job lease: nothing was touched
 }
 
 // Driver drives one job.
@@ -136,17 +145,26 @@ func (d *Driver) drive(ctx context.Context, run bool) (JobSummary, error) {
 	if err != nil {
 		return sum, err
 	}
+	// One processing lease for the whole run, renewed continuously (also between windows) and
+	// shared by every window: the fence the Executor publishes under is this one.
+	js, err := d.ex.StartJob(ctx, job.ID)
+	if err != nil {
+		if isBusy(err) {
+			sum.Busy = true
+			sum.Refusals[reasonOf(err, "")]++
+			return sum, nil // another live holder: nothing was touched, every window stays what it was
+		}
+		return sum, err
+	}
+	defer js.Close()
 	scope := append([]string(nil), job.Scope...)
 	sort.Strings(scope)
-	// Catch-up (metadata only, no bodies): a scope conversation whose scan status is not ok is
-	// recorded as a skip and never dispatched; the authoritative read below decides the rest.
-	scan, err := d.st.ScanProbes(ctx, d.c.Auth, job.SpaceID, model.ProbeScanLimits{})
-	if err != nil {
-		return sum, err
-	}
-	if _, err := d.st.DiffProbes(ctx, d.c.Auth, job.SpaceID, scan); err != nil {
-		return sum, err
-	}
+
+	// Pass 0 (metadata only): the source status of every scope conversation. A conversation
+	// that is not readable is a skip and never dispatched; an installed conversation whose
+	// source changed is held before any admission (replacement is a later slice).
+	ok := map[string]model.Observation{}
+	blocked := map[string]bool{}
 	for _, conv := range scope {
 		if err := ctx.Err(); err != nil {
 			sum.Interrupt = true
@@ -161,15 +179,91 @@ func (d *Driver) drive(ctx context.Context, run bool) (JobSummary, error) {
 				return sum, err
 			}
 			sum.Skipped = append(sum.Skipped, SourceSkip{ConversationID: conv, Status: obs.Status, Reason: obs.Reason})
+			blocked[conv] = true
 			continue
 		}
-		wins, err := d.cut(ctx, job.Config, obs.Manifest)
+		if run {
+			prior, perr := d.st.Progress(ctx, d.c.Auth, job.SpaceID, conv)
+			if perr != nil && !errors.Is(perr, model.ErrNotFound) {
+				return sum, perr
+			}
+			if installedUnderOtherSource(prior, obs.Manifest.ComputeSourceDigest()) {
+				if err := d.st.MarkSourceStatus(ctx, d.c.Auth, job.SpaceID, conv, model.ReadUnavailable, model.ReasonHeldPolicyDisabled, obs.Seq); err != nil && !isStaleObservation(err) {
+					return sum, err
+				}
+				sum.Held = append(sum.Held, conv)
+				sum.Refusals[model.ReasonHeldPolicyDisabled]++
+				blocked[conv] = true
+				continue
+			}
+		}
+		ok[conv] = obs
+	}
+
+	// Pass 1: the job's stored tasks, by their stored identities. Nothing is recut and no raw
+	// slice is read: a committed window replays from durable state alone.
+	works, err := d.st.ListJobWork(ctx, d.c.Auth, job.ID)
+	if err != nil {
+		return sum, err
+	}
+	handled := map[string]bool{}
+	seen := map[string]bool{}
+	see := func(k string) {
+		if !seen[k] {
+			seen[k] = true
+			sum.Windows++
+		}
+	}
+	for _, w := range works {
+		see(w.WorkKey)
+		if blocked[w.ConversationID] {
+			handled[w.WorkKey] = true
+			continue
+		}
+		stop, err := d.gate(ctx, js, &sum)
+		if stop {
+			return sum, err
+		}
+		done, err := d.window(ctx, job.ID, model.WorkEpoch{WorkKey: w.WorkKey, Epoch: w.CurrentEpoch}, false, &sum)
 		if err != nil {
+			return sum, d.interrupted(ctx, &sum, err)
+		}
+		if done {
+			handled[w.WorkKey] = true
+		}
+	}
+	if !run {
+		return sum, nil
+	}
+
+	// Pass 2 (run only): the current source of each readable conversation. The full window plan
+	// is recorded BEFORE anything is executed, so a stop leaves the rest of it countable.
+	for _, conv := range scope {
+		obs, readable := ok[conv]
+		if !readable {
+			continue
+		}
+		m := obs.Manifest
+		wins, err := d.cut(ctx, job.Config, m)
+		if err != nil {
+			if ctx.Err() != nil {
+				return sum, d.interrupted(ctx, &sum, err)
+			}
+			if model.ReasonOf(err) == "" && !errors.Is(err, model.ErrDenied) && !errors.Is(err, model.ErrDeleted) && !errors.Is(err, model.ErrNotFound) {
+				return sum, err
+			}
+			sum.Refusals[reasonOf(err, model.ReasonRawUnavailable)]++
+			continue
+		}
+		m.SourceDigest = m.ComputeSourceDigest()
+		m.Windows = wins
+		m.WindowSetDigest = model.ComputeWindowSetDigest(m.SourceDigest, job.Config.SegmentationSpec, job.Config.SegmentBytes, job.Config.WireFormat, wins)
+		if _, err := d.st.RecordObserved(ctx, d.c.Auth, m, obs.Seq); err != nil && !isStaleObservation(err) {
 			return sum, err
 		}
 		for _, w := range wins {
-			if err := ctx.Err(); err != nil {
-				sum.Interrupt = true
+			stop, err := d.gate(ctx, js, &sum)
+			if stop {
 				return sum, err
 			}
 			ws := model.WorkSpec{SpaceID: job.SpaceID, Principal: d.c.Auth.Principal, ConversationID: conv, WindowKey: w.Key, ConfigID: job.ConfigID, Ordinal: w.Ordinal}
@@ -178,16 +272,66 @@ func (d *Driver) drive(ctx context.Context, run bool) (JobSummary, error) {
 			if err != nil {
 				return sum, err
 			}
-			sum.Windows++
-			if err := d.window(ctx, job.ID, model.WorkEpoch{WorkKey: rec.WorkKey, Epoch: rec.CurrentEpoch}, run, &sum); err != nil {
-				if ctx.Err() != nil {
-					sum.Interrupt = true
-				}
-				return sum, err
+			see(rec.WorkKey)
+			if handled[rec.WorkKey] {
+				continue
+			}
+			if _, err := d.window(ctx, job.ID, model.WorkEpoch{WorkKey: rec.WorkKey, Epoch: rec.CurrentEpoch}, true, &sum); err != nil {
+				return sum, d.interrupted(ctx, &sum, err)
 			}
 		}
 	}
 	return sum, nil
+}
+
+// installedUnderOtherSource: windows of this conversation are installed and the current source
+// differs from the observation they were produced under. Replacing an installation is not
+// enabled (held_policy_disabled), so such a conversation is never admitted again.
+func installedUnderOtherSource(p model.ConversationProgress, digest string) bool {
+	if p.ObservedManifest == "" || p.ObservedManifest == digest {
+		return false
+	}
+	for _, w := range p.Windows {
+		if w.Install != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// gate stops the run on cancellation or on the loss of the job lease.
+func (d *Driver) gate(ctx context.Context, js *JobSession, sum *JobSummary) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		sum.Interrupt = true
+		return true, err
+	}
+	if js.Lost() {
+		sum.LeaseLost = true
+		sum.Refusals[model.ReasonLeaseLost]++
+		return true, nil // clean stop: the rest of the plan stays holes
+	}
+	return false, nil
+}
+
+func (d *Driver) interrupted(ctx context.Context, sum *JobSummary, err error) error {
+	if ctx.Err() != nil {
+		sum.Interrupt = true
+	}
+	return err
+}
+
+// note stores the reason of a refusal with its window, on a context that survives cancellation.
+func (d *Driver) note(ctx context.Context, we model.WorkEpoch, r model.ReasonCode) error {
+	if r == "" {
+		return nil
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultBound)
+	defer cancel()
+	err := d.st.RecordWindowReason(cctx, d.c.Auth, we, r)
+	if errors.Is(err, model.ErrNotFound) {
+		return nil
+	}
+	return err
 }
 
 func isStaleObservation(err error) bool {
@@ -195,34 +339,65 @@ func isStaleObservation(err error) bool {
 	return errors.As(err, &se)
 }
 
-// window routes one window by its durable state. A per-window refusal is counted and the next
-// window continues; a preflight refusal (config/unsupported) or a cancelled context aborts.
-func (d *Driver) window(ctx context.Context, jobID string, we model.WorkEpoch, run bool, sum *JobSummary) error {
+// window routes one window by its durable state and reports whether it had durable state
+// (false: it was never dispatched). A per-window refusal is counted, its reason stored with
+// the window, and the next window continues; a preflight refusal (config/unsupported) or a
+// cancelled context aborts.
+func (d *Driver) window(ctx context.Context, jobID string, we model.WorkEpoch, run bool, sum *JobSummary) (bool, error) {
 	o, err := d.st.LoadOutcome(ctx, d.c.Auth, we)
 	if err != nil {
-		return err
+		return false, err
 	}
+	durable := o.Class != model.OutcomeNone
 	switch o.Class {
 	case model.OutcomeNone, model.OutcomeInFlight, model.OutcomeSelected:
 		var res RunResult
 		switch {
 		case o.Class == model.OutcomeNone && !run:
-			return nil // never dispatched, resume has no live dispatch: stays a hole
-		case o.Class == model.OutcomeNone, run:
+			return false, nil // never dispatched, no live dispatch here: stays a hole
+		case o.Class == model.OutcomeNone:
 			sum.Dispatch++
 			res, err = d.ex.RunWindow(ctx, jobID, we)
 		default:
 			res, err = d.ex.Resume(ctx, jobID, we)
 		}
+		if res.Pending != nil {
+			// A measured result that is not yet accounted: finalize it (bounded, survives a
+			// cancelled ctx) before anything else; never regenerate, never release the reserve.
+			fres, ferr := d.ex.Finalize(ctx, *res.Pending)
+			switch {
+			case ferr != nil:
+				sum.Refusals[reasonOf(ferr, fres.Reason)]++
+				return durable, d.fold(ctx, we, reasonOf(ferr, fres.Reason), ctx.Err())
+			case fres.Pending != nil:
+				sum.Unconfirmed++
+				return true, d.fold(ctx, we, model.ReasonFinalizeUnconfirmed, ctx.Err())
+			}
+			if ctx.Err() != nil {
+				return true, ctx.Err()
+			}
+			res, err = fres, nil
+			if fres.Disposition != DispDone {
+				res, err = d.ex.Resume(ctx, jobID, we) // accounted: publish and map from durable state
+			}
+		}
 		if err != nil {
 			if ctx.Err() != nil || fatalForJob(err) {
-				return err
+				return durable, err
 			}
-			sum.Refusals[reasonOf(err, res.Reason)]++
-			return nil
+			r := reasonOf(err, res.Reason)
+			sum.Refusals[r]++
+			return durable, d.note(ctx, we, r)
 		}
 		if res.Disposition != DispDone {
-			return nil
+			r := res.Reason
+			if r == "" && res.Disposition == DispBusy {
+				r = model.ReasonClaimHeld
+			}
+			if r != "" {
+				sum.Refusals[r]++
+			}
+			return durable, d.note(ctx, we, r)
 		}
 		o = res.Outcome
 	}
@@ -231,16 +406,32 @@ func (d *Driver) window(ctx context.Context, jobID string, we model.WorkEpoch, r
 		res, err := d.ex.ApplyWindow(ctx, jobID, we)
 		if err != nil {
 			if ctx.Err() != nil || fatalForJob(err) {
-				return err
+				return true, err
 			}
-			sum.Refusals[reasonOf(err, res.Reason)]++
-			return nil
+			r := reasonOf(err, res.Reason)
+			sum.Refusals[r]++
+			return true, d.note(ctx, we, r)
 		}
 		if res.Disposition == ApplyDone {
 			sum.Applied++
+			return true, nil
 		}
+		r := res.Reason
+		if r == "" {
+			r = model.ReasonCode(res.Disposition)
+		}
+		sum.Refusals[r]++
+		return true, d.note(ctx, we, r)
 	}
-	return nil
+	return true, nil
+}
+
+// fold stores the reason and keeps a pending cancellation error.
+func (d *Driver) fold(ctx context.Context, we model.WorkEpoch, r model.ReasonCode, cancelled error) error {
+	if err := d.note(ctx, we, r); err != nil {
+		return err
+	}
+	return cancelled
 }
 
 // fatalForJob: refusals that would repeat for every window (a pinned input differs, the mode is

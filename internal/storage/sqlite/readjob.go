@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"sort"
 
@@ -43,7 +44,9 @@ func (s *ReadStore) ReadJobSnapshot(ctx context.Context, auth model.Auth, jobID 
 			return err
 		}
 		withWork := map[string]bool{}
+		inJob := map[string]bool{}
 		for _, k := range keys {
+			inJob[k] = true
 			w, err := loadWork(ctx, tx, k)
 			if err != nil {
 				return err
@@ -90,8 +93,8 @@ func (s *ReadStore) ReadJobSnapshot(ctx context.Context, auth model.Auth, jobID 
 			snap.Windows = append(snap.Windows, ws)
 		}
 		for _, conv := range job.Scope {
-			var src, probe, reason string
-			err := tx.QueryRowContext(ctx, "SELECT source_status,last_probe_status,last_probe_reason FROM extraction_progress WHERE space_id=? AND principal=? AND conversation_id=?", job.SpaceID, job.Principal, conv).Scan(&src, &probe, &reason)
+			var src, probe, reason, planned string
+			err := tx.QueryRowContext(ctx, "SELECT source_status,last_probe_status,last_probe_reason,observed_windows_json FROM extraction_progress WHERE space_id=? AND principal=? AND conversation_id=?", job.SpaceID, job.Principal, conv).Scan(&src, &probe, &reason, &planned)
 			switch {
 			case errors.Is(err, sql.ErrNoRows):
 				if !withWork[conv] {
@@ -100,6 +103,17 @@ func (s *ReadStore) ReadJobSnapshot(ctx context.Context, auth model.Auth, jobID 
 				continue
 			case err != nil:
 				return err
+			}
+			// the observed plan is the denominator: a planned window without work is a hole
+			var plan []string
+			if planned != "" && json.Unmarshal([]byte(planned), &plan) == nil {
+				for _, wk := range plan {
+					key := model.WorkKey(job.SpaceID, job.Principal, conv, model.WindowKey(wk), job.ConfigID)
+					if !inJob[key] {
+						snap.Unstarted = append(snap.Unstarted, report.UnstartedWindow{ConversationID: conv, WindowKey: wk, WorkKey: key})
+						withWork[conv] = true // the plan is known: not a source-level "no work" hole
+					}
+				}
 			}
 			status := model.ReadStatus(src)
 			if status == model.ReadOK && probe != "" && model.ReadStatus(probe) != model.ReadOK {

@@ -44,6 +44,7 @@ type Executor struct {
 
 	mu       sync.Mutex
 	fences   map[string]model.ProcessingFence // job -> fence of the lease this executor holds
+	jobs     map[string]*session              // job -> long-lived job session (StartJob), shared by its windows
 	inflight map[string]bool                  // work keys being driven by this executor
 }
 
@@ -77,7 +78,7 @@ func New(auth model.Auth, st Store, gen Generator, ps PriceSeam, clock Clock, c 
 	if clock == nil {
 		clock = systemClock{}
 	}
-	e := &Executor{auth: auth, st: st, gen: gen, ps: ps, clock: clock, cfg: c, fences: map[string]model.ProcessingFence{}, inflight: map[string]bool{}}
+	e := &Executor{auth: auth, st: st, gen: gen, ps: ps, clock: clock, cfg: c, fences: map[string]model.ProcessingFence{}, jobs: map[string]*session{}, inflight: map[string]bool{}}
 	if c.Template != nil {
 		t := *c.Template
 		t.Schema = append([]byte(nil), c.Template.Schema...)
@@ -142,12 +143,71 @@ type session struct {
 	e      *Executor
 	jobID  string
 	fence  model.ProcessingFence
-	lost   atomic.Bool
+	lost   *atomic.Bool
 	cancel context.CancelFunc
 	done   chan struct{}
+	shared bool // a window's view of the job session: close does not stop the heartbeat
 }
 
+// JobSession is the lifetime of one processing lease over a sequential run: acquired once,
+// renewed by a continuous heartbeat (also between windows) and shared by every window the
+// Executor drives for the job meanwhile. Close stops the heartbeat; the lease then expires.
+type JobSession struct{ s *session }
+
+// Lost reports that the lease was lost: nothing may be dispatched or published any more.
+func (j *JobSession) Lost() bool { return j.s.lost.Load() }
+
+// Close stops the heartbeat and detaches the session from the Executor.
+func (j *JobSession) Close() {
+	j.s.e.mu.Lock()
+	if j.s.e.jobs[j.s.jobID] == j.s {
+		delete(j.s.e.jobs, j.s.jobID)
+	}
+	j.s.e.mu.Unlock()
+	j.s.close()
+	if !j.s.lost.Load() { // hand the lease back: it expires at once instead of blocking the next run for a TTL
+		cctx, cancel := j.s.e.cleanupCtx(context.Background())
+		defer cancel()
+		_ = j.s.e.st.RenewLease(cctx, j.s.e.auth, j.s.fence, time.Nanosecond)
+	}
+}
+
+// StartJob takes the processing lease of jobID once and keeps it alive until Close. A live lease
+// of another holder is the busy conflict of AcquireProcessingLease.
+func (e *Executor) StartJob(ctx context.Context, jobID string) (*JobSession, error) {
+	e.mu.Lock()
+	if _, ok := e.jobs[jobID]; ok {
+		e.mu.Unlock()
+		return nil, model.Reasoned(model.ErrConflict, model.ReasonClaimHeld)
+	}
+	e.mu.Unlock()
+	f, err := e.st.AcquireProcessingLease(ctx, e.auth, jobID, e.cfg.Owner, e.cfg.LeaseTTL)
+	if err != nil {
+		return nil, err
+	}
+	s := &session{e: e, jobID: jobID, fence: f, lost: new(atomic.Bool), done: make(chan struct{})}
+	hctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	s.cancel = cancel
+	e.mu.Lock()
+	e.fences[jobID] = f
+	e.jobs[jobID] = s
+	e.mu.Unlock()
+	go s.heartbeat(hctx)
+	return s2j(s), nil
+}
+
+func s2j(s *session) *JobSession { return &JobSession{s: s} }
+
 func (e *Executor) begin(ctx context.Context, jobID string) (*session, error) {
+	e.mu.Lock()
+	js := e.jobs[jobID]
+	e.mu.Unlock()
+	if js != nil { // the job session owns the lease and the heartbeat
+		if js.lost.Load() {
+			return nil, model.Reasoned(model.ErrConflict, model.ReasonLeaseLost)
+		}
+		return &session{e: e, jobID: jobID, fence: js.fence, lost: js.lost, shared: true}, nil
+	}
 	e.mu.Lock()
 	cached, ok := e.fences[jobID]
 	e.mu.Unlock()
@@ -173,7 +233,7 @@ func (e *Executor) begin(ctx context.Context, jobID string) (*session, error) {
 		e.fences[jobID] = f
 		e.mu.Unlock()
 	}
-	s := &session{e: e, jobID: jobID, fence: fence, done: make(chan struct{})}
+	s := &session{e: e, jobID: jobID, fence: fence, lost: new(atomic.Bool), done: make(chan struct{})}
 	hctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s.cancel = cancel
 	go s.heartbeat(hctx)
@@ -207,6 +267,9 @@ func (s *session) heartbeat(ctx context.Context) {
 }
 
 func (s *session) close() {
+	if s.shared {
+		return
+	}
 	s.cancel()
 	<-s.done
 }

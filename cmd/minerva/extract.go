@@ -437,8 +437,9 @@ func runExtract(args []string, data string, out, errOut io.Writer, d extractDeps
 				if err := b.Validate(); err != nil {
 					return refuse(out, "invalid", "", "invalid budget: %v", err)
 				}
-				req.Budget = &b
 			}
+			// an explicit config always carries its budget pins; resume compares them
+			req.Budget = &b
 			if o.priceTable != "" {
 				pt, err := loadPrice(o.priceTable)
 				if err != nil {

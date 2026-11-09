@@ -53,6 +53,7 @@ type JobSnapshot struct {
 	Job           model.JobRecord
 	Windows       []WindowSnapshot
 	Sources       []SourceHole
+	Unstarted     []UnstartedWindow // planned (observed) windows that have no work yet
 	Ledger        model.LedgerTotals
 }
 
@@ -61,4 +62,12 @@ type ReportMeta struct {
 	Command        string
 	GeneratedAt    time.Time
 	DeclaredFreeze *string // JSON object text; nil (resume without a stored freeze): absent, never guessed
+}
+
+// UnstartedWindow is a window of the job's observed plan that has no work row: it was never
+// created, so it can only be a hole. WorkKey is derived from the plan and the job's config.
+type UnstartedWindow struct {
+	ConversationID string
+	WindowKey      string
+	WorkKey        string
 }
