@@ -680,6 +680,28 @@ type PlanRetire struct {
 	Key MemberKey `json:"key"`
 }
 
+// PlanUninstall retires the installation (marker and lineage entry) of one window of a
+// conversation, independently of any belief revision: a committed-empty window owns no beliefs
+// but its installation still has to move atomically with the replacement. (WorkKey, Epoch)
+// is the exact installation being retired; WorkKey must be the work of (ConversationID,
+// WindowKey) under the plan's space, principal and configuration.
+type PlanUninstall struct {
+	ConversationID string `json:"conversation_id"`
+	WindowKey      string `json:"window_key"`
+	WorkKey        string `json:"work_key"`
+	Epoch          int64  `json:"epoch"`
+}
+
+// WorkEpoch is the installation identity.
+func (u PlanUninstall) WorkEpoch() WorkEpoch { return WorkEpoch{u.WorkKey, u.Epoch} }
+
+func uninstallLess(a, b PlanUninstall) bool {
+	if a.WorkKey != b.WorkKey {
+		return a.WorkKey < b.WorkKey
+	}
+	return a.Epoch < b.Epoch
+}
+
 // PlanSource is a conversation (and its digest) the plan was derived from.
 type PlanSource struct {
 	ConversationID string `json:"conversation_id"`
@@ -695,17 +717,20 @@ const (
 
 // ApplyPlan is the symbolic, derived-ID-free description of one apply unit.
 type ApplyPlan struct {
-	Version          string       `json:"version"`
-	Kind             string       `json:"kind"`
-	SpaceID          string       `json:"space_id"`
-	Principal        string       `json:"principal"`
-	ConfigID         string       `json:"config_id"`
-	Outputs          []PlanOutput `json:"outputs"`
-	Members          []PlanMember `json:"members"`
-	Retire           []PlanRetire `json:"retire"`
-	Sources          []PlanSource `json:"sources"`
-	OwnershipVersion int64        `json:"ownership_version"`
-	SetID            string       `json:"set_id"`
+	Version   string       `json:"version"`
+	Kind      string       `json:"kind"`
+	SpaceID   string       `json:"space_id"`
+	Principal string       `json:"principal"`
+	ConfigID  string       `json:"config_id"`
+	Outputs   []PlanOutput `json:"outputs"`
+	Members   []PlanMember `json:"members"`
+	Retire    []PlanRetire `json:"retire"`
+	// Uninstall lists the window installations retired by a replacement (omitted from the
+	// canonical form when empty, so plans without it keep their digests).
+	Uninstall        []PlanUninstall `json:"uninstall,omitempty"`
+	Sources          []PlanSource    `json:"sources"`
+	OwnershipVersion int64           `json:"ownership_version"`
+	SetID            string          `json:"set_id"`
 }
 
 func refLess(a, b MemoryRef) bool {
@@ -719,12 +744,14 @@ func refLess(a, b MemoryRef) bool {
 }
 
 type setIDInput struct {
-	Outputs []PlanOutput `json:"outputs"`
-	Retire  []PlanRetire `json:"retire"`
+	Outputs   []PlanOutput    `json:"outputs"`
+	Retire    []PlanRetire    `json:"retire"`
+	Uninstall []PlanUninstall `json:"uninstall,omitempty"`
 }
 
-// ComputeSetID is the identity of a replacement set: sorted Outputs plus sorted Retire.
-func ComputeSetID(outputs []PlanOutput, retire []PlanRetire) string {
+// ComputeSetID is the identity of a replacement set: sorted Outputs plus sorted Retire plus
+// the sorted window uninstalls (which, when absent, leave the digest unchanged).
+func ComputeSetID(outputs []PlanOutput, retire []PlanRetire, uninstall ...PlanUninstall) string {
 	o := append([]PlanOutput(nil), outputs...)
 	sort.Slice(o, func(i, j int) bool {
 		if o[i].WorkKey != o[j].WorkKey {
@@ -734,7 +761,9 @@ func ComputeSetID(outputs []PlanOutput, retire []PlanRetire) string {
 	})
 	r := append([]PlanRetire(nil), retire...)
 	sort.Slice(r, func(i, j int) bool { return refLess(r[i].Ref, r[j].Ref) })
-	return domainDigest("apply-set/1", setIDInput{nz(o), nz(r)})
+	u := append([]PlanUninstall(nil), uninstall...)
+	sort.Slice(u, func(i, j int) bool { return uninstallLess(u[i], u[j]) })
+	return domainDigest("apply-set/1", setIDInput{nz(o), nz(r), u})
 }
 
 // Canonical returns a deep-enough copy with every set sorted by its explicit key, Members in
@@ -752,6 +781,8 @@ func (p ApplyPlan) Canonical() ApplyPlan {
 	})
 	c.Retire = append([]PlanRetire(nil), p.Retire...)
 	sort.Slice(c.Retire, func(i, j int) bool { return refLess(c.Retire[i].Ref, c.Retire[j].Ref) })
+	c.Uninstall = append([]PlanUninstall(nil), p.Uninstall...)
+	sort.Slice(c.Uninstall, func(i, j int) bool { return uninstallLess(c.Uninstall[i], c.Uninstall[j]) })
 	c.Sources = append([]PlanSource(nil), p.Sources...)
 	sort.Slice(c.Sources, func(i, j int) bool { return c.Sources[i].ConversationID < c.Sources[j].ConversationID })
 	ms := make([]PlanMember, len(p.Members))
@@ -909,8 +940,29 @@ func (p ApplyPlan) Validate() error {
 		}
 		seenSrc[s.ConversationID] = true
 	}
+	uninstalled := map[WorkEpoch]bool{}
+	for _, u := range c.Uninstall {
+		if err := u.WorkEpoch().Validate(); err != nil {
+			return err
+		}
+		if !seenSrc[u.ConversationID] || u.WindowKey == "" || owner[u.WorkEpoch()] || uninstalled[u.WorkEpoch()] {
+			return invalid("apply plan: malformed, duplicate or unsourced uninstall")
+		}
+		if u.WorkKey != WorkKey(c.SpaceID, c.Principal, u.ConversationID, WindowKey(u.WindowKey), c.ConfigID) {
+			return invalid("apply plan: uninstall work key does not belong to its conversation and window")
+		}
+		for o := range owner {
+			if o.WorkKey == u.WorkKey {
+				return invalid("apply plan: a work cannot be both installed and uninstalled by one plan")
+			}
+		}
+		uninstalled[u.WorkEpoch()] = true
+	}
 	switch p.Kind {
 	case PlanItem, PlanGroup:
+		if len(c.Uninstall) != 0 {
+			return invalid("apply plan: item and group plans uninstall nothing")
+		}
 		if len(c.Retire) != 0 || p.OwnershipVersion != 0 || p.SetID != "" {
 			return invalid("apply plan: item and group plans carry no retire, ownership version or set id")
 		}
@@ -924,10 +976,10 @@ func (p ApplyPlan) Validate() error {
 			return invalid("apply plan: a group plan has at least two members")
 		}
 	case PlanReplacement:
-		if len(c.Outputs) == 0 && len(c.Retire) == 0 {
-			return invalid("apply plan: a replacement without outputs must retire something")
+		if len(c.Outputs) == 0 && len(c.Retire) == 0 && len(c.Uninstall) == 0 {
+			return invalid("apply plan: a replacement without outputs must retire or uninstall something")
 		}
-		if p.OwnershipVersion < 0 || p.SetID != ComputeSetID(c.Outputs, c.Retire) {
+		if p.OwnershipVersion < 0 || p.SetID != ComputeSetID(c.Outputs, c.Retire, c.Uninstall...) {
 			return invalid("apply plan: set id does not match outputs and retire")
 		}
 		if len(c.Sources) == 0 {
@@ -1063,6 +1115,11 @@ type WorkView struct {
 	SizeBytes    int64
 	SizeKnown    bool
 	Reactivation *ReactivationProof
+	// SeededFrom/SeededOutputSHA256 are the store's recorded provenance of this Epoch when it
+	// was seeded by a reactivation: the archived WorkEpoch and its output digest. Without a
+	// match to Reactivation.SeedFrom/OutputSHA256 a later epoch is not a verified seed.
+	SeededFrom         *WorkEpoch
+	SeededOutputSHA256 string
 }
 
 // ---------------------------------------------------------------------------
@@ -1079,6 +1136,7 @@ type GuardSource struct {
 type JobGuard struct {
 	SpaceID         string        `json:"space_id"`
 	Principal       string        `json:"principal"`
+	ConversationID  string        `json:"conversation_id"`
 	WorkKey         string        `json:"work_key"`
 	Epoch           int64         `json:"epoch"`
 	SourceDigest    string        `json:"source_digest"`
@@ -1132,6 +1190,8 @@ type SetGuard struct {
 	Sources          []SourceConfirm `json:"sources"`
 	OwnershipVersion int64           `json:"ownership_version"`
 	Retire           []OwnedCAS      `json:"retire"`
+	// Uninstall is the exact set of window installations retired (omitted when empty).
+	Uninstall []WorkEpoch `json:"uninstall,omitempty"`
 }
 
 func (g SetGuard) canonical() SetGuard {
@@ -1140,6 +1200,14 @@ func (g SetGuard) canonical() SetGuard {
 	r := append([]OwnedCAS(nil), g.Retire...)
 	sort.Slice(r, func(i, j int) bool { return refLess(r[i].Ref, r[j].Ref) })
 	g.Sources, g.Retire = nz(s), nz(r)
+	u := append([]WorkEpoch(nil), g.Uninstall...)
+	sort.Slice(u, func(i, j int) bool {
+		if u[i].WorkKey != u[j].WorkKey {
+			return u[i].WorkKey < u[j].WorkKey
+		}
+		return u[i].Epoch < u[j].Epoch
+	})
+	g.Uninstall = u
 	return g
 }
 
@@ -1168,6 +1236,11 @@ func (g SetGuard) Validate() error {
 		}
 		if s.Status == ReadOK && !isHex64(s.SourceDigest) {
 			return invalid("set guard: an ok source needs its digest")
+		}
+	}
+	for _, u := range g.Uninstall {
+		if err := u.Validate(); err != nil {
+			return err
 		}
 	}
 	for _, r := range g.Retire {
@@ -1202,20 +1275,41 @@ func (g ApplyGuard) SHA256() string {
 	return domainDigest("apply-guard/1", ApplyGuard{nz(ps), g.Set.canonical()})
 }
 
-// CheckCompatible verifies replacement parts: one SourceDigest per conversation is not known
-// here (parts carry no conversation), so the check is that all parts agree with plan outputs,
-// every part principal/space matches the set guard, and the guard covers the plan exactly.
+// CheckCompatible verifies that the guard covers the plan exactly: the set guard matches the
+// plan's identity and ownership version; its source confirmations cover exactly the plan's
+// conversations with the plan's digests; every part is bound to one plan conversation (whose
+// confirmation must be ok: a gone or tombstoned source authorizes retirement only, never a
+// new output), to the work key recomputed from that conversation and window, and to the plan
+// configuration; retire CAS entries and uninstalls match the plan exactly. It does not replace
+// the transactional comparison with persisted authority.
 func (g ApplyGuard) CheckCompatible(p ApplyPlan) error {
 	if err := g.Set.Validate(); err != nil {
 		return err
 	}
+	stale := func() error { return &StaleError{Reason: ReasonHeldGuardIncompatible} }
 	c := p.Canonical()
 	if g.Set.SpaceID != c.SpaceID || g.Set.Principal != c.Principal || g.Set.ConfigID != c.ConfigID ||
 		g.Set.SetID != c.SetID || g.Set.OwnershipVersion != c.OwnershipVersion {
-		return &StaleError{Reason: ReasonHeldGuardIncompatible}
+		return stale()
+	}
+	// exact source coverage
+	if len(g.Set.Sources) != len(c.Sources) {
+		return stale()
+	}
+	digest := map[string]string{}
+	status := map[string]ReadStatus{}
+	for _, s := range c.Sources {
+		digest[s.ConversationID] = s.SourceDigest
+	}
+	for _, s := range g.Set.Sources {
+		d, ok := digest[s.ConversationID]
+		if !ok || (s.Status == ReadOK || s.SourceDigest != "") && s.SourceDigest != d {
+			return stale()
+		}
+		status[s.ConversationID] = s.Status
 	}
 	if len(g.Parts) != len(c.Outputs) {
-		return &StaleError{Reason: ReasonHeldGuardIncompatible}
+		return stale()
 	}
 	parts := append([]JobGuard(nil), g.Parts...)
 	sort.Slice(parts, func(i, j int) bool {
@@ -1227,28 +1321,36 @@ func (g ApplyGuard) CheckCompatible(p ApplyPlan) error {
 	for i, o := range c.Outputs {
 		pt := parts[i]
 		if pt.WorkKey != o.WorkKey || pt.Epoch != o.Epoch || pt.SpaceID != c.SpaceID || pt.Principal != c.Principal {
-			return &StaleError{Reason: ReasonHeldGuardIncompatible}
+			return stale()
 		}
-	}
-	digests := map[string]bool{}
-	for _, s := range c.Sources {
-		digests[s.SourceDigest] = true
-	}
-	for _, pt := range parts {
-		if pt.WindowSetDigest == "" || (len(digests) > 0 && !digests[pt.SourceDigest]) {
-			return &StaleError{Reason: ReasonHeldGuardIncompatible}
+		d, ok := digest[pt.ConversationID]
+		if !ok || pt.SourceDigest != d || status[pt.ConversationID] != ReadOK || pt.WindowSetDigest == "" ||
+			pt.WorkKey != WorkKey(c.SpaceID, c.Principal, pt.ConversationID, pt.WindowKey, c.ConfigID) {
+			return stale()
 		}
 	}
 	retire := map[OwnedCAS]bool{}
 	for _, r := range g.Set.Retire {
 		retire[r] = true
 	}
-	if len(g.Set.Retire) != len(c.Retire) {
-		return &StaleError{Reason: ReasonHeldGuardIncompatible}
+	if len(g.Set.Retire) != len(c.Retire) || len(retire) != len(c.Retire) {
+		return stale()
 	}
 	for _, r := range c.Retire {
 		if !retire[OwnedCAS{r.Ref, r.ExpectedRevision}] {
-			return &StaleError{Reason: ReasonHeldGuardIncompatible}
+			return stale()
+		}
+	}
+	if len(g.Set.Uninstall) != len(c.Uninstall) {
+		return stale()
+	}
+	un := map[WorkEpoch]bool{}
+	for _, u := range g.Set.Uninstall {
+		un[u] = true
+	}
+	for _, u := range c.Uninstall {
+		if !un[u.WorkEpoch()] {
+			return stale()
 		}
 	}
 	return nil
@@ -1305,7 +1407,8 @@ type LedgerTotals struct {
 // job without a known price fails closed (budget_unknown); a subscription job needs no price.
 // Unknown reserves stay counted against the metered cap and unknown attempts against their cap.
 func (l BudgetLimits) Admit(t LedgerTotals, callsOnThisWork int, priceKnown bool, reservePico int64) ReasonCode {
-	if l.Validate() != nil || reservePico < 0 || callsOnThisWork < 0 {
+	if l.Validate() != nil || reservePico < 0 || callsOnThisWork < 0 || t.SubscriptionCalls < 0 || t.MeteredPicoUSD < 0 ||
+		t.UnknownAttempts < 0 || t.OpenReservedPico < 0 || t.UnknownReservedPico < 0 {
 		return ReasonBudgetUnknown
 	}
 	if l.Mode == BudgetMetered && !priceKnown {
@@ -1314,14 +1417,20 @@ func (l BudgetLimits) Admit(t LedgerTotals, callsOnThisWork int, priceKnown bool
 	if callsOnThisWork >= l.MaxCallsPerWork {
 		return ReasonBudgetExhausted
 	}
-	if l.MaxCalls > 0 && t.SubscriptionCalls+1 > l.MaxCalls {
+	if l.MaxCalls > 0 && t.SubscriptionCalls >= l.MaxCalls { // spent+1 > cap without overflow
 		return ReasonBudgetExhausted
 	}
 	if l.MaxUnknownAttempts > 0 && t.UnknownAttempts >= l.MaxUnknownAttempts {
 		return ReasonBudgetExhausted
 	}
-	if l.Mode == BudgetMetered && t.MeteredPicoUSD+t.OpenReservedPico+t.UnknownReservedPico+reservePico > l.MaxMeteredPico {
-		return ReasonBudgetExhausted
+	if l.Mode == BudgetMetered {
+		used := t.MeteredPicoUSD
+		for _, n := range []int64{t.OpenReservedPico, t.UnknownReservedPico, reservePico} {
+			if n > l.MaxMeteredPico-used { // saturating: used+n > cap, never wraps (all operands >= 0)
+				return ReasonBudgetExhausted
+			}
+			used += n
+		}
 	}
 	return ""
 }

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"math"
 	"math/rand"
 	"strings"
 	"testing"
@@ -282,8 +283,13 @@ func TestSourceAndWindowSetDigests(t *testing.T) {
 // ---------------------------------------------------------------------------
 // plan identity
 
+// guardWorkKey is the real work key of a window of conversation c1 under the plan fixtures.
+func guardWorkKey(window string) string {
+	return WorkKey("sp", "alice", "c1", WindowKey(xh(window)), xh("cfg"))
+}
+
 func twoWindowPlan() ApplyPlan {
-	wa, wb := xh("wa"), xh("wb")
+	wa, wb := guardWorkKey("win-a"), guardWorkKey("win-b")
 	mk := func(wk, local string, status string) PlanMember {
 		return PlanMember{
 			Key:   MemberKey{WorkKey: wk, Epoch: 1, Kind: MemberWrite, Local: local},
@@ -613,7 +619,11 @@ func goodSetGuard() SetGuard {
 func goodParts(p ApplyPlan) []JobGuard {
 	var out []JobGuard
 	for _, o := range p.Outputs {
-		out = append(out, JobGuard{SpaceID: "sp", Principal: "alice", WorkKey: o.WorkKey, Epoch: o.Epoch, SourceDigest: xh("src"), WindowSetDigest: xh("ws"), WindowKey: "k"})
+		win := "win-a"
+		if o.WorkKey == guardWorkKey("win-b") {
+			win = "win-b"
+		}
+		out = append(out, JobGuard{SpaceID: "sp", Principal: "alice", ConversationID: "c1", WorkKey: o.WorkKey, Epoch: o.Epoch, SourceDigest: xh("src"), WindowSetDigest: xh("ws"), WindowKey: WindowKey(xh(win))})
 	}
 	return out
 }
@@ -970,6 +980,149 @@ func TestOwnedWindowProtected(t *testing.T) {
 		InstallProtected: true, InstallProtectedPartial: true, InstallMoved: true, InstallQuarantined: true} {
 		if (OwnedWindow{Install: in}).Protected() != want {
 			t.Errorf("install %q", in)
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// P2.0 review findings (R1, R4, C1)
+
+func TestApplyGuardBindsConversations(t *testing.T) {
+	p := twoWindowPlan()
+	cases := []struct {
+		name string
+		mut  func(*ApplyGuard)
+	}{
+		{"foreign conversation source", func(g *ApplyGuard) {
+			g.Set.Sources = []SourceConfirm{{ConversationID: "unrelated", SourceDigest: xh("src"), Status: ReadOK}}
+		}},
+		{"same conversation, other digest", func(g *ApplyGuard) { g.Set.Sources[0].SourceDigest = xh("other") }},
+		{"extra source confirmation", func(g *ApplyGuard) {
+			g.Set.Sources = append(g.Set.Sources, SourceConfirm{ConversationID: "c2", SourceDigest: xh("src"), Status: ReadOK})
+		}},
+		{"missing source confirmation", func(g *ApplyGuard) { g.Set.Sources = nil }},
+		{"part of another conversation", func(g *ApplyGuard) { g.Parts[0].ConversationID = "c2" }},
+		{"part without conversation", func(g *ApplyGuard) { g.Parts[0].ConversationID = "" }},
+		{"part window does not give the work key", func(g *ApplyGuard) { g.Parts[0].WindowKey = WindowKey(xh("elsewhere")) }},
+		{"terminal source cannot authorize an output", func(g *ApplyGuard) { g.Set.Sources[0].Status = ReadGone }},
+	}
+	for _, c := range cases {
+		g := ApplyGuard{Parts: goodParts(p), Set: goodSetGuard()}
+		c.mut(&g)
+		if err := g.CheckCompatible(p); err == nil {
+			t.Errorf("%s: accepted", c.name)
+		}
+	}
+	// retire-only: a terminal confirmation of the retired conversation is exactly what is allowed
+	ro := twoWindowPlan()
+	ro.Outputs, ro.Members = nil, nil
+	ro.SetID = ComputeSetID(nil, ro.Retire)
+	sg := goodSetGuard()
+	sg.SetID = ro.SetID
+	sg.Sources[0].Status = ReadTombstoned
+	if err := (ApplyGuard{Set: sg}).CheckCompatible(ro); err != nil {
+		t.Fatalf("retire-only terminal: %v", err)
+	}
+	sg.Sources[0].SourceDigest = xh("else")
+	if err := (ApplyGuard{Set: sg}).CheckCompatible(ro); err == nil {
+		t.Fatal("terminal confirmation with a conflicting digest accepted")
+	}
+	// conversation is part of the guard hash
+	a := JobGuard{WorkKey: xh("w"), Epoch: 1, ConversationID: "c1"}
+	b := a
+	b.ConversationID = "c2"
+	if a.SHA256() == b.SHA256() {
+		t.Fatal("conversation must be in the job guard")
+	}
+}
+
+func uninstallPlan(t *testing.T) (ApplyPlan, ApplyGuard) {
+	t.Helper()
+	cfg := xh("cfg")
+	wk := WorkKey("sp", "alice", "c1", WindowKey(xh("empty-win")), cfg)
+	u := PlanUninstall{ConversationID: "c1", WindowKey: xh("empty-win"), WorkKey: wk, Epoch: 1}
+	p := ApplyPlan{Version: ApplyPlanVersion, Kind: PlanReplacement, SpaceID: "sp", Principal: "alice", ConfigID: cfg,
+		Uninstall: []PlanUninstall{u}, Sources: []PlanSource{{ConversationID: "c1", SourceDigest: xh("src")}}, OwnershipVersion: 3}
+	p.SetID = ComputeSetID(nil, nil, u)
+	g := ApplyGuard{Set: SetGuard{SpaceID: "sp", Principal: "alice", ConfigID: cfg, SetID: p.SetID, OwnershipVersion: 3,
+		Sources:   []SourceConfirm{{ConversationID: "c1", SourceDigest: xh("src"), Status: ReadGone}},
+		Uninstall: []WorkEpoch{{WorkKey: wk, Epoch: 1}}}}
+	return p, g
+}
+
+func TestUninstallOnlyPlan(t *testing.T) {
+	p, g := uninstallPlan(t)
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.CheckCompatible(p); err != nil {
+		t.Fatal(err)
+	}
+	// identity and guard cover the uninstall
+	q, _ := uninstallPlan(t)
+	q.Uninstall[0].Epoch = 2
+	q.SetID = ComputeSetID(nil, nil, q.Uninstall...)
+	if q.SHA256() == p.SHA256() || q.SetID == p.SetID {
+		t.Fatal("uninstall must be in the plan sha and set id")
+	}
+	bad := map[string]func(*ApplyPlan){
+		"nothing at all": func(p *ApplyPlan) { p.Uninstall = nil; p.SetID = ComputeSetID(nil, nil) },
+		"foreign work key": func(p *ApplyPlan) {
+			p.Uninstall[0].WorkKey = xh("else")
+			p.SetID = ComputeSetID(nil, nil, p.Uninstall...)
+		},
+		"unsourced conversation": func(p *ApplyPlan) {
+			p.Uninstall[0].ConversationID = "c9"
+			p.SetID = ComputeSetID(nil, nil, p.Uninstall...)
+		},
+		"duplicate": func(p *ApplyPlan) {
+			p.Uninstall = append(p.Uninstall, p.Uninstall[0])
+			p.SetID = ComputeSetID(nil, nil, p.Uninstall...)
+		},
+		"stale set id":             func(p *ApplyPlan) { p.SetID = ComputeSetID(nil, nil) },
+		"item plan with uninstall": func(p *ApplyPlan) { p.Kind = PlanItem },
+	}
+	for name, f := range bad {
+		x, _ := uninstallPlan(t)
+		f(&x)
+		if x.Validate() == nil {
+			t.Errorf("%s: validated", name)
+		}
+	}
+	g2 := g
+	g2.Set.Uninstall = nil
+	if g2.CheckCompatible(p) == nil {
+		t.Fatal("guard without the uninstall accepted")
+	}
+	g3 := g
+	g3.Set.Uninstall = []WorkEpoch{{WorkKey: g.Set.Uninstall[0].WorkKey, Epoch: 2}}
+	if g3.CheckCompatible(p) == nil {
+		t.Fatal("guard for another installation epoch accepted")
+	}
+}
+
+func TestBudgetRejectsInvalidAndOverflowingTotals(t *testing.T) {
+	met := BudgetLimits{Mode: BudgetMetered, MaxMeteredPico: 100, MaxCallsPerWork: 2}
+	sub := BudgetLimits{Mode: BudgetSubscription, MaxCalls: 10, MaxCallsPerWork: 2, MaxUnknownAttempts: 3}
+	for name, c := range map[string]struct {
+		l    BudgetLimits
+		t    LedgerTotals
+		res  int64
+		want ReasonCode
+	}{
+		"negative metered":           {met, LedgerTotals{MeteredPicoUSD: -1}, 1, ReasonBudgetUnknown},
+		"negative calls":             {sub, LedgerTotals{SubscriptionCalls: -1}, 0, ReasonBudgetUnknown},
+		"negative unknown attempts":  {sub, LedgerTotals{UnknownAttempts: -1}, 0, ReasonBudgetUnknown},
+		"negative open reserve":      {met, LedgerTotals{OpenReservedPico: -5}, 1, ReasonBudgetUnknown},
+		"negative unknown reserve":   {met, LedgerTotals{UnknownReservedPico: -5}, 1, ReasonBudgetUnknown},
+		"sum of positives wraps":     {met, LedgerTotals{MeteredPicoUSD: math.MaxInt64, OpenReservedPico: math.MaxInt64}, 1, ReasonBudgetExhausted},
+		"reserve wraps":              {met, LedgerTotals{MeteredPicoUSD: 50}, math.MaxInt64, ReasonBudgetExhausted},
+		"calls at MaxInt64":          {sub, LedgerTotals{SubscriptionCalls: math.MaxInt64}, 0, ReasonBudgetExhausted},
+		"exactly at the metered cap": {met, LedgerTotals{MeteredPicoUSD: 60}, 40, ""},
+		"one over the metered cap":   {met, LedgerTotals{MeteredPicoUSD: 60}, 41, ReasonBudgetExhausted},
+	} {
+		if got := c.l.Admit(c.t, 0, true, c.res); got != c.want {
+			t.Errorf("%s: got %q want %q", name, got, c.want)
 		}
 	}
 }
