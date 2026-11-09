@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
@@ -57,6 +58,7 @@ type assessment struct {
 	head    int64
 	fresh   model.Freshness // "" after protectRef means: released, freshness not decided yet
 	reasons []string
+	roots   []model.EvidenceRef // verified closure roots of a belief (set by protectRef for beliefs)
 }
 
 func (a assessment) blocked() bool {
@@ -104,6 +106,7 @@ func (s *Store) protectRef(ctx context.Context, q querier, auth model.Auth, ref 
 	if err != nil {
 		return assessment{}, err
 	}
+	a.roots = c.Roots
 	switch {
 	case p == protDenied:
 		return assessment{}, model.ErrDenied
@@ -512,8 +515,10 @@ func knownStatus(s string) bool {
 
 // ScanBeliefs reads one keyset batch (by belief ID) of the current heads of space together with
 // both watermarks in one read transaction. Every head of a known status is a candidate, not only
-// the Recall defaults. Quarantined, protected (R1) and unknown-status heads are counted in
-// Skipped, never released. MaxItems bounds the heads examined (items plus skipped); MaxBytes
+// the Recall defaults. Heads that are known-ineligible (quarantined, a transitive root deleted or
+// missing, a missing exact revision) are counted in Ineligible; heads that are not proven (denied,
+// unverified within the closure bound, unknown status, erased body) are counted in Skipped. Neither
+// is ever released. Each released item carries the deduplicated roots of the verified R1 closure. MaxItems bounds the heads examined (items plus skipped); MaxBytes
 // bounds the loaded body bytes, and a head whose body alone exceeds it is an Oversized item
 // without a body.
 func (s *Store) ScanBeliefs(ctx context.Context, auth model.Auth, space string, cur model.BeliefCursor, lim model.ScanLimits) (model.BeliefBatch, error) {
@@ -576,16 +581,27 @@ func (s *Store) ScanBeliefs(ctx context.Context, auth model.Auth, space string, 
 		}
 		ref := model.MemoryRef{Kind: model.RefBelief, ID: h.id, Revision: h.rev}
 		var a assessment
-		if !h.quarantined {
-			a, err = s.protectRef(ctx, tx, auth, ref, space)
-			if errors.Is(err, model.ErrDenied) || errors.Is(err, model.ErrNotFound) {
-				a, err = assessment{fresh: model.FreshnessUnavailable}, nil
-			}
-			if err != nil {
-				return model.BeliefBatch{}, err
-			}
+		if h.quarantined {
+			b.Ineligible++
+			last = h.id
+			continue
 		}
-		if h.quarantined || a.blocked() || !knownStatus(h.status) {
+		a, err = s.protectRef(ctx, tx, auth, ref, space)
+		switch {
+		case errors.Is(err, model.ErrDenied):
+			a, err = assessment{fresh: model.FreshnessUnverified}, nil
+		case errors.Is(err, model.ErrNotFound):
+			a, err = assessment{fresh: model.FreshnessUnavailable}, nil
+		}
+		if err != nil {
+			return model.BeliefBatch{}, err
+		}
+		if a.fresh == model.FreshnessUnavailable {
+			b.Ineligible++
+			last = h.id
+			continue
+		}
+		if a.blocked() || !knownStatus(h.status) {
 			b.Skipped++
 			last = h.id
 			continue
@@ -613,7 +629,7 @@ func (s *Store) ScanBeliefs(ctx context.Context, auth model.Auth, space string, 
 			continue
 		}
 		total += h.n
-		b.Items = append(b.Items, model.BeliefBatchItem{Ref: ref, Belief: &bel})
+		b.Items = append(b.Items, model.BeliefBatchItem{Ref: ref, Belief: &bel, Roots: sortedRoots(a.roots)})
 		last = h.id
 	}
 	if more {
@@ -623,4 +639,32 @@ func (s *Store) ScanBeliefs(ctx context.Context, auth model.Auth, space string, 
 		}
 	}
 	return b, nil
+}
+
+// sortedRoots returns a copy of roots in deterministic order: event_id, revision, part index (-1
+// for an event-level root), utf8_start, utf8_end. The input is already deduplicated by the closure.
+func sortedRoots(roots []model.EvidenceRef) []model.EvidenceRef {
+	out := append([]model.EvidenceRef(nil), roots...)
+	key := func(e model.EvidenceRef) (string, int64, int, int, int) {
+		if e.Span != nil {
+			return e.Span.EventID, e.Span.Revision, e.Span.PartIndex, e.Span.Start, e.Span.End
+		}
+		return e.Event.EventID, e.Event.Revision, -1, 0, 0
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ai, bi, ci, di, ei := key(out[i])
+		aj, bj, cj, dj, ej := key(out[j])
+		switch {
+		case ai != aj:
+			return ai < aj
+		case bi != bj:
+			return bi < bj
+		case ci != cj:
+			return ci < cj
+		case di != dj:
+			return di < dj
+		}
+		return ei < ej
+	})
+	return out
 }
