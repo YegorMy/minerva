@@ -54,3 +54,25 @@ type CaptureStore interface {
 	// RecheckCapture compares the stored guard with the current source; informational only.
 	RecheckCapture(ctx context.Context, auth model.Auth, we model.WorkEpoch) (model.CaptureCheck, error)
 }
+
+// OutcomeStore is the P2.2b-b1 publication seam: post-selection outcomes under a ProcessingFence.
+// It deliberately has no apply, installation or lineage method (P2.3).
+type OutcomeStore interface {
+	// RejectAccepted: in one tx checks the fence (job live, LeaseTerm equals the job's current term, job owns
+	// the work), that the epoch is accepted and unselected; marks the attempt rejected (selected stays
+	// empty), writes the window outcome, work.state=failed/schema_invalid. Idempotent by (we, attemptID).
+	// A wrong fence is fence_lost with no mutation. Spend is kept.
+	RejectAccepted(ctx context.Context, auth model.Auth, rec model.SchemaInvalid, fence model.ProcessingFence) error
+	// RecordMapping: one tx = fence check + selected output sha equals the stored selection +
+	// ConfigID equals work.config_id and MapperID equals the pinned config's (else config_mismatch) +
+	// body artifact (kind mapping, AND deps) + metadata + work.state. The same record is a replay (auth and fence
+	// re-checked); a different result under the same key is ErrConflict.
+	RecordMapping(ctx context.Context, auth model.Auth, rec model.MappingRecord, body []byte, fence model.ProcessingFence) error
+	// LoadOutcome is an authorized read; Class derives from durable rows, Currency from RecheckCapture;
+	// a deleted or denied body is Unavailable/Denied, never Empty.
+	LoadOutcome(ctx context.Context, auth model.Auth, we model.WorkEpoch) (model.WindowOutcome, error)
+	// LoadMapping reads mapping metadata and body; after source deletion the metadata is returned with ErrDeleted and a nil body.
+	LoadMapping(ctx context.Context, auth model.Auth, we model.WorkEpoch, selectedOutputSHA, mapperID string) (model.MappingRecord, []byte, error)
+	// ListUnmapped lists epochs of the job with a durable accept or select but without mapping or outcome.
+	ListUnmapped(ctx context.Context, auth model.Auth, jobID string) ([]model.WorkEpoch, error)
+}

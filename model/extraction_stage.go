@@ -84,3 +84,90 @@ type CaptureCheck struct {
 	Current bool
 	Reason  ReasonCode // "" | guard_*
 }
+
+// RFC-014 P2.2b-b1 (storage): additive types, reason codes and stubs. See RFC-014-p2-2b-types.md
+// section 5, which overrides sections 1-2 (no ProcessingFenceOf, no JobRecord.LeaseTerm, no
+// FinalizeStale, no pending-finalize table, no ReasonSchemaInvalidPost/ReasonDispatchRefused).
+
+// P2.2b reason codes.
+const (
+	ReasonUnsupportedMode     ReasonCode = "unsupported_mode"
+	ReasonFinalizeUnconfirmed ReasonCode = "finalize_unconfirmed"
+)
+
+// ProcessingFence is the post-selection publication fence: the job lease term of one lease
+// acquisition. It is issued only by AcquireProcessingLease; no getter returns a term.
+type ProcessingFence struct {
+	JobID     string
+	Owner     string
+	LeaseTerm int64
+}
+
+// ReasonCount is one sorted counter of a mapping record.
+type ReasonCount struct {
+	Reason ReasonCode
+	N      int
+}
+
+// MapperID is digest(MappingVersion, ResolverVersion, TimePolicy) of the pinned config. It adds
+// no field to ExtractionConfig, so ConfigID and WorkKey of existing work do not change.
+func (c ExtractionConfig) MapperID() string { return "" } // RED stub
+
+// MappingRecord is immutable; Currency is NOT part of it.
+type MappingRecord struct {
+	WorkEpoch
+	OutputSHA256, MapperID, ConfigID, BodySHA256 string
+	Outcome                                      string // extraction.OutputEmpty|OutputAllRejected|OutputMapped
+	ItemsTotal, ItemsAccepted, ItemsRejected     int
+	Counts, EvidenceCauses                       []ReasonCount // sorted
+}
+
+// SchemaInvalid is a non-mapping outcome of a window. OutputSHA256 != "" means it was rejected
+// after its output had already been durably accepted.
+type SchemaInvalid struct {
+	WorkEpoch
+	AttemptID, OutputSHA256 string
+	Reason, Cause           ReasonCode
+}
+
+// OutcomeClass distinguishes every terminal and diagnostic state of a window; none of them means applied.
+type OutcomeClass string
+
+const (
+	OutcomeNone          OutcomeClass = "" // nothing durable yet
+	OutcomeInFlight      OutcomeClass = "in_flight"
+	OutcomeFailed        OutcomeClass = "failed"
+	OutcomeUnknown       OutcomeClass = "unknown"
+	OutcomeCancelled     OutcomeClass = "cancelled"
+	OutcomeSchemaInvalid OutcomeClass = "schema_invalid"
+	OutcomeSelected      OutcomeClass = "selected" // selected, not mapped yet
+	OutcomeEmpty         OutcomeClass = "empty"
+	OutcomeAllRejected   OutcomeClass = "all_rejected"
+	OutcomePartial       OutcomeClass = "partial" // mapped with some rejected items
+	OutcomeMapped        OutcomeClass = "mapped"  // all items accepted
+	OutcomeStale         OutcomeClass = "stale"   // derived on read from Currency
+	OutcomeDenied        OutcomeClass = "denied"  // derived on read
+	OutcomeUnavailable   OutcomeClass = "unavailable"
+)
+
+// WindowOutcome is the authorized read model of one window epoch.
+type WindowOutcome struct {
+	WorkEpoch
+	Class                                       OutcomeClass
+	Reason, Cause                               ReasonCode
+	AttemptID, OutputSHA256, MapperID, ConfigID string
+	Mapping                                     *MappingRecord
+	Currency                                    ReasonCode // "" | guard_*; computed by RecheckCapture, never persisted
+	BodyAvailable                               bool
+}
+
+// PendingFinalize identifies a result whose durable acceptance is unconfirmed. It lives in
+// memory only (no table) and carries the price already computed under PriceTableID.
+type PendingFinalize struct {
+	AttemptID    string
+	Fence        ClaimToken
+	Processing   ProcessingFence
+	Result       AttemptResult
+	Payload      []byte
+	PriceTableID string
+}

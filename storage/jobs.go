@@ -40,6 +40,18 @@ type WorkDetail struct {
 type JobsStore interface {
 	CreateJob(ctx context.Context, auth model.Auth, spec model.JobSpec) (model.JobRecord, error)
 	AcquireLease(ctx context.Context, auth model.Auth, jobID, owner string, ttl time.Duration) error
+	// LoadJob is the authorized read of a job shell (Config, Scope, LedgerID, PriceTableID, Budget). It carries no lease term and no owner.
+	LoadJob(ctx context.Context, auth model.Auth, jobID string) (model.JobRecord, error)
+	// AcquireProcessingLease takes a free or expired lease with a new term (lease_term+1); a live lease of any
+	// owner, including the same owner string, is ErrConflict (no silent renew).
+	AcquireProcessingLease(ctx context.Context, auth model.Auth, jobID, owner string, ttl time.Duration) (model.ProcessingFence, error)
+	// RenewLease extends only a live lease whose term equals the fence; otherwise lease_lost, never resurrected.
+	RenewLease(ctx context.Context, auth model.Auth, fence model.ProcessingFence, ttl time.Duration) error
+	// AdmitAndClaimFenced: one tx = job live + owner + fence.LeaseTerm equals the job's term, then AdmitAndClaim.
+	// A stale term is fence_lost with no attempt, reserve or claim.
+	AdmitAndClaimFenced(ctx context.Context, auth model.Auth, fence model.ProcessingFence, req model.AdmitRequest) (model.Claim, error)
+	// ReclaimAcceptedFenced: the same fence check, then ReclaimAccepted. A stale term is fence_lost, no token.
+	ReclaimAcceptedFenced(ctx context.Context, auth model.Auth, fence model.ProcessingFence, we model.WorkEpoch) (model.ClaimToken, error)
 	RecordObserved(ctx context.Context, auth model.Auth, m model.SourceManifest, seq int64) (model.ConversationProgress, error)
 	MarkSourceStatus(ctx context.Context, auth model.Auth, space, conversationID string, st model.ReadStatus, reason model.ReasonCode, observedSeq int64) error
 	EnsureWork(ctx context.Context, auth model.Auth, jobID string, w model.WorkSpec) (model.WorkRecord, bool, error)

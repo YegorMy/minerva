@@ -26,6 +26,11 @@ var extractionJobs string
 //go:embed 007_extraction_stage.sql
 var extractionStage string
 
+// extractionOutcomes (008) is shipped but NOT yet in Ordered: registered by the P2.2b-b1 implementation.
+//
+//go:embed 008_extraction_outcomes.sql
+var extractionOutcomes string
+
 // DropLegacyMemory removes the version-4 memory tables. It is NOT part of Ordered: the storage
 // layer runs it after transferring their rows into the belief tables, inside the same
 // transaction as the 005 schema.
