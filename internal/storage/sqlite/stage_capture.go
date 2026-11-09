@@ -359,8 +359,19 @@ func (s *Store) LoadCapture(ctx context.Context, auth model.Auth, we model.WorkE
 }
 
 func (s *Store) RecheckCapture(ctx context.Context, auth model.Auth, we model.WorkEpoch) (model.CaptureCheck, error) {
-	out := model.CaptureCheck{WorkEpoch: we}
+	var out model.CaptureCheck
 	err := s.snapshot(ctx, func(c querier) error {
+		var err error
+		out, err = s.recheckTx(ctx, c, auth, we)
+		return err
+	})
+	return out, err
+}
+
+// recheckTx is RecheckCapture inside the caller's transaction.
+func (s *Store) recheckTx(ctx context.Context, c querier, auth model.Auth, we model.WorkEpoch) (model.CaptureCheck, error) {
+	out := model.CaptureCheck{WorkEpoch: we}
+	err := func() error {
 		_, g, work, err := s.loadCaptureTx(ctx, c, auth, we)
 		if err != nil {
 			return err
@@ -406,7 +417,7 @@ func (s *Store) RecheckCapture(ctx context.Context, auth model.Auth, we model.Wo
 			}
 		}
 		return nil
-	})
+	}()
 	if err != nil {
 		return model.CaptureCheck{}, err
 	}

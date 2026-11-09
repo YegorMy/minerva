@@ -111,7 +111,13 @@ type ReasonCount struct {
 
 // MapperID is digest(MappingVersion, ResolverVersion, TimePolicy) of the pinned config. It adds
 // no field to ExtractionConfig, so ConfigID and WorkKey of existing work do not change.
-func (c ExtractionConfig) MapperID() string { return "" } // RED stub
+func (c ExtractionConfig) MapperID() string {
+	return domainDigest("extraction-mapper/1", struct {
+		Mapping  string `json:"mapping_version"`
+		Resolver string `json:"resolver_version"`
+		Time     string `json:"time_policy"`
+	}{c.MappingVersion, c.ResolverVersion, c.TimePolicy})
+}
 
 // MappingRecord is immutable; Currency is NOT part of it.
 type MappingRecord struct {

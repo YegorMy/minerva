@@ -112,6 +112,7 @@ type jobRow struct {
 	ID, Space, Principal, ConfigID, LedgerID, PriceTable string
 	LeaseOwner                                           string
 	LeaseExp                                             string
+	LeaseTerm                                            int64
 }
 
 func (j jobRow) live(now time.Time) bool { return j.LeaseOwner != "" && j.LeaseExp > ts(now) }
@@ -119,8 +120,8 @@ func (j jobRow) live(now time.Time) bool { return j.LeaseOwner != "" && j.LeaseE
 func loadJob(ctx context.Context, c querier, id string) (jobRow, error) {
 	var j jobRow
 	var owner, exp sql.NullString
-	err := c.QueryRowContext(ctx, "SELECT id,space_id,principal,config_id,ledger_id,price_table_id,lease_owner,lease_expires_at FROM extraction_jobs WHERE id=?", id).
-		Scan(&j.ID, &j.Space, &j.Principal, &j.ConfigID, &j.LedgerID, &j.PriceTable, &owner, &exp)
+	err := c.QueryRowContext(ctx, "SELECT id,space_id,principal,config_id,ledger_id,price_table_id,lease_owner,lease_expires_at,lease_term FROM extraction_jobs WHERE id=?", id).
+		Scan(&j.ID, &j.Space, &j.Principal, &j.ConfigID, &j.LedgerID, &j.PriceTable, &owner, &exp, &j.LeaseTerm)
 	if errors.Is(err, sql.ErrNoRows) {
 		return j, model.ErrNotFound
 	}

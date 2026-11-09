@@ -692,7 +692,7 @@ func TestP22b_E10_OutcomeClassesAreDistinguishable(t *testing.T) {
 	if o, err := f.s.LoadOutcome(f.ctx, pa, bare); err != nil || o.Class != model.OutcomeNone {
 		t.Fatalf("untouched work: %+v %v", o, err)
 	}
-	if _, err := f.s.LoadOutcome(f.ctx, pa, model.WorkEpoch{WorkKey: "no-such-work", Epoch: 1}); !errors.Is(err, model.ErrNotFound) {
+	if _, err := f.s.LoadOutcome(f.ctx, pa, model.WorkEpoch{WorkKey: hexSHA("no-such-work"), Epoch: 1}); !errors.Is(err, model.ErrNotFound) {
 		t.Fatalf("unknown work: %v", err)
 	}
 	if _, err := f.s.LoadOutcome(f.ctx, pb, wins[0].we); !errors.Is(err, model.ErrDenied) {
@@ -700,7 +700,7 @@ func TestP22b_E10_OutcomeClassesAreDistinguishable(t *testing.T) {
 	}
 	// none of them means applied: no marker, no installation, no canonical write
 	p, err := f.s.Progress(f.ctx, pa, "a", "sc")
-	if err != nil || p.AppliedManifest != "" {
+	if (err != nil && !errors.Is(err, model.ErrNotFound)) || p.AppliedManifest != "" {
 		t.Fatalf("AppliedManifest moved: %+v %v", p, err)
 	}
 	for _, q := range []string{

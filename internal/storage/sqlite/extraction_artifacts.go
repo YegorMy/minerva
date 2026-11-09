@@ -22,6 +22,7 @@ const (
 	artifactOutput      = "output"
 	artifactGuard       = "guard"
 	artifactWindowInput = "window_input" // P2.2a: the exact wire bytes of a captured window
+	artifactMapping     = "mapping"      // P2.2b: the mapping body of one selected output
 )
 
 type srcEventInfo struct {
@@ -106,7 +107,7 @@ func normalizeDeps(b model.ArtifactBlob) (model.ArtifactBlob, []string, error) {
 }
 
 func (s *Store) putArtifactTx(ctx context.Context, c querier, auth model.Auth, b model.ArtifactBlob, root model.ArtifactRoot) error {
-	if !isHex64(b.SHA256) || shaHex(b.Body) != b.SHA256 || (b.Kind != artifactOutput && b.Kind != artifactGuard && b.Kind != artifactWindowInput) || b.SpaceID == "" || b.Principal == "" {
+	if !isHex64(b.SHA256) || shaHex(b.Body) != b.SHA256 || (b.Kind != artifactOutput && b.Kind != artifactGuard && b.Kind != artifactWindowInput && b.Kind != artifactMapping) || b.SpaceID == "" || b.Principal == "" {
 		return model.ErrInvalid
 	}
 	if root.Kind != "epoch" && root.Kind != "attempt" {

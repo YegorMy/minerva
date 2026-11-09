@@ -245,7 +245,7 @@ func (s *Store) acceptLate(ctx context.Context, c querier, job jobRow, lg ledger
 	if err := c.QueryRowContext(ctx, "SELECT count(*) FROM extraction_ledger WHERE ledger_id=? AND attempt_id=? AND kind='reconcile' AND decision IN ('known_cost','no_call')", lg.ID, att.ID).Scan(&decided); err != nil {
 		return err
 	}
-	if decided == 0 && res.Status != "unknown" && res.Cost != nil {
+	if decided == 0 && res.Cost != nil {
 		if _, err := insertLedger(ctx, c, ledgerInsert{LedgerID: lg.ID, JobID: job.ID, AttemptID: att.ID, Kind: model.LedgerSettle, OperationID: "late",
 			DMetered: *res.Cost, Usage: res.Usage, PriceTable: job.PriceTable}); err != nil {
 			return err
@@ -380,6 +380,10 @@ func acceptedLive(ctx context.Context, c querier, work workRow, ep epochRow, acc
 // previous claim holder's lease has expired. It grants the right to SelectOutput only: no
 // provider attempt, no reserve, no new epoch and no new guard.
 func (s *Store) ReclaimAccepted(ctx context.Context, auth model.Auth, jobID string, we model.WorkEpoch) (model.ClaimToken, error) {
+	return s.reclaimAccepted(ctx, auth, jobID, we, nil)
+}
+
+func (s *Store) reclaimAccepted(ctx context.Context, auth model.Auth, jobID string, we model.WorkEpoch, fence *model.ProcessingFence) (model.ClaimToken, error) {
 	if err := we.Validate(); err != nil {
 		return 0, err
 	}
@@ -388,6 +392,11 @@ func (s *Store) ReclaimAccepted(ctx context.Context, auth model.Auth, jobID stri
 		job, err := s.authJob(ctx, c, auth, jobID, true)
 		if err != nil {
 			return err
+		}
+		if fence != nil {
+			if err := checkFence(job, *fence); err != nil {
+				return err
+			}
 		}
 		member, err := taskExists(ctx, c, job.ID, we.WorkKey)
 		if err != nil {

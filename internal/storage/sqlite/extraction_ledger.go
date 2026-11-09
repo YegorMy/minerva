@@ -75,6 +75,9 @@ func settleFresh(ctx context.Context, c querier, job jobRow, lg ledgerRow, att a
 	ins := ledgerInsert{LedgerID: lg.ID, JobID: job.ID, AttemptID: att.ID, Usage: res.Usage, PriceTable: job.PriceTable, DOpen: -att.ReservePico}
 	if res.Status == "unknown" || (lg.Mode == model.BudgetMetered && res.Cost == nil) {
 		ins.Kind, ins.DUnknown, ins.DUnknownAttempts = model.LedgerUnknown, att.ReservePico, 1
+		if res.Status == "unknown" && res.Cost != nil {
+			ins.DMetered = *res.Cost // known cost of an unknown outcome is booked once; the reserve stays held
+		}
 	} else {
 		ins.Kind = model.LedgerSettle
 		if res.Cost != nil {
@@ -228,8 +231,9 @@ func (s *Store) ReconcileLedger(ctx context.Context, auth model.Auth, req model.
 		if !(kind == model.LedgerUnknown || (kind == model.LedgerReconcile && decision == model.ReconcileStillUnknown)) {
 			return model.ErrConflict // not an unresolved unknown
 		}
+		// everything already accounted for this attempt (unknown row, late rows, earlier decisions)
 		var late int64
-		if err := c.QueryRowContext(ctx, "SELECT coalesce(sum(d_metered_pico),0) FROM extraction_ledger WHERE ledger_id=? AND attempt_id=? AND kind='settle' AND operation_id='late'", req.LedgerID, req.AttemptID).Scan(&late); err != nil {
+		if err := c.QueryRowContext(ctx, "SELECT coalesce(sum(d_metered_pico),0) FROM extraction_ledger WHERE ledger_id=? AND attempt_id=?", req.LedgerID, req.AttemptID).Scan(&late); err != nil {
 			return err
 		}
 		ins := ledgerInsert{LedgerID: req.LedgerID, JobID: jobID, AttemptID: req.AttemptID, Kind: model.LedgerReconcile, OperationID: req.OperationID,

@@ -25,10 +25,13 @@ func downgradeToV6(t *testing.T, root string) {
 	t.Helper()
 	db := openRaw(t, root)
 	defer db.Close()
-	for _, tbl := range []string{"extraction_observe_seq", "extraction_time_binding", "extraction_captures"} {
+	for _, tbl := range []string{"extraction_observe_seq", "extraction_time_binding", "extraction_captures", "extraction_mappings", "extraction_window_outcomes"} {
 		if _, err := db.Exec("DROP TABLE IF EXISTS " + tbl); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := db.Exec("ALTER TABLE extraction_jobs DROP COLUMN lease_term"); err != nil { // 008
+		t.Fatal(err)
 	}
 	rows, err := db.Query("SELECT name FROM pragma_table_info('extraction_progress')")
 	if err != nil {
@@ -85,7 +88,7 @@ func TestE06MigrationOnPopulatedV6(t *testing.T) {
 	for round := 0; round < 3; round++ { // upgrade, then plain reopens
 		f.open()
 		var v int
-		if err := f.s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 7 || migrations.Version != 7 {
+		if err := f.s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 8 || migrations.Version != 8 {
 			t.Fatalf("round %d: version %d (%v)", round, v, err)
 		}
 		if counts() != before {
@@ -102,7 +105,7 @@ func TestE06MigrationOnPopulatedV6(t *testing.T) {
 		if att, err := f.s.LoadWork(f.ctx, pa, we.WorkKey); err != nil || len(att.Epochs) != 1 || len(att.Epochs[0].Attempts) != 1 {
 			t.Fatalf("round %d: work detail %v", round, err)
 		}
-		for _, tbl := range []string{"extraction_observe_seq", "extraction_time_binding", "extraction_captures"} {
+		for _, tbl := range []string{"extraction_observe_seq", "extraction_time_binding", "extraction_captures", "extraction_mappings", "extraction_window_outcomes"} {
 			if f.count("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", tbl) != 1 {
 				t.Fatalf("table %s missing", tbl)
 			}
@@ -148,7 +151,7 @@ func TestE06MigrationsFiveAndSixAreUntouched(t *testing.T) {
 			t.Fatalf("%s was edited; a released migration is never rewritten", file)
 		}
 	}
-	if migrations.Version != 7 || len(migrations.Ordered) != 7 {
+	if migrations.Version != 8 || len(migrations.Ordered) != 8 {
 		t.Fatalf("version %d, %d migrations", migrations.Version, len(migrations.Ordered))
 	}
 	if _, err := os.Stat(filepath.Join("..", "..", "..", "migrations", "007_extraction_stage.sql")); err != nil {

@@ -3,7 +3,7 @@ package migrations
 
 import _ "embed"
 
-const Version = 7
+const Version = 8
 
 //go:embed 001_initial.sql
 var Initial string
@@ -26,8 +26,6 @@ var extractionJobs string
 //go:embed 007_extraction_stage.sql
 var extractionStage string
 
-// extractionOutcomes (008) is shipped but NOT yet in Ordered: registered by the P2.2b-b1 implementation.
-//
 //go:embed 008_extraction_outcomes.sql
 var extractionOutcomes string
 
@@ -38,4 +36,4 @@ var extractionOutcomes string
 //go:embed 005_drop_legacy_memory.sql
 var DropLegacyMemory string
 
-var Ordered = []string{Initial, occurrenceOrder, contexts, index, beliefs, extractionJobs, extractionStage}
+var Ordered = []string{Initial, occurrenceOrder, contexts, index, beliefs, extractionJobs, extractionStage, extractionOutcomes}
