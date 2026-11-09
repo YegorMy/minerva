@@ -70,6 +70,7 @@ type extractRequest struct {
 	Price                          *pricetable.Table
 	AllowHosted                    bool
 	Concurrency                    int
+	CallTimeout                    time.Duration
 	Now                            time.Time
 }
 
@@ -108,6 +109,7 @@ func extractFlags(name string, f *flag.FlagSet, o *commandOptions) {
 		f.StringVar(&o.scopeFile, "scope-file", "", "conversation IDs, one per line (required)")
 		f.StringVar(&o.configPath, "config", "", "extract-config/1 JSON, at most 64 KiB (required)")
 		f.StringVar(&o.ledger, "ledger", "", "ledger ID the job spends from (required)")
+		f.DurationVar(&o.callTimeout, "call-timeout", 600*time.Second, "deadline of each single model call, e.g. 10m (must be positive); a call that hits it is an unknown hole and the run continues")
 	case "extract resume":
 		f.StringVar(&o.jobID, "job", "", "job ID to finish (required)")
 		f.StringVar(&o.configPath, "config", "", "optional override: extract-config/1 JSON, validated and compared with the job pins")
@@ -357,6 +359,9 @@ func runExtract(args []string, data string, out, errOut io.Writer, d extractDeps
 		if o.timeout < 0 {
 			return refuse(out, "invalid", "", "--timeout must not be negative")
 		}
+		if sub == "run" && o.callTimeout <= 0 {
+			return refuse(out, "invalid", "", "--call-timeout must be positive")
+		}
 	}
 	for _, p := range [][2]string{{o.space, "space"}, {o.jobID, "job"}} {
 		if p[0] == "" && (p[1] == "space" || sub != "run") {
@@ -372,7 +377,7 @@ func runExtract(args []string, data string, out, errOut io.Writer, d extractDeps
 		}
 	}
 
-	req := extractRequest{Command: sub, Space: o.space, JobID: o.jobID, DataDir: data, AllowHosted: o.allowHosted, Concurrency: o.concurrency, LedgerID: o.ledger}
+	req := extractRequest{Command: sub, Space: o.space, JobID: o.jobID, DataDir: data, AllowHosted: o.allowHosted, Concurrency: o.concurrency, LedgerID: o.ledger, CallTimeout: o.callTimeout}
 	if sub == "run" {
 		for _, p := range [][2]string{{o.scopeFile, "scope-file"}, {o.configPath, "config"}, {o.ledger, "ledger"}} {
 			if p[0] == "" {

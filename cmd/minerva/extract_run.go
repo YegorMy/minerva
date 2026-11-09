@@ -67,7 +67,7 @@ func prodDrive(ctx context.Context, req extractRequest, progress io.Writer) (str
 	case req.Budget != nil && req.Budget.Mode == model.BudgetSubscription:
 		ps = subscriptionPrice{}
 	}
-	ex, err := morpheus.New(cliAuth, st, gen, ps, nil, morpheus.Config{Owner: fmt.Sprintf("minerva-cli-%d", os.Getpid()), Template: tmpl, Apply: st})
+	ex, err := morpheus.New(cliAuth, st, gen, ps, nil, morpheus.Config{Owner: fmt.Sprintf("minerva-cli-%d", os.Getpid()), Template: tmpl, Apply: st, CallTimeout: req.CallTimeout})
 	if err != nil {
 		return "", err
 	}

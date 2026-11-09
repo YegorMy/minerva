@@ -166,7 +166,7 @@ func TestExitCodeMapping(t *testing.T) {
 func TestExtractHelpIsSideEffectFreeAndDocumented(t *testing.T) {
 	want := map[string][]string{
 		"extract":        {"run", "status", "resume"},
-		"extract run":    {"--space", "--scope-file", "--config", "--ledger", "--price-table", "--max-calls", "--max-usd", "--allow-hosted", "--concurrency", "--report", "--timeout", "--job", "exit", "unsupported_mode"},
+		"extract run":    {"--space", "--scope-file", "--config", "--ledger", "--price-table", "--max-calls", "--max-usd", "--allow-hosted", "--concurrency", "--report", "--timeout", "--call-timeout", "--job", "exit", "unsupported_mode"},
 		"extract resume": {"--space", "--job", "--report", "pins"},
 		"extract status": {"--space", "--job", "read-only", "migrat"},
 	}
@@ -218,6 +218,7 @@ func TestRunRefusalsAreExit2BeforeAnyStoreWrite(t *testing.T) {
 		{"unknown flag", r.runArgs("--bogus", "1"), ""},
 		{"positional", r.runArgs("extra"), ""},
 		{"negative timeout", r.runArgs("--timeout", "-1s"), ""},
+		{"zero call timeout", r.runArgs("--call-timeout", "0s"), ""},
 		{"subscription with max-usd", r.runArgs("--max-usd", "1"), ""},
 		{"subscription without max-calls", []string{"extract", "run", "--space", "sp", "--scope-file", r.scope, "--config", r.subCfg, "--ledger", "L1"}, ""},
 		{"zero max-calls", append(append([]string{}, base[:len(base)-1]...), "0"), ""},

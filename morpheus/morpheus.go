@@ -100,7 +100,7 @@ type Config struct {
 	// CallTimeout bounds the single Generator.Run call of a fresh window (default 600s; 0 uses
 	// the default). It is derived from the run context and applies to nothing else.
 	CallTimeout time.Duration
-	Template  *RequestTemplate
+	Template    *RequestTemplate
 	// Apply is the P2.3a apply seam used by ApplyWindow only; nil means ApplyWindow refuses with
 	// unsupported_mode. It is deliberately not part of Store (Store has no apply path).
 	Apply storage.ApplyStore

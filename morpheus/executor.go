@@ -23,6 +23,7 @@ import (
 const (
 	defaultLeaseTTL    = 60 * time.Second
 	defaultBound       = 15 * time.Second
+	defaultCallTimeout = 600 * time.Second
 	defaultMaxAttempts = 5
 	defaultBackoff     = 50 * time.Millisecond
 )
@@ -65,6 +66,12 @@ func New(auth model.Auth, st Store, gen Generator, ps PriceSeam, clock Clock, c 
 	}
 	if c.Heartbeat <= 0 {
 		c.Heartbeat = c.LeaseTTL / 3
+	}
+	if c.CallTimeout < 0 {
+		return nil, fmt.Errorf("morpheus: the call timeout must be positive: %w", model.ErrInvalid)
+	}
+	if c.CallTimeout == 0 {
+		c.CallTimeout = defaultCallTimeout
 	}
 	if c.Cleanup.Bound <= 0 {
 		c.Cleanup.Bound = defaultBound
@@ -690,7 +697,13 @@ func (e *Executor) fresh(ctx context.Context, jw jobWork, we model.WorkEpoch) (R
 		return e.durable(ctx, jw2, we) // an earlier admission of this attempt: never dispatch twice
 	}
 
-	res, rerr2 := e.gen.Run(ctx, req)
+	callCtx, cancelCall := context.WithTimeout(ctx, e.cfg.CallTimeout)
+	res, rerr2 := e.gen.Run(callCtx, req)
+	if res.Status == "" && rerr2 != nil && ctx.Err() == nil && errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+		// the per-call deadline hit a dispatched call: an unknown outcome, never a known failure
+		res.Status, res.ErrorCode = runner.StatusUnknown, runner.CodeUnknownOutcome
+	}
+	cancelCall()
 	ar, payload := e.attemptResult(prof, req, res, rerr2)
 	pend := model.PendingFinalize{WorkEpoch: we, AttemptID: ar.AttemptID, Fence: claim.Token, Processing: s.fence, Result: ar, Payload: payload, PriceTableID: job.PriceTableID}
 

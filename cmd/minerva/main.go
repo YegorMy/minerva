@@ -45,7 +45,7 @@ type commandOptions struct {
 	maxItems                                                    int
 	allowHosted, quotes                                         bool
 	configPath, requestPath, captureDir                         string
-	timeout                                                     time.Duration
+	timeout, callTimeout                                        time.Duration
 	// extract run|status|resume
 	jobID, scopeFile, ledger, priceTable, maxCalls, maxUSD, reportPath string
 	concurrency                                                        int
