@@ -141,7 +141,7 @@ func TestMigrationV4FixtureToV5(t *testing.T) {
 	for round := 0; round < 3; round++ {
 		s := openRoot(t, fx.root)
 		var v, old int
-		if err := s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 5 {
+		if err := s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != migrations.Version {
 			t.Fatalf("round %d version=%d %v", round, v, err)
 		}
 		if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name IN ('memory_items','memory_revisions','memory_refs','write_requests')`).Scan(&old); err != nil || old != 0 {

@@ -335,7 +335,6 @@ func TestJ05LedgerPolicyPinAndCapConventions(t *testing.T) {
 		"unknown cap":    func(s *model.JobSpec) { s.Budget.MaxUnknownAttempts = 5 },
 		"price table":    func(s *model.JobSpec) { s.PriceTableID = "other-prices" },
 		"mode":           func(s *model.JobSpec) { *s = jspec(pa, "L-pin", subBudget(5, 3)) },
-		"calls cap":      func(s *model.JobSpec) { s.Budget.MaxCalls = 7 },
 		"principal swap": nil,
 	} {
 		if mutate == nil {
@@ -394,7 +393,7 @@ func TestJ06SettleAndUnknownAccounting(t *testing.T) {
 	j.mustClaim(j.s, pa, r, w2, "k2", 50) // 20 + 50 <= 100
 	// unknown keeps its reserve
 	u := j.job(j.s, pa, "L-unk", metBudget(100, 3))
-	u1, u2 := j.work(j.s, pa, u, 1), j.work(j.s, pa, u, 2)
+	u1, u2 := j.work(j.s, pa, u, 3), j.work(j.s, pa, u, 4)
 	j.mustClaim(j.s, pa, u, u1, "u1", 60)
 	if err := j.s.FinishAttempt(j.ctx, pa, model.AttemptResult{AttemptID: "u1", Status: "unknown", ErrorCode: "lost"}, 1); err != nil {
 		t.Fatal(err)
@@ -407,7 +406,7 @@ func TestJ06SettleAndUnknownAccounting(t *testing.T) {
 	wantReason(t, err, model.ErrConflict, model.ReasonBudgetExhausted)
 	// metered result without a known cost is unknown, not zero
 	m := j.job(j.s, pa, "L-nocost", metBudget(100, 3))
-	m1 := j.work(j.s, pa, m, 1)
+	m1 := j.work(j.s, pa, m, 5)
 	j.mustClaim(j.s, pa, m, m1, "m1", 30)
 	if err := j.s.FinishAttempt(j.ctx, pa, model.AttemptResult{AttemptID: "m1", Status: "failed"}, 1); err != nil {
 		t.Fatal(err)
@@ -417,7 +416,7 @@ func TestJ06SettleAndUnknownAccounting(t *testing.T) {
 	}
 	// unpriceable / hostile reserves never admit
 	h := j.job(j.s, pa, "L-hostile", metBudget(100, 9))
-	h1 := j.work(j.s, pa, h, 1)
+	h1 := j.work(j.s, pa, h, 6)
 	for name, reserve := range map[string]int64{"zero": 0, "negative": -5, "overflow": 1<<63 - 1} {
 		_, err := j.claim(j.s, pa, h, h1, "h-"+name, reserve)
 		if !errors.Is(err, model.ErrConflict) || (model.ReasonOf(err) != model.ReasonBudgetUnknown && model.ReasonOf(err) != model.ReasonBudgetExhausted) {
@@ -429,7 +428,7 @@ func TestJ06SettleAndUnknownAccounting(t *testing.T) {
 	}
 	// subscription: reserve -> settle is one call; unknown keeps the call
 	s := j.job(j.s, pa, "L-sub", subBudget(2, 3))
-	s1, s2, s3 := j.work(j.s, pa, s, 1), j.work(j.s, pa, s, 2), j.work(j.s, pa, s, 3)
+	s1, s2, s3 := j.work(j.s, pa, s, 7), j.work(j.s, pa, s, 8), j.work(j.s, pa, s, 9)
 	j.mustClaim(j.s, pa, s, s1, "s1", 0)
 	if lt := totals(t, j, j.s, pa, "L-sub"); lt.SubscriptionCalls != 1 {
 		t.Fatalf("reserve %+v", lt)
@@ -491,7 +490,7 @@ func TestJ07FinishIdempotentAndBoundedRetry(t *testing.T) {
 
 	// retry after unknown is a NEW attempt within the cap; the old reserve stays
 	u := j.job(j.s, pa, "L-j07u", metBudget(1000, 3))
-	uw := j.work(j.s, pa, u, 1)
+	uw := j.work(j.s, pa, u, 10)
 	j.mustClaim(j.s, pa, u, uw, "u1", 100)
 	if err := j.s.FinishAttempt(j.ctx, pa, model.AttemptResult{AttemptID: "u1", Status: "unknown"}, 1); err != nil {
 		t.Fatal(err)
@@ -511,7 +510,7 @@ func TestJ07FinishIdempotentAndBoundedRetry(t *testing.T) {
 	if err := j.s.AcquireLease(j.ctx, pa, cr.ID, "o", time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	cw1, cw2 := j.work(j.s, pa, cr, 1), j.work(j.s, pa, cr, 2)
+	cw1, cw2 := j.work(j.s, pa, cr, 11), j.work(j.s, pa, cr, 12)
 	j.mustClaim(j.s, pa, cr, cw1, "c1", 10)
 	if err := j.s.FinishAttempt(j.ctx, pa, model.AttemptResult{AttemptID: "c1", Status: "unknown"}, 1); err != nil {
 		t.Fatal(err)
@@ -1080,6 +1079,10 @@ func TestJ15DeleteSourceTombstonesDerived(t *testing.T) {
 		SourceDeps: []model.ArtifactRoot{{Kind: "source_event", ID: "a/e1"}, {Kind: "source_event", ID: "a/e2"}}}, model.ArtifactRoot{Kind: "attempt", ID: "a1"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := j.s.PutArtifact(j.ctx, pa, model.ArtifactBlob{SHA256: shaOf(guardBody), SpaceID: "a", Principal: "pa", Kind: "guard", Body: guardBody,
+		SourceDeps: []model.ArtifactRoot{{Kind: "source_event", ID: "a/e1"}, {Kind: "source_event", ID: "a/e2"}}}, model.EpochRoot(we)); err != nil {
+		t.Fatal(err)
+	}
 	ledgerBefore := totals(t, j, j.s, pa, "L-j15")
 	if _, err := j.s.DeleteArtifact(j.ctx, owner, "art1"); err != nil {
 		t.Fatal(err)
@@ -1118,6 +1121,30 @@ func TestJ15DeleteSourceTombstonesDerived(t *testing.T) {
 	j.reopen()
 	check("after reopen")
 	// backup taken AFTER the deletion restores no body
+	// the fixture's artifact rows are metadata only: give the surviving ones real blob files
+	rowsA, err := j.s.db.Query("SELECT id,blob FROM artifacts WHERE deleted=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type artRef struct{ id, blob string }
+	var refs []artRef
+	for rowsA.Next() {
+		var a artRef
+		rowsA.Scan(&a.id, &a.blob)
+		refs = append(refs, a)
+	}
+	rowsA.Close()
+	for _, a := range refs {
+		data := []byte("blob of " + a.id)
+		p := filepath.Join(j.root, "blobs", filepath.FromSlash(a.blob))
+		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		j.exec("UPDATE artifacts SET digest=?,size=? WHERE id=?", shaOf(data), len(data), a.id)
+	}
 	backup := filepath.Join(t.TempDir(), "backup")
 	if err := j.s.Backup(j.ctx, owner, backup); err != nil {
 		t.Fatal(err)

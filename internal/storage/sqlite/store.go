@@ -126,6 +126,10 @@ func Open(ctx context.Context, root string, blobs app.BlobStore, gates ...policy
 	if err = s.failInterruptedGenerations(ctx); err != nil {
 		return nil, err
 	}
+	// Dangling extraction attempts whose owner's lease has expired become explicit unknowns.
+	if err = s.recoverAll(ctx); err != nil {
+		return nil, err
+	}
 	journalPath := filepath.Join(root, "deletions.jsonl")
 	if info, e := os.Lstat(journalPath); e == nil && info.Mode()&os.ModeSymlink != 0 {
 		return nil, fmt.Errorf("deletion journal must not be a symlink")

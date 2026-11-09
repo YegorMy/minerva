@@ -10,7 +10,6 @@ const (
 	ReasonLedgerPolicyMismatch ReasonCode = "ledger_policy_mismatch"
 	ReasonBudgetInvalid        ReasonCode = "budget_invalid"
 	ReasonClaimHeld            ReasonCode = "claim_held"
-	ReasonDeferred             ReasonCode = "deferred_to_later_slice"
 )
 
 // ReasonError attaches a durable reason code to one of the error classes (ErrDenied,

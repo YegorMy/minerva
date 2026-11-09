@@ -182,6 +182,10 @@ func (s *Store) applyDeletion(ctx context.Context, e deletionEntry) error {
 			return err
 		}
 	}
+	// Derived extraction bodies that depend on a deleted event are tombstoned in the same transaction.
+	if err := tombstoneDerived(ctx, tx, e.Events); err != nil {
+		return err
+	}
 	// Entries written by v4 name legacy memory IDs; those IDs are belief IDs after migration 005.
 	beliefsChanged := false
 	for _, id := range e.Memories {
