@@ -98,6 +98,9 @@ type Config struct {
 	Cleanup   CleanupConfig
 	Explicit  RetryFlag
 	Template  *RequestTemplate
+	// Apply is the P2.3a apply seam used by ApplyWindow only; nil means ApplyWindow refuses with
+	// unsupported_mode. It is deliberately not part of Store (Store has no apply path).
+	Apply storage.ApplyStore
 }
 
 // Disposition says what a call did.

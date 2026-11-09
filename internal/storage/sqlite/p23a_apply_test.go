@@ -10,8 +10,7 @@ package sqlite
 // transaction op by strings.Contains(op, "apply_guarded"), so the implementation names its ops
 // apply_intent, apply_claim, apply_guarded, apply_outcome.
 //
-// Mapping bodies are built by mappingBodyBytes below. TODO(phase B): it becomes
-// model.EncodeMappingBody once P2.2b-b2 is merged.
+// Mapping bodies are built by mappingBodyBytes below (model.EncodeMappingBody, final format).
 //
 // vector                                                                  -> test
 //
@@ -19,7 +18,7 @@ package sqlite
 //	A01 forged work/output/principal/guard/fences/members: 0 writes           TestA01_IntentRefusalsWriteNothing
 //	A01 plan members must be exactly one unit of the stored mapping           TestA01_PlanMembersMustBeOneUnitOfTheStoredMapping
 //	A01 same input after crash = same record; fences are audit only           TestA01_RetryAfterLostReplyReturnsTheSameRecord
-//	A01 members vs the FINAL mapping_body format                              TestA01_PlanMembersBelongToStoredMapping_FinalFormat (skipped: phase B)
+//	A01 members vs the FINAL mapping_body format                              TestA01_PlanMembersBelongToStoredMapping_FinalFormat
 //	A02 rememberTx options, no nested commit, atomic across members            TestA02_RememberTxHonoursOptionsAndRollsBack
 //	A02 apply write bytes = Remember bytes (same receipt on replay)            TestA02_ApplyMembersAreRememberWrites
 //	A03 source edit / correction / revoke / deletion before commit: 0 writes  TestA03_StaleOrDeniedBeforeCommitWritesNothing
@@ -46,7 +45,6 @@ package sqlite
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -69,21 +67,27 @@ func newAFX(t *testing.T) *afx {
 	return &afx{pfx: f, j: f.newPJob("A")}
 }
 
-// mappingBodyBytes is the single place that encodes a mapping body. TODO(phase B): model.EncodeMappingBody.
+// mappingBodyBytes is the single place that encodes a mapping body (model.EncodeMappingBody).
 func mappingBodyBytes(outcome string, ms []model.PlanMember) []byte {
-	if ms == nil {
-		ms = []model.PlanMember{}
+	b := model.MappingBody{Version: model.MappingBodyVersion, Outcome: outcome}
+	for _, m := range ms {
+		var spans []model.SpanRef
+		for _, e := range m.Write.Evidence {
+			if e.Span != nil {
+				spans = append(spans, *e.Span)
+			}
+		}
+		b.Members = append(b.Members, model.MappingMember{Member: m, Spans: spans})
+		b.Dispositions = append(b.Dispositions, model.MappingDisposition{LocalID: m.Key.Local})
 	}
-	b, err := json.Marshal(struct {
-		Version      string             `json:"version"`
-		Outcome      string             `json:"outcome"`
-		Members      []model.PlanMember `json:"members"`
-		Dispositions []any              `json:"dispositions"`
-	}{"mapping_body/1", outcome, ms, []any{}})
+	if outcome == model.MappingAllRejected {
+		b.Dispositions = []model.MappingDisposition{{LocalID: "r1", Rejected: true, Reason: model.ReasonQuoteNotFound}}
+	}
+	raw, err := model.EncodeMappingBody(b)
 	if err != nil {
 		panic(err)
 	}
-	return b
+	return raw
 }
 
 type awin struct {
@@ -441,10 +445,51 @@ func TestA01_RetryAfterLostReplyReturnsTheSameRecord(t *testing.T) {
 	}
 }
 
-// TestA01_PlanMembersBelongToStoredMapping_FinalFormat re-runs the membership check against
-// model.EncodeMappingBody/DecodeMappingBody, which arrive with P2.2b-b2.
+// TestA01_PlanMembersBelongToStoredMapping_FinalFormat checks the membership against a real
+// mapping_body/1 with a rejected item and an accepted-with-caveat item: only accepted members of
+// the stored body are plannable, and the body read is authorized (AND deps).
 func TestA01_PlanMembersBelongToStoredMapping_FinalFormat(t *testing.T) {
-	t.Skip("phase B: needs mapping_body (model.MappingBody Encode/Decode from P2.2b-b2)")
+	a := newAFX(t)
+	w := a.win(1)
+	ok := w.item("ok")
+	body, err := model.EncodeMappingBody(model.MappingBody{Version: model.MappingBodyVersion, Outcome: model.MappingMapped,
+		Members: []model.MappingMember{{Member: ok, Spans: []model.SpanRef{*ok.Write.Evidence[0].Span}}},
+		Dispositions: []model.MappingDisposition{
+			{LocalID: "bad", Rejected: true, Reason: model.ReasonEvidenceUnresolved, Cause: model.ReasonQuoteNotFound},
+			{LocalID: "ok", Notes: []model.ReasonCode{model.ReasonTimeZoneUnknown}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := w.mapping("mapped", 2, 1, 1, body)
+	rec.Counts = []model.ReasonCount{{Reason: model.ReasonEvidenceUnresolved, N: 1}, {Reason: model.ReasonTimeZoneUnknown, N: 1}}
+	rec.EvidenceCauses = []model.ReasonCount{{Reason: model.ReasonQuoteNotFound, N: 1}}
+	if err := a.s.RecordMapping(a.ctx, pa, rec, body, w.j.fence); err != nil {
+		t.Fatalf("RecordMapping: %v", err)
+	}
+	before := a.snap()
+	for name, m := range map[string]model.PlanMember{"rejected item": w.item("bad"), "invented item": w.item("nope")} {
+		if _, err := a.record(w, w.plan(one(m))); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+	changed := ok
+	changed.Write.Statement = "changed"
+	if _, err := a.record(w, w.plan(one(changed))); err == nil {
+		t.Fatal("a modified member accepted")
+	}
+	a.wantSame(before, "non-members")
+	a.mustRecord(w, w.plan(one(ok)))
+	// a body that does not decode as mapping_body/1 is never a source of units
+	w2 := a.win(2)
+	m2 := w2.item("x")
+	junk := []byte(`{"mapping":"legacy","members":[]}`)
+	jr := w2.mapping("mapped", 1, 1, 0, junk)
+	if err := a.s.RecordMapping(a.ctx, pa, jr, junk, w2.j.fence); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.record(w2, w2.plan(one(m2))); err == nil {
+		t.Fatal("a plan over an undecodable mapping body was accepted")
+	}
 }
 
 // ------------------------------------------------------------------ A02

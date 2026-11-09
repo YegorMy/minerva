@@ -141,3 +141,9 @@ type UnitState struct {
 	Ix             int
 	ApplyID, State string
 }
+
+// LayoutUnits is LayoutMembers over a decoded mapping body: the shared, pure layout used by the
+// executor and by storage. all_rejected is ErrInvalid; an empty body is one unit without members.
+func LayoutUnits(we WorkEpoch, outputSHA string, b MappingBody) ([]ApplyUnit, error) {
+	return nil, nil // P2.3a phase B stub
+}

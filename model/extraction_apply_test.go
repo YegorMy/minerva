@@ -88,3 +88,38 @@ func TestA03a_LayoutMembers(t *testing.T) {
 		t.Errorf("a member of another work epoch must be invalid, got %v", err)
 	}
 }
+
+// D3 layout from a decoded mapping body (phase B).
+func TestA03a_LayoutUnitsFromMappingBody(t *testing.T) {
+	we := WorkEpoch{strings.Repeat("b", 64), 1}
+	sha := strings.Repeat("c", 64)
+	mk := func(outcome string, ms ...PlanMember) MappingBody {
+		b := MappingBody{Version: MappingBodyVersion, Outcome: outcome}
+		for _, m := range ms {
+			b.Members = append(b.Members, MappingMember{Member: m})
+			b.Dispositions = append(b.Dispositions, MappingDisposition{LocalID: m.Key.Local})
+		}
+		if outcome == MappingAllRejected {
+			b.Dispositions = []MappingDisposition{{LocalID: "r", Rejected: true, Reason: ReasonQuoteNotFound}}
+		}
+		return b
+	}
+	ms := []PlanMember{layoutMember(we, "a"), layoutMember(we, "b", "a"), layoutMember(we, "c")}
+	us, err := LayoutUnits(we, sha, mk(MappingMapped, ms...))
+	want, _ := LayoutMembers(we, sha, MappingMapped, ms)
+	if err != nil || len(us) != 2 || fmt.Sprint(us) != fmt.Sprint(want) {
+		t.Fatalf("mapped %+v %v", us, err)
+	}
+	em, err := LayoutUnits(we, sha, mk(MappingEmpty))
+	if err != nil || len(em) != 1 || len(em[0].Members) != 0 {
+		t.Fatalf("empty %+v %v", em, err)
+	}
+	if _, err := LayoutUnits(we, sha, mk(MappingAllRejected)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("all_rejected must be ErrInvalid, got %v", err)
+	}
+	bad := mk(MappingMapped, ms...)
+	bad.Outcome = MappingEmpty // inconsistent body
+	if _, err := LayoutUnits(we, sha, bad); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("an inconsistent body must be ErrInvalid, got %v", err)
+	}
+}
