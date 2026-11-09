@@ -226,3 +226,13 @@ func TestRootHelpDescribesEmbeddingEndpointCalls(t *testing.T) {
 		t.Fatalf("stale root network statement: %s", h)
 	}
 }
+
+func TestExportHelpStatesWrittenFormatVersion(t *testing.T) {
+	var out, stderr bytes.Buffer
+	if err := execute([]string{"export", "--help"}, &out, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "minerva-jsonl v2") || strings.Contains(out.String(), "jsonl v1") {
+		t.Fatalf("export help: %s", out.String())
+	}
+}

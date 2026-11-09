@@ -271,7 +271,8 @@ func verifySchema(ctx context.Context, path string) error {
 	if e = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); e != nil {
 		return e
 	}
-	if v != migrations.Version {
+	// The previous schema (v4) is a supported backup source: Open migrates the staged copy.
+	if v < 4 || v > migrations.Version {
 		return fmt.Errorf("unsupported schema version %d", v)
 	}
 	var n int
