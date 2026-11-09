@@ -53,6 +53,11 @@ type ManifestInputs struct {
 	ExtractConc       int                          `json:"extract_concurrency_per_lane"`
 	ModelSlots        int                          `json:"model_slots"`
 	JudgeConc         int                          `json:"judge_concurrency"`
+	// Mode selects the freeze set the writer requires: "pilot" (stage extract:<profile>) or "dev"
+	// (stage devcheck in every freeze, accounted against the shared devcheck cap). Empty infers it
+	// strictly from the freezes: all devcheck is dev, anything else is held to pilot. Mixed stages
+	// are always refused.
+	Mode string `json:"mode,omitempty"`
 	// Optional overrides of the preliminary caps (nano-USD); zero keeps the pinned values.
 	CapTerra, CapLuna, CapAnswer int64
 }
@@ -266,6 +271,14 @@ func BuildManifest(inputsPath string) (pilot.Manifest, error) {
 	if err := json.Unmarshal(b, &in); err != nil {
 		return pilot.Manifest{}, err
 	}
+	dev := false
+	switch in.Mode {
+	case "", "pilot":
+	case "dev":
+		dev = true
+	default:
+		return pilot.Manifest{}, fmt.Errorf("manifest inputs: mode %q must be \"dev\" or \"pilot\"", in.Mode)
+	}
 	p := func(s string) string { return resolve(inputsPath, s) }
 	var m pilot.Manifest
 	m.Schema, m.Replicates, m.WrapperID = pilot.ManifestSchema, pilot.MainReplicas, pilot.RequestWrapperID
@@ -440,7 +453,27 @@ func BuildManifest(inputsPath string) (pilot.Manifest, error) {
 	}
 	// The freezes and the ledger must agree with what was just declared (same checks the loader
 	// repeats before any call).
-	chk := &Env{M: m, Ledger: artifact.OpenLedger(p(in.Ledger)), FreezePath: map[pilot.Cell]string{}}
+	if in.Mode == "" {
+		// no explicit mode: the freeze set decides, strictly. Every freeze "devcheck" is dev;
+		// anything else is held to pilot, so mixed stages are refused below.
+		n := 0
+		dev = true
+		for _, cs := range m.Cells {
+			if cs.Freeze == nil {
+				continue
+			}
+			n++
+			lf, lerr := extract.LoadFreeze(cs.Freeze.Path)
+			if lerr != nil {
+				return m, lerr
+			}
+			if lf.Stage != "devcheck" {
+				dev = false
+			}
+		}
+		dev = dev && n > 0
+	}
+	chk := &Env{M: m, Dev: dev, Ledger: artifact.OpenLedger(p(in.Ledger)), FreezePath: map[pilot.Cell]string{}}
 	if err := chk.checkLedgerPin(); err != nil {
 		return m, err
 	}
@@ -449,7 +482,7 @@ func BuildManifest(inputsPath string) (pilot.Manifest, error) {
 			continue
 		}
 		chk.FreezePath[cs.Cell] = cs.Freeze.Path
-		if err := chk.checkFreeze(cs.Cell, "extract:"+cs.ExtractorProfile); err != nil {
+		if err := chk.checkFreeze(cs.Cell, chk.stageExtract(cs.ExtractorProfile)); err != nil {
 			return m, err
 		}
 	}
