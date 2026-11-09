@@ -1,8 +1,16 @@
 package report
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
-	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"aluna/minerva/model"
 )
 
 // Report is the report_version 1 document. Every map is keyed by a reason, class or
@@ -132,7 +140,204 @@ type Hole struct {
 	Reason         string `json:"reason,omitempty"`
 }
 
-// BuildReport is a pure function of the snapshot and the meta.
+func invalid(format string, a ...any) error {
+	return fmt.Errorf("report: "+format+": %w", append(a, model.ErrInvalid)...)
+}
+
+func hexSHA(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+
+// saturating subtraction of non-negative amounts from a cap; never below zero.
+func headroom(capv int64, spent ...int64) int64 {
+	rem := capv
+	for _, x := range spent {
+		if x < 0 || x > rem {
+			return 0
+		}
+		rem -= x
+	}
+	return rem
+}
+
+func classOf(c model.OutcomeClass) string {
+	if c == model.OutcomeNone {
+		return "not_started"
+	}
+	return string(c)
+}
+
+// bodyBearing classes have a recorded mapping whose body the counts need.
+func bodyBearing(c model.OutcomeClass) bool {
+	switch c {
+	case model.OutcomeMapped, model.OutcomePartial, model.OutcomeEmpty, model.OutcomeAllRejected:
+		return true
+	}
+	return false
+}
+
+// needsInstall classes are applied by an installation; all_rejected has nothing to install.
+func needsInstall(c model.OutcomeClass) bool {
+	return c == model.OutcomeMapped || c == model.OutcomePartial || c == model.OutcomeEmpty
+}
+
+func add(m map[string]int, k string, n int) {
+	if n != 0 {
+		m[k] += n
+	}
+}
+
+// BuildReport is a pure function of the snapshot and the meta: it reads nothing and carries no
+// source, prompt, output or Statement text. A window whose body is unavailable is a hole with
+// its identity and contributes no distribution; DeclaredFreeze nil leaves the freeze absent.
 func BuildReport(s JobSnapshot, m ReportMeta) (Report, error) {
-	return Report{}, errors.New("report: not implemented")
+	if s.Job.ID == "" {
+		return Report{}, invalid("snapshot has no job")
+	}
+	if s.SchemaVersion <= 0 {
+		return Report{}, invalid("snapshot has no schema version")
+	}
+	if m.Command == "" || m.GeneratedAt.IsZero() {
+		return Report{}, invalid("command and generated_at are required")
+	}
+	var freeze json.RawMessage
+	if m.DeclaredFreeze != nil {
+		raw := bytes.TrimSpace([]byte(*m.DeclaredFreeze))
+		var c bytes.Buffer
+		if len(raw) == 0 || raw[0] != '{' || json.Compact(&c, raw) != nil {
+			return Report{}, invalid("declared freeze must be a JSON object")
+		}
+		freeze = c.Bytes()
+	}
+
+	wins := append([]WindowSnapshot(nil), s.Windows...)
+	sort.SliceStable(wins, func(i, j int) bool {
+		a, b := wins[i].Work, wins[j].Work
+		if a.ConversationID != b.ConversationID {
+			return a.ConversationID < b.ConversationID
+		}
+		if a.Ordinal != b.Ordinal {
+			return a.Ordinal < b.Ordinal
+		}
+		return a.WorkKey < b.WorkKey
+	})
+	seen := map[string]bool{}
+	mappers := map[string]bool{}
+	r := Report{ReportVersion: Version, Command: m.Command, GeneratedAt: m.GeneratedAt.UTC().Format(time.RFC3339), Windows: []WindowRow{}, Holes: []Hole{}}
+	c := &r.Counts
+	c.ByClass = map[string]int{}
+	c.Items = ItemCounts{ByReason: map[string]int{}, ByCause: map[string]int{}, Notes: map[string]int{}}
+	c.EvidenceOutcomes = EvidenceOutcomes{ByCause: map[string]int{}}
+	c.ValidFromPrecision, c.OccurredPrecision = map[string]int{}, map[string]int{}
+
+	for _, w := range wins {
+		if w.Work.WorkKey == "" || seen[w.Work.WorkKey] {
+			return Report{}, invalid("window work keys must be present and unique")
+		}
+		seen[w.Work.WorkKey] = true
+		o := w.Outcome
+		row := WindowRow{WorkKey: w.Work.WorkKey, ConversationID: w.Work.ConversationID, WindowKey: string(w.Work.WindowKey), Epoch: o.Epoch,
+			Class: classOf(o.Class), Reason: string(o.Reason), Cause: string(o.Cause)}
+		if row.Epoch == 0 {
+			row.Epoch = w.Work.CurrentEpoch
+		}
+		if w.Install != nil {
+			row.Install, row.UnitsTotal, row.UnitsCommitted = w.Install.Install, w.Install.UnitsTotal, w.Install.UnitsCommitted
+		}
+		r.Windows = append(r.Windows, row)
+		c.ByClass[row.Class]++
+		if o.MapperID != "" {
+			mappers[o.MapperID] = true
+		}
+		for _, d := range w.Dispositions {
+			if !d.Rejected {
+				c.Items.Accepted++
+				c.EvidenceOutcomes.Resolved++
+				for _, n := range d.Notes {
+					c.Items.Notes[string(n)]++
+				}
+				continue
+			}
+			c.Items.Rejected++
+			c.Items.ByReason[string(d.Reason)]++
+			if d.Cause != "" {
+				c.Items.ByCause[string(d.Cause)]++
+			}
+			if d.Reason == model.ReasonEvidenceUnresolved {
+				c.EvidenceOutcomes.Unresolved++
+				if d.Cause != "" {
+					c.EvidenceOutcomes.ByCause[string(d.Cause)]++
+				}
+			}
+		}
+		if w.Precision != nil {
+			for k, n := range w.Precision.ValidFrom {
+				add(c.ValidFromPrecision, k, n)
+			}
+			for k, n := range w.Precision.OccurredAt {
+				add(c.OccurredPrecision, k, n)
+			}
+		}
+		hole := func(class string) {
+			r.Holes = append(r.Holes, Hole{ConversationID: w.Work.ConversationID, WorkKey: w.Work.WorkKey, Class: class, Reason: string(o.Reason)})
+		}
+		switch {
+		case bodyBearing(o.Class) && w.Precision == nil:
+			c.BodyUnavailable++
+			hole("body_unavailable")
+		case needsInstall(o.Class):
+			if w.Install == nil || !w.Install.Complete {
+				hole("not_applied") // mapped is not applied
+			}
+		case o.Class == model.OutcomeAllRejected:
+		default:
+			hole(row.Class)
+		}
+	}
+	for _, h := range s.Sources {
+		r.Holes = append(r.Holes, Hole{ConversationID: h.ConversationID, WorkKey: h.WorkKey, Class: "source_" + string(h.Status), Reason: string(h.Reason)})
+	}
+	sort.SliceStable(r.Holes, func(i, j int) bool {
+		a, b := r.Holes[i], r.Holes[j]
+		if a.ConversationID != b.ConversationID {
+			return a.ConversationID < b.ConversationID
+		}
+		if a.WorkKey != b.WorkKey {
+			return a.WorkKey < b.WorkKey
+		}
+		return a.Class < b.Class
+	})
+	r.Status = "ok"
+	if len(r.Holes) > 0 {
+		r.Status = "holes"
+	}
+
+	cfg := s.Job.Config
+	ms := make([]string, 0, len(mappers))
+	for id := range mappers {
+		ms = append(ms, id)
+	}
+	sort.Strings(ms)
+	r.Identities = Identities{JobID: s.Job.ID, LedgerID: s.Job.LedgerID, ConfigID: cfg.ID(), MapperID: strings.Join(ms, ","), PriceTableID: s.Job.PriceTableID,
+		RunnerProfileID: cfg.RunnerProfileID, PromptSHA256: cfg.PromptSHA256, SchemaSHA256: cfg.SchemaSHA256,
+		Versions: Versions{Config: cfg.Version, OutputSchema: cfg.OutputSchemaVer, Segmentation: cfg.SegmentationSpec, WireFormat: cfg.WireFormat, VisibleParts: cfg.VisibleParts,
+			Mapping: cfg.MappingVersion, Resolver: cfg.ResolverVersion, ApplyPolicy: cfg.ApplyPolicy, TimePolicy: cfg.TimePolicy, SegmentBytes: cfg.SegmentBytes,
+			RunnerAdapterVer: cfg.RunnerProfile.AdapterVersion},
+		TimeBindingSHA256: cfg.TimeBindingSHA256, SourceNamespace: cfg.SourceNamespace, UserVersion: s.SchemaVersion, Freeze: freeze}
+
+	scope := append([]string(nil), s.Job.Scope...)
+	sort.Strings(scope)
+	sb, _ := json.Marshal(scope)
+	r.Scope = Scope{Space: s.Job.SpaceID, Conversations: scope, ScopeSHA256: hexSHA(sb), Windows: len(r.Windows)}
+
+	t, b := s.Ledger, s.Job.Budget
+	r.Ledger = LedgerReport{SubscriptionCalls: t.SubscriptionCalls, MeteredPico: t.MeteredPicoUSD, UnknownAttempts: t.UnknownAttempts, OpenReservePico: t.OpenReservedPico,
+		UnknownReserve: t.UnknownReservedPico, Limits: Limits{Mode: b.Mode, MaxCalls: b.MaxCalls, MaxMeteredPico: b.MaxMeteredPico, MaxUnknownAttempts: b.MaxUnknownAttempts, MaxCallsPerWork: b.MaxCallsPerWork}}
+	if b.Mode == model.BudgetMetered && b.MaxMeteredPico != nil {
+		h := headroom(*b.MaxMeteredPico, t.MeteredPicoUSD, t.OpenReservedPico, t.UnknownReservedPico)
+		r.Ledger.HeadroomPico = &h
+	}
+	if b.Mode == model.BudgetSubscription && b.MaxCalls != nil {
+		h := headroom(*b.MaxCalls, t.SubscriptionCalls)
+		r.Ledger.HeadroomCalls = &h
+	}
+	return r, nil
 }

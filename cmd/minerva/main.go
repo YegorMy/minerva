@@ -46,6 +46,10 @@ type commandOptions struct {
 	allowHosted, quotes                                         bool
 	configPath, requestPath, captureDir                         string
 	timeout                                                     time.Duration
+	// extract run|status|resume
+	jobID, scopeFile, ledger, priceTable, maxCalls, maxUSD, reportPath string
+	concurrency                                                        int
+	retry, retryStale, enableReplacement                               bool
 }
 
 // commandFlags is shared by parsing and help generation. Flags are defined once.
@@ -89,6 +93,8 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 		} else {
 			f.DurationVar(&o.timeout, "timeout", 0, "deadline per check, e.g. 90s (0: 120s)")
 		}
+	case "extract run", "extract resume", "extract status":
+		extractFlags(name, f, o)
 	case "open":
 		f.StringVar(&o.event, "event", "", "canonical event ID returned by search (required)")
 		f.Int64Var(&o.revision, "revision", 0, "exact revision; 0 selects current")
@@ -129,6 +135,14 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	args = global.Args()
 	if len(args) == 0 {
 		return writeHelp(out, "root")
+	}
+	if args[0] == "extract" {
+		if *data == "" {
+			if *data, err = defaultData(); err != nil {
+				return err
+			}
+		}
+		return runExtract(args[1:], *data, out, errOut, d)
 	}
 	name, rest := args[0], args[1:]
 	if (name == "memory" || name == "index" || name == "evidence" || name == "runner") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
