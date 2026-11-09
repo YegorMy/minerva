@@ -169,6 +169,21 @@ type IndexStore interface {
 //   - R6 Revise. One outer SpaceID and RequestID, one outer receipt; nested writes have no own
 //     request id and no own receipt. Remember requires a RequestID (BeliefWrite.ValidateForRemember).
 type BeliefStore interface {
+	BeliefWriter
+	// OpenMemory returns exactly the requested revision with freshness computed at read time.
+	// Quarantined or tombstoned memory is unavailable and carries no text; another space is
+	// ErrDenied, never unavailable.
+	OpenMemory(ctx context.Context, auth model.Auth, ref model.MemoryRef) (model.MemoryView, error)
+	// Evidence walks the supports of an exact revision breadth-first and deterministically,
+	// bounded by the request budgets, rechecking deletion and access on every page.
+	Evidence(ctx context.Context, auth model.Auth, req model.EvidenceRequest) (model.EvidenceResult, error)
+	// BeliefHistory returns all revisions of a belief in revision order.
+	BeliefHistory(ctx context.Context, auth model.Auth, id string) ([]model.Belief, error)
+}
+
+// BeliefWriter is the canonical write half of BeliefStore (M1a.1b): Remember and Revise. The
+// SQLite store implements this half only; the read half arrives in M1a.1c.
+type BeliefWriter interface {
 	// Remember writes one belief revision with CAS on ExpectedRevision (a CAS failure is a
 	// *model.ConflictError carrying the current head) and idempotency on (principal, RequestID):
 	// the same canonical digest returns the same receipt with Replayed=true, a different one is
@@ -179,15 +194,6 @@ type BeliefStore interface {
 	// must be the current head, otherwise a *model.ConflictError. Writes implicitly acknowledge
 	// this correction. Idempotent on (principal, RequestID) like Remember.
 	Revise(ctx context.Context, auth model.Auth, r model.ReviseRequest) (model.CorrectionReceipt, error)
-	// OpenMemory returns exactly the requested revision with freshness computed at read time.
-	// Quarantined or tombstoned memory is unavailable and carries no text; another space is
-	// ErrDenied, never unavailable.
-	OpenMemory(ctx context.Context, auth model.Auth, ref model.MemoryRef) (model.MemoryView, error)
-	// Evidence walks the supports of an exact revision breadth-first and deterministically,
-	// bounded by the request budgets, rechecking deletion and access on every page.
-	Evidence(ctx context.Context, auth model.Auth, req model.EvidenceRequest) (model.EvidenceResult, error)
-	// BeliefHistory returns all revisions of a belief in revision order.
-	BeliefHistory(ctx context.Context, auth model.Auth, id string) ([]model.Belief, error)
 }
 
 // BeliefIndexSource feeds the belief index (M1a.2). It is separate from IndexStore.

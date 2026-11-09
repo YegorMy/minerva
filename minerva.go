@@ -26,9 +26,10 @@ import (
 )
 
 type Service struct {
-	core   *app.Service
-	gate   policy.Gate
-	engine *retrieval.Engine
+	core    *app.Service
+	gate    policy.Gate
+	engine  *retrieval.Engine
+	beliefs storage.BeliefWriter
 }
 
 var _ retrieval.EvidenceReader = (*Service)(nil)
@@ -149,6 +150,9 @@ func New(repo storage.Repository, search storage.SearchBackend, blobs storage.Bl
 		return nil, err
 	}
 	s := &Service{core: core}
+	if w, ok := repo.(storage.BeliefWriter); ok {
+		s.beliefs = w
+	}
 	if store, ok := repo.(storage.IndexStore); ok {
 		s.engine = retrieval.New(store, s, nil)
 	}
@@ -274,6 +278,31 @@ func (s *Service) SearchSources(ctx context.Context, auth model.Auth, q model.Se
 func (s *Service) WriteMemory(ctx context.Context, auth model.Auth, w model.MemoryWrite) (model.Memory, error) {
 	return s.core.Write(ctx, auth, w)
 }
+
+// Remember writes one belief revision (policy MemoryWrite). See storage.BeliefWriter for the
+// idempotency, CAS and correction-guard contract: a write overlapping an unacknowledged
+// correction is stored as candidate and the receipt's ForcedCandidate names the corrections.
+func (s *Service) Remember(ctx context.Context, auth model.Auth, w model.BeliefWrite) (model.BeliefReceipt, error) {
+	if s.beliefs == nil {
+		return model.BeliefReceipt{}, fmt.Errorf("belief store unavailable: %w", model.ErrInvalid)
+	}
+	if err := policy.Authorize(ctx, s.gate, policy.Request{Auth: auth, Operation: policy.MemoryWrite, SpaceID: w.SpaceID, ObjectID: w.ID}); err != nil {
+		return model.BeliefReceipt{}, err
+	}
+	return s.beliefs.Remember(ctx, auth, w)
+}
+
+// Revise stores an immutable correction and its writes atomically (policy MemoryWrite).
+func (s *Service) Revise(ctx context.Context, auth model.Auth, r model.ReviseRequest) (model.CorrectionReceipt, error) {
+	if s.beliefs == nil {
+		return model.CorrectionReceipt{}, fmt.Errorf("belief store unavailable: %w", model.ErrInvalid)
+	}
+	if err := policy.Authorize(ctx, s.gate, policy.Request{Auth: auth, Operation: policy.MemoryWrite, SpaceID: r.SpaceID}); err != nil {
+		return model.CorrectionReceipt{}, err
+	}
+	return s.beliefs.Revise(ctx, auth, r)
+}
+
 func (s *Service) MemoryHistory(ctx context.Context, auth model.Auth, id string) ([]model.Memory, error) {
 	return s.core.Repo.MemoryHistory(ctx, auth, id)
 }

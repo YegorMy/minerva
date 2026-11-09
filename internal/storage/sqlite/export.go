@@ -24,6 +24,7 @@ type exportRecord struct {
 	RawBase64     string              `json:"raw_base64,omitempty"`
 	PartRawBase64 string              `json:"part_raw_base64,omitempty"`
 	Belief        *model.Belief       `json:"belief,omitempty"`
+	Correction    *model.Correction   `json:"correction,omitempty"`
 }
 
 // Export writes a portable, versioned JSONL package for one authorized space.
@@ -89,7 +90,7 @@ func (s *Store) Export(ctx context.Context, auth model.Auth, space, destination 
 		}
 		return w.WriteByte('\n')
 	}
-	manifest := map[string]any{"type": "manifest", "format": "minerva-jsonl", "version": 2, "space_id": space, "raw_artifact_blobs_included": false, "reconstruction_limitations": []string{"Original SQLite database state, import metadata, and raw source artifact blobs are not included.", "Use a verified backup for complete custody."}}
+	manifest := map[string]any{"type": "manifest", "format": "minerva-jsonl", "version": 3, "space_id": space, "raw_artifact_blobs_included": false, "reconstruction_limitations": []string{"Original SQLite database state, import metadata, and raw source artifact blobs are not included.", "Use a verified backup for complete custody."}}
 	if err = write(manifest); err != nil {
 		return err
 	}
@@ -153,81 +154,91 @@ func (s *Store) Export(ctx context.Context, auth model.Auth, space, destination 
 		return err
 	}
 
-	// Stream and authorize every provenance ref in a single pass before any
-	// memory body can be emitted. No nested query runs while Rows owns the sole
-	// SQLite connection, and no corpus-sized IDs/ref arrays are built.
-	refs, err := s.db.QueryContext(ctx, `SELECT DISTINCT i.id,mr.event_id,CASE WHEN c.space_id=? AND c.deleted=0 AND e.deleted=0 AND NOT EXISTS(SELECT 1 FROM tombstones t WHERE t.kind='event' AND t.id=e.id) THEN 1 ELSE 0 END FROM beliefs i JOIN belief_evidence mr ON mr.belief_id=i.id LEFT JOIN events e ON e.id=mr.event_id LEFT JOIN conversations c ON c.id=e.conversation_id WHERE i.space_id=? AND i.quarantined=0 ORDER BY i.id,mr.event_id`, space, space)
-	if err != nil {
-		return err
-	}
-	for refs.Next() {
-		if err = ctx.Err(); err != nil {
-			refs.Close()
+	// Beliefs and corrections are released only after the full transitive root closure of each
+	// (R1) was verified: complete within the bound, every root present and readable. A denied or
+	// deleted root fails the export and nothing is published; the stage is discarded. Pages are
+	// read fully before the per-object checks run because the store has one connection.
+	last := ""
+	for {
+		ids, err := s.pageIDs(ctx, `SELECT id FROM beliefs WHERE space_id=? AND quarantined=0 AND id>? ORDER BY id LIMIT 100`, space, last)
+		if err != nil {
 			return err
 		}
-		var memoryID, eventID string
-		var live int
-		if err = refs.Scan(&memoryID, &eventID, &live); err != nil {
-			refs.Close()
-			return err
+		if len(ids) == 0 {
+			break
 		}
-		if err = s.authorize(ctx, auth, space, policy.MemoryHistory, memoryID); err != nil {
-			refs.Close()
-			return err
-		}
-		if live == 0 {
-			refs.Close()
-			return model.ErrDeleted
-		}
-		if err = s.authorize(ctx, auth, space, policy.SourceRead, eventID); err != nil {
-			refs.Close()
-			return err
-		}
-	}
-	err = refs.Err()
-	refs.Close()
-	if err != nil {
-		return err
-	}
-
-	memories, err := s.db.QueryContext(ctx, `SELECT mr.belief_id,mr.revision,mr.body FROM belief_revisions mr JOIN beliefs i ON i.id=mr.belief_id WHERE i.space_id=? AND i.quarantined=0 ORDER BY mr.belief_id,mr.revision`, space)
-	if err != nil {
-		return err
-	}
-	var lastMemory string
-	for memories.Next() {
-		if err = ctx.Err(); err != nil {
-			memories.Close()
-			return err
-		}
-		var id string
-		var rev int64
-		var body []byte
-		if err = memories.Scan(&id, &rev, &body); err != nil {
-			memories.Close()
-			return err
-		}
-		if id != lastMemory {
-			if err = s.authorize(ctx, auth, space, policy.MemoryHistory, id); err != nil {
-				memories.Close()
+		for _, id := range ids {
+			if err = ctx.Err(); err != nil {
 				return err
 			}
-			lastMemory = id
+			if err = s.authorize(ctx, auth, space, policy.MemoryHistory, id); err != nil {
+				return err
+			}
+			if err = s.authorizeBeliefRoots(ctx, s.db, auth, id); err != nil {
+				return err
+			}
+			rows, err := s.db.QueryContext(ctx, `SELECT body FROM belief_revisions WHERE belief_id=? ORDER BY revision`, id)
+			if err != nil {
+				return err
+			}
+			var bodies [][]byte
+			for rows.Next() {
+				var body []byte
+				if err = rows.Scan(&body); err != nil {
+					rows.Close()
+					return err
+				}
+				bodies = append(bodies, body)
+			}
+			err = rows.Err()
+			rows.Close()
+			if err != nil {
+				return err
+			}
+			for _, body := range bodies {
+				var m model.Belief
+				if err = json.Unmarshal(body, &m); err != nil {
+					return err
+				}
+				if err = write(exportRecord{Type: "belief_revision", Belief: &m}); err != nil {
+					return err
+				}
+			}
 		}
-		var m model.Belief
-		if err = json.Unmarshal(body, &m); err != nil {
-			memories.Close()
-			return err
-		}
-		if err = write(exportRecord{Type: "belief_revision", Belief: &m}); err != nil {
-			memories.Close()
-			return err
-		}
+		last = ids[len(ids)-1]
 	}
-	err = memories.Err()
-	memories.Close()
-	if err != nil {
-		return err
+	last = ""
+	for {
+		ids, err := s.pageIDs(ctx, `SELECT id FROM corrections WHERE space_id=? AND quarantined=0 AND id>? ORDER BY id LIMIT 100`, space, last)
+		if err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			break
+		}
+		for _, id := range ids {
+			if err = ctx.Err(); err != nil {
+				return err
+			}
+			if err = s.authorize(ctx, auth, space, policy.MemoryHistory, id); err != nil {
+				return err
+			}
+			if err = s.authorizeCorrectionRoots(ctx, s.db, auth, id); err != nil {
+				return err
+			}
+			var body []byte
+			if err = s.db.QueryRowContext(ctx, `SELECT body FROM corrections WHERE id=?`, id).Scan(&body); err != nil {
+				return err
+			}
+			var c model.Correction
+			if err = json.Unmarshal(body, &c); err != nil {
+				return err
+			}
+			if err = write(exportRecord{Type: "correction", Correction: &c}); err != nil {
+				return err
+			}
+		}
+		last = ids[len(ids)-1]
 	}
 	if err = ctx.Err(); err != nil {
 		return err
@@ -259,4 +270,22 @@ func (s *Store) Export(ctx context.Context, auth model.Auth, space, destination 
 		return err
 	}
 	return nil
+}
+
+// pageIDs runs a keyset page query (space, after) and returns all IDs, with the rows closed.
+func (s *Store) pageIDs(ctx context.Context, q, space, after string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, q, space, after)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }

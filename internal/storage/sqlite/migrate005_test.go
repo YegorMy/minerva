@@ -199,7 +199,7 @@ func TestMigrationV4FixtureToV5(t *testing.T) {
 			t.Fatal(err)
 		}
 		data, _ := os.ReadFile(dst)
-		if !strings.Contains(string(data), `"type":"belief_revision"`) || strings.Contains(string(data), `"memory_revision"`) || strings.Contains(string(data), "secret") || !strings.Contains(string(data), `"version":2`) {
+		if !strings.Contains(string(data), `"type":"belief_revision"`) || strings.Contains(string(data), `"memory_revision"`) || strings.Contains(string(data), "secret") || !strings.Contains(string(data), `"version":3`) {
 			t.Fatalf("export shape: %.300s", data)
 		}
 		// Replay of an already-applied journal must not move watermarks again.

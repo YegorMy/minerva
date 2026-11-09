@@ -196,6 +196,19 @@ func (s *Store) applyDeletion(ctx context.Context, e deletionEntry) error {
 			return err
 		}
 	}
+	// A correction whose target beliefs are affected (their transitive roots hit the deleted
+	// events, so they are in e.Memories) loses its text too, even without anchors. Guard rows stay
+	// in force.
+	for _, id := range e.Memories {
+		res, err := tx.ExecContext(ctx, `UPDATE corrections SET quarantined=1, body='{}' WHERE quarantined=0 AND id IN
+ (SELECT correction_id FROM correction_targets WHERE belief_id=?)`, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			beliefsChanged = true
+		}
+	}
 	// A correction anchored on a denied event loses its text; its guard rows stay in force.
 	for _, id := range e.Events {
 		res, err := tx.ExecContext(ctx, `UPDATE corrections SET quarantined=1, body='{}' WHERE quarantined=0 AND id IN

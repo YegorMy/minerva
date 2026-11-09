@@ -86,7 +86,7 @@ func (s *Store) WriteMemory(ctx context.Context, auth model.Auth, w model.Memory
 		if quarantined != 0 {
 			return m, model.ErrDeleted
 		}
-		if err := s.authorizeMemorySources(ctx, tx, auth, id); err != nil {
+		if err := s.authorizeBeliefRoots(ctx, tx, auth, id); err != nil {
 			return m, err
 		}
 		return decodeLegacyBody(body)
@@ -145,7 +145,24 @@ func (s *Store) WriteMemory(ctx context.Context, auth model.Auth, w model.Memory
 			return m, err
 		}
 	}
-	m = model.Memory{ID: id, SpaceID: w.SpaceID, Revision: rev, Kind: w.Kind, Status: w.Status, Statement: w.Statement, Refs: w.Refs, Author: auth.Principal, Reason: w.Reason, RecordedAt: time.Now().UTC()}
+	// The legacy path runs the same correction guard as Remember. It cannot acknowledge a
+	// correction, so an overlapping write is stored as candidate and the returned Memory.Status
+	// says so (ForcedCandidate has no legacy field; Status is the signal). A terminal request
+	// (superseded, archived) under an overlap is refused with ErrConflict.
+	roots := make([]model.EvidenceRef, len(w.Refs))
+	for i := range w.Refs {
+		ref := w.Refs[i]
+		roots[i] = model.EvidenceRef{Event: &ref}
+	}
+	overlaps, err := guardOverlaps(ctx, tx, w.SpaceID, roots, nil)
+	if err != nil {
+		return m, err
+	}
+	status, _, err := applyGuard(w.Status, overlaps, true)
+	if err != nil {
+		return m, err
+	}
+	m = model.Memory{ID: id, SpaceID: w.SpaceID, Revision: rev, Kind: w.Kind, Status: status, Statement: w.Statement, Refs: w.Refs, Author: auth.Principal, Reason: w.Reason, RecordedAt: time.Now().UTC()}
 	body, err := json.Marshal(legacyBeliefBody(m))
 	if err != nil {
 		return m, err
@@ -213,7 +230,7 @@ func (s *Store) MemoryHistory(ctx context.Context, auth model.Auth, id string) (
 	if quarantined != 0 {
 		return nil, model.ErrDeleted
 	}
-	if err := s.authorizeMemorySources(ctx, s.db, auth, id); err != nil {
+	if err := s.authorizeBeliefRoots(ctx, s.db, auth, id); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, "SELECT body FROM belief_revisions WHERE belief_id=? ORDER BY revision LIMIT 1001", id)
@@ -237,33 +254,4 @@ func (s *Store) MemoryHistory(ctx context.Context, auth model.Auth, id string) (
 		result = append(result, m)
 	}
 	return result, rows.Err()
-}
-
-type referenceReader interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}
-
-// Derived content retains the current protection of every recorded source root,
-// including roots in earlier revisions. Explicit declassification is not in v0.
-func (s *Store) authorizeMemorySources(ctx context.Context, q referenceReader, auth model.Auth, id string) error {
-	rows, err := q.QueryContext(ctx, `SELECT DISTINCT r.event_id,c.space_id,e.deleted FROM belief_evidence r
- JOIN events e ON e.id=r.event_id JOIN conversations c ON c.id=e.conversation_id WHERE r.belief_id=?`, id)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var event, space string
-		var deleted int
-		if err := rows.Scan(&event, &space, &deleted); err != nil {
-			return err
-		}
-		if deleted != 0 {
-			return model.ErrDeleted
-		}
-		if err := s.authorize(ctx, auth, space, policy.SourceRead, event); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
 }
