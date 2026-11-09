@@ -67,11 +67,28 @@ func Verify(ctx context.Context, req VerifyRequest) (VerifyReport, error) {
 	// the store holds no off-path event: every event of a scoped conversation is on its path.
 	want := m.Counts
 	want.OffPathSkipped = 0
-	var all int
-	if err := sr.db.QueryRowContext(ctx, "SELECT count(*) FROM events").Scan(&all); err != nil {
-		return rep, err
+	// closed form of the copied source tables: exact counts, placeholders without blob reference
+	// or deletion flag. Service, job, belief and extraction rows of an execution copy are not
+	// part of this equality.
+	for q, n := range map[string]int{
+		"SELECT count(*) FROM events":                                 want.Events,
+		"SELECT count(*) FROM event_revisions":                        want.Events,
+		"SELECT count(*) FROM occurrences":                            want.Occurrences,
+		"SELECT count(*) FROM conversations":                          want.Conversations,
+		"SELECT count(*) FROM artifacts":                              want.Artifacts,
+		"SELECT count(*) FROM artifacts WHERE blob<>'' OR deleted<>0": 0,
+		"SELECT count(*) FROM events WHERE deleted<>0":                0,
+		"SELECT count(*) FROM conversations WHERE deleted<>0":         0,
+	} {
+		var got int
+		if err := sr.db.QueryRowContext(ctx, q).Scan(&got); err != nil {
+			return rep, err
+		}
+		if got != n {
+			return rep, refuse("counts_mismatch")
+		}
 	}
-	if sc.Counts != want || all != want.Events || sc.Space != m.SpaceID || sc.Provider != m.Provider || sc.Origin != m.Origin || !reflect.DeepEqual(sc.Entries, m.PerConversation) {
+	if sc.Counts != want || sc.Space != m.SpaceID || sc.Provider != m.Provider || sc.Origin != m.Origin || !reflect.DeepEqual(sc.Entries, m.PerConversation) {
 		return rep, refuse("counts_mismatch")
 	}
 	if req.SnapshotPath != "" {
