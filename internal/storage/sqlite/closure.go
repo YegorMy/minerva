@@ -121,25 +121,44 @@ func beliefClosure(ctx context.Context, q querier, seeds ...string) (closure, er
 		if err != nil {
 			return c, err
 		}
-		rows, err = q.QueryContext(ctx, "SELECT DISTINCT premise_id FROM belief_premises WHERE belief_id=? AND premise_kind='belief'", id)
+		rows, err = q.QueryContext(ctx, "SELECT DISTINCT premise_id,premise_revision FROM belief_premises WHERE belief_id=? AND premise_kind='belief'", id)
 		if err != nil {
 			return c, err
 		}
+		var exact []memNode
 		for rows.Next() {
-			var p string
-			if err := rows.Scan(&p); err != nil {
+			var p memNode
+			if err := rows.Scan(&p.id, &p.rev); err != nil {
 				rows.Close()
 				return c, err
 			}
-			queue = append(queue, p)
+			exact = append(exact, p)
 		}
 		err = rows.Err()
 		rows.Close()
 		if err != nil {
 			return c, err
 		}
+		for _, p := range exact {
+			// The exact premise revision must exist; the belief ID or head alone is not enough.
+			ok, err := beliefRevisionExists(ctx, q, p.id, p.rev)
+			if err != nil {
+				return c, err
+			}
+			if !ok {
+				c.Missing = true
+			}
+			queue = append(queue, p.id)
+		}
 	}
 	return c, nil
+}
+
+// beliefRevisionExists reports whether the exact revision row of a belief exists.
+func beliefRevisionExists(ctx context.Context, q querier, id string, rev int64) (bool, error) {
+	var n int
+	err := q.QueryRowContext(ctx, "SELECT count(*) FROM belief_revisions WHERE belief_id=? AND revision=?", id, rev).Scan(&n)
+	return n > 0, err
 }
 
 // correctionClosure returns the roots a correction is protected by: its stored guard rows plus
@@ -211,6 +230,13 @@ func eventOf(e model.EvidenceRef) string {
 	return e.Event.EventID
 }
 
+func revOf(e model.EvidenceRef) int64 {
+	if e.Span != nil {
+		return e.Span.Revision
+	}
+	return e.Event.Revision
+}
+
 type eventInfo struct {
 	space   string
 	current int64
@@ -229,7 +255,7 @@ func eventStateQ(ctx context.Context, q querier, eventID string) (eventInfo, err
 }
 
 // rootsAccess releases a root set only if the caller may read every root event. Denial wins over
-// deletion; a deleted or missing root is ErrDeleted.
+// deletion; a deleted or missing root, or a missing exact (event, revision), is ErrDeleted.
 func (s *Store) rootsAccess(ctx context.Context, q querier, auth model.Auth, roots []model.EvidenceRef) error {
 	events := map[string]bool{}
 	for _, r := range roots {
@@ -256,6 +282,22 @@ func (s *Store) rootsAccess(ctx context.Context, q querier, auth model.Auth, roo
 	}
 	for _, id := range ids {
 		if i := infos[id]; i == nil || i.deleted {
+			return model.ErrDeleted
+		}
+	}
+	// Exact revisions: the event ID alone is not the root; the named revision row must exist.
+	exact := map[[2]any]bool{}
+	for _, r := range roots {
+		id, rev := eventOf(r), revOf(r)
+		if exact[[2]any{id, rev}] {
+			continue
+		}
+		exact[[2]any{id, rev}] = true
+		var n int
+		if err := q.QueryRowContext(ctx, "SELECT count(*) FROM event_revisions WHERE event_id=? AND revision=?", id, rev).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
 			return model.ErrDeleted
 		}
 	}

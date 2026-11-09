@@ -67,7 +67,9 @@ func (s *Store) Evidence(ctx context.Context, auth model.Auth, req model.Evidenc
 		return zero, fmt.Errorf("evidence cursor beyond the walk: %w", model.ErrInvalid)
 	}
 	res := model.EvidenceResult{Ref: n.Ref, Items: []model.EvidenceItem{}}
-	m := &evidenceMaterializer{s: s, q: tx, auth: auth, space: a.space, events: map[string]*eventView{}}
+	// The protectRef decision covers the whole response: a closed belief (quarantined, a root
+	// deleted, a revision missing) yields markers only, never text or metadata from live sources.
+	m := &evidenceMaterializer{s: s, q: tx, auth: auth, space: a.space, events: map[string]*eventView{}, closed: a.fresh == model.FreshnessUnavailable}
 	bytes := 0
 	for i := offset; i < len(plan.items); i++ {
 		if len(res.Items) == n.MaxItems {
@@ -222,6 +224,7 @@ type evidenceMaterializer struct {
 	auth   model.Auth
 	space  string
 	events map[string]*eventView
+	closed bool // the requested belief is unavailable: every item is an Unavailable marker
 }
 
 // loadEvent classifies one source event for the caller: missing, denied, deleted, or readable
@@ -280,6 +283,19 @@ func (m *evidenceMaterializer) loadEvent(ctx context.Context, id string, rev int
 
 func (m *evidenceMaterializer) item(ctx context.Context, p planItem) (model.EvidenceItem, error) {
 	it := model.EvidenceItem{Role: p.role, Depth: p.depth, Via: p.via, Premise: p.premise}
+	if m.closed {
+		if p.ev != nil {
+			if p.ev.Span != nil {
+				sp := *p.ev.Span
+				it.Span = &sp
+			} else {
+				se := *p.ev.Event
+				it.Event = &se
+			}
+		}
+		it.Unavailable = "deleted"
+		return it, nil
+	}
 	if p.premise != nil {
 		var quarantined int
 		err := m.q.QueryRowContext(ctx, "SELECT quarantined FROM beliefs WHERE id=?", p.premise.ID).Scan(&quarantined)
@@ -290,6 +306,14 @@ func (m *evidenceMaterializer) item(ctx context.Context, p planItem) (model.Evid
 			return it, err
 		case quarantined != 0:
 			it.Unavailable = "deleted"
+		default:
+			ok, err := beliefRevisionExists(ctx, m.q, p.premise.ID, p.premise.Revision)
+			if err != nil {
+				return it, err
+			}
+			if !ok {
+				it.Unavailable = "missing"
+			}
 		}
 		return it, nil
 	}

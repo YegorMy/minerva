@@ -59,6 +59,9 @@ func buildV4Fixture(t *testing.T) *v4Fixture {
 	exec(`INSERT INTO events(id,conversation_id,current_revision) VALUES('ev-live','conv',1)`)
 	exec(`INSERT INTO events(id,conversation_id,current_revision,deleted) VALUES('ev-gone','conv',1,1)`)
 	exec(`INSERT INTO event_revisions(event_id,revision,artifact_id,digest,body,raw,part_raw) VALUES('ev-live',1,'art-live','d','{}',X'','[]')`)
+	for i := 2; i <= 70; i++ { // the "big" item below references ev-live@1..70: every exact revision is real
+		exec(`INSERT INTO event_revisions(event_id,revision,artifact_id,digest,body,raw,part_raw) VALUES('ev-live',?,'art-live','d','{}',X'','[]')`, i)
+	}
 	exec(`INSERT INTO tombstones(kind,id,space_id) VALUES('artifact','art-gone','sp'),('event','ev-gone','sp')`)
 	exec(`UPDATE artifacts SET deleted=1 WHERE id='art-gone'`)
 

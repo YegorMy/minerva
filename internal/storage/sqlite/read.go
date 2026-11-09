@@ -262,6 +262,13 @@ func walkPremises(ctx context.Context, q querier, ref model.MemoryRef, maxNodes 
 			var head int64
 			var quarantined int
 			err := q.QueryRowContext(ctx, "SELECT current_revision,quarantined FROM beliefs WHERE id=?", p.id).Scan(&head, &quarantined)
+			if err == nil {
+				var ok bool
+				if ok, err = beliefRevisionExists(ctx, q, p.id, p.rev); err == nil && !ok {
+					w.unavailable = true // the exact premise revision is gone: never current
+					return w, nil
+				}
+			}
 			if errors.Is(err, sql.ErrNoRows) {
 				w.unavailable = true
 				return w, nil
@@ -326,7 +333,7 @@ func (s *Store) OpenMemory(ctx context.Context, auth model.Auth, ref model.Memor
 			return model.MemoryView{Head: 1, Freshness: model.FreshnessUnavailable, Reasons: []string{model.ReasonQuarantined}}, nil
 		}
 		view.Correction = &c
-		view.CanDrillDown = len(c.Anchors)+len(c.Targets) > 0
+		view.CanDrillDown = false // Evidence supports beliefs only in this slice
 		return view, nil
 	}
 	var body []byte
@@ -370,8 +377,7 @@ func (s *Store) OpenMemory(ctx context.Context, auth model.Auth, ref model.Memor
 // revision bodies returned, in revision order.
 func (s *Store) historyBodies(ctx context.Context, q querier, auth model.Auth, id string, limit int) ([][]byte, error) {
 	var space string
-	var quarantined int
-	err := q.QueryRowContext(ctx, "SELECT space_id,quarantined FROM beliefs WHERE id=?", id).Scan(&space, &quarantined)
+	err := q.QueryRowContext(ctx, "SELECT space_id FROM beliefs WHERE id=?", id).Scan(&space)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, missingFor(auth)
 	}
@@ -381,9 +387,8 @@ func (s *Store) historyBodies(ctx context.Context, q querier, auth model.Auth, i
 	if err := s.authorize(ctx, auth, space, policy.MemoryHistory, id); err != nil {
 		return nil, err
 	}
-	if quarantined != 0 {
-		return nil, model.ErrDeleted
-	}
+	// Quarantine is decided inside the closure after root access, so a denied root wins over a
+	// deleted belief exactly as in OpenMemory.
 	if err := s.authorizeBeliefRoots(ctx, q, auth, id); err != nil {
 		return nil, err
 	}

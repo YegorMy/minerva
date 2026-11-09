@@ -716,13 +716,16 @@ type MemoryCheck struct {
 // MemoryView is the exact requested revision plus its freshness. For unavailable memory
 // no text is returned.
 type MemoryView struct {
-	Belief       *Belief     `json:"belief,omitempty"`
-	Correction   *Correction `json:"correction,omitempty"`
-	Head         int64       `json:"head"`
-	Freshness    Freshness   `json:"freshness"`
-	Reasons      []string    `json:"reasons,omitempty"`
-	Corrections  []MemoryRef `json:"corrections,omitempty"` // corrections aimed at any revision of this belief
-	CanDrillDown bool        `json:"can_drill_down"`
+	Belief      *Belief     `json:"belief,omitempty"`
+	Correction  *Correction `json:"correction,omitempty"`
+	Head        int64       `json:"head"`
+	Freshness   Freshness   `json:"freshness"`
+	Reasons     []string    `json:"reasons,omitempty"`
+	Corrections []MemoryRef `json:"corrections,omitempty"` // corrections aimed at any revision of this belief
+	// CanDrillDown is true only when Evidence(Ref) is supported and has something to show. Evidence
+	// of a correction ref is not supported in this slice (ErrInvalid), so a correction is never
+	// drillable.
+	CanDrillDown bool `json:"can_drill_down"`
 }
 
 // Evidence request defaults and maxima.
@@ -746,7 +749,10 @@ const (
 	TruncatedOversizedQuote = "oversized_quote" // one quote exceeds MaxBytes; never truncated; no cursor
 )
 
-// EvidenceRequest pages the deterministic BFS from an exact revision to its roots.
+// EvidenceRequest pages the deterministic BFS from an exact revision to its roots. Only belief
+// refs are supported in this slice; a correction ref is ErrInvalid. For a belief that is closed
+// (quarantined, a root deleted or a revision missing) the items carry Unavailable markers only,
+// never a quote, actor, time or context.
 //
 // A Cursor is bound to the authenticated principal, the space, Ref, MaxDepth and
 // EvidenceTraversalVersion ("bfs/1"); any mismatch is ErrInvalid. Deletion and access are
