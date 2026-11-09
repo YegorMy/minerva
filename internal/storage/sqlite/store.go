@@ -32,6 +32,10 @@ type Store struct {
 	quarantined bool
 	gate        policy.Gate
 	freshness   model.FreshnessBudget
+	// Test seams of the jobs core: an error from faultBeforeCommit rolls the transaction back;
+	// an error from faultAfterCommit is returned after a successful commit (lost reply).
+	faultBeforeCommit func(op string) error
+	faultAfterCommit  func(op string) error
 }
 
 func Open(ctx context.Context, root string, blobs app.BlobStore, gates ...policy.Gate) (_ *Store, err error) {
