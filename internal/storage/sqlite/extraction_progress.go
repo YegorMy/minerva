@@ -122,19 +122,33 @@ func (s *Store) MarkSourceStatus(ctx context.Context, auth model.Auth, space, co
 				return reasoned(model.ErrConflict, model.ReasonSourceUnproven)
 			}
 		}
+		if st == model.ReadOK {
+			// Only RecordObserved confirms a probe: a status-only ok has no recorded manifest to match,
+			// so the stored probe is left alone and the next scan still reports what it finds.
+			if _, err := c.ExecContext(ctx, `INSERT INTO extraction_progress(space_id,principal,conversation_id,source_status,status_seq) VALUES(?,?,?,?,?)
+ ON CONFLICT(space_id,principal,conversation_id) DO UPDATE SET source_status=excluded.source_status,status_seq=excluded.status_seq`,
+				space, auth.Principal, conversationID, string(st), observedSeq); err != nil {
+				return err
+			}
+			return raiseSeqFloorTx(ctx, c, space, auth.Principal, observedSeq)
+		}
 		pr, _, err := s.probeNowTx(ctx, c, auth, space, conversationID)
 		if err != nil {
 			return err
 		}
-		pstatus, preason := pr.Status, pr.Reason
+		psha, pstatus, preason := pr.SHA, pr.Status, pr.Reason
 		if st == model.ReadUnavailable && pr.Status != model.ReadUnavailable {
 			// an uncertain read: the next successful probe of the very same bytes must be Changed
 			pstatus, preason = model.ReadUnavailable, reason
+		} else if st != model.ReadUnavailable && pr.Status != st {
+			// the gate or source moved between the proof and this probe: the accepted status was never
+			// observed with this signal, so it must not be acknowledged
+			psha, pstatus, preason = "unobserved", model.ReadUnavailable, reason
 		}
 		if _, err := c.ExecContext(ctx, `INSERT INTO extraction_progress(space_id,principal,conversation_id,source_status,last_probe_sha,last_probe_status,last_probe_reason,status_seq) VALUES(?,?,?,?,?,?,?,?)
  ON CONFLICT(space_id,principal,conversation_id) DO UPDATE SET source_status=excluded.source_status,last_probe_sha=excluded.last_probe_sha,
  last_probe_status=excluded.last_probe_status,last_probe_reason=excluded.last_probe_reason,status_seq=excluded.status_seq`,
-			space, auth.Principal, conversationID, string(st), pr.SHA, string(pstatus), string(preason), observedSeq); err != nil {
+			space, auth.Principal, conversationID, string(st), psha, string(pstatus), string(preason), observedSeq); err != nil {
 			return err
 		}
 		return raiseSeqFloorTx(ctx, c, space, auth.Principal, observedSeq)

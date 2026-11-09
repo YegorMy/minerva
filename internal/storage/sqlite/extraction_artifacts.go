@@ -274,6 +274,15 @@ func (s *Store) readArtifactTx(ctx context.Context, c querier, auth model.Auth, 
 			if err := s.authorize(ctx, auth, chosen.space, policy.SourceRead, d.ID); err != nil {
 				return err
 			}
+			// the conversation gate guards every body that carries its text, not only the event gate
+			var convID string
+			if err := c.QueryRowContext(ctx, "SELECT conversation_id FROM events WHERE id=?", d.ID).Scan(&convID); err == nil {
+				if err := s.authorize(ctx, auth, chosen.space, policy.SourceRead, convID); err != nil {
+					return err
+				}
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
 			st, err := srcEventState(ctx, c, d.ID)
 			if err != nil || st.Deleted {
 				return model.ErrDeleted

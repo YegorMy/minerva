@@ -409,7 +409,16 @@ func TestE05ForgedCaptureIsRefused(t *testing.T) {
 		req.Window.Slices = append([]model.WindowSlice(nil), c.req.Window.Slices...)
 		mut(&req)
 		reseal(c.cr.M, c.cfg, &req, 0)
+		// a real work and guard that match the forged identities, so the refusal has to come from the
+		// server-side render and not from an earlier WorkKey/WindowKey mismatch
+		we := f.newWork(pa, c.rec, "sc", req.Window)
+		req.WorkEpoch, req.Guard.WorkKey, req.Guard.Epoch = we, we.WorkKey, we.Epoch
 		_, err := f.s.CaptureWindow(f.ctx, pa, c.rec.ID, req)
+		defer func() {
+			if f.count("SELECT count(*) FROM extraction_captures WHERE work_key=?", we.WorkKey) != 0 || f.str("SELECT guard_sha FROM extraction_epochs WHERE work_key=? AND epoch=?", we.WorkKey, we.Epoch) != "" {
+				t.Errorf("%s: refused capture left state", name)
+			}
+		}()
 		if reason == "" {
 			if !errors.Is(err, model.ErrInvalid) && !errors.Is(err, model.ErrDenied) && !errors.Is(err, model.ErrConflict) {
 				t.Fatalf("%s: %v", name, err)

@@ -300,6 +300,16 @@ func (s *Store) readSourceTx(ctx context.Context, c querier, auth model.Auth, sp
 func (s *Store) walkPath(ctx context.Context, c querier, auth model.Auth, conv convRow) ([]pathEvent, model.ReadStatus, model.ReasonCode, error) {
 	var rev []pathEvent
 	seen := map[string]bool{}
+	if conv.Leaf == "" {
+		// an unknown leaf is not proof of an empty path
+		var n int
+		if err := c.QueryRowContext(ctx, "SELECT count(*) FROM events WHERE conversation_id=?", conv.ID).Scan(&n); err != nil {
+			return nil, "", "", err
+		}
+		if n > 0 {
+			return nil, model.ReadUnavailable, model.ReasonSourceIncomplete, nil
+		}
+	}
 	for id := conv.Leaf; id != ""; {
 		if seen[id] {
 			return nil, model.ReadUnavailable, model.ReasonSourceIncomplete, nil
@@ -378,6 +388,9 @@ func (s *Store) ReadSlice(ctx context.Context, auth model.Auth, sl model.WindowS
 			return missingFor(auth)
 		}
 		if err != nil {
+			return err
+		}
+		if err := s.authorize(ctx, auth, space, policy.SourceRead, convID); err != nil {
 			return err
 		}
 		if err := s.authorize(ctx, auth, space, policy.SourceRead, sl.EventID); err != nil {
