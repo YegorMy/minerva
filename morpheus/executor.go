@@ -685,10 +685,12 @@ func unacceptedRefusal(disp model.ReasonCode) (RunResult, error) {
 	return refusal(model.ErrConflict, model.ReasonLeaseLost) // late_unselected: the claim was taken over
 }
 
-// provenNoCall is the Runner's own evidence that nothing reached a provider: no adapter attempt
-// and a known zero count of provider requests. A cancelled context alone is not such evidence.
-func provenNoCall(u runner.Usage) bool {
-	return u.AdapterAttempts == 0 && u.ProviderRequests != nil && *u.ProviderRequests == 0
+// provenNoCall is the Runner's own evidence that nothing reached a provider: a cancelled or
+// failed result with a known zero count of provider requests, whether the Backend was entered
+// (AdapterAttempts=1, cancelled before sending) or not (AdapterAttempts=0). A cancelled context
+// alone, an unknown status or an absent counter is not such evidence.
+func provenNoCall(status string, u runner.Usage) bool {
+	return (status == "cancelled" || status == "failed") && u.ProviderRequests != nil && *u.ProviderRequests == 0
 }
 
 func (e *Executor) attemptResult(prof runner.Profile, req runner.Request, res runner.Result, rerr error) (model.AttemptResult, []byte) {
@@ -718,7 +720,7 @@ func (e *Executor) attemptResult(prof runner.Profile, req runner.Request, res ru
 		}
 	}
 	switch {
-	case ar.Status != "ok" && provenNoCall(res.Usage):
+	case provenNoCall(ar.Status, res.Usage):
 		zero := int64(0)
 		ar.Cost = &zero // a proven no-call is a known zero spend, not an unknown one
 	default:
@@ -865,9 +867,27 @@ func (e *Executor) verifyPending(ctx context.Context, p model.PendingFinalize) (
 func (e *Executor) Finalize(ctx context.Context, p model.PendingFinalize) (RunResult, error) {
 	cctx, cancel := e.cleanupCtx(ctx)
 	defer cancel()
-	att, err := e.verifyPending(cctx, p)
+	var att model.AttemptRecord
+	var err error
+	for i := 0; i < e.cfg.Cleanup.MaxAttempts; i++ {
+		if i > 0 {
+			select {
+			case <-cctx.Done():
+			case <-time.After(e.cfg.Cleanup.Backoff):
+			}
+		}
+		if att, err = e.verifyPending(cctx, p); err == nil || definiteRefusal(err) || cctx.Err() != nil {
+			break
+		}
+	}
 	if err != nil {
-		return refusedBy(err, "")
+		if definiteRefusal(err) {
+			return refusedBy(err, "")
+		}
+		// identity could not be verified (transient read failure or deadline): nothing was
+		// written, the exact pending stays available
+		pend := p
+		return RunResult{Disposition: DispNeedsRecover, Outcome: model.WindowOutcome{WorkEpoch: p.WorkEpoch}, Pending: &pend, Reason: model.ReasonFinalizeUnconfirmed}, nil
 	}
 	we := att.WorkEpoch
 	last := errors.New("morpheus: finalize not attempted")

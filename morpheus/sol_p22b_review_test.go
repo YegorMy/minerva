@@ -5,8 +5,11 @@ import (
 	"aluna/minerva/runner"
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
+
+	"aluna/minerva/storage"
 )
 
 func TestSolReviewMappingBodyEnforced(t *testing.T) {
@@ -181,4 +184,144 @@ func TestSolReviewFinalizeIdentityAndOutcome(t *testing.T) {
 			t.Fatalf("conflict hidden: disposition=%s reason=%s err=%v", r.Disposition, r.Reason, err)
 		}
 	})
+}
+
+type solDeltaCancelBackend struct {
+	p        runner.Profile
+	cancel   context.CancelFunc
+	requests int64
+	calls    int
+}
+
+func (b *solDeltaCancelBackend) Profile() runner.Profile { return b.p }
+func (b *solDeltaCancelBackend) Generate(context.Context, runner.Request) runner.Completion {
+	b.calls++
+	b.cancel()
+	return runner.Completion{Status: runner.StatusCancelled, ErrorCode: runner.CodeCancelled,
+		Usage: runner.Usage{ProviderRequests: ptr(b.requests)}}
+}
+
+func TestSolDeltaBackendProvenNoCall(t *testing.T) {
+	for _, requests := range []int64{0, 1} {
+		name := "zero-provider-requests"
+		if requests == 1 {
+			name = "dispatched-control"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, true)
+			we := e.work(0)
+			e.ps.costOK = false
+			ctx, cancel := context.WithCancel(e.ctx)
+			defer cancel()
+			b := &solDeltaCancelBackend{p: e.gen.profile, cancel: cancel, requests: requests}
+			x, err := New(pa, e.st, BackendGenerator(b), e.ps, nil, Config{Owner: "A", Template: &e.tmpl})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := x.RunWindow(ctx, e.job.ID, we)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := e.attempts(we)[0]
+			if b.calls != 1 || a.Usage.AdapterAttempts != 1 || a.Usage.ProviderRequests == nil || *a.Usage.ProviderRequests != requests {
+				t.Fatal("probe did not exercise real Runner adapter-entry path")
+			}
+			tot := e.totals(e.job)
+			if requests == 0 && (tot.UnknownAttempts != 0 || tot.UnknownReservedPico != 0 || tot.OpenReservedPico != 0) {
+				t.Fatalf("Runner confirmed zero provider requests but outcome=%s status=%s, totals=%+v", r.Outcome.Class, a.Status, tot)
+			}
+			if requests == 1 && (tot.UnknownAttempts != 1 || tot.UnknownReservedPico != 1000) {
+				t.Fatalf("dispatched control lost uncertainty: %+v", tot)
+			}
+		})
+	}
+}
+
+type solDeltaReadFailStore struct {
+	Store
+	method string
+	err    error
+}
+
+func (s solDeltaReadFailStore) LoadWork(ctx context.Context, a model.Auth, k string) (storage.WorkDetail, error) {
+	if s.method == "LoadWork" {
+		return storage.WorkDetail{}, s.err
+	}
+	return s.Store.LoadWork(ctx, a, k)
+}
+func (s solDeltaReadFailStore) LoadJob(ctx context.Context, a model.Auth, k string) (model.JobRecord, error) {
+	if s.method == "LoadJob" {
+		return model.JobRecord{}, s.err
+	}
+	return s.Store.LoadJob(ctx, a, k)
+}
+func (s solDeltaReadFailStore) LoadOutcome(ctx context.Context, a model.Auth, we model.WorkEpoch) (model.WindowOutcome, error) {
+	if s.method == "LoadOutcome" {
+		return model.WindowOutcome{}, s.err
+	}
+	return s.Store.LoadOutcome(ctx, a, we)
+}
+
+func TestSolDeltaFinalizeReadFailures(t *testing.T) {
+	for _, method := range []string{"LoadWork", "LoadJob", "LoadOutcome"} {
+		t.Run(method, func(t *testing.T) {
+			e := newEnv(t, true)
+			we := e.work(0)
+			cs := newChaos(e.st)
+			cs.before["AcceptAttemptResult"] = func() error { return errCrash }
+			r, err := e.exec(cs, "A", true).RunWindow(e.ctx, e.job.ID, we)
+			if err != nil || r.Pending == nil {
+				t.Fatal("no pending", err)
+			}
+			fs := solDeltaReadFailStore{Store: e.st, method: method, err: errors.New("transient sqlite read failure")}
+			fr, err := e.exec(fs, "B", false).Finalize(e.ctx, *r.Pending)
+			if method == "LoadOutcome" {
+				if fr.Pending != nil || fr.Reason == model.ReasonFinalizeUnconfirmed || fr.Outcome.WorkEpoch != we || e.totals(e.job).MeteredPicoUSD != 777 {
+					t.Fatalf("confirmed write became ambiguous: %+v err=%v", fr, err)
+				}
+				return
+			}
+			if fr.Disposition != DispNeedsRecover || fr.Pending == nil || fr.Reason != model.ReasonFinalizeUnconfirmed || !reflect.DeepEqual(fr.Pending, r.Pending) {
+				t.Fatalf("unconfirmed result lost on %s failure: disp=%s reason=%s pending=%t err=%v", method, fr.Disposition, fr.Reason, fr.Pending != nil, err)
+			}
+			if e.totals(e.job).MeteredPicoUSD != 0 {
+				t.Fatal("write before identity verification")
+			}
+		})
+	}
+}
+
+func TestSolDeltaFinalizeOldEpoch(t *testing.T) {
+	e := newEnv(t, true)
+	we := e.work(0)
+	cs := newChaos(e.st)
+	cs.before["AcceptAttemptResult"] = func() error { return errCrash }
+	r, err := e.exec(cs, "A", true).RunWindow(e.ctx, e.job.ID, we)
+	if err != nil || r.Pending == nil {
+		t.Fatal("no pending", err)
+	}
+	e.expire(e.job.ID)
+	if _, err := e.st.RecoverExpired(e.ctx, pa); err != nil {
+		t.Fatal(err)
+	}
+	newWE, err := e.st.NewEpoch(e.ctx, pa, we.WorkKey, model.ReasonGuardSourceChanged, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newWE.Epoch == we.Epoch {
+		t.Fatal("epoch did not advance")
+	}
+	x := e.exec(e.st, "B", false)
+	for i := 0; i < 2; i++ {
+		fr, err := x.Finalize(e.ctx, *r.Pending)
+		if !errors.Is(err, model.ErrConflict) || fr.Disposition != DispRefused || fr.Pending != nil || fr.Outcome.WorkEpoch != we {
+			t.Fatalf("late finalize: %+v err=%v", fr, err)
+		}
+		if e.totals(e.job).MeteredPicoUSD != 777 {
+			t.Fatal("late accounting lost or doubled")
+		}
+	}
+	if e.gen.count() != 1 {
+		t.Fatal("unexpected redispatch")
+	}
 }
