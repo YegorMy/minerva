@@ -177,32 +177,32 @@ func (s *Store) Export(ctx context.Context, auth model.Auth, space, destination 
 			if err = s.authorizeBeliefRoots(ctx, s.db, auth, id); err != nil {
 				return err
 			}
+			// Stream one revision at a time: the history of an ID is not bounded. The callback
+			// issues no SQL, so holding the rows open on the single connection is safe.
 			rows, err := s.db.QueryContext(ctx, `SELECT body FROM belief_revisions WHERE belief_id=? ORDER BY revision`, id)
 			if err != nil {
 				return err
 			}
-			var bodies [][]byte
 			for rows.Next() {
 				var body []byte
 				if err = rows.Scan(&body); err != nil {
 					rows.Close()
 					return err
 				}
-				bodies = append(bodies, body)
+				var m model.Belief
+				if err = json.Unmarshal(body, &m); err != nil {
+					rows.Close()
+					return err
+				}
+				if err = write(exportRecord{Type: "belief_revision", Belief: &m}); err != nil {
+					rows.Close()
+					return err
+				}
 			}
 			err = rows.Err()
 			rows.Close()
 			if err != nil {
 				return err
-			}
-			for _, body := range bodies {
-				var m model.Belief
-				if err = json.Unmarshal(body, &m); err != nil {
-					return err
-				}
-				if err = write(exportRecord{Type: "belief_revision", Belief: &m}); err != nil {
-					return err
-				}
 			}
 		}
 		last = ids[len(ids)-1]
