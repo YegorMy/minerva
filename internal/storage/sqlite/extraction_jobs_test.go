@@ -1448,7 +1448,7 @@ func TestJ18ObservedProgressAndHoles(t *testing.T) {
 	}
 	// denied / unavailable are neither empty nor gone
 	for _, st := range []model.ReadStatus{model.ReadDenied, model.ReadUnavailable} {
-		if err := j.s.MarkSourceStatus(j.ctx, pa, "a", "conv-a", st); err != nil {
+		if err := j.s.MarkSourceStatus(j.ctx, pa, "a", "conv-a", st, "", 100); err != nil {
 			t.Fatal(err)
 		}
 		p, err := j.s.Progress(j.ctx, pa, "a", "conv-a")
@@ -1456,7 +1456,7 @@ func TestJ18ObservedProgressAndHoles(t *testing.T) {
 			t.Fatalf("%s: %+v %v", st, p, err)
 		}
 	}
-	if err := j.s.MarkSourceStatus(j.ctx, pa, "a", "conv-a", "mystery"); !errors.Is(err, model.ErrInvalid) {
+	if err := j.s.MarkSourceStatus(j.ctx, pa, "a", "conv-a", "mystery", "", 100); !errors.Is(err, model.ErrInvalid) {
 		t.Fatalf("bad status: %v", err)
 	}
 	// a fresh successful observation restores ok

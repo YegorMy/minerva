@@ -74,7 +74,7 @@ func (s *Store) RecordObserved(ctx context.Context, auth model.Auth, m model.Sou
 
 // MarkSourceStatus records a source disposition. It only records: nothing here retires, empties
 // or declares gone anything that was not confirmed.
-func (s *Store) MarkSourceStatus(ctx context.Context, auth model.Auth, space, conversationID string, st model.ReadStatus) error {
+func (s *Store) MarkSourceStatus(ctx context.Context, auth model.Auth, space, conversationID string, st model.ReadStatus, reason model.ReasonCode, observedSeq int64) error {
 	if !validStatus(st) || conversationID == "" {
 		return model.ErrInvalid
 	}

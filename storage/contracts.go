@@ -244,8 +244,8 @@ type ExtractionStore interface {
 
 	// observation
 	RecordObserved(ctx context.Context, auth model.Auth, m model.SourceManifest, seq int64) (model.ConversationProgress, error)
-	// MarkSourceStatus records a gone/tombstoned/denied/unavailable disposition.
-	MarkSourceStatus(ctx context.Context, auth model.Auth, space, conversationID string, st model.ReadStatus) error
+	// MarkSourceStatus records a gone/tombstoned/denied/unavailable disposition as an ordered CAS on observedSeq.
+	MarkSourceStatus(ctx context.Context, auth model.Auth, space, conversationID string, st model.ReadStatus, reason model.ReasonCode, observedSeq int64) error
 	EnsureWork(ctx context.Context, auth model.Auth, jobID string, w model.WorkSpec) (rec model.WorkRecord, reused bool, err error)
 
 	// execution: ONE transaction admits, reserves, writes the attempt intent and guard, and claims the epoch.

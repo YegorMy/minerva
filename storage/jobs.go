@@ -41,7 +41,7 @@ type JobsStore interface {
 	CreateJob(ctx context.Context, auth model.Auth, spec model.JobSpec) (model.JobRecord, error)
 	AcquireLease(ctx context.Context, auth model.Auth, jobID, owner string, ttl time.Duration) error
 	RecordObserved(ctx context.Context, auth model.Auth, m model.SourceManifest, seq int64) (model.ConversationProgress, error)
-	MarkSourceStatus(ctx context.Context, auth model.Auth, space, conversationID string, st model.ReadStatus) error
+	MarkSourceStatus(ctx context.Context, auth model.Auth, space, conversationID string, st model.ReadStatus, reason model.ReasonCode, observedSeq int64) error
 	EnsureWork(ctx context.Context, auth model.Auth, jobID string, w model.WorkSpec) (model.WorkRecord, bool, error)
 	AdmitAndClaim(ctx context.Context, auth model.Auth, jobID string, req model.AdmitRequest) (model.Claim, error)
 	// AcceptAttemptResult is the durable "result accepted" step: one transaction checks the fence,

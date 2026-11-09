@@ -353,6 +353,9 @@ type ManifestEvent struct {
 	OccurredAt    *time.Time `json:"occurred_at"`
 	Zone          string     `json:"zone"` // IANA; "" = unknown
 	Ordinal       int64      `json:"ordinal"`
+	// Speaker is the author name of the source message, if any. It is wire metadata taken from the
+	// source revision (so covered by the revision) and stays out of SourceDigest.
+	Speaker *string `json:"-"`
 }
 
 // ManifestPart is one visible part of the path.
@@ -475,6 +478,7 @@ type ConversationProbe struct {
 	ConversationID string     `json:"conversation_id"`
 	ProbeSHA256    string     `json:"probe_sha256"`
 	Status         ReadStatus `json:"status"`
+	Reason         ReasonCode `json:"reason,omitempty"`
 }
 
 // ---------------------------------------------------------------------------

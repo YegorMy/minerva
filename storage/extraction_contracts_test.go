@@ -43,7 +43,7 @@ func (fakeExtraction) AcquireLease(context.Context, model.Auth, string, string, 
 func (fakeExtraction) RecordObserved(context.Context, model.Auth, model.SourceManifest, int64) (model.ConversationProgress, error) {
 	return model.ConversationProgress{}, errFake
 }
-func (fakeExtraction) MarkSourceStatus(context.Context, model.Auth, string, string, model.ReadStatus) error {
+func (fakeExtraction) MarkSourceStatus(context.Context, model.Auth, string, string, model.ReadStatus, model.ReasonCode, int64) error {
 	return errFake
 }
 func (fakeExtraction) EnsureWork(context.Context, model.Auth, string, model.WorkSpec) (model.WorkRecord, bool, error) {
