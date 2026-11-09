@@ -934,3 +934,42 @@ func TestScanBudgetCountsUTF8BytesNotCharacters(t *testing.T) {
 		t.Fatalf("expected oversized by bytes: %+v %v", b, err)
 	}
 }
+
+func TestPutDocumentsRejectsBeliefTargets(t *testing.T) {
+	for _, mode := range []string{"mixed_memory_target", "source_with_roots"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFx(t)
+			f.imp("a", "art", map[string][]string{"e": {"source text"}, "e2": {"other text"}})
+			p := f.proj()
+			g := f.begin("a", model.GenerationLexical, p.ID, "")
+			good := f.doc("a", "e", p.ID, "source text", 1, "source text")
+			bad := f.doc("a", "e2", p.ID, "other text", 1, "other text")
+			if mode == "mixed_memory_target" {
+				bad.Memory = &model.MemoryRef{Kind: model.RefBelief, ID: "not-a-real-belief", Revision: 1}
+			} else {
+				bad.Roots = []model.EvidenceRef{{Event: &model.SourceRef{EventID: "not-a-real-root", Revision: 1}}}
+			}
+			bad.ID = model.IndexDocumentID(bad)
+			err := f.s.PutDocuments(f.ctx, owner, "a", g.ID, []model.IndexDocument{good, bad})
+			if !errors.Is(err, model.ErrInvalid) {
+				t.Fatalf("mixed batch: err=%v", err)
+			}
+			if err := f.s.PutDocuments(f.ctx, owner, "a", g.ID, []model.IndexDocument{bad}); !errors.Is(err, model.ErrInvalid) {
+				t.Fatalf("bad alone: err=%v", err)
+			}
+			if err := f.s.PublishGeneration(f.ctx, owner, "a", g.ID, "", seal(1, 0)); err == nil {
+				t.Fatal("published a generation whose batch was rejected: partial write")
+			}
+			if err := f.s.PutDocuments(f.ctx, owner, "a", g.ID, []model.IndexDocument{good}); err != nil {
+				t.Fatalf("valid doc alone after rejected batch: %v", err)
+			}
+			if err := f.s.PublishGeneration(f.ctx, owner, "a", g.ID, "", seal(1, 0)); err != nil {
+				t.Fatal(err)
+			}
+			page, err := f.s.QueryLexical(f.ctx, owner, "a", g.ID, "source", 5)
+			if err != nil || len(page.Hits) != 1 {
+				t.Fatalf("hits=%v err=%v", page.Hits, err)
+			}
+		})
+	}
+}

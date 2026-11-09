@@ -122,6 +122,7 @@ const (
 	MaxRequestIDBytes = 256
 	MaxEvidenceRefs   = 64
 	MaxPremises       = 64
+	MaxAcknowledges   = 64
 	MaxSupersedes     = 16
 	MaxHomeContexts   = 16
 	MaxReasonBytes    = 4 << 10
@@ -248,19 +249,39 @@ func (w BeliefWrite) Normalize() BeliefWrite {
 	return w
 }
 
+// maxLangLen bounds a language tag; RFC 5646 sets no limit, 64 is a deliberate cap.
+const maxLangLen = 64
+
+// validLang is a stdlib-only BCP 47 shape check (empty means unknown and is valid): total
+// length at most maxLangLen (64, so that the long -u-/-x- tags of the Sol probe pass), hyphen-separated non-empty subtags of 1..8 ASCII letters or digits, and
+// a primary language subtag of 2..3 or 5..8 letters. It does not consult the IANA registry,
+// does not check subtag order or per-position classes (script, region, variants, extensions,
+// private use), does not accept private-use-only tags ("x-..."), and does not canonicalise; the value is stored exactly as given.
 func validLang(s string) bool {
 	if s == "" {
 		return true
 	}
-	if len(s) > 35 {
+	if len(s) > maxLangLen {
 		return false
 	}
-	for _, r := range s {
-		if !(r == '-' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+	for i, sub := range strings.Split(s, "-") {
+		if len(sub) < 1 || len(sub) > 8 {
+			return false
+		}
+		for _, r := range sub {
+			letter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+			if !(letter || r >= '0' && r <= '9') {
+				return false
+			}
+			if i == 0 && !letter {
+				return false
+			}
+		}
+		if i == 0 && (len(sub) < 2 || len(sub) == 4) {
 			return false
 		}
 	}
-	return !strings.HasPrefix(s, "-") && !strings.HasSuffix(s, "-")
+	return true
 }
 
 func validBeliefRef(r MemoryRef) error {
@@ -337,6 +358,9 @@ func (w BeliefWrite) Validate() error {
 		if c == "" {
 			return bad("empty home context id")
 		}
+	}
+	if len(w.Acknowledges) > MaxAcknowledges {
+		return bad("more than %d acknowledges", MaxAcknowledges)
 	}
 	if len(w.Evidence) > MaxEvidenceRefs || len(w.Premises) > MaxPremises || len(w.Supersedes) > MaxSupersedes {
 		return bad("too many evidence, premises or supersedes")
@@ -833,6 +857,9 @@ func evidenceEvent(e EvidenceRef) (string, bool) {
 //
 // Two disjoint spans of one revision therefore do not overlap. Malformed refs overlap nothing.
 func EvidenceOverlaps(a, b EvidenceRef) bool {
+	if a.Validate() != nil || b.Validate() != nil {
+		return false
+	}
 	ae, ok := evidenceEvent(a)
 	if !ok {
 		return false
@@ -870,6 +897,9 @@ func (i BeliefBatchItem) Validate() error {
 	}
 	if (i.Belief == nil) != i.Oversized {
 		return fmt.Errorf("belief batch item: belief is nil if and only if oversized: %w", ErrInvalid)
+	}
+	if i.Belief != nil && (i.Belief.ID != i.Ref.ID || i.Belief.Revision != i.Ref.Revision) {
+		return fmt.Errorf("belief batch item: belief body does not match ref: %w", ErrInvalid)
 	}
 	return nil
 }

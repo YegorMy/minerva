@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -71,6 +72,9 @@ func (r RecallRequest) Validate() error {
 	bad := func(format string, a ...any) error {
 		return fmt.Errorf("recall: "+format+": %w", append(a, ErrInvalid)...)
 	}
+	if r.SpaceID == "" {
+		return bad("space_id is required")
+	}
 	if r.Mode != "" && r.Mode != "current" {
 		return bad("mode %q is not supported in v1", r.Mode)
 	}
@@ -89,6 +93,9 @@ func (r RecallRequest) Validate() error {
 		return bad("1..%d queries are required", MaxRecallQueries)
 	}
 	for _, q := range r.Queries {
+		if strings.TrimSpace(q) == "" {
+			return bad("a query must not be blank")
+		}
 		if n := len(q); n < 1 || n > MaxRecallQueryBytes || !utf8.ValidString(q) {
 			return bad("a query must be 1..%d bytes of UTF-8", MaxRecallQueryBytes)
 		}

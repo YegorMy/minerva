@@ -668,6 +668,15 @@ func (s *Store) PutDocuments(ctx context.Context, auth model.Auth, space, gen st
 	if m.State != model.GenerationBuilding {
 		return fmt.Errorf("generation is not building: %w", model.ErrConflict)
 	}
+	// The source store has no belief targets yet: reject the whole batch before any write.
+	for _, d := range docs {
+		if err := d.Validate(); err != nil {
+			return err
+		}
+		if d.Memory != nil || len(d.Roots) > 0 {
+			return fmt.Errorf("index document: memory targets and roots are not supported by this store: %w", model.ErrInvalid)
+		}
+	}
 	for _, d := range docs {
 		for _, sp := range d.SourceSpans {
 			if err := s.authorize(ctx, auth, space, policy.SourceRead, sp.EventID); err != nil {
