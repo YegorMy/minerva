@@ -185,6 +185,9 @@ func (s *Store) applyDeletion(ctx context.Context, e deletionEntry) error {
 	// Entries written by v4 name legacy memory IDs; those IDs are belief IDs after migration 005.
 	beliefsChanged := false
 	for _, id := range e.Memories {
+		if err := purgeIndexForBelief(ctx, tx, id); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, "UPDATE beliefs SET quarantined=1 WHERE id=? AND quarantined=0", id)
 		if err != nil {
 			return err

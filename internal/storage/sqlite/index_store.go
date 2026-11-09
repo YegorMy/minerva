@@ -183,14 +183,14 @@ func (s *Store) OpenEmbeddingProfile(ctx context.Context, auth model.Auth, space
 
 // ---- generations ----
 
-const genCols = "id,space_id,kind,state,projection_profile_id,embedding_profile_id,corpus_wm,control_wm,documents,vectors,fail_reason,created_at,ready_at"
+const genCols = "id,space_id,kind,state,projection_profile_id,embedding_profile_id,corpus_wm,control_wm,documents,vectors,fail_reason,created_at,ready_at,memory_wm"
 
 func scanGen(row *sql.Row) (model.GenerationManifest, error) {
 	var m model.GenerationManifest
 	var kind, created string
 	var docs, vecs sql.NullInt64
 	var ready sql.NullString
-	err := row.Scan(&m.ID, &m.SpaceID, &kind, &m.State, &m.ProjectionProfileID, &m.EmbeddingProfileID, &m.CorpusWatermark, &m.ControlWatermark, &docs, &vecs, &m.FailReason, &created, &ready)
+	err := row.Scan(&m.ID, &m.SpaceID, &kind, &m.State, &m.ProjectionProfileID, &m.EmbeddingProfileID, &m.CorpusWatermark, &m.ControlWatermark, &docs, &vecs, &m.FailReason, &created, &ready, &m.MemoryWatermark)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, model.ErrNotFound
 	}
@@ -232,11 +232,11 @@ func (s *Store) BeginGeneration(ctx context.Context, auth model.Auth, space stri
 		return model.GenerationManifest{}, model.ErrInvalid
 	}
 	switch kind {
-	case model.GenerationLexical:
+	case model.GenerationLexical, model.GenerationBeliefLexical:
 		if embeddingID != "" {
 			return model.GenerationManifest{}, fmt.Errorf("lexical generation takes no embedding profile: %w", model.ErrInvalid)
 		}
-	case model.GenerationVector:
+	case model.GenerationVector, model.GenerationBeliefVector:
 		if embeddingID == "" {
 			return model.GenerationManifest{}, fmt.Errorf("vector generation needs an embedding profile: %w", model.ErrInvalid)
 		}
@@ -258,12 +258,12 @@ func (s *Store) BeginGeneration(ctx context.Context, auth model.Auth, space stri
 		return model.GenerationManifest{}, err
 	}
 	id := app.NewID("gen")
-	if kind == model.GenerationLexical {
+	if lexicalIndexKind(kind) {
 		if _, err := tx.ExecContext(ctx, "CREATE VIRTUAL TABLE "+ftsTable(id)+" USING fts5(lexical_text, tokenize='unicode61 remove_diacritics 0')"); err != nil {
 			return model.GenerationManifest{}, err
 		}
 	}
-	if kind == model.GenerationVector {
+	if vectorIndexKind(kind) {
 		var ep model.EmbeddingProfile
 		if err := loadProfile(ctx, tx, "embedding_profiles", embeddingID, &ep); err != nil {
 			return model.GenerationManifest{}, err
@@ -285,9 +285,16 @@ func (s *Store) BeginGeneration(ctx context.Context, auth model.Auth, space stri
 	if err != nil {
 		return model.GenerationManifest{}, err
 	}
+	var memory int64
+	if beliefIndexKind(kind) {
+		memory, _, err = readMemoryControl(ctx, tx)
+		if err != nil {
+			return model.GenerationManifest{}, err
+		}
+	}
 	now := time.Now().UTC()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO generations(id,space_id,kind,state,projection_profile_id,embedding_profile_id,corpus_wm,control_wm,created_at)
- VALUES(?,?,?,?,?,?,?,?,?)`, id, space, string(kind), model.GenerationBuilding, projectionID, embeddingID, corpus, control, now.Format(time.RFC3339Nano)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO generations(id,space_id,kind,state,projection_profile_id,embedding_profile_id,corpus_wm,control_wm,created_at,memory_wm)
+ VALUES(?,?,?,?,?,?,?,?,?,?)`, id, space, string(kind), model.GenerationBuilding, projectionID, embeddingID, corpus, control, now.Format(time.RFC3339Nano), memory); err != nil {
 		return model.GenerationManifest{}, err
 	}
 	m, err := loadGen(ctx, tx, space, id)
@@ -371,6 +378,8 @@ func (s *Store) DeleteGeneration(ctx context.Context, auth model.Auth, space, ge
 	}
 	for _, q := range []string{
 		"DELETE FROM index_document_spans WHERE doc_rowid IN (SELECT rowid FROM index_documents WHERE generation_id=?)",
+		"DELETE FROM index_document_memory WHERE doc_rowid IN (SELECT rowid FROM index_documents WHERE generation_id=?)",
+		"DELETE FROM index_document_roots WHERE doc_rowid IN (SELECT rowid FROM index_documents WHERE generation_id=?)",
 		"DELETE FROM index_documents WHERE generation_id=?",
 		"DELETE FROM generations WHERE id=?",
 	} {
@@ -378,12 +387,12 @@ func (s *Store) DeleteGeneration(ctx context.Context, auth model.Auth, space, ge
 			return err
 		}
 	}
-	if m.Kind == model.GenerationLexical {
+	if lexicalIndexKind(m.Kind) {
 		if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+ftsTable(gen)); err != nil {
 			return err
 		}
 	}
-	if m.Kind == model.GenerationVector {
+	if vectorIndexKind(m.Kind) {
 		if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+vecTable(gen)); err != nil {
 			return err
 		}
@@ -416,7 +425,15 @@ func (s *Store) PublishGeneration(ctx context.Context, auth model.Auth, space, g
 	if err != nil {
 		return err
 	}
-	if corpus != m.CorpusWatermark || control != m.ControlWatermark {
+	expected := m.CorpusWatermark
+	if beliefIndexKind(m.Kind) {
+		corpus, control, err = readMemoryControl(ctx, tx)
+		if err != nil {
+			return err
+		}
+		expected = m.MemoryWatermark
+	}
+	if corpus != expected || control != m.ControlWatermark {
 		return fmt.Errorf("source changed during build: %w", model.ErrConflict)
 	}
 	var active string
@@ -434,7 +451,7 @@ func (s *Store) PublishGeneration(ctx context.Context, auth model.Auth, space, g
 	if docs != seal.Documents {
 		return fmt.Errorf("document count differs from seal: %w", model.ErrConflict)
 	}
-	if m.Kind == model.GenerationVector {
+	if vectorIndexKind(m.Kind) {
 		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM "+vecTable(gen)).Scan(&vecs); err != nil {
 			return err
 		}
@@ -668,16 +685,22 @@ func (s *Store) PutDocuments(ctx context.Context, auth model.Auth, space, gen st
 	if m.State != model.GenerationBuilding {
 		return fmt.Errorf("generation is not building: %w", model.ErrConflict)
 	}
-	// The source store has no belief targets yet: reject the whole batch before any write.
+	// Validate the target family for the whole batch before any write.
 	for _, d := range docs {
 		if err := d.Validate(); err != nil {
 			return err
 		}
-		if d.Memory != nil || len(d.Roots) > 0 {
-			return fmt.Errorf("index document: memory targets and roots are not supported by this store: %w", model.ErrInvalid)
+		if beliefIndexKind(m.Kind) != (d.Memory != nil) {
+			return fmt.Errorf("index document target differs from generation kind: %w", model.ErrInvalid)
 		}
 	}
 	for _, d := range docs {
+		if beliefIndexKind(m.Kind) {
+			if err := s.putBeliefDocument(ctx, tx, auth, space, m, d); err != nil {
+				return err
+			}
+			continue
+		}
 		for _, sp := range d.SourceSpans {
 			if err := s.authorize(ctx, auth, space, policy.SourceRead, sp.EventID); err != nil {
 				return err
@@ -741,7 +764,7 @@ func putDocument(ctx context.Context, tx *sql.Tx, space string, m model.Generati
 		rowid, sp.EventID, sp.Revision, sp.PartIndex, sp.Start, sp.End); err != nil {
 		return err
 	}
-	if m.Kind != model.GenerationLexical {
+	if !lexicalIndexKind(m.Kind) {
 		return nil // vector generations are never queried lexically
 	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO "+ftsTable(m.ID)+"(rowid,lexical_text) VALUES(?,?)", rowid, d.LexicalText)
@@ -768,7 +791,7 @@ func (s *Store) PutVectors(ctx context.Context, auth model.Auth, space, gen stri
 	if err != nil {
 		return err
 	}
-	if m.State != model.GenerationBuilding || m.Kind != model.GenerationVector {
+	if m.State != model.GenerationBuilding || !vectorIndexKind(m.Kind) {
 		return fmt.Errorf("generation does not accept vectors: %w", model.ErrConflict)
 	}
 	var ep model.EmbeddingProfile
@@ -831,62 +854,55 @@ func checkVector(ep model.EmbeddingProfile, v []float32) error {
 
 // ---- deletion purge ----
 
-// purgeIndexForEvent physically removes every index document (any generation, any state)
-// whose span references event id: spans, FTS row, vector rows and the document row.
+// purgeIndexForEvent also removes belief documents inheriting that source root.
 func purgeIndexForEvent(ctx context.Context, tx *sql.Tx, id string) error {
-	rows, err := tx.QueryContext(ctx, "SELECT DISTINCT doc_rowid FROM index_document_spans WHERE event_id=?", id)
+	return purgeIndexRows(ctx, tx, `SELECT doc_rowid FROM index_document_spans WHERE event_id=?
+ UNION SELECT doc_rowid FROM index_document_roots WHERE event_id=?`, id, id)
+}
+
+func purgeIndexForBelief(ctx context.Context, tx *sql.Tx, id string) error {
+	return purgeIndexRows(ctx, tx, "SELECT doc_rowid FROM index_document_memory WHERE belief_id=?", id)
+}
+
+func purgeIndexRows(ctx context.Context, tx *sql.Tx, query string, args ...any) error {
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
-	var docs []int64
+	var ids []int64
 	for rows.Next() {
-		var d int64
-		if err := rows.Scan(&d); err != nil {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
 			rows.Close()
 			return err
 		}
-		docs = append(docs, d)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil || len(docs) == 0 {
-		return err
-	}
-	rows, err = tx.QueryContext(ctx, "SELECT id,kind FROM generations")
-	if err != nil {
-		return err
-	}
-	var tables []string
-	for rows.Next() {
-		var g, kind string
-		if err := rows.Scan(&g, &kind); err != nil {
-			rows.Close()
-			return err
-		}
-		if kind == string(model.GenerationVector) {
-			tables = append(tables, vecTable(g)+" WHERE doc_rowid=?")
-		} else {
-			tables = append(tables, ftsTable(g)+" WHERE rowid=?")
-		}
+		ids = append(ids, id)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
 		return err
 	}
-	for _, d := range docs {
-		for _, t := range tables {
-			if _, err := tx.ExecContext(ctx, "DELETE FROM "+t, d); err != nil {
+	for _, id := range ids {
+		var gen string
+		var kind model.GenerationKind
+		if err := tx.QueryRowContext(ctx, "SELECT g.id,g.kind FROM index_documents d JOIN generations g ON g.id=d.generation_id WHERE d.rowid=?", id).Scan(&gen, &kind); err != nil {
+			return err
+		}
+		table := ftsTable(gen) + " WHERE rowid=?"
+		if vectorIndexKind(kind) {
+			table = vecTable(gen) + " WHERE doc_rowid=?"
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table, id); err != nil {
+			return err
+		}
+		for _, table := range []string{"index_document_spans", "index_document_memory", "index_document_roots"} {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE doc_rowid=?", id); err != nil {
 				return err
 			}
 		}
-		for _, q := range []string{
-			"DELETE FROM index_document_spans WHERE doc_rowid=?",
-			"DELETE FROM index_documents WHERE rowid=?",
-		} {
-			if _, err := tx.ExecContext(ctx, q, d); err != nil {
-				return err
-			}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM index_documents WHERE rowid=?", id); err != nil {
+			return err
 		}
 	}
 	return nil

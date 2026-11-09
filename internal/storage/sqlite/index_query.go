@@ -20,7 +20,7 @@ func (s *Store) queryGen(ctx context.Context, q querier, space, gen string, kind
 	if m.State != model.GenerationReady && m.State != model.GenerationRetired {
 		return m, fmt.Errorf("generation is not ready: %w", model.ErrConflict)
 	}
-	if m.Kind != kind {
+	if !(lexicalIndexKind(kind) && lexicalIndexKind(m.Kind) || vectorIndexKind(kind) && vectorIndexKind(m.Kind)) {
 		return m, fmt.Errorf("generation kind mismatch: %w", model.ErrConflict)
 	}
 	return m, nil
@@ -79,7 +79,8 @@ func (s *Store) QueryLexical(ctx context.Context, auth model.Auth, space, gen, q
 		return page, err
 	}
 	defer tx.Rollback()
-	if _, err := s.queryGen(ctx, tx, space, gen, model.GenerationLexical); err != nil {
+	m, err := s.queryGen(ctx, tx, space, gen, model.GenerationLexical)
+	if err != nil {
 		return page, err
 	}
 	// Each generation has its own FTS table: scope and BM25 statistics are the generation's alone.
@@ -101,7 +102,7 @@ func (s *Store) QueryLexical(ctx context.Context, auth model.Auth, space, gen, q
 	if err != nil {
 		return page, err
 	}
-	page.Hits, err = spansOf(ctx, tx, ids)
+	page.Hits, err = s.indexHits(ctx, tx, auth, space, m.Kind, ids)
 	if err != nil {
 		return page, err
 	}
@@ -171,7 +172,7 @@ func (s *Store) QueryVectors(ctx context.Context, auth model.Auth, space, gen st
 	for i, f := range found {
 		ids[i] = f.id
 	}
-	page.Hits, err = spansOf(ctx, tx, ids)
+	page.Hits, err = s.indexHits(ctx, tx, auth, space, m.Kind, ids)
 	if err != nil {
 		return page, err
 	}
