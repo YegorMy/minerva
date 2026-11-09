@@ -462,51 +462,6 @@ func NewApplyPlan(kind, space, principal, cfg string, outputs []model.PlanOutput
 	return p, nil
 }
 
-// SplitUnits groups members into independent apply units: a connected component of
-// SupersedesKeys is one group (atomic), anything else is a single item. Units keep member
-// order and are ordered by their first member.
-func SplitUnits(members []model.PlanMember) [][]model.PlanMember {
-	idx := make(map[model.MemberKey]int, len(members))
-	for i, m := range members {
-		idx[m.Key] = i
-	}
-	parent := make([]int, len(members))
-	for i := range parent {
-		parent[i] = i
-	}
-	var find func(int) int
-	find = func(i int) int {
-		for parent[i] != i {
-			parent[i] = parent[parent[i]]
-			i = parent[i]
-		}
-		return i
-	}
-	for i, m := range members {
-		for _, k := range m.SupersedesKeys {
-			if j, ok := idx[k]; ok {
-				if a, b := find(i), find(j); a != b {
-					if a < b {
-						parent[b] = a
-					} else {
-						parent[a] = b
-					}
-				}
-			}
-		}
-	}
-	order := []int{}
-	groups := map[int][]model.PlanMember{}
-	for i, m := range members {
-		r := find(i)
-		if _, ok := groups[r]; !ok {
-			order = append(order, r)
-		}
-		groups[r] = append(groups[r], m)
-	}
-	out := make([][]model.PlanMember, 0, len(order))
-	for _, r := range order {
-		out = append(out, groups[r])
-	}
-	return out
-}
+// SplitUnits groups members into independent apply units; the implementation is the pure
+// helper model.SplitUnits shared with storage.
+func SplitUnits(members []model.PlanMember) [][]model.PlanMember { return model.SplitUnits(members) }

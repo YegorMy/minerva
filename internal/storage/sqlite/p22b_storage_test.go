@@ -288,11 +288,11 @@ func (f *pfx) workState(we model.WorkEpoch) (model.WorkState, model.ReasonCode) 
 
 func TestP22b_B1_Migration008(t *testing.T) {
 	f := newPFX(t)
-	if migrations.Version != 8 || len(migrations.Ordered) != 8 {
+	if migrations.Version != 9 || len(migrations.Ordered) != 9 {
 		t.Fatalf("version %d, %d migrations: 008 must be registered", migrations.Version, len(migrations.Ordered))
 	}
 	var v int
-	if err := f.s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 8 {
+	if err := f.s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 9 {
 		t.Fatalf("user_version %d (%v)", v, err)
 	}
 	if f.count("SELECT count(*) FROM pragma_table_info('extraction_jobs') WHERE name='lease_term'") != 1 {
@@ -741,7 +741,7 @@ func TestP22b_E10_OutcomeClassesAreDistinguishable(t *testing.T) {
 	for _, q := range []string{
 		"SELECT count(*) FROM extraction_work WHERE state IN ('applied','empty_applied')",
 		"SELECT count(*) FROM beliefs", "SELECT count(*) FROM belief_revisions", "SELECT count(*) FROM corrections", "SELECT count(*) FROM request_receipts",
-		"SELECT count(*) FROM sqlite_master WHERE type='table' AND (name LIKE '%install%' OR name LIKE '%lineage%' OR name LIKE '%extraction_owned%' OR name LIKE '%extraction_applies%')",
+		"SELECT (SELECT count(*) FROM extraction_window_install)+(SELECT count(*) FROM extraction_lineage)+(SELECT count(*) FROM extraction_owned)+(SELECT count(*) FROM extraction_applies)", // tables exist since 009; nothing is installed
 	} {
 		if n := f.count(q); n != 0 {
 			t.Fatalf("%s = %d", q, n)

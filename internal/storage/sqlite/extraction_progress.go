@@ -204,6 +204,10 @@ func buildProgress(ctx context.Context, c querier, space, principal, conv string
 				return p, err
 			}
 			wp.State, wp.Reason = model.WorkState(state), model.ReasonCode(reason)
+			var inst string
+			if e := c.QueryRowContext(ctx, "SELECT install FROM extraction_window_install WHERE work_key=? AND epoch=? AND complete=1", wp.WorkKey, wp.Epoch).Scan(&inst); e == nil {
+				wp.Install = inst
+			}
 			p.Windows = append(p.Windows, wp)
 			found = true
 		}
