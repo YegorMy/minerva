@@ -1040,7 +1040,7 @@ func uninstallPlan(t *testing.T) (ApplyPlan, ApplyGuard) {
 	t.Helper()
 	cfg := xh("cfg")
 	wk := WorkKey("sp", "alice", "c1", WindowKey(xh("empty-win")), cfg)
-	u := PlanUninstall{ConversationID: "c1", WindowKey: xh("empty-win"), WorkKey: wk, Epoch: 1}
+	u := PlanUninstall{ConversationID: "c1", WindowKey: xh("empty-win"), WorkKey: wk, Epoch: 1, ConfigID: cfg}
 	p := ApplyPlan{Version: ApplyPlanVersion, Kind: PlanReplacement, SpaceID: "sp", Principal: "alice", ConfigID: cfg,
 		Uninstall: []PlanUninstall{u}, Sources: []PlanSource{{ConversationID: "c1", SourceDigest: xh("src")}}, OwnershipVersion: 3}
 	p.SetID = ComputeSetID(nil, nil, u)
@@ -1077,6 +1077,18 @@ func TestUninstallOnlyPlan(t *testing.T) {
 		},
 		"duplicate": func(p *ApplyPlan) {
 			p.Uninstall = append(p.Uninstall, p.Uninstall[0])
+			p.SetID = ComputeSetID(nil, nil, p.Uninstall...)
+		},
+		"empty config id": func(p *ApplyPlan) {
+			p.Uninstall[0].ConfigID = ""
+			p.SetID = ComputeSetID(nil, nil, p.Uninstall...)
+		},
+		"malformed config id": func(p *ApplyPlan) {
+			p.Uninstall[0].ConfigID = "zz"
+			p.SetID = ComputeSetID(nil, nil, p.Uninstall...)
+		},
+		"mismatched config id": func(p *ApplyPlan) {
+			p.Uninstall[0].ConfigID = xh("other-cfg")
 			p.SetID = ComputeSetID(nil, nil, p.Uninstall...)
 		},
 		"stale set id":             func(p *ApplyPlan) { p.SetID = ComputeSetID(nil, nil) },
@@ -1123,6 +1135,31 @@ func TestBudgetRejectsInvalidAndOverflowingTotals(t *testing.T) {
 	} {
 		if got := c.l.Admit(c.t, 0, true, c.res); got != c.want {
 			t.Errorf("%s: got %q want %q", name, got, c.want)
+		}
+	}
+}
+
+func TestUninstallOfPriorConfigNonEmptyWindow(t *testing.T) {
+	a, b := xh("cfg-a"), xh("cfg-b")
+	win := xh("win")
+	wa := WorkKey("sp", "alice", "c1", WindowKey(win), a)
+	ref := MemoryRef{Kind: RefBelief, ID: "b1", Revision: 1}
+	ret := PlanRetire{Ref: ref, ExpectedRevision: 1, Key: MemberKey{WorkKey: wa, Epoch: 1, Kind: MemberRetire, Local: RetireLocal(ref)}}
+	u := PlanUninstall{ConversationID: "c1", WindowKey: win, WorkKey: wa, Epoch: 1, ConfigID: a}
+	p := ApplyPlan{Version: ApplyPlanVersion, Kind: PlanReplacement, SpaceID: "sp", Principal: "alice", ConfigID: b,
+		Retire: []PlanRetire{ret}, Uninstall: []PlanUninstall{u}, Sources: []PlanSource{{ConversationID: "c1", SourceDigest: xh("src")}}, OwnershipVersion: 3}
+	p.SetID = ComputeSetID(nil, p.Retire, u)
+	if err := p.Validate(); err != nil {
+		t.Fatalf("prior-config uninstall with a retire row owned by A: %v", err)
+	}
+	// the old config is mandatory and must reproduce the work key
+	for name, cfg := range map[string]string{"empty": "", "malformed": "not-a-sha", "uppercase": strings.ToUpper(a), "mismatched (plan config)": b, "mismatched (other)": xh("cfg-c")} {
+		q := p
+		q.Uninstall = []PlanUninstall{u}
+		q.Uninstall[0].ConfigID = cfg
+		q.SetID = ComputeSetID(nil, q.Retire, q.Uninstall...)
+		if q.Validate() == nil {
+			t.Errorf("%s ConfigID on an uninstall validated", name)
 		}
 	}
 }
