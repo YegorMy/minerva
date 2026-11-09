@@ -194,6 +194,8 @@ func TestRerankCoverageValidate(t *testing.T) {
 		"unavailable":      {Status: RerankUnavailable},
 		"deleted post rpc": {Status: RerankOK, PoolCap: 10, CandidatesPooled: 10, CandidatesSubmitted: 10, PostFiltered: 10},
 		"not selected":     {Status: RerankNotSelected},
+		"status drops":     {Status: RerankOK, PoolCap: 200, CandidatesPooled: 100, CandidatesSubmitted: 90, DroppedStale: 2, DroppedStatus: 8, PostFiltered: 1},
+		"only status":      {Status: RerankFailed, PoolCap: 10, CandidatesPooled: 10, DroppedStatus: 10},
 	}
 	for name, c := range good {
 		if err := c.Validate(); err != nil {
@@ -211,6 +213,11 @@ func TestRerankCoverageValidate(t *testing.T) {
 		"neg denied":          {Status: RerankOK, DroppedDenied: -1},
 		"neg deleted":         {Status: RerankOK, DroppedDeleted: -1},
 		"neg post":            {Status: RerankOK, PostFiltered: -1},
+		"neg status":          {Status: RerankOK, DroppedStatus: -1},
+		"status unbalanced":   {Status: RerankOK, PoolCap: 10, CandidatesPooled: 10, CandidatesSubmitted: 5, DroppedStale: 2, DroppedStatus: 2},
+		"status > remainder":  {Status: RerankFailed, PoolCap: 10, CandidatesPooled: 10, CandidatesSubmitted: 8, DroppedStale: 1, DroppedStatus: 2},
+		"status overflow":     {Status: RerankOK, PoolCap: 10, CandidatesPooled: 10, DroppedStale: max, DroppedStatus: max},
+		"not_selected status": {Status: RerankNotSelected, DroppedStatus: 1},
 		"submitted>pooled":    {Status: RerankOK, PoolCap: 10, CandidatesPooled: 5, CandidatesSubmitted: 6},
 		"pooled>cap":          {Status: RerankOK, PoolCap: 5, CandidatesPooled: 6},
 		"reviewer example":    {Status: RerankOK, PoolCap: 1, CandidatesPooled: 1, CandidatesSubmitted: 1, DroppedStale: 100},
@@ -278,6 +285,23 @@ func TestSearchCoverageJSONBackwardCompatible(t *testing.T) {
 	var back SearchCoverage
 	if err := json.Unmarshal(b, &back); err != nil || back.SearchProfileID != "sp" || back.Rerank == nil || back.Rerank.Status != RerankOK {
 		t.Fatalf("round trip: %v %+v", err, back)
+	}
+}
+
+func TestRerankCoverageJSONDroppedStatusOmitEmpty(t *testing.T) {
+	c := RerankCoverage{ProfileID: "p", Status: RerankOK, PoolCap: 10, CandidatesPooled: 8, CandidatesSubmitted: 6, DroppedStale: 1, DroppedDenied: 1, PostFiltered: 2, Usage: RerankUsage{Calls: i64(1)}}
+	b, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"profile_id":"p","status":"ok","pool_cap":10,"candidates_pooled":8,"candidates_submitted":6,"dropped_stale":1,"dropped_denied":1,"dropped_deleted":0,"post_filtered":2,"usage":{"calls":1}}`
+	if string(b) != want {
+		t.Fatalf("got %s", b)
+	}
+	c.DroppedStale, c.DroppedStatus = 0, 1
+	b, _ = json.Marshal(c)
+	if !strings.Contains(string(b), `"dropped_status":1`) {
+		t.Fatalf("dropped_status missing: %s", b)
 	}
 }
 

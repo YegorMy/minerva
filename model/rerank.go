@@ -220,6 +220,15 @@ const (
 // canonical checks (not a promise that bytes reached a transport). DroppedStale/Denied/Deleted
 // are mutually exclusive removals BEFORE the call. PostFiltered counts submitted candidates
 // removed by the current/policy re-check after the call (output-budget cuts are not counted).
+// DroppedStatus counts candidates removed BEFORE the call because of their status (status
+// filter, not staleness); it is mutually exclusive with the other pre-call drops. For
+// SearchEvidence it is always 0 and omitted from JSON, so existing output is unchanged.
+//
+// Multi-query Recall: the unit is a (query, MemoryRef) pair, unique within a query (the same
+// MemoryRef under two queries counts twice). PoolCap = MaxPairs x the number of unique
+// normalized queries. CandidatesPooled, CandidatesSubmitted, the Dropped* counts and PostFiltered
+// are summed across queries. Usage is summed only over fully known fields; a field unknown in
+// any query stays nil (never 0).
 type RerankCoverage struct {
 	ProfileID string `json:"profile_id,omitempty"`
 	Status    string `json:"status"` // ok|unavailable|failed|not_selected
@@ -231,6 +240,7 @@ type RerankCoverage struct {
 	DroppedStale        int         `json:"dropped_stale"`
 	DroppedDenied       int         `json:"dropped_denied"`
 	DroppedDeleted      int         `json:"dropped_deleted"`
+	DroppedStatus       int         `json:"dropped_status,omitempty"`
 	PostFiltered        int         `json:"post_filtered"`
 	Usage               RerankUsage `json:"usage"`
 }
@@ -239,8 +249,8 @@ type RerankCoverage struct {
 const MaxRerankDetailBytes = 256
 
 // Validate checks the status enum, UTF-8 and bound of Detail, non-negative counts, and the
-// count invariants: submitted <= pooled <= pool cap, pre-drops <= pooled - submitted,
-// post-filtered <= submitted. For ok, submitted + pre-drops == pooled. not_selected requires
+// count invariants: submitted <= pooled <= pool cap, pre-drops (stale, denied, deleted, status)
+// <= pooled - submitted, post-filtered <= submitted. For ok, submitted + pre-drops == pooled. not_selected requires
 // all counts zero and empty usage.
 func (c RerankCoverage) Validate() error {
 	switch c.Status {
@@ -254,14 +264,14 @@ func (c RerankCoverage) Validate() error {
 	if len(c.Detail) > MaxRerankDetailBytes {
 		return fmt.Errorf("rerank coverage: detail too long: %w", ErrInvalid)
 	}
-	if c.PoolCap < 0 || c.CandidatesPooled < 0 || c.CandidatesSubmitted < 0 || c.DroppedStale < 0 || c.DroppedDenied < 0 || c.DroppedDeleted < 0 || c.PostFiltered < 0 {
+	if c.PoolCap < 0 || c.CandidatesPooled < 0 || c.CandidatesSubmitted < 0 || c.DroppedStale < 0 || c.DroppedDenied < 0 || c.DroppedDeleted < 0 || c.DroppedStatus < 0 || c.PostFiltered < 0 {
 		return fmt.Errorf("rerank coverage: negative count: %w", ErrInvalid)
 	}
 	if err := c.Usage.Validate(); err != nil {
 		return err
 	}
 	if c.Status == RerankNotSelected {
-		if c.PoolCap != 0 || c.CandidatesPooled != 0 || c.CandidatesSubmitted != 0 || c.DroppedStale != 0 || c.DroppedDenied != 0 || c.DroppedDeleted != 0 || c.PostFiltered != 0 || !c.Usage.IsZero() {
+		if c.PoolCap != 0 || c.CandidatesPooled != 0 || c.CandidatesSubmitted != 0 || c.DroppedStale != 0 || c.DroppedDenied != 0 || c.DroppedDeleted != 0 || c.DroppedStatus != 0 || c.PostFiltered != 0 || !c.Usage.IsZero() {
 			return fmt.Errorf("rerank coverage: not_selected requires zero counts and empty usage: %w", ErrInvalid)
 		}
 		return nil
@@ -274,7 +284,7 @@ func (c RerankCoverage) Validate() error {
 	}
 	// Overflow-safe: subtract from the remainder instead of summing.
 	rest := c.CandidatesPooled - c.CandidatesSubmitted
-	for _, d := range []int{c.DroppedStale, c.DroppedDenied, c.DroppedDeleted} {
+	for _, d := range []int{c.DroppedStale, c.DroppedDenied, c.DroppedDeleted, c.DroppedStatus} {
 		if d > rest {
 			return fmt.Errorf("rerank coverage: pre-call drops exceed pooled - submitted: %w", ErrInvalid)
 		}
