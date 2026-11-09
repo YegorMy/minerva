@@ -137,11 +137,31 @@ func (s *Store) AcceptAttemptResult(ctx context.Context, auth model.Auth, res mo
 			for _, d := range deps {
 				blob.SourceDeps = append(blob.SourceDeps, model.ArtifactRoot{Kind: "source_event", ID: d})
 			}
-			if err := s.putArtifactTx(ctx, c, auth, blob, model.EpochRoot(model.WorkEpoch{WorkKey: att.WorkKey, Epoch: att.Epoch})); err != nil {
+			// The whole publication (body + both root links) is atomic: a policy refusal at any
+			// source check rolls it back, while the accounting below stays in this transaction.
+			if _, err := c.ExecContext(ctx, "SAVEPOINT publish_output"); err != nil {
 				return err
 			}
-			if err := s.putArtifactTx(ctx, c, auth, blob, model.ArtifactRoot{Kind: "attempt", ID: att.ID}); err != nil {
+			var perr error
+			for _, root := range []model.ArtifactRoot{model.EpochRoot(model.WorkEpoch{WorkKey: att.WorkKey, Epoch: att.Epoch}), {Kind: "attempt", ID: att.ID}} {
+				if perr = s.putArtifactTx(ctx, c, auth, blob, root); perr != nil {
+					break
+				}
+			}
+			if perr != nil {
+				if _, err := c.ExecContext(ctx, "ROLLBACK TO SAVEPOINT publish_output"); err != nil {
+					return err
+				}
+			}
+			if _, err := c.ExecContext(ctx, "RELEASE SAVEPOINT publish_output"); err != nil {
 				return err
+			}
+			if errors.Is(perr, model.ErrDenied) {
+				disposition = model.ReasonGuardSourceDenied
+				break
+			}
+			if perr != nil {
+				return perr
 			}
 			accepted = true
 		default:

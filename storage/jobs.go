@@ -55,6 +55,9 @@ type JobsStore interface {
 	// ReclaimAccepted CAS-reclaims processing of an already accepted, unselected result after the
 	// previous claim holder's lease expired. No provider attempt, reserve, epoch or guard.
 	ReclaimAccepted(ctx context.Context, auth model.Auth, jobID string, we model.WorkEpoch) (model.ClaimToken, error)
+	// ReleaseAccepted is the live holder's explicit rejection of its accepted, unselected result (current
+	// fence required): the result stops being accepted and the claim is cleared, so a bounded retry or NewEpoch may follow.
+	ReleaseAccepted(ctx context.Context, auth model.Auth, jobID string, we model.WorkEpoch, fence model.ClaimToken) error
 	NewEpoch(ctx context.Context, auth model.Auth, workKey string, reason model.ReasonCode, seedOutputSHA string) (model.WorkEpoch, error)
 	PutArtifact(ctx context.Context, auth model.Auth, blob model.ArtifactBlob, root model.ArtifactRoot) error
 	ReadArtifact(ctx context.Context, auth model.Auth, sha256 string, root model.ArtifactRoot) ([]byte, error)

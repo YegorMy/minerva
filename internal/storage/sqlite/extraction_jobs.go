@@ -342,9 +342,6 @@ func releaseOrHold(ctx context.Context, c querier, ep epochRow, now time.Time, s
 		return err
 	}
 	if holder.live(now) {
-		if prev.Status != "intent" && holder.ID == self {
-			return nil // the live holder itself dispatches again: its own explicit choice
-		}
 		return reasoned(model.ErrConflict, model.ReasonClaimHeld)
 	}
 	if prev.Status == "intent" {
@@ -354,10 +351,10 @@ func releaseOrHold(ctx context.Context, c querier, ep epochRow, now time.Time, s
 }
 
 // refuseLiveAccepted stops a new paid attempt over an accepted, unselected result whose output is
-// still usable unless its own holder dispatches again: that result is recovered with ReclaimAccepted, or explicitly released by its
-// holder with ReleaseAccepted. A result whose output was tombstoned no longer blocks a retry.
+// still usable: that result is recovered with ReclaimAccepted, or explicitly released by its
+// holder with ReleaseAccepted (no job, not even the holder, bypasses this). A result whose output was tombstoned no longer blocks a retry.
 func refuseLiveAccepted(ctx context.Context, c querier, work workRow, ep epochRow, self string) error {
-	if ep.SelectedAttempt != "" || ep.ClaimJob == self {
+	if ep.SelectedAttempt != "" {
 		return nil
 	}
 	atts, err := attemptsOf(ctx, c, ep.WorkKey, ep.Epoch)

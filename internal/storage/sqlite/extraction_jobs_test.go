@@ -492,6 +492,13 @@ func TestJ07FinishIdempotentAndBoundedRetry(t *testing.T) {
 	if lt := totals(t, j, j.s, pa, "L-j07"); lt.MeteredPicoUSD != 25 {
 		t.Fatalf("metered %+v", lt)
 	}
+	// the accepted, unselected a2 holds the claim: no new paid attempt, not even by its own job,
+	// until the holder explicitly releases it with the current fence
+	_, err = j.claim(j.s, pa, r, we, "a3", 100)
+	wantReason(t, err, model.ErrConflict, model.ReasonClaimHeld)
+	if err := j.s.ReleaseAccepted(j.ctx, pa, r.ID, we, 2); err != nil {
+		t.Fatal(err)
+	}
 	// MaxCallsPerWork=2 is reached: a third attempt on the same work is refused
 	_, err = j.claim(j.s, pa, r, we, "a3", 100)
 	wantReason(t, err, model.ErrConflict, model.ReasonBudgetExhausted)
@@ -681,27 +688,37 @@ func TestJ10OneSelectedPerEpoch(t *testing.T) {
 	if out, err := j.s.AcceptAttemptResult(j.ctx, pa, okResult("a1", p1, 3), p1, 1); err != nil || !out.Accepted {
 		t.Fatalf("a1 %+v %v", out, err)
 	}
-	j.mustClaim(j.s, pa, r, we, "a2", 10)
-	if out, err := j.s.AcceptAttemptResult(j.ctx, pa, okResult("a2", p2, 4), p2, 2); err != nil || !out.Accepted {
+	// a1 is explicitly rejected (current fence) before the retry; without it the retry is refused
+	_, err := j.claim(j.s, pa, r, we, "a2", 10)
+	wantReason(t, err, model.ErrConflict, model.ReasonClaimHeld)
+	if err := j.s.ReleaseAccepted(j.ctx, pa, r.ID, we, 0); !errors.Is(err, model.ErrStale) {
+		t.Fatalf("release with a wrong fence: %v", err)
+	}
+	if err := j.s.ReleaseAccepted(j.ctx, pa, r.ID, we, 1); err != nil {
+		t.Fatal(err)
+	}
+	c2 := j.mustClaim(j.s, pa, r, we, "a2", 10)
+	if out, err := j.s.AcceptAttemptResult(j.ctx, pa, okResult("a2", p2, 4), p2, c2.Token); err != nil || !out.Accepted {
 		t.Fatalf("a2 %+v %v", out, err)
 	}
-	if sel, err := j.s.SelectOutput(j.ctx, pa, we, "a2", shaOf(p2), 2); err != nil || !sel {
+	if sel, err := j.s.SelectOutput(j.ctx, pa, we, "a2", shaOf(p2), c2.Token); err != nil || !sel {
 		t.Fatalf("select a2 %v %v", sel, err)
 	}
-	if sel, err := j.s.SelectOutput(j.ctx, pa, we, "a1", shaOf(p1), 1); err != nil || sel {
-		t.Fatalf("a1 must be discarded without error: %v %v", sel, err)
+	// the rejected a1 is never selectable again, with its old fence or any other
+	if sel, err := j.s.SelectOutput(j.ctx, pa, we, "a1", shaOf(p1), 1); err == nil || sel {
+		t.Fatalf("rejected a1 must not be selected: %v %v", sel, err)
 	}
 	if got := j.str("SELECT selected_attempt_id FROM extraction_epochs"); got != "a2" {
 		t.Fatalf("selected %q", got)
 	}
-	if d := j.str("SELECT disposition FROM extraction_attempts WHERE id='a1'"); d != string(model.ReasonDiscardedDup) {
+	if d := j.str("SELECT disposition FROM extraction_attempts WHERE id='a1'"); d != string(model.ReasonClaimReleased) {
 		t.Fatalf("a1 disposition %q", d)
 	}
 	if lt := totals(t, j, j.s, pa, "L-j10"); lt.MeteredPicoUSD != 7 {
 		t.Fatalf("both spends must count: %+v", lt)
 	}
 	// same attempt again is an idempotent replay
-	if sel, err := j.s.SelectOutput(j.ctx, pa, we, "a2", shaOf(p2), 2); err != nil || !sel {
+	if sel, err := j.s.SelectOutput(j.ctx, pa, we, "a2", shaOf(p2), c2.Token); err != nil || !sel {
 		t.Fatalf("select replay %v %v", sel, err)
 	}
 }
@@ -877,6 +894,13 @@ func TestJ12NewEpochLeavesOldEpochUntouched(t *testing.T) {
 	j.mustClaim(j.s, pa, r, we, "a1", 20)
 	payload := []byte(`{"e":1}`)
 	if _, err := j.s.AcceptAttemptResult(j.ctx, pa, okResult("a1", payload, 3), payload, 1); err != nil {
+		t.Fatal(err)
+	}
+	// the usable accepted a1 blocks a new dispatch until it is explicitly released (current fence)
+	if _, err := j.claim(j.s, pa, r, we, "a-dangling", 20); !errors.Is(err, model.ErrConflict) {
+		t.Fatalf("dispatch over accepted a1 without release: %v", err)
+	}
+	if err := j.s.ReleaseAccepted(j.ctx, pa, r.ID, we, 1); err != nil {
 		t.Fatal(err)
 	}
 	j.mustClaim(j.s, pa, r, we, "a-dangling", 20)
