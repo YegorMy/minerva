@@ -30,8 +30,11 @@ const RecallBudgetUnit = "utf8-bytes@1"
 const RecallKindBelief = "belief"
 
 // RecallRequest asks for memory items. v1 supports the global route, mode current and
-// kind belief only, over belief index generations. Strategy may be auto-v1, dense-only-v1 or
-// hybrid-rrf-v1; other strategies (rerank, identifier priority) fail with ErrInvalid at recall.
+// kind belief only, over belief index generations. Strategies: auto-v1, dense-only-v1,
+// hybrid-rrf-v1, and explicit rerank-v1/dense-rerank-v1 with a matching SearchProfile.
+// Identifier priority is unsupported. Reranking bounds the pool separately per normalized
+// query, then fuses reranker ranks with RRF k=60 (ties by canonical MemoryRef key).
+// All queries share the output budget; oversized whole items are skipped, never clipped.
 // Zero MaxItems and MaxTokens mean the defaults (see Normalize).
 type RecallRequest struct {
 	SpaceID           string         `json:"space_id"`
@@ -148,8 +151,10 @@ type RecallItem struct {
 	Corrections   []MemoryRef `json:"corrections,omitempty"`
 }
 
-// RecallResult is the single page of recall; paging is unsupported and Coverage.NoContinuation says so. Status: matches|no_matches_in_searched_slice|
-// partial_index|budget_exhausted|route_failed; hits win over partial failures, which go to Coverage.
+// RecallResult is the single page of recall. Coverage.NoContinuation is set on truncated
+// results; paging is unsupported. Status: matches|no_matches_in_searched_slice|partial_index|
+// budget_exhausted|route_failed|route_unavailable. Output items win over partial coverage.
+// Freshness/protection/candidate cuts yield partial_index on an empty result, not budget_exhausted.
 type RecallResult struct {
 	Status   string         `json:"status"`
 	Items    []RecallItem   `json:"items"`

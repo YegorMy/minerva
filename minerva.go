@@ -71,7 +71,8 @@ func WithEmbedder(e embed.Embedder) Option {
 
 // WithReranker binds a reranker and its fixed candidate policy to the configured
 // embedder. Both profile IDs must match. Validation finishes before storage is
-// opened, regardless of option order. Auto search does not select reranking.
+// opened, regardless of option order. SearchEvidence and Recall use this binding only
+// for an explicit rerank strategy; auto never selects reranking.
 func WithReranker(r rerank.Reranker, p model.SearchProfile) Option {
 	return func(c *config) error {
 		if r == nil {
@@ -83,7 +84,8 @@ func WithReranker(r rerank.Reranker, p model.SearchProfile) Option {
 }
 
 // WithRerankObserver reports the exact authorized spans submitted to the
-// reranker, even if its call fails. No query or document text is exposed. The
+// reranker by SearchEvidence, even if its call fails. Recall does not call this
+// span-only observer. No query or document text is exposed. The
 // observer runs synchronously after the call and before the final current check;
 // it must be concurrency safe and must not call back into this Service.
 func WithRerankObserver(observe func([]model.SpanRef)) Option {

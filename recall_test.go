@@ -8,6 +8,8 @@ import (
 	"aluna/minerva"
 	"aluna/minerva/embed/fake"
 	"aluna/minerva/model"
+	"aluna/minerva/policy"
+	rrfake "aluna/minerva/rerank/fake"
 )
 
 func TestPublicBeliefVectorBuildAndRecall(t *testing.T) {
@@ -37,5 +39,36 @@ func TestPublicBeliefVectorBuildAndRecall(t *testing.T) {
 	}
 	if _, err := s.ActiveBeliefGeneration(ctx, auth, "personal", model.GenerationVector); !errors.Is(err, model.ErrInvalid) {
 		t.Fatalf("belief accessor accepted source kind: %v", err)
+	}
+}
+
+func TestPublicRecallRerankSharesBindingAndPolicy(t *testing.T) {
+	ctx := context.Background()
+	deny := false
+	em := fake.New()
+	rr := &revokingReranker{Reranker: rrfake.New(), revoke: func() {}}
+	p := model.SearchProfile{EmbeddingProfileID: em.Profile().ID, RerankerProfileID: rr.Profile().ID, CandidatePolicy: model.CandidatePolicyDenseRerankV1, DenseTopK: 50, MaxPairs: 50}
+	s, a := evidenceService(t, minerva.WithReranker(rr, p), minerva.WithEmbedder(em), minerva.WithPolicyGate(policy.GateFunc(func(_ context.Context, r policy.Request) error {
+		if deny && r.Operation == policy.MemoryHistory && r.ObjectID != "" {
+			return model.ErrDenied
+		}
+		return nil
+	})))
+	receipt, err := s.Remember(ctx, a, model.BeliefWrite{SpaceID: "personal", RequestID: "belief", Statement: "editor uses a dark theme", RecordKind: model.RecordPreference, Basis: model.BasisUnsupported, Status: model.StatusActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.BuildBeliefIndex(ctx, a, model.BuildRequest{SpaceID: "personal", Kind: model.GenerationBeliefVector}); err != nil {
+		t.Fatal(err)
+	}
+	req := model.RecallRequest{SpaceID: "personal", Queries: []string{"dark theme"}, Strategy: model.StrategyDenseRerankV1}
+	r, err := s.Recall(ctx, a, req)
+	if err != nil || len(r.Items) != 1 || r.Items[0].Ref != receipt.Ref || r.Coverage.SearchProfileID != model.SearchProfileID(p) || r.Coverage.Rerank == nil || r.Coverage.Rerank.Validate() != nil {
+		t.Fatalf("public rerank %+v %v", r, err)
+	}
+	rr.revoke = func() { deny = true }
+	r, err = s.Recall(ctx, a, req)
+	if err != nil || len(r.Items) != 0 || r.Status != "partial_index" || rr.calls != 2 || r.Coverage.Rerank.PostFiltered != 1 {
+		t.Fatalf("late host denial %+v %v", r, err)
 	}
 }

@@ -76,11 +76,15 @@ func TestRecallCurrentMetadataStatusesAndSharedBudget(t *testing.T) {
 	if err != nil || r2.Coverage.Snapshot != r.Coverage.Snapshot {
 		t.Fatalf("normalized snapshot differs: %v", err)
 	}
-	first, _ := json.Marshal(r.Items[0])
-	for _, lim := range []int{len(first) - 1, len(first)} {
+	smallest := model.MaxRecallTokens
+	for _, it := range r.Items {
+		b, _ := json.Marshal(it)
+		smallest = min(smallest, len(b))
+	}
+	for _, lim := range []int{smallest - 1, smallest} {
 		b, err := h.engine.Recall(ctx, owner, model.RecallRequest{SpaceID: "personal", Queries: []string{"память", "alpha"}, MaxTokens: lim})
 		want := 0
-		if lim == len(first) {
+		if lim == smallest {
 			want = 1
 		}
 		if err != nil || len(b.Items) != want || !b.Coverage.Truncated || b.Coverage.NoContinuation == "" || b.Limits.TokensEmitted > lim {
@@ -112,7 +116,7 @@ func TestRecallLagFreshnessAndUnsupportedStrategies(t *testing.T) {
 	if err != nil || len(r.Items) != 1 || r.Items[0].Ref.Revision != 2 || r.Coverage.Routes[0].GenerationID != newg.ID {
 		t.Fatalf("new head %+v %v", r, err)
 	}
-	for _, strategy := range []model.SearchStrategy{model.StrategyRerankV1, model.StrategyDenseRerankV1, model.StrategyDenseIdentifierPriorityV1} {
+	for _, strategy := range []model.SearchStrategy{model.StrategyDenseIdentifierPriorityV1} {
 		_, err = h.engine.Recall(ctx, owner, model.RecallRequest{SpaceID: "personal", Queries: []string{"alpha"}, Strategy: strategy})
 		if !errors.Is(err, model.ErrInvalid) {
 			t.Fatalf("unsupported strategy %s: %v", strategy, err)
@@ -192,7 +196,7 @@ func TestRecallFreshnessBudgetAndMovingMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := h.engine.Recall(ctx, owner, model.RecallRequest{SpaceID: "personal", Queries: []string{"needle"}})
-	if err != nil || len(r.Items) != 0 || !strings.Contains(r.Coverage.TruncationReason, "unverified") {
+	if err != nil || len(r.Items) != 0 || r.Status != "partial_index" || !strings.Contains(r.Coverage.TruncationReason, "unverified") {
 		t.Fatalf("unverified text %+v %v", r, err)
 	}
 	if err := h.store.SetFreshnessBudget(model.FreshnessBudget{}); err != nil {

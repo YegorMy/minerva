@@ -1,6 +1,6 @@
 # M0b evidence retrieval
 
-## M1a.2 belief retrieval
+## Belief retrieval
 
 `BuildBeliefs` uses the same `IndexStore` with separate `belief_lexical` and
 `belief_vector` generations, plus `BeliefIndexSource` for the canonical scan.
@@ -31,22 +31,50 @@ a provider call, and adapter failures have no implicit fallback.
 Recall supports `auto-v1`, `dense-only-v1` and `hybrid-rrf-v1` over belief routes.
 Auto chooses dense-only whenever a vector generation exists or was explicitly
 pinned; only confirmed absence permits hybrid. Hybrid uses lexical and vector
-belief indexes, never the source exact route. Rerank and identifier-priority are
-explicitly unsupported in M1a.2; SearchEvidence retains its existing strategies.
+belief indexes, never the source exact route. Identifier-priority is unsupported;
+SearchEvidence retains its existing strategies.
 One to eight UTF-8 queries, each at most 2 KiB, are trimmed, deduplicated and sorted.
 Each route/query contributes `1/(60+rank)`; fusion retains at most 512 candidates.
 A failed route contributes no candidates, while successful hybrid routes survive.
 
-Every candidate is opened canonically and checked again before emission. Only
-current heads with verified freshness and the requested status survive. Defaults
+Explicit `rerank-v1` (dense + lexical union) and `dense-rerank-v1` use the existing
+immutable SearchProfile/reranker binding. Each normalized query has its own pool,
+deduplicated by exact MemoryRef, with the profile's route K and MaxPairs bounds.
+Canonical OpenMemory then FilterCurrentMemory verifies current revision, transitive
+freshness and policy immediately before submission; requested statuses are filtered
+before any document text reaches the adapter. Only whole canonical Statements are
+submitted, without metadata or source quotes. No transaction spans provider work.
+The adapter's pair bound is authoritative: a rejected/oversized pair fails the
+whole request, without clipping, query concatenation or fallback.
+
+Within-query scores sort descending, ties by the canonical MemoryRef JSON key.
+Across queries only these ranks enter RRF k=60; raw scores are never mixed, even
+for the same profile. The final fusion cap remains 512, with `fusion_candidates`
+coverage if exceeded. Required candidate-route or reranker failure in any query
+clears all output, including earlier successful queries. Auto remains unchanged.
+Snapshot identity includes normalized request, SearchProfile ID, generation and
+projection IDs, before/after watermarks and `belief-rerank-query-rrf@1` fusion.
+
+Rerank coverage counts (query, MemoryRef) pairs: pool cap = MaxPairs times unique
+queries; pooled/submitted/pre-drops are summed, with mutually exclusive status,
+stale, denied and deleted pre-call drops. Index-side protected candidates have only
+an aggregate cut, so no hidden IDs or invented drop attribution are exposed.
+PostFiltered counts submitted pairs removed in final canonical/current checks;
+fusion/output-budget cuts do not count as post-filtering. A moving watermark
+invalidates every submitted pair for this response. Usage is summed field by field;
+any unknown/invalid/overflowing contribution makes that field unknown, never zero.
+Empty calls are skipped with known zero work. The source-span observer is not used.
+
+Every final candidate is opened canonically and checked again before emission,
+including after reranking. Only current heads with verified freshness and the requested status survive. Defaults
 are active, disputed and completed; explicit known statuses may include candidate
 or terminal heads. Validity dates and disputed status remain explicit, rather
 than being reinterpreted as truth. Resolution is `full`; the distance is unknown
 (`position_unknown`). Historical mode, non-belief kinds, position and continuation
 are unsupported. Output defaults to 20 items / 8192 UTF-8 bytes, bounded by
 100 / 65536, counting each serialized item with metadata. All queries share this
-budget. A whole item that cannot fit stops the ranked prefix; no Statement is
-silently shortened. Truncation always explains why no continuation is available.
+budget. Whole items are never shortened. Truncation always explains why no
+continuation is available.
 
 Coverage carries effective strategy, generations/profiles and memory/control
 watermarks. Pending is unknown. Stale generations can still return canonically
@@ -55,6 +83,11 @@ clears the prepared text rather than claiming a stable current result. Snapshot
 identity includes principal, normalized filters/queries, budgets, effective routes
 and the observed watermarks. These bounds are correctness limits, not measured
 large-corpus performance or semantic-retrieval quality claims.
+
+An oversized item is skipped and smaller lower-ranked items may fill the remaining
+byte budget; items are never truncated. Freshness/protection/candidate cuts give
+`partial_index` when empty, while pure output-budget exhaustion gives
+`budget_exhausted`. No refill or continuation is attempted.
 
 ## Evidence routes
 

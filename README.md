@@ -271,7 +271,7 @@ The destination must not exist. See `testdata/eval/m0a/README.md` for the fixtur
 format, limits and what the report does and does not measure.
 
 
-## Belief index and Recall (M1a.2)
+## Belief index and Recall
 
 Canonical `Remember`/`Revise` writes do not automatically rebuild projections.
 Build a separate belief generation, then recall current canonical Statements:
@@ -299,7 +299,27 @@ item UTF-8 bytes including metadata: defaults 20 items / 8192 bytes, maxima
 
 Auto uses dense belief retrieval when a belief-vector generation exists; otherwise
 it uses available lexical/vector belief routes with RRF. Explicit dense-only and
-hybrid RRF are supported; rerank and identifier-priority are rejected for Recall
-in this slice. Source SearchEvidence remains separate. Coverage reports failed,
-unavailable, bounded and lagging routes, and checks canonical access/freshness
-before returning any text. See [retrieval contracts](internal/retrieval/README.md).
+hybrid RRF are supported. Explicit `dense-rerank-v1` and `rerank-v1` use the same
+`WithReranker(r, searchProfile)` binding as evidence search; auto never selects them.
+Each unique query gets a separate profile-bounded pool and reranker call. Candidates
+are current authorized whole Statements in the requested status set. Within each
+query they sort by score, ties by MemoryRef; across queries their ranks are fused
+with RRF (k=60). Missing mandatory routes or provider failures return no items and
+never fall back. At most 512 fused candidates reach final output preparation.
+
+The shared output budget skips an oversized whole item and considers smaller
+later ones. Freshness/protection cuts on an empty result yield `partial_index`;
+`budget_exhausted` describes an actual output budget cut. Rerank coverage counts
+(query, MemoryRef) pairs, including status drops, and sums only fully known usage
+fields. The optional source-span observer does not run for Recall. Identifier
+priority remains unsupported; source SearchEvidence stays separate. Coverage
+reports failed, unavailable, bounded and lagging routes and checks canonical
+access/freshness before provider submission and output. A changed memory/control
+watermark clears the response. See [retrieval contracts](internal/retrieval/README.md).
+
+For example, with `WithEmbedder(em)` and `WithReranker(rr, profile)` configured,
+build a `GenerationBeliefVector` generation and request
+`RecallRequest{SpaceID: "personal", Queries: []string{"editor preference"},
+Strategy: model.StrategyDenseRerankV1}`. The profile's `CandidatePolicy` must match
+that explicit strategy. This shares provider configuration, not source generations.
+No real-provider quality or performance claim is made by the synthetic tests.
