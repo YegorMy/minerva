@@ -187,6 +187,36 @@ func (s Scope) equal(o Scope) bool {
 	return true
 }
 
+// TimePrecision says how exactly a belief time field is known. "" means no precision is
+// claimed (legacy values; also a nil time, i.e. unknown). PrecisionDay encodes a calendar
+// date as 00:00:00Z of that date: readers must show the date, never the instant.
+type TimePrecision string
+
+// Time precisions of P2. Month and year are not produced.
+const (
+	PrecisionInstant TimePrecision = "instant"
+	PrecisionDay     TimePrecision = "day"
+)
+
+func (p TimePrecision) known() bool { return p == "" || p == PrecisionInstant || p == PrecisionDay }
+
+// validTimePrecisions checks the invariant: a precision needs the matching time and a known value.
+func validTimePrecisions(vf, vu, oc *time.Time, pvf, pvu, poc TimePrecision) error {
+	for _, c := range []struct {
+		name string
+		t    *time.Time
+		p    TimePrecision
+	}{{"valid_from", vf, pvf}, {"valid_until", vu, pvu}, {"occurred_at", oc, poc}} {
+		if !c.p.known() {
+			return fmt.Errorf("belief write: unknown %s precision %q: %w", c.name, c.p, ErrInvalid)
+		}
+		if c.p != "" && c.t == nil {
+			return fmt.Errorf("belief write: %s precision without a time: %w", c.name, ErrInvalid)
+		}
+	}
+	return nil
+}
+
 // Belief is one revision of an agent-held statement with its support.
 type Belief struct {
 	ID            string        `json:"id"`
@@ -207,10 +237,14 @@ type Belief struct {
 	ValidUntil    *time.Time    `json:"valid_until,omitempty"`
 	OccurredAt    *time.Time    `json:"occurred_at,omitempty"`
 	RecordedAt    time.Time     `json:"recorded_at"`
-	Author        string        `json:"author"`               // from auth.Principal, never from a request
-	Confidence    *float64      `json:"confidence,omitempty"` // the agent's note in [0,1], not a probability
-	Reason        string        `json:"reason,omitempty"`
-	Legacy        bool          `json:"legacy,omitempty"` // migrated from memory_items or written by the old WriteMemory
+	// Time precisions are omitted when empty, so revisions without them keep their bytes.
+	ValidFromPrecision  TimePrecision `json:"valid_from_precision,omitempty"`
+	ValidUntilPrecision TimePrecision `json:"valid_until_precision,omitempty"`
+	OccurredAtPrecision TimePrecision `json:"occurred_at_precision,omitempty"`
+	Author              string        `json:"author"`               // from auth.Principal, never from a request
+	Confidence          *float64      `json:"confidence,omitempty"` // the agent's note in [0,1], not a probability
+	Reason              string        `json:"reason,omitempty"`
+	Legacy              bool          `json:"legacy,omitempty"` // migrated from memory_items or written by the old WriteMemory
 }
 
 // BeliefWrite is what a writer states about a belief. Revision, RecordedAt, Author and
@@ -238,6 +272,11 @@ type BeliefWrite struct {
 	OccurredAt    *time.Time    `json:"occurred_at,omitempty"`
 	Confidence    *float64      `json:"confidence,omitempty"`
 	Reason        string        `json:"reason,omitempty"`
+	// Time precisions are omitted when empty: the canonical bytes (and belief_v1 digest) of a
+	// write without them are unchanged. A write that sets one has another digest.
+	ValidFromPrecision  TimePrecision `json:"valid_from_precision,omitempty"`
+	ValidUntilPrecision TimePrecision `json:"valid_until_precision,omitempty"`
+	OccurredAtPrecision TimePrecision `json:"occurred_at_precision,omitempty"`
 }
 
 // Normalize returns w with an empty Attribution replaced by "unknown" (never "user").
@@ -423,7 +462,7 @@ func (w BeliefWrite) Validate() error {
 	if w.ValidFrom != nil && w.ValidUntil != nil && w.ValidFrom.After(*w.ValidUntil) {
 		return bad("valid_from after valid_until")
 	}
-	return nil
+	return validTimePrecisions(w.ValidFrom, w.ValidUntil, w.OccurredAt, w.ValidFromPrecision, w.ValidUntilPrecision, w.OccurredAtPrecision)
 }
 
 // ConflictError is a CAS failure; Current is the head the caller lost to.

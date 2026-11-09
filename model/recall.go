@@ -145,10 +145,15 @@ type RecallItem struct {
 	ValidFrom     *time.Time  `json:"valid_from,omitempty"`
 	ValidUntil    *time.Time  `json:"valid_until,omitempty"`
 	OccurredAt    *time.Time  `json:"occurred_at,omitempty"`
-	Freshness     Freshness   `json:"freshness"`
-	Routes        []string    `json:"routes"` // lexical|vector|entity|context|assoc
-	CanDrillDown  bool        `json:"can_drill_down"`
-	Corrections   []MemoryRef `json:"corrections,omitempty"`
+	// Precision of the three times above; "" = not claimed. A "day" time is a date encoded as
+	// 00:00:00Z and must be shown as a date, not as a moment.
+	ValidFromPrecision  TimePrecision `json:"valid_from_precision,omitempty"`
+	ValidUntilPrecision TimePrecision `json:"valid_until_precision,omitempty"`
+	OccurredAtPrecision TimePrecision `json:"occurred_at_precision,omitempty"`
+	Freshness           Freshness     `json:"freshness"`
+	Routes              []string      `json:"routes"` // lexical|vector|entity|context|assoc
+	CanDrillDown        bool          `json:"can_drill_down"`
+	Corrections         []MemoryRef   `json:"corrections,omitempty"`
 }
 
 // RecallResult is the single page of recall. Coverage.NoContinuation is set on truncated

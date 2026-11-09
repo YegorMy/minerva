@@ -328,3 +328,35 @@ func TestBeliefBuildDeletionDuringEmbeddingAndCancellation(t *testing.T) {
 		})
 	}
 }
+
+func TestRecallCarriesTimePrecision(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	day := time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC)
+	inst := time.Date(2026, 3, 5, 10, 11, 12, 0, time.UTC)
+	rememberBelief(t, h, model.BeliefWrite{RequestID: "p", Statement: "precise alpha", ValidFrom: &day, ValidFromPrecision: model.PrecisionDay, OccurredAt: &inst, OccurredAtPrecision: model.PrecisionInstant})
+	rememberBelief(t, h, model.BeliefWrite{RequestID: "l", Statement: "legacy alpha", ValidFrom: &day})
+	beliefBuild(t, h, model.GenerationBeliefLexical)
+	r, err := h.engine.Recall(ctx, owner, model.RecallRequest{SpaceID: "personal", Queries: []string{"alpha"}})
+	if err != nil || len(r.Items) != 2 {
+		t.Fatalf("recall %+v %v", r, err)
+	}
+	for _, it := range r.Items {
+		switch it.Text {
+		case "precise alpha":
+			if it.ValidFromPrecision != model.PrecisionDay || it.OccurredAtPrecision != model.PrecisionInstant || it.ValidUntilPrecision != "" {
+				t.Fatalf("precision lost in recall: %+v", it)
+			}
+			b, _ := json.Marshal(it)
+			if !strings.Contains(string(b), `"valid_from_precision":"day"`) {
+				t.Fatalf("recall JSON lacks precision: %s", b)
+			}
+		case "legacy alpha":
+			if it.ValidFromPrecision != "" || it.ValidFrom == nil {
+				t.Fatalf("a legacy time must not gain a precision: %+v", it)
+			}
+		default:
+			t.Fatalf("unexpected item %q", it.Text)
+		}
+	}
+}

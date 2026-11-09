@@ -82,7 +82,7 @@ func (e *Engine) canonicalMemory(ctx context.Context, auth model.Auth, req model
 	if !allowedStatus {
 		return item, "status", nil
 	}
-	return model.RecallItem{Ref: c.ref, Kind: model.RecallKindBelief, Text: b.Statement, Resolution: "full", HomeContexts: b.HomeContexts, DistanceReason: "position_unknown", Status: b.Status, Basis: b.Basis, Attribution: b.Attribution, RecordKind: b.RecordKind, Scope: b.Scope, ValidFrom: b.ValidFrom, ValidUntil: b.ValidUntil, OccurredAt: b.OccurredAt, Freshness: v.Freshness, Routes: c.routes, CanDrillDown: v.CanDrillDown, Corrections: v.Corrections}, "", nil
+	return model.RecallItem{Ref: c.ref, Kind: model.RecallKindBelief, Text: b.Statement, Resolution: "full", HomeContexts: b.HomeContexts, DistanceReason: "position_unknown", Status: b.Status, Basis: b.Basis, Attribution: b.Attribution, RecordKind: b.RecordKind, Scope: b.Scope, ValidFrom: b.ValidFrom, ValidUntil: b.ValidUntil, OccurredAt: b.OccurredAt, ValidFromPrecision: b.ValidFromPrecision, ValidUntilPrecision: b.ValidUntilPrecision, OccurredAtPrecision: b.OccurredAtPrecision, Freshness: v.Freshness, Routes: c.routes, CanDrillDown: v.CanDrillDown, Corrections: v.Corrections}, "", nil
 }
 
 func memoryCheckDrop(check model.MemoryCheck) string {

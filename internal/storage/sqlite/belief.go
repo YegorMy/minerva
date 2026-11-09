@@ -296,6 +296,7 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 		RecordKind: w.RecordKind, Attribution: w.Attribution, Basis: w.Basis, Status: status, Scope: w.Scope,
 		HomeContexts: w.HomeContexts, Evidence: w.Evidence, Premises: w.Premises, Supersedes: w.Supersedes,
 		ValidFrom: w.ValidFrom, ValidUntil: w.ValidUntil, OccurredAt: w.OccurredAt, RecordedAt: c.now,
+		ValidFromPrecision: w.ValidFromPrecision, ValidUntilPrecision: w.ValidUntilPrecision, OccurredAtPrecision: w.OccurredAtPrecision,
 		Author: c.auth.Principal, Confidence: w.Confidence, Reason: w.Reason,
 	}
 	body, err := json.Marshal(b)
