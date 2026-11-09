@@ -1367,13 +1367,31 @@ func (g ApplyGuard) CheckCompatible(p ApplyPlan) error {
 // ---------------------------------------------------------------------------
 // store records (semantics in RFC-014 §3.3, §5.3, §9)
 
-// BudgetLimits are the caps of a job; the sum is taken over the whole LedgerID.
+// BudgetLimits are the caps of a job; the sum is taken over the whole LedgerID. A nil cap means
+// "this dimension is not limited"; zero and negative caps are invalid (zero never means
+// unlimited). MaxCallsPerWork is mandatory and positive.
 type BudgetLimits struct {
 	Mode               string `json:"mode"` // subscription|metered
-	MaxCalls           int64  `json:"max_calls"`
-	MaxMeteredPico     int64  `json:"max_metered_pico"`
-	MaxUnknownAttempts int64  `json:"max_unknown_attempts"`
+	MaxCalls           *int64 `json:"max_calls,omitempty"`
+	MaxMeteredPico     *int64 `json:"max_metered_pico,omitempty"`
+	MaxUnknownAttempts *int64 `json:"max_unknown_attempts,omitempty"`
 	MaxCallsPerWork    int    `json:"max_calls_per_work"`
+}
+
+// Cap returns a pointer to v, for building BudgetLimits literals.
+func Cap(v int64) *int64 { return &v }
+
+func capEq(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// Equal compares two policies by value (nil only equals nil).
+func (l BudgetLimits) Equal(o BudgetLimits) bool {
+	return l.Mode == o.Mode && l.MaxCallsPerWork == o.MaxCallsPerWork &&
+		capEq(l.MaxCalls, o.MaxCalls) && capEq(l.MaxMeteredPico, o.MaxMeteredPico) && capEq(l.MaxUnknownAttempts, o.MaxUnknownAttempts)
 }
 
 // Budget modes.
@@ -1382,22 +1400,28 @@ const (
 	BudgetMetered      = "metered"
 )
 
-// Validate checks the mode rules.
+// Validate checks the mode rules: a present cap must be positive; subscription requires a call
+// cap and cannot enforce a USD cap; metered requires a USD cap and cannot enforce a call cap.
 func (l BudgetLimits) Validate() error {
+	if l.MaxCallsPerWork <= 0 {
+		return invalid("budget: max_calls_per_work must be positive")
+	}
+	for _, c := range []*int64{l.MaxCalls, l.MaxMeteredPico, l.MaxUnknownAttempts} {
+		if c != nil && *c <= 0 {
+			return invalid("budget: a present cap must be positive (omit it for unlimited)")
+		}
+	}
 	switch l.Mode {
 	case BudgetSubscription:
-		if l.MaxCalls <= 0 || l.MaxCallsPerWork <= 0 {
-			return invalid("budget: subscription needs max_calls and max_calls_per_work")
+		if l.MaxCalls == nil || l.MaxMeteredPico != nil {
+			return invalid("budget: subscription needs max_calls and cannot enforce max_metered_pico")
 		}
 	case BudgetMetered:
-		if l.MaxMeteredPico <= 0 || l.MaxCallsPerWork <= 0 {
-			return invalid("budget: metered needs max_metered_pico and max_calls_per_work")
+		if l.MaxMeteredPico == nil || l.MaxCalls != nil {
+			return invalid("budget: metered needs max_metered_pico and cannot enforce max_calls")
 		}
 	default:
 		return invalid("budget: mode %q", l.Mode)
-	}
-	if l.MaxCalls < 0 || l.MaxMeteredPico < 0 || l.MaxUnknownAttempts < 0 {
-		return invalid("budget: negative cap")
 	}
 	return nil
 }
@@ -1425,16 +1449,16 @@ func (l BudgetLimits) Admit(t LedgerTotals, callsOnThisWork int, priceKnown bool
 	if callsOnThisWork >= l.MaxCallsPerWork {
 		return ReasonBudgetExhausted
 	}
-	if l.MaxCalls > 0 && t.SubscriptionCalls >= l.MaxCalls { // spent+1 > cap without overflow
+	if l.MaxCalls != nil && t.SubscriptionCalls >= *l.MaxCalls { // spent+1 > cap without overflow
 		return ReasonBudgetExhausted
 	}
-	if l.MaxUnknownAttempts > 0 && t.UnknownAttempts >= l.MaxUnknownAttempts {
+	if l.MaxUnknownAttempts != nil && t.UnknownAttempts >= *l.MaxUnknownAttempts {
 		return ReasonBudgetExhausted
 	}
 	if l.Mode == BudgetMetered {
 		used := t.MeteredPicoUSD
 		for _, n := range []int64{t.OpenReservedPico, t.UnknownReservedPico, reservePico} {
-			if n > l.MaxMeteredPico-used { // saturating: used+n > cap, never wraps (all operands >= 0)
+			if n > *l.MaxMeteredPico-used { // saturating: used+n > cap, never wraps (all operands >= 0)
 				return ReasonBudgetExhausted
 			}
 			used += n

@@ -16,8 +16,12 @@ CREATE INDEX extraction_roots_root ON extraction_artifact_roots(root_kind, root_
 
 -- The ledger policy is pinned at first use; later jobs must present the identical policy.
 CREATE TABLE extraction_ledgers (ledger_id TEXT PRIMARY KEY, principal TEXT NOT NULL, space_id TEXT NOT NULL,
-  mode TEXT NOT NULL, max_calls INTEGER NOT NULL, max_metered_pico INTEGER NOT NULL, max_unknown_attempts INTEGER NOT NULL,
-  max_calls_per_work INTEGER NOT NULL, price_table_id TEXT NOT NULL);
+  mode TEXT NOT NULL,
+  -- NULL = this dimension is not limited; zero and negative caps are never stored (budget_invalid).
+  max_calls INTEGER CHECK (max_calls IS NULL OR max_calls > 0),
+  max_metered_pico INTEGER CHECK (max_metered_pico IS NULL OR max_metered_pico > 0),
+  max_unknown_attempts INTEGER CHECK (max_unknown_attempts IS NULL OR max_unknown_attempts > 0),
+  max_calls_per_work INTEGER NOT NULL CHECK (max_calls_per_work > 0), price_table_id TEXT NOT NULL);
 
 CREATE TABLE extraction_jobs (id TEXT PRIMARY KEY, space_id TEXT NOT NULL, principal TEXT NOT NULL, config_id TEXT NOT NULL, config_json TEXT NOT NULL,
   scope_json TEXT NOT NULL, ledger_id TEXT NOT NULL, price_table_id TEXT NOT NULL DEFAULT '', budget_json TEXT NOT NULL, apply_enabled INTEGER NOT NULL DEFAULT 0,

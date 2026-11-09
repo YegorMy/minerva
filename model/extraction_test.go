@@ -812,18 +812,26 @@ func TestReactivationProofProven(t *testing.T) {
 }
 
 func TestBudgetValidateAndAdmit(t *testing.T) {
-	sub := BudgetLimits{Mode: BudgetSubscription, MaxCalls: 10, MaxCallsPerWork: 2, MaxUnknownAttempts: 3}
-	met := BudgetLimits{Mode: BudgetMetered, MaxMeteredPico: 1000, MaxCallsPerWork: 2}
+	sub := BudgetLimits{Mode: BudgetSubscription, MaxCalls: Cap(10), MaxCallsPerWork: 2, MaxUnknownAttempts: Cap(3)}
+	met := BudgetLimits{Mode: BudgetMetered, MaxMeteredPico: Cap(1000), MaxCallsPerWork: 2}
 	for name, c := range map[string]struct {
 		l  BudgetLimits
 		ok bool
 	}{
-		"subscription": {sub, true},
-		"metered":      {met, true},
-		"mode":         {BudgetLimits{Mode: "x", MaxCalls: 1, MaxCallsPerWork: 1}, false},
-		"sub no calls": {BudgetLimits{Mode: BudgetSubscription, MaxCallsPerWork: 1}, false},
-		"met no cap":   {BudgetLimits{Mode: BudgetMetered, MaxCallsPerWork: 1}, false},
-		"negative":     {BudgetLimits{Mode: BudgetSubscription, MaxCalls: 1, MaxCallsPerWork: 1, MaxUnknownAttempts: -1}, false},
+		"subscription":     {sub, true},
+		"metered":          {met, true},
+		"mode":             {BudgetLimits{Mode: "x", MaxCalls: Cap(1), MaxCallsPerWork: 1}, false},
+		"sub no calls":     {BudgetLimits{Mode: BudgetSubscription, MaxCallsPerWork: 1}, false},
+		"met no cap":       {BudgetLimits{Mode: BudgetMetered, MaxCallsPerWork: 1}, false},
+		"negative":         {BudgetLimits{Mode: BudgetSubscription, MaxCalls: Cap(1), MaxCallsPerWork: 1, MaxUnknownAttempts: Cap(-1)}, false},
+		"zero call cap":    {BudgetLimits{Mode: BudgetSubscription, MaxCalls: Cap(0), MaxCallsPerWork: 1}, false},
+		"zero usd cap":     {BudgetLimits{Mode: BudgetMetered, MaxMeteredPico: Cap(0), MaxCallsPerWork: 1}, false},
+		"negative usd cap": {BudgetLimits{Mode: BudgetMetered, MaxMeteredPico: Cap(-1), MaxCallsPerWork: 1}, false},
+		"zero unknown cap": {BudgetLimits{Mode: BudgetSubscription, MaxCalls: Cap(1), MaxCallsPerWork: 1, MaxUnknownAttempts: Cap(0)}, false},
+		"zero per work":    {BudgetLimits{Mode: BudgetSubscription, MaxCalls: Cap(1)}, false},
+		"usd in sub":       {BudgetLimits{Mode: BudgetSubscription, MaxCalls: Cap(1), MaxMeteredPico: Cap(1), MaxCallsPerWork: 1}, false},
+		"calls in met":     {BudgetLimits{Mode: BudgetMetered, MaxMeteredPico: Cap(1), MaxCalls: Cap(1), MaxCallsPerWork: 1}, false},
+		"nil unknown cap":  {BudgetLimits{Mode: BudgetSubscription, MaxCalls: Cap(1), MaxCallsPerWork: 1}, true},
 	} {
 		if err := c.l.Validate(); (err == nil) != c.ok {
 			t.Errorf("%s: %v", name, err)
@@ -847,6 +855,8 @@ func TestBudgetValidateAndAdmit(t *testing.T) {
 		{"metered open reserves count", met, LedgerTotals{MeteredPicoUSD: 500, OpenReservedPico: 300}, 0, true, 300, ReasonBudgetExhausted},
 		{"unknown reserve is not released", met, LedgerTotals{UnknownReservedPico: 900}, 0, true, 200, ReasonBudgetExhausted},
 		{"invalid limits fail closed", BudgetLimits{}, LedgerTotals{}, 0, true, 0, ReasonBudgetUnknown},
+		{"nil unknown cap is unlimited", BudgetLimits{Mode: BudgetSubscription, MaxCalls: Cap(10), MaxCallsPerWork: 2}, LedgerTotals{UnknownAttempts: 1 << 40}, 0, false, 0, ""},
+		{"zero call cap fails closed", BudgetLimits{Mode: BudgetSubscription, MaxCalls: Cap(0), MaxCallsPerWork: 2}, LedgerTotals{}, 0, false, 0, ReasonBudgetUnknown},
 		{"negative reserve fails closed", met, LedgerTotals{}, 0, true, -1, ReasonBudgetUnknown},
 	}
 	for _, c := range cases {
@@ -888,12 +898,12 @@ func TestReconcileRequestValidate(t *testing.T) {
 
 func TestRecordsValidate(t *testing.T) {
 	cfg := testConfig()
-	js := JobSpec{SpaceID: "sp", Principal: "alice", Config: cfg, ConfigID: cfg.ID(), LedgerID: "l1", Budget: BudgetLimits{Mode: BudgetSubscription, MaxCalls: 5, MaxCallsPerWork: 2}}
+	js := JobSpec{SpaceID: "sp", Principal: "alice", Config: cfg, ConfigID: cfg.ID(), LedgerID: "l1", Budget: BudgetLimits{Mode: BudgetSubscription, MaxCalls: Cap(5), MaxCallsPerWork: 2}}
 	if err := js.Validate(); err != nil {
 		t.Fatal(err)
 	}
 	m := js
-	m.Budget = BudgetLimits{Mode: BudgetMetered, MaxMeteredPico: 1, MaxCallsPerWork: 1}
+	m.Budget = BudgetLimits{Mode: BudgetMetered, MaxMeteredPico: Cap(1), MaxCallsPerWork: 1}
 	if m.Validate() == nil {
 		t.Fatal("metered job without a price table accepted")
 	}
@@ -1114,8 +1124,8 @@ func TestUninstallOnlyPlan(t *testing.T) {
 }
 
 func TestBudgetRejectsInvalidAndOverflowingTotals(t *testing.T) {
-	met := BudgetLimits{Mode: BudgetMetered, MaxMeteredPico: 100, MaxCallsPerWork: 2}
-	sub := BudgetLimits{Mode: BudgetSubscription, MaxCalls: 10, MaxCallsPerWork: 2, MaxUnknownAttempts: 3}
+	met := BudgetLimits{Mode: BudgetMetered, MaxMeteredPico: Cap(100), MaxCallsPerWork: 2}
+	sub := BudgetLimits{Mode: BudgetSubscription, MaxCalls: Cap(10), MaxCallsPerWork: 2, MaxUnknownAttempts: Cap(3)}
 	for name, c := range map[string]struct {
 		l    BudgetLimits
 		t    LedgerTotals
@@ -1161,5 +1171,21 @@ func TestUninstallOfPriorConfigNonEmptyWindow(t *testing.T) {
 		if q.Validate() == nil {
 			t.Errorf("%s ConfigID on an uninstall validated", name)
 		}
+	}
+}
+
+func TestBudgetLimitsEqualDistinguishesNilFromValue(t *testing.T) {
+	a := BudgetLimits{Mode: BudgetSubscription, MaxCalls: Cap(5), MaxCallsPerWork: 2}
+	b := a
+	b.MaxCalls = Cap(5)
+	if !a.Equal(b) {
+		t.Fatal("equal values must match by value, not pointer")
+	}
+	b.MaxUnknownAttempts = Cap(1)
+	if a.Equal(b) || b.Equal(a) {
+		t.Fatal("nil vs set unknown cap must differ")
+	}
+	if a.Equal(BudgetLimits{Mode: BudgetSubscription, MaxCalls: Cap(0), MaxCallsPerWork: 2}) {
+		t.Fatal("nil must not equal zero")
 	}
 }

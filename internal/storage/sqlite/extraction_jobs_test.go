@@ -330,9 +330,9 @@ func TestJ05LedgerPolicyPinAndCapConventions(t *testing.T) {
 	j := newJFX(t)
 	j.job(j.s, pa, "L-pin", metBudget(100, 3))
 	for name, mutate := range map[string]func(*model.JobSpec){
-		"higher cap":     func(s *model.JobSpec) { s.Budget.MaxMeteredPico = 1_000_000 },
+		"higher cap":     func(s *model.JobSpec) { s.Budget.MaxMeteredPico = model.Cap(1_000_000) },
 		"per-work cap":   func(s *model.JobSpec) { s.Budget.MaxCallsPerWork = 9 },
-		"unknown cap":    func(s *model.JobSpec) { s.Budget.MaxUnknownAttempts = 5 },
+		"unknown cap":    func(s *model.JobSpec) { s.Budget.MaxUnknownAttempts = model.Cap(5) },
 		"price table":    func(s *model.JobSpec) { s.PriceTableID = "other-prices" },
 		"mode":           func(s *model.JobSpec) { *s = jspec(pa, "L-pin", subBudget(5, 3)) },
 		"principal swap": nil,
@@ -353,15 +353,23 @@ func TestJ05LedgerPolicyPinAndCapConventions(t *testing.T) {
 	// The identical policy joins.
 	j.job(j.s, pa, "L-pin", metBudget(100, 3))
 	// Conventions: absent cap = unlimited; zero/negative/unsupported = budget_invalid.
+	c := model.Cap
 	bad := map[string]model.BudgetLimits{
-		"metered no usd cap":       {Mode: model.BudgetMetered, MaxCallsPerWork: 2},
-		"subscription no call cap": {Mode: model.BudgetSubscription, MaxCallsPerWork: 2},
-		"no per-work cap":          {Mode: model.BudgetSubscription, MaxCalls: 3},
-		"negative cap":             {Mode: model.BudgetSubscription, MaxCalls: -1, MaxCallsPerWork: 2},
-		"negative unknown cap":     {Mode: model.BudgetSubscription, MaxCalls: 3, MaxCallsPerWork: 2, MaxUnknownAttempts: -1},
-		"usd cap in subscription":  {Mode: model.BudgetSubscription, MaxCalls: 3, MaxMeteredPico: 5, MaxCallsPerWork: 2},
-		"call cap in metered":      {Mode: model.BudgetMetered, MaxMeteredPico: 5, MaxCalls: 3, MaxCallsPerWork: 2},
-		"unknown mode":             {Mode: "mystery", MaxCalls: 3, MaxCallsPerWork: 2},
+		"metered no usd cap":           {Mode: model.BudgetMetered, MaxCallsPerWork: 2},
+		"subscription no call cap":     {Mode: model.BudgetSubscription, MaxCallsPerWork: 2},
+		"no per-work cap":              {Mode: model.BudgetSubscription, MaxCalls: c(3)},
+		"zero per-work cap":            {Mode: model.BudgetSubscription, MaxCalls: c(3), MaxCallsPerWork: 0},
+		"negative per-work cap":        {Mode: model.BudgetSubscription, MaxCalls: c(3), MaxCallsPerWork: -1},
+		"zero call cap":                {Mode: model.BudgetSubscription, MaxCalls: c(0), MaxCallsPerWork: 2},
+		"negative call cap":            {Mode: model.BudgetSubscription, MaxCalls: c(-1), MaxCallsPerWork: 2},
+		"zero usd cap":                 {Mode: model.BudgetMetered, MaxMeteredPico: c(0), MaxCallsPerWork: 2},
+		"negative usd cap":             {Mode: model.BudgetMetered, MaxMeteredPico: c(-5), MaxCallsPerWork: 2},
+		"zero unknown cap":             {Mode: model.BudgetSubscription, MaxCalls: c(3), MaxCallsPerWork: 2, MaxUnknownAttempts: c(0)},
+		"negative unknown cap":         {Mode: model.BudgetSubscription, MaxCalls: c(3), MaxCallsPerWork: 2, MaxUnknownAttempts: c(-1)},
+		"usd cap in subscription":      {Mode: model.BudgetSubscription, MaxCalls: c(3), MaxMeteredPico: c(5), MaxCallsPerWork: 2},
+		"zero usd cap in subscription": {Mode: model.BudgetSubscription, MaxCalls: c(3), MaxMeteredPico: c(0), MaxCallsPerWork: 2},
+		"call cap in metered":          {Mode: model.BudgetMetered, MaxMeteredPico: c(5), MaxCalls: c(3), MaxCallsPerWork: 2},
+		"unknown mode":                 {Mode: "mystery", MaxCalls: c(3), MaxCallsPerWork: 2},
 	}
 	for name, b := range bad {
 		spec := jspec(pa, "L-bad-"+strings.ReplaceAll(name, " ", "-"), b)
@@ -502,7 +510,7 @@ func TestJ07FinishIdempotentAndBoundedRetry(t *testing.T) {
 	}
 	// unknown-attempt cap
 	c := jspec(pa, "L-j07c", metBudget(10_000, 3))
-	c.Budget.MaxUnknownAttempts = 1
+	c.Budget.MaxUnknownAttempts = model.Cap(1)
 	cr, err := j.s.CreateJob(j.ctx, pa, c)
 	if err != nil {
 		t.Fatal(err)
@@ -1459,4 +1467,25 @@ func TestNoApplyStateWriterInJobsCore(t *testing.T) {
 			t.Errorf("P2.1 table %s missing", tbl)
 		}
 	}
+}
+
+// A nil optional cap is stored as NULL and means "not limited"; a pinned nil differs from a set
+// value in either direction (ledger_policy_mismatch), and the unlimited dimension never refuses.
+func TestJ05NilOptionalCapIsUnlimitedAndPinnedAsNull(t *testing.T) {
+	j := newJFX(t)
+	rec := j.job(j.s, pa, "L-nil", subBudget(1000, 50)) // MaxUnknownAttempts nil
+	if n := j.count("SELECT count(*) FROM extraction_ledgers WHERE ledger_id='L-nil' AND max_unknown_attempts IS NULL AND max_metered_pico IS NULL AND max_calls=1000"); n != 1 {
+		t.Fatalf("nil caps not stored as NULL: %d", n)
+	}
+	// nil vs value, both directions.
+	withUnk := subBudget(1000, 50)
+	withUnk.MaxUnknownAttempts = model.Cap(7)
+	_, err := j.s.CreateJob(j.ctx, pa, jspec(pa, "L-nil", withUnk))
+	wantReason(t, err, model.ErrConflict, model.ReasonLedgerPolicyMismatch)
+	j.job(j.s, pa, "L-unk", withUnk)
+	_, err = j.s.CreateJob(j.ctx, pa, jspec(pa, "L-unk", subBudget(1000, 50)))
+	wantReason(t, err, model.ErrConflict, model.ReasonLedgerPolicyMismatch)
+	// The identical nil policy joins.
+	j.job(j.s, pa, "L-nil", subBudget(1000, 50))
+	_ = rec
 }

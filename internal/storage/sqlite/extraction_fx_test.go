@@ -43,10 +43,10 @@ func testConfig(variant string) model.ExtractionConfig {
 }
 
 func subBudget(calls int64, perWork int) model.BudgetLimits {
-	return model.BudgetLimits{Mode: model.BudgetSubscription, MaxCalls: calls, MaxCallsPerWork: perWork}
+	return model.BudgetLimits{Mode: model.BudgetSubscription, MaxCalls: model.Cap(calls), MaxCallsPerWork: perWork}
 }
 func metBudget(capPico int64, perWork int) model.BudgetLimits {
-	return model.BudgetLimits{Mode: model.BudgetMetered, MaxMeteredPico: capPico, MaxCallsPerWork: perWork}
+	return model.BudgetLimits{Mode: model.BudgetMetered, MaxMeteredPico: model.Cap(capPico), MaxCallsPerWork: perWork}
 }
 
 func spaceOf(a model.Auth) string { return a.Spaces[0] }

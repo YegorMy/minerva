@@ -76,7 +76,7 @@ func TestReplacementByteAdditionCannotOverflow(t *testing.T) {
 	}
 }
 func TestBudgetRejectsCorruptNegativeTotals(t *testing.T) {
-	l := m.BudgetLimits{Mode: m.BudgetMetered, MaxMeteredPico: 100, MaxCallsPerWork: 2}
+	l := m.BudgetLimits{Mode: m.BudgetMetered, MaxMeteredPico: m.Cap(100), MaxCallsPerWork: 2}
 	if got := l.Admit(m.LedgerTotals{MeteredPicoUSD: -1000}, 0, true, 101); got != "budget_unknown" {
 		t.Fatalf("corrupt negative ledger admitted beyond cap: %q", got)
 	}
@@ -93,7 +93,7 @@ func TestRetireHonorsCurrentProtectedWorkView(t *testing.T) {
 	}
 }
 func TestBudgetAdditionCannotOverflow(t *testing.T) {
-	l := m.BudgetLimits{Mode: m.BudgetMetered, MaxMeteredPico: 100, MaxCallsPerWork: 2}
+	l := m.BudgetLimits{Mode: m.BudgetMetered, MaxMeteredPico: m.Cap(100), MaxCallsPerWork: 2}
 	if got := l.Admit(m.LedgerTotals{MeteredPicoUSD: math.MaxInt64}, 0, true, 1); got == "" {
 		t.Fatal("already over-cap ledger plus reservation wraps and admits")
 	}

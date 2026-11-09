@@ -27,12 +27,14 @@ type ledgerRow struct {
 
 func loadLedger(ctx context.Context, c querier, id string) (ledgerRow, error) {
 	var l ledgerRow
+	var maxCalls, maxPico, maxUnk sql.NullInt64
 	err := c.QueryRowContext(ctx, "SELECT ledger_id,principal,space_id,mode,max_calls,max_metered_pico,max_unknown_attempts,max_calls_per_work,price_table_id FROM extraction_ledgers WHERE ledger_id=?", id).
-		Scan(&l.ID, &l.Principal, &l.Space, &l.Mode, &l.Limits.MaxCalls, &l.Limits.MaxMeteredPico, &l.Limits.MaxUnknownAttempts, &l.Limits.MaxCallsPerWork, &l.PriceTable)
+		Scan(&l.ID, &l.Principal, &l.Space, &l.Mode, &maxCalls, &maxPico, &maxUnk, &l.Limits.MaxCallsPerWork, &l.PriceTable)
 	if errors.Is(err, sql.ErrNoRows) {
 		return l, model.ErrNotFound
 	}
 	l.Limits.Mode = l.Mode
+	l.Limits.MaxCalls, l.Limits.MaxMeteredPico, l.Limits.MaxUnknownAttempts = nullCap(maxCalls), nullCap(maxPico), nullCap(maxUnk)
 	return l, err
 }
 
@@ -249,4 +251,18 @@ func (s *Store) ReconcileLedger(ctx context.Context, auth model.Auth, req model.
 		return err
 	})
 	return out, err
+}
+
+func nullCap(n sql.NullInt64) *int64 {
+	if !n.Valid {
+		return nil
+	}
+	return &n.Int64
+}
+
+func capArg(p *int64) any {
+	if p == nil {
+		return nil
+	}
+	return *p
 }

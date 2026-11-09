@@ -16,25 +16,12 @@ import (
 var _ storage.JobsStore = (*Store)(nil)
 
 // validateBudget applies the P2.1 cap conventions (decisions note, section 1 and the Sol
-// refinement): MaxCallsPerWork is mandatory and positive; a zero cap means "not limited" (the
-// model has no nil int64), negative caps are invalid; metered requires a USD cap, subscription
-// requires a call cap, and a cap the mode cannot enforce is rejected, never ignored.
+// refinement): nil = not limited, zero/negative = budget_invalid, MaxCallsPerWork is mandatory
+// and positive, metered requires a USD cap, subscription requires a call cap, and a cap the mode
+// cannot enforce is rejected, never ignored.
 func validateBudget(b model.BudgetLimits) error {
-	bad := func() error { return reasoned(model.ErrInvalid, model.ReasonBudgetInvalid) }
-	if b.MaxCallsPerWork <= 0 || b.MaxCalls < 0 || b.MaxMeteredPico < 0 || b.MaxUnknownAttempts < 0 {
-		return bad()
-	}
-	switch b.Mode {
-	case model.BudgetSubscription:
-		if b.MaxCalls <= 0 || b.MaxMeteredPico != 0 {
-			return bad()
-		}
-	case model.BudgetMetered:
-		if b.MaxMeteredPico <= 0 || b.MaxCalls != 0 {
-			return bad()
-		}
-	default:
-		return bad()
+	if b.Validate() != nil {
+		return reasoned(model.ErrInvalid, model.ReasonBudgetInvalid)
 	}
 	return nil
 }
@@ -64,7 +51,7 @@ func (s *Store) CreateJob(ctx context.Context, auth model.Auth, spec model.JobSp
 		case errors.Is(err, model.ErrNotFound):
 			b := spec.Budget
 			if _, err := c.ExecContext(ctx, `INSERT INTO extraction_ledgers(ledger_id,principal,space_id,mode,max_calls,max_metered_pico,max_unknown_attempts,max_calls_per_work,price_table_id)
- VALUES(?,?,?,?,?,?,?,?,?)`, spec.LedgerID, spec.Principal, spec.SpaceID, b.Mode, b.MaxCalls, b.MaxMeteredPico, b.MaxUnknownAttempts, b.MaxCallsPerWork, spec.PriceTableID); err != nil {
+ VALUES(?,?,?,?,?,?,?,?,?)`, spec.LedgerID, spec.Principal, spec.SpaceID, b.Mode, capArg(b.MaxCalls), capArg(b.MaxMeteredPico), capArg(b.MaxUnknownAttempts), b.MaxCallsPerWork, spec.PriceTableID); err != nil {
 				return err
 			}
 		case err != nil:
@@ -73,7 +60,7 @@ func (s *Store) CreateJob(ctx context.Context, auth model.Auth, spec model.JobSp
 			if lg.Principal != spec.Principal || lg.Space != spec.SpaceID {
 				return model.ErrDenied
 			}
-			if lg.Limits != spec.Budget || lg.PriceTable != spec.PriceTableID {
+			if !lg.Limits.Equal(spec.Budget) || lg.PriceTable != spec.PriceTableID {
 				return reasoned(model.ErrConflict, model.ReasonLedgerPolicyMismatch)
 			}
 		}
