@@ -192,10 +192,13 @@ func (c *wctx) checkAcks(ctx context.Context, refs []model.MemoryRef) (map[strin
 		if err := c.s.authorize(ctx, c.auth, c.space, policy.MemoryHistory, r.ID); err != nil {
 			return nil, err
 		}
-		if q == 0 {
-			if err := c.s.authorizeCorrectionRoots(ctx, c.tx, c.auth, r.ID); err != nil {
-				return nil, err
-			}
+		// An unavailable correction (quarantined, erased, or with inaccessible roots) cannot be
+		// acknowledged; its guard rows stay in force.
+		if q != 0 {
+			return nil, model.ErrDeleted
+		}
+		if err := c.s.authorizeCorrectionRoots(ctx, c.tx, c.auth, r.ID); err != nil {
+			return nil, err
 		}
 		acked[r.ID] = true
 	}
@@ -447,6 +450,23 @@ func (s *Store) Revise(ctx context.Context, auth model.Auth, r model.ReviseReque
 	}
 	if err := s.authorize(ctx, auth, r.SpaceID, policy.MemoryWrite, ""); err != nil {
 		return zero, err
+	}
+	// Validate the original request first: a nested SpaceID must be empty or the outer one, and
+	// must not be silently corrected (R2).
+	if err := r.Validate(); err != nil {
+		return zero, err
+	}
+	// Every nested write and every correction target is authorized as a standalone Remember of
+	// that object would be (R1); a refusal happens before any state is touched.
+	for _, w := range r.Writes {
+		if err := s.authorize(ctx, auth, r.SpaceID, policy.MemoryWrite, w.ID); err != nil {
+			return zero, err
+		}
+	}
+	for _, t := range r.Correction.Targets {
+		if err := s.authorize(ctx, auth, r.SpaceID, policy.MemoryWrite, t.ID); err != nil {
+			return zero, err
+		}
 	}
 	canon := r
 	canon.Writes = make([]model.BeliefWrite, len(r.Writes))

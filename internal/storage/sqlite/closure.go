@@ -107,6 +107,11 @@ func beliefClosure(ctx context.Context, q querier, seeds ...string) (closure, er
 			}
 			r := rootFromRow(ev, rev, part, start, end)
 			if k := keyOf(r); !rootSeen[k] {
+				if len(c.Roots) >= closureMaxRoots {
+					rows.Close()
+					c.Complete = false
+					return c, nil
+				}
 				rootSeen[k] = true
 				c.Roots = append(c.Roots, r)
 			}
@@ -115,10 +120,6 @@ func beliefClosure(ctx context.Context, q querier, seeds ...string) (closure, er
 		rows.Close()
 		if err != nil {
 			return c, err
-		}
-		if len(c.Roots) > closureMaxRoots {
-			c.Complete = false
-			return c, nil
 		}
 		rows, err = q.QueryContext(ctx, "SELECT DISTINCT premise_id FROM belief_premises WHERE belief_id=? AND premise_kind='belief'", id)
 		if err != nil {
@@ -192,6 +193,10 @@ func correctionClosure(ctx context.Context, q querier, id string) (closure, erro
 	}
 	for _, r := range guard {
 		if k := keyOf(r); !seen[k] {
+			if len(c.Roots) >= closureMaxRoots {
+				c.Complete = false
+				break
+			}
 			seen[k] = true
 			c.Roots = append(c.Roots, r)
 		}
