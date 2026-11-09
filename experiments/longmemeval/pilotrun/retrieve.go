@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"aluna/minerva/embed"
@@ -331,6 +332,7 @@ type ExportUnits struct {
 	Runs       map[pilot.Cell]ArmRun
 	// ExpectManifestSHA is the export manifest hash the case binding pins ("" skips the check).
 	ExpectManifestSHA string
+	mu                sync.Mutex // guards snap and arms: the two extractor lanes share one cached source
 	snap              *harness.Snapshot
 	arms              map[pilot.Cell]*harness.ArmCorpus
 }
@@ -345,6 +347,8 @@ type ArmRun struct {
 // Units returns raw canonical chunks (projection v2, as E1 arm C) or the admitted records of the
 // framed extraction run, for replicate r0.
 func (x *ExportUnits) Units(ctx context.Context, key pilot.CellKey) ([]harness.Unit, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
 	var err error
 	if x.snap == nil {
 		if x.snap, err = harness.OpenSnapshot(x.ExportDir); err != nil {
