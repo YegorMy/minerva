@@ -247,9 +247,12 @@ func PlanReplacement(old model.OwnershipManifest, new model.SourceManifest, cfg 
 		}
 		// An uninstall must name the old configuration (its WorkKey is recomputed from it).
 		// A retired window without a valid ConfigID is never retired: hold as incomplete.
+		// Holding only the window would drop it from Retired and could leave the new
+		// generation as an independent apply next to the still-active old one: less
+		// information must never grant more write authority, so the whole plan is held.
 		if (install == model.InstallActive || protectedState(install)) && !validConfigID(ow.ConfigID) {
 			d.Holds = append(d.Holds, WindowHold{WorkKey: ow.WorkKey, Reason: model.ReasonHeldInstallationIncomplete})
-			continue
+			return held(d, model.ReasonHeldInstallationIncomplete)
 		}
 		switch {
 		case install == model.InstallActive && complete:
