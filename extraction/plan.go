@@ -39,6 +39,7 @@ type RetiredWindow struct {
 	Epoch     int64
 	Items     int
 	Protected bool
+	ConfigID  string // configuration of the retired installation, from ownership (may be empty)
 }
 
 // ReactivateWindow is an archived window with a proven, technical archival by a replacement.
@@ -60,8 +61,9 @@ const (
 // reactivationStage decides how far a reactivation has come. The proof must be a proven one
 // of this very WorkKey. The view is the archived epoch itself (Epoch <= SeedFrom.Epoch) until
 // a new epoch exists; a later epoch counts as seeded only with a matching SeededFrom link
-// (same WorkEpoch and output digest as the proof). Anything else (stale, unknown, unrelated
-// or unlinked later epoch) is unproven.
+// (same WorkEpoch and output digest as the proof) and a usable current Output: stale,
+// discarded, failed, unknown or cancelled current output is never released (hold, not apply;
+// an old output never gets a new guard automatically). Anything else is unproven.
 func reactivationStage(wk string, v model.WorkView) reactStage {
 	pr := v.Reactivation
 	if pr == nil || !pr.Proven() || pr.SeedFrom.WorkKey != wk {
@@ -70,6 +72,9 @@ func reactivationStage(wk string, v model.WorkView) reactStage {
 	switch {
 	case v.Epoch <= pr.SeedFrom.Epoch:
 		return stageSeed
+	case v.Output == model.WorkStale || v.Output == model.WorkDiscarded || v.Output == model.WorkFailed ||
+		v.Output == model.WorkUnknown || v.Output == model.WorkCancelled:
+		return stageUnproven // a historical proof does not authorize an already-invalid current epoch
 	case v.SeededFrom != nil && *v.SeededFrom == pr.SeedFrom && v.SeededOutputSHA256 == pr.OutputSHA256:
 		return stageSeeded
 	}
@@ -242,13 +247,13 @@ func PlanReplacement(old model.OwnershipManifest, new model.SourceManifest, cfg 
 		}
 		switch {
 		case install == model.InstallActive && complete:
-			d.Retired = append(d.Retired, RetiredWindow{WorkKey: ow.WorkKey, WindowKey: ow.WindowKey, Epoch: ow.Epoch, Items: len(ow.Items)})
+			d.Retired = append(d.Retired, RetiredWindow{WorkKey: ow.WorkKey, WindowKey: ow.WindowKey, Epoch: ow.Epoch, Items: len(ow.Items), ConfigID: ow.ConfigID})
 			retireItems += len(ow.Items)
 			views[ow.WorkKey] = v
 		case install == model.InstallActive: // installed, but not completely: never retired half-way
 			d.Holds = append(d.Holds, WindowHold{WorkKey: ow.WorkKey, Reason: model.ReasonHeldInstallationIncomplete})
 		case protectedState(install):
-			d.Retired = append(d.Retired, RetiredWindow{WorkKey: ow.WorkKey, WindowKey: ow.WindowKey, Epoch: ow.Epoch, Items: len(ow.Items), Protected: true})
+			d.Retired = append(d.Retired, RetiredWindow{WorkKey: ow.WorkKey, WindowKey: ow.WindowKey, Epoch: ow.Epoch, Items: len(ow.Items), Protected: true, ConfigID: ow.ConfigID})
 			retireItems += len(ow.Items)
 			views[ow.WorkKey] = v
 		case install == model.InstallOrphaned:
@@ -286,7 +291,7 @@ func protectedState(install string) bool {
 func (d Disposition) Uninstalls(conversationID string) []model.PlanUninstall {
 	out := make([]model.PlanUninstall, 0, len(d.Retired))
 	for _, r := range d.Retired {
-		out = append(out, model.PlanUninstall{ConversationID: conversationID, WindowKey: r.WindowKey, WorkKey: r.WorkKey, Epoch: r.Epoch})
+		out = append(out, model.PlanUninstall{ConversationID: conversationID, WindowKey: r.WindowKey, WorkKey: r.WorkKey, Epoch: r.Epoch, ConfigID: r.ConfigID})
 	}
 	return out
 }

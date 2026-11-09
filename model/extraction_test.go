@@ -1040,7 +1040,7 @@ func uninstallPlan(t *testing.T) (ApplyPlan, ApplyGuard) {
 	t.Helper()
 	cfg := xh("cfg")
 	wk := WorkKey("sp", "alice", "c1", WindowKey(xh("empty-win")), cfg)
-	u := PlanUninstall{ConversationID: "c1", WindowKey: xh("empty-win"), WorkKey: wk, Epoch: 1}
+	u := PlanUninstall{ConversationID: "c1", WindowKey: xh("empty-win"), WorkKey: wk, Epoch: 1, ConfigID: cfg}
 	p := ApplyPlan{Version: ApplyPlanVersion, Kind: PlanReplacement, SpaceID: "sp", Principal: "alice", ConfigID: cfg,
 		Uninstall: []PlanUninstall{u}, Sources: []PlanSource{{ConversationID: "c1", SourceDigest: xh("src")}}, OwnershipVersion: 3}
 	p.SetID = ComputeSetID(nil, nil, u)
@@ -1124,5 +1124,24 @@ func TestBudgetRejectsInvalidAndOverflowingTotals(t *testing.T) {
 		if got := c.l.Admit(c.t, 0, true, c.res); got != c.want {
 			t.Errorf("%s: got %q want %q", name, got, c.want)
 		}
+	}
+}
+
+func TestUninstallOfPriorConfigNonEmptyWindow(t *testing.T) {
+	a, b := xh("cfg-a"), xh("cfg-b")
+	win := xh("win")
+	wa := WorkKey("sp", "alice", "c1", WindowKey(win), a)
+	u := PlanUninstall{ConversationID: "c1", WindowKey: win, WorkKey: wa, Epoch: 1, ConfigID: a}
+	p := ApplyPlan{Version: ApplyPlanVersion, Kind: PlanReplacement, SpaceID: "sp", Principal: "alice", ConfigID: b,
+		Uninstall: []PlanUninstall{u}, Sources: []PlanSource{{ConversationID: "c1", SourceDigest: xh("src")}}, OwnershipVersion: 3}
+	p.SetID = ComputeSetID(nil, nil, u)
+	if err := p.Validate(); err != nil {
+		t.Fatalf("prior-config uninstall: %v", err)
+	}
+	// claiming the wrong old config is rejected
+	p.Uninstall[0].ConfigID = b
+	p.SetID = ComputeSetID(nil, nil, p.Uninstall...)
+	if p.Validate() == nil {
+		t.Fatal("uninstall with a mismatching old config validated")
 	}
 }

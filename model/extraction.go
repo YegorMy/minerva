@@ -557,6 +557,9 @@ type OwnedWindow struct {
 	Install   string      `json:"install"`
 	Complete  bool        `json:"complete"`
 	Outcome   string      `json:"outcome"`
+	// ConfigID is the configuration this installation was made under (omitted when the
+	// ownership record does not carry it).
+	ConfigID string `json:"config_id,omitempty"`
 }
 
 // Protected reports whether the install state blocks destructive replacement.
@@ -684,12 +687,17 @@ type PlanRetire struct {
 // conversation, independently of any belief revision: a committed-empty window owns no beliefs
 // but its installation still has to move atomically with the replacement. (WorkKey, Epoch)
 // is the exact installation being retired; WorkKey must be the work of (ConversationID,
-// WindowKey) under the plan's space, principal and configuration.
+// WindowKey) under the plan's space, principal and the configuration of the retired
+// installation. ConfigID is that OLD configuration (a config change A->B retires A's work
+// while the plan itself is for B); when set, WorkKey is verified against it. When empty the
+// old configuration is not asserted and only the structural checks apply (the transactional
+// ownership join proves membership).
 type PlanUninstall struct {
 	ConversationID string `json:"conversation_id"`
 	WindowKey      string `json:"window_key"`
 	WorkKey        string `json:"work_key"`
 	Epoch          int64  `json:"epoch"`
+	ConfigID       string `json:"config_id,omitempty"`
 }
 
 // WorkEpoch is the installation identity.
@@ -948,7 +956,7 @@ func (p ApplyPlan) Validate() error {
 		if !seenSrc[u.ConversationID] || u.WindowKey == "" || owner[u.WorkEpoch()] || uninstalled[u.WorkEpoch()] {
 			return invalid("apply plan: malformed, duplicate or unsourced uninstall")
 		}
-		if u.WorkKey != WorkKey(c.SpaceID, c.Principal, u.ConversationID, WindowKey(u.WindowKey), c.ConfigID) {
+		if u.ConfigID != "" && (!isHex64(u.ConfigID) || u.WorkKey != WorkKey(c.SpaceID, c.Principal, u.ConversationID, WindowKey(u.WindowKey), ConfigID(u.ConfigID))) {
 			return invalid("apply plan: uninstall work key does not belong to its conversation and window")
 		}
 		for o := range owner {
