@@ -1208,11 +1208,11 @@ func TestA09_PlanArtifactDependenciesAndDeletion(t *testing.T) {
 }
 
 func TestA09_Migration009(t *testing.T) {
-	if migrations.Version != 9 || len(migrations.Ordered) != 9 {
+	if migrations.Version != 10 || len(migrations.Ordered) != 10 {
 		t.Fatalf("version %d, %d migrations: 009 must be registered", migrations.Version, len(migrations.Ordered))
 	}
 	f := newPFX(t)
-	if v := f.count("PRAGMA user_version"); v != 9 {
+	if v := f.count("PRAGMA user_version"); v != 10 {
 		t.Fatalf("user_version %d", v)
 	}
 	for _, tbl := range []string{"extraction_applies", "extraction_window_units", "extraction_owned", "extraction_window_install", "extraction_lineage"} {
@@ -1226,9 +1226,10 @@ func TestA09_Migration009(t *testing.T) {
 	f.exec("DROP TABLE extraction_owned")
 	f.exec("DROP TABLE extraction_window_install")
 	f.exec("DROP TABLE extraction_lineage")
+	f.exec("DROP TABLE extraction_job_plan") // 010
 	f.exec("PRAGMA user_version = 8")
 	f.reopen()
-	if v := f.count("PRAGMA user_version"); v != 9 || f.count("SELECT count(*) FROM extraction_lineage") != 0 {
+	if v := f.count("PRAGMA user_version"); v != 10 || f.count("SELECT count(*) FROM extraction_lineage") != 0 {
 		t.Fatalf("upgrade from 8: version %d", v)
 	}
 }

@@ -43,6 +43,47 @@ func (s *Store) ListJobWork(ctx context.Context, auth model.Auth, jobID string) 
 	return out, err
 }
 
+// RecordJobPlan stores the windows the job planned for one conversation under its own config
+// (idempotent; a later, different cut of a changed source adds to the plan).
+func (s *Store) RecordJobPlan(ctx context.Context, auth model.Auth, jobID, conversationID string, wins []model.WindowRef) error {
+	return s.txn(ctx, "job_plan", func(c querier) error {
+		if _, err := s.authJob(ctx, c, auth, jobID, true); err != nil {
+			return err
+		}
+		for _, w := range wins {
+			if _, err := c.ExecContext(ctx, "INSERT OR IGNORE INTO extraction_job_plan(job_id,conversation_id,window_key,ordinal) VALUES(?,?,?,?)", jobID, conversationID, string(w.Key), w.Ordinal); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// RecordedSourceDigests lists the distinct source digests under which any window of the
+// conversation was installed (or an installation was started), under any job or config.
+func (s *Store) RecordedSourceDigests(ctx context.Context, auth model.Auth, space, conversationID string) ([]string, error) {
+	var out []string
+	err := s.snapshot(ctx, func(c querier) error {
+		if err := s.authorizeSpace(ctx, auth, space, false, conversationID); err != nil {
+			return err
+		}
+		rows, err := c.QueryContext(ctx, "SELECT DISTINCT source_digest FROM extraction_window_install WHERE space_id=? AND principal=? AND conversation_id=? AND source_digest<>'' ORDER BY source_digest", space, auth.Principal, conversationID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var d string
+			if err := rows.Scan(&d); err != nil {
+				return err
+			}
+			out = append(out, d)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 // RecordWindowReason stores the reason of the latest refusal of a window on its work row. An
 // installed window (applied, empty_applied) keeps its state and an empty reason; any later
 // success clears the reason again. It never changes a state, an epoch or an outcome.

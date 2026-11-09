@@ -25,7 +25,8 @@ type DriverStore interface {
 	storage.SourceObserver
 	CreateJob(ctx context.Context, auth model.Auth, spec model.JobSpec) (model.JobRecord, error)
 	RecordObserved(ctx context.Context, auth model.Auth, m model.SourceManifest, seq int64) (model.ConversationProgress, error)
-	Progress(ctx context.Context, auth model.Auth, space, conversationID string) (model.ConversationProgress, error)
+	RecordJobPlan(ctx context.Context, auth model.Auth, jobID, conversationID string, wins []model.WindowRef) error
+	RecordedSourceDigests(ctx context.Context, auth model.Auth, space, conversationID string) ([]string, error)
 	ListJobWork(ctx context.Context, auth model.Auth, jobID string) ([]model.WorkRecord, error)
 	RecordWindowReason(ctx context.Context, auth model.Auth, we model.WorkEpoch, reason model.ReasonCode) error
 	EnsureWork(ctx context.Context, auth model.Auth, jobID string, w model.WorkSpec) (model.WorkRecord, bool, error)
@@ -183,11 +184,11 @@ func (d *Driver) drive(ctx context.Context, run bool) (JobSummary, error) {
 			continue
 		}
 		if run {
-			prior, perr := d.st.Progress(ctx, d.c.Auth, job.SpaceID, conv)
-			if perr != nil && !errors.Is(perr, model.ErrNotFound) {
-				return sum, perr
+			installed, ierr := d.st.RecordedSourceDigests(ctx, d.c.Auth, job.SpaceID, conv)
+			if ierr != nil {
+				return sum, ierr
 			}
-			if installedUnderOtherSource(prior, obs.Manifest.ComputeSourceDigest()) {
+			if installedUnderOtherSource(installed, obs.Manifest.ComputeSourceDigest()) {
 				if err := d.st.MarkSourceStatus(ctx, d.c.Auth, job.SpaceID, conv, model.ReadUnavailable, model.ReasonHeldPolicyDisabled, obs.Seq); err != nil && !isStaleObservation(err) {
 					return sum, err
 				}
@@ -258,6 +259,9 @@ func (d *Driver) drive(ctx context.Context, run bool) (JobSummary, error) {
 		m.SourceDigest = m.ComputeSourceDigest()
 		m.Windows = wins
 		m.WindowSetDigest = model.ComputeWindowSetDigest(m.SourceDigest, job.Config.SegmentationSpec, job.Config.SegmentBytes, job.Config.WireFormat, wins)
+		if err := d.st.RecordJobPlan(ctx, d.c.Auth, job.ID, conv, wins); err != nil {
+			return sum, err
+		}
 		if _, err := d.st.RecordObserved(ctx, d.c.Auth, m, obs.Seq); err != nil && !isStaleObservation(err) {
 			return sum, err
 		}
@@ -284,15 +288,12 @@ func (d *Driver) drive(ctx context.Context, run bool) (JobSummary, error) {
 	return sum, nil
 }
 
-// installedUnderOtherSource: windows of this conversation are installed and the current source
-// differs from the observation they were produced under. Replacing an installation is not
-// enabled (held_policy_disabled), so such a conversation is never admitted again.
-func installedUnderOtherSource(p model.ConversationProgress, digest string) bool {
-	if p.ObservedManifest == "" || p.ObservedManifest == digest {
-		return false
-	}
-	for _, w := range p.Windows {
-		if w.Install != "" {
+// installedUnderOtherSource: some window of this conversation was installed (under any job or
+// config) from a source that is not the current one. Replacing an installation is not enabled
+// (held_policy_disabled), so such a conversation is never admitted again.
+func installedUnderOtherSource(installed []string, digest string) bool {
+	for _, d := range installed {
+		if d != digest {
 			return true
 		}
 	}
