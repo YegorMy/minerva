@@ -1480,18 +1480,22 @@ func TestJ18ObservedProgressAndHoles(t *testing.T) {
 
 // ---------------------------------------------------------------- contract (decisions §3)
 
+// p23aApplyStoreMethods are the storage.ApplyStore methods P2.3a adds on purpose.
+var p23aApplyStoreMethods = map[string]bool{"RecordApplyIntent": true, "ClaimApply": true, "ApplyGuarded": true,
+	"RecordApplyOutcome": true, "LoadApply": true, "LoadWindowInstall": true}
+
 func TestNoApplyStateWriterInJobsCore(t *testing.T) {
 	typ := reflect.TypeOf(&Store{})
 	for i := 0; i < typ.NumMethod(); i++ {
 		n := typ.Method(i).Name
 		for _, bad := range []string{"Apply", "Install", "Lineage", "Uninstall", "Marker", "Commit"} {
-			if strings.Contains(n, bad) && n != "CommitBatch" {
+			if strings.Contains(n, bad) && n != "CommitBatch" && !p23aApplyStoreMethods[n] {
 				t.Errorf("exported Store method %s looks like an apply/installation writer (P2.3)", n)
 			}
 		}
 	}
 	j := newJFX(t)
-	for _, tbl := range []string{"extraction_applies", "extraction_apply_members", "extraction_window_install", "extraction_lineage", "extraction_owned"} {
+	for _, tbl := range []string{"extraction_apply_members"} { // the P2.3a tables (migration 009) are registered now
 		if n := j.count("SELECT count(*) FROM sqlite_master WHERE name=?", tbl); n != 0 {
 			t.Errorf("P2.3 table %s registered by P2.1", tbl)
 		}

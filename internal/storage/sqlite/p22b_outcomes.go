@@ -135,6 +135,9 @@ func validateMapping(rec model.MappingRecord, body []byte) error {
 	default:
 		return model.ErrInvalid
 	}
+	if err := rec.CheckBody(body); err != nil {
+		return err
+	}
 	return nil
 }
 

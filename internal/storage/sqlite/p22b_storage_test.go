@@ -198,24 +198,54 @@ func (j *pjob) selected(i int) *pwin {
 	return w
 }
 
-func (w *pwin) body(tag string) []byte {
-	return []byte(fmt.Sprintf(`{"mapping":"%s","window":"%s","marker":"P22B-MAPPING-BODY-MARKER"}`, tag, w.we.WorkKey[:8]))
+// body builds a real, internally consistent MappingBody: accepted items first (acc), then
+// rejected ones (rej); tag only changes the local ids so different tags hash differently.
+func (w *pwin) body(tag string, total, acc, rej int) []byte {
+	w.j.f.t.Helper()
+	b := model.MappingBody{Version: model.MappingBodyVersion, Outcome: model.MappingMapped}
+	switch {
+	case total == 0:
+		b.Outcome = model.MappingEmpty
+	case acc == 0:
+		b.Outcome = model.MappingAllRejected
+	}
+	for i := 0; i < acc; i++ {
+		id := fmt.Sprintf("%s-a%d", tag, i)
+		b.Members = append(b.Members, model.MappingMember{Member: model.PlanMember{Key: model.MemberKey{WorkKey: w.we.WorkKey, Epoch: w.we.Epoch, Kind: "write", Local: id}}})
+		b.Dispositions = append(b.Dispositions, model.MappingDisposition{LocalID: id})
+	}
+	for i := 0; i < rej; i++ {
+		b.Dispositions = append(b.Dispositions, model.MappingDisposition{LocalID: fmt.Sprintf("%s-r%d", tag, i), Rejected: true, Reason: model.ReasonEvidenceUnresolved, Cause: model.ReasonQuoteNotFound})
+	}
+	raw, err := model.EncodeMappingBody(b)
+	if err != nil {
+		w.j.f.t.Fatalf("fixture body: %v", err)
+	}
+	return raw
 }
 
-// mapping builds an immutable record for the selected output of w.
+// mapping builds an immutable record for the selected output of w; the metadata is the one
+// derived from the body (the arguments describe the intended shape and are checked against it).
 func (w *pwin) mapping(outcome string, total, accepted, rejected int, body []byte) model.MappingRecord {
 	r := model.MappingRecord{WorkEpoch: w.we, OutputSHA256: w.sha, MapperID: w.j.cfg.MapperID(), ConfigID: w.j.rec.ConfigID, BodySHA256: shaOf(body),
 		Outcome: outcome, ItemsTotal: total, ItemsAccepted: accepted, ItemsRejected: rejected}
-	if rejected > 0 {
-		r.Counts = []model.ReasonCount{{Reason: model.ReasonQuoteNotFound, N: rejected}}
-		r.EvidenceCauses = []model.ReasonCount{{Reason: model.ReasonEvidenceUnresolved, N: 1}}
+	if b, err := model.DecodeMappingBody(body); err == nil {
+		if m, err := b.Meta(); err == nil {
+			r.Counts, r.EvidenceCauses = m.Counts, m.EvidenceCauses
+			if len(r.Counts) == 0 {
+				r.Counts = nil
+			}
+			if len(r.EvidenceCauses) == 0 {
+				r.EvidenceCauses = nil
+			}
+		}
 	}
 	return r
 }
 
 func (w *pwin) mustMap(outcome string, total, accepted, rejected int) (model.MappingRecord, []byte) {
 	w.j.f.t.Helper()
-	b := w.body(outcome)
+	b := w.body(outcome, total, accepted, rejected)
 	r := w.mapping(outcome, total, accepted, rejected, b)
 	if err := w.j.f.s.RecordMapping(w.j.f.ctx, pa, r, b, w.j.fence); err != nil {
 		w.j.f.t.Fatalf("RecordMapping %s: %v", outcome, err)
@@ -258,11 +288,11 @@ func (f *pfx) workState(we model.WorkEpoch) (model.WorkState, model.ReasonCode) 
 
 func TestP22b_B1_Migration008(t *testing.T) {
 	f := newPFX(t)
-	if migrations.Version != 8 || len(migrations.Ordered) != 8 {
+	if migrations.Version != 9 || len(migrations.Ordered) != 9 {
 		t.Fatalf("version %d, %d migrations: 008 must be registered", migrations.Version, len(migrations.Ordered))
 	}
 	var v int
-	if err := f.s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 8 {
+	if err := f.s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 9 {
 		t.Fatalf("user_version %d (%v)", v, err)
 	}
 	if f.count("SELECT count(*) FROM pragma_table_info('extraction_jobs') WHERE name='lease_term'") != 1 {
@@ -452,7 +482,7 @@ func TestP22b_B1_SameJobTakeoverBlocksStalePublication(t *testing.T) {
 		t.Fatalf("takeover: %+v %v", fb, err)
 	}
 
-	body := sel.body("mapped")
+	body := sel.body("mapped", 2, 2, 0)
 	rec := sel.mapping("mapped", 2, 2, 0, body)
 	wantFence(t, f.s.RecordMapping(f.ctx, pa, rec, body, j.fence), "stale RecordMapping")
 	wantFence(t, f.s.RejectAccepted(f.ctx, pa, acc.invalid(model.ReasonItemDuplicateID), j.fence), "stale RejectAccepted")
@@ -502,7 +532,7 @@ func TestP22b_B1_OldFenceWritesNothing(t *testing.T) {
 	if err != nil || nf.LeaseTerm == old.LeaseTerm {
 		t.Fatalf("re-acquire: %+v %v", nf, err)
 	}
-	body := sel.body("mapped")
+	body := sel.body("mapped", 1, 1, 0)
 	rec := sel.mapping("mapped", 1, 1, 0, body)
 	wantFence(t, f.s.RecordMapping(f.ctx, pa, rec, body, old), "RecordMapping with the old term")
 	wantFence(t, f.s.RejectAccepted(f.ctx, pa, acc.invalid(model.ReasonItemDuplicateID), old), "RejectAccepted with the old term")
@@ -547,17 +577,22 @@ func TestP22b_E10_RecordMappingReplayAndConflict(t *testing.T) {
 		t.Fatalf("replay rewrote the work state %s/%s -> %s/%s", st1, why1, st2, why2)
 	}
 	// different results under the same key
-	b2 := w.body("other")
+	b2 := w.body("other", 3, 3, 0)
 	r2 := w.mapping("mapped", 3, 3, 0, b2)
 	if err := f.s.RecordMapping(f.ctx, pa, r2, b2, j.fence); !errors.Is(err, model.ErrConflict) {
 		t.Fatalf("other counts/body under the same key: %v", err)
 	}
-	r3 := rec
-	r3.Counts = []model.ReasonCount{{Reason: model.ReasonQuoteAmbiguous, N: 1}}
-	if err := f.s.RecordMapping(f.ctx, pa, r3, body, j.fence); !errors.Is(err, model.ErrConflict) {
-		t.Fatalf("other counts, same body: %v", err)
+	b3 := w.body("third", 3, 2, 1) // same shape and metadata, another body
+	r3 := w.mapping("mapped", 3, 2, 1, b3)
+	if err := f.s.RecordMapping(f.ctx, pa, r3, b3, j.fence); !errors.Is(err, model.ErrConflict) {
+		t.Fatalf("same metadata, other body: %v", err)
 	}
-	if err := f.s.RecordMapping(f.ctx, pa, rec, w.body("elsewhere"), j.fence); err == nil {
+	r4 := rec
+	r4.Counts = []model.ReasonCount{{Reason: model.ReasonQuoteAmbiguous, N: 1}}
+	if err := f.s.RecordMapping(f.ctx, pa, r4, body, j.fence); !errors.Is(err, model.ErrInvalid) {
+		t.Fatalf("metadata not derived from the body: %v", err)
+	}
+	if err := f.s.RecordMapping(f.ctx, pa, rec, w.body("elsewhere", 3, 2, 1), j.fence); err == nil {
 		t.Fatal("a body that does not hash to the record's BodySHA256 was stored")
 	}
 	got, gotBody, err := f.s.LoadMapping(f.ctx, pa, w.we, w.sha, j.cfg.MapperID())
@@ -594,7 +629,7 @@ func TestP22b_E10_RecordMappingRefusals(t *testing.T) {
 	j := f.newPJob("A")
 	w := j.selected(0)
 	unsel := j.accepted(1)
-	body := w.body("mapped")
+	body := w.body("mapped", 1, 1, 0)
 	good := w.mapping("mapped", 1, 1, 0, body)
 
 	other := j.cfg
@@ -626,7 +661,7 @@ func TestP22b_E10_RecordMappingRefusals(t *testing.T) {
 		t.Fatalf("outcome %q must not be storable: %v", r.Outcome, err)
 	}
 	// accepted but never selected: nothing to map
-	ub := unsel.body("mapped")
+	ub := unsel.body("mapped", 1, 1, 0)
 	ur := unsel.mapping("mapped", 1, 1, 0, ub)
 	if err := f.s.RecordMapping(f.ctx, pa, ur, ub, j.fence); err == nil {
 		t.Fatal("mapping recorded for an unselected output")
@@ -706,7 +741,7 @@ func TestP22b_E10_OutcomeClassesAreDistinguishable(t *testing.T) {
 	for _, q := range []string{
 		"SELECT count(*) FROM extraction_work WHERE state IN ('applied','empty_applied')",
 		"SELECT count(*) FROM beliefs", "SELECT count(*) FROM belief_revisions", "SELECT count(*) FROM corrections", "SELECT count(*) FROM request_receipts",
-		"SELECT count(*) FROM sqlite_master WHERE type='table' AND (name LIKE '%install%' OR name LIKE '%lineage%' OR name LIKE '%extraction_owned%' OR name LIKE '%extraction_applies%')",
+		"SELECT (SELECT count(*) FROM extraction_window_install)+(SELECT count(*) FROM extraction_lineage)+(SELECT count(*) FROM extraction_owned)+(SELECT count(*) FROM extraction_applies)", // tables exist since 009; nothing is installed
 	} {
 		if n := f.count(q); n != 0 {
 			t.Fatalf("%s = %d", q, n)
@@ -875,7 +910,7 @@ func TestP22b_E11_CurrencyIsNotInTheRecordDigest(t *testing.T) {
 	f := newPFX(t)
 	j := f.newPJob("A")
 	w := j.selected(0) // window 0 contains a/n1
-	body := w.body("mapped")
+	body := w.body("mapped", 2, 2, 0)
 	rec := w.mapping("mapped", 2, 2, 0, body)
 	f.s.faultAfterCommit = func(op string) error {
 		if strings.Contains(op, "mapping") {

@@ -170,6 +170,7 @@ type WindowOutcome struct {
 // PendingFinalize identifies a result whose durable acceptance is unconfirmed. It lives in
 // memory only (no table) and carries the price already computed under PriceTableID.
 type PendingFinalize struct {
+	WorkEpoch    WorkEpoch // the window this attempt belongs to; verified against the persisted attempt
 	AttemptID    string
 	Fence        ClaimToken
 	Processing   ProcessingFence

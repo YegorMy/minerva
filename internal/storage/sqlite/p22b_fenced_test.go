@@ -246,7 +246,7 @@ func TestP22b_Ref2_RecordMappingMetadataMustBeConsistent(t *testing.T) {
 	f := newPFX(t)
 	j := f.newPJob("A")
 	w := j.selected(0)
-	body := w.body("mapped")
+	body := w.body("mapped", 3, 2, 1)
 	good := w.mapping("mapped", 3, 2, 1, body)
 	mut := map[string]func(*model.MappingRecord){
 		"total != accepted+rejected": func(r *model.MappingRecord) { r.ItemsTotal = 9 },

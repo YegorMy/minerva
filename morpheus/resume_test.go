@@ -325,7 +325,12 @@ func TestB2_E13_LostReplyPendingAndFinalize(t *testing.T) {
 			ctx, cancel := context.WithCancel(e.ctx)
 			cancel() // Finalize runs on WithoutCancel
 			fr, err := x.Finalize(ctx, *p)
-			if err != nil || fr.Pending != nil || fr.Disposition != DispDone {
+			// accounting is not completion: an accepted-but-unmapped window still needs Resume
+			wantDisp := DispDone
+			if st == runner.StatusOK {
+				wantDisp = DispNeedsRecover
+			}
+			if err != nil || fr.Pending != nil || fr.Disposition != wantDisp || fr.Outcome.WorkEpoch != we || (st == runner.StatusOK) == (fr.Outcome.Class == model.OutcomeFailed) {
 				t.Fatalf("Finalize: %+v %v", fr, err)
 			}
 			again, err := x.Finalize(e.ctx, *p) // idempotent
@@ -394,6 +399,17 @@ type fakeCall struct {
 	ctxErr  error
 }
 
+// LoadWork serves the attempt pendingFor names: att-1 of epoch 1, admitted by job-1.
+func (f *fakeStore) LoadWork(ctx context.Context, a model.Auth, key string) (storage.WorkDetail, error) {
+	if f.loadErr != nil {
+		return storage.WorkDetail{}, f.loadErr
+	}
+	we := pendingWorkEpoch
+	return storage.WorkDetail{Epochs: []storage.EpochDetail{{Epoch: we.Epoch, Attempts: []model.AttemptRecord{{ID: "att-1", JobID: "job-1", WorkEpoch: we, Status: "intent"}}}}}, nil
+}
+
+var pendingWorkEpoch = model.WorkEpoch{WorkKey: strings.Repeat("c", 64), Epoch: 1}
+
 func (f *fakeStore) LoadJob(ctx context.Context, a model.Auth, id string) (model.JobRecord, error) {
 	if f.loadErr != nil {
 		return model.JobRecord{}, f.loadErr
@@ -424,7 +440,7 @@ func (f *fakeStore) FinishAttempt(ctx context.Context, a model.Auth, res model.A
 	return f.next(ctx)
 }
 func (f *fakeStore) LoadOutcome(ctx context.Context, a model.Auth, we model.WorkEpoch) (model.WindowOutcome, error) {
-	return model.WindowOutcome{WorkEpoch: we, Class: model.OutcomeInFlight}, nil
+	return model.WindowOutcome{WorkEpoch: we, Class: model.OutcomeFailed}, nil
 }
 
 func pendingFor(status string) model.PendingFinalize {
@@ -435,7 +451,7 @@ func pendingFor(status string) model.PendingFinalize {
 		payload = []byte(secret)
 		res.OutputSHA = shaOf(payload)
 	}
-	return model.PendingFinalize{AttemptID: "att-1", Fence: 3, Processing: model.ProcessingFence{JobID: "job-1", Owner: "w1", LeaseTerm: 2}, Result: res, Payload: payload, PriceTableID: "pt-1"}
+	return model.PendingFinalize{WorkEpoch: pendingWorkEpoch, AttemptID: "att-1", Fence: 3, Processing: model.ProcessingFence{JobID: "job-1", Owner: "w1", LeaseTerm: 2}, Result: res, Payload: payload, PriceTableID: "pt-1"}
 }
 
 func TestB2_E13_FinalizeBoundsAndIdentity(t *testing.T) {

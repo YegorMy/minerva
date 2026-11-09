@@ -241,7 +241,7 @@ func (s *Store) Close() error {
 	return err
 }
 
-func audit(ctx context.Context, tx *sql.Tx, principal, operation, target string) error {
+func audit(ctx context.Context, tx querier, principal, operation, target string) error {
 	_, err := tx.ExecContext(ctx, "INSERT INTO audit_events(principal,operation,target_id,recorded_at) VALUES(?,?,?,?)", principal, operation, target, time.Now().UTC().Format(time.RFC3339Nano))
 	return err
 }
