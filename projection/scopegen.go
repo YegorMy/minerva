@@ -63,46 +63,9 @@ func GenerateScopes(ctx context.Context, req ScopeRequest) (ScopeReport, error) 
 	if err != nil {
 		return rep, err
 	}
-	var man struct {
-		Families []struct {
-			Split           string   `json:"split"`
-			ConversationIDs []string `json:"conversation_ids"`
-		} `json:"families"`
-	}
-	if json.Unmarshal(b, &man) != nil {
-		return rep, refuse("split_manifest_invalid")
-	}
-	bySplit := map[string][]string{}
-	for _, f := range man.Families {
-		for _, id := range f.ConversationIDs {
-			if !validID(id) {
-				return rep, refuse("split_manifest_invalid")
-			}
-			bySplit[f.Split] = append(bySplit[f.Split], id)
-		}
-	}
-	owner := map[string]string{}
-	var names []string
-	for s := range bySplit {
-		names = append(names, s)
-	}
-	sort.Strings(names)
-	for _, s := range names {
-		ids := bySplit[s]
-		sort.Strings(ids)
-		for i := 1; i < len(ids); i++ {
-			if ids[i] == ids[i-1] {
-				return rep, refuse("scope_duplicate")
-			}
-		}
-	}
-	for _, s := range names {
-		for _, id := range bySplit[s] {
-			if o, ok := owner[id]; ok && o != s {
-				return rep, refuse("scope_overlap")
-			}
-			owner[id] = s
-		}
+	bySplit, manifestSHA, err := SplitScopes(b)
+	if err != nil {
+		return rep, err
 	}
 	for _, s := range want {
 		if len(bySplit[s]) == 0 {
@@ -132,7 +95,7 @@ func GenerateScopes(ctx context.Context, req ScopeRequest) (ScopeReport, error) 
 		return ScopeReport{}, refuse(code)
 	}
 	rep.Status = "ok"
-	rep.SplitManifestSHA256 = hex256(b)
+	rep.SplitManifestSHA256 = manifestSHA
 	for _, s := range want {
 		ids := bySplit[s]
 		path := filepath.Join(outDir, s+".ids")
@@ -154,7 +117,49 @@ func GenerateScopes(ctx context.Context, req ScopeRequest) (ScopeReport, error) 
 }
 
 // SplitScopes is the pure half of GenerateScopes: the conversation ids of every split of a split
-// manifest, after the duplicate and disjointness checks, and the manifest sha256. (types only)
+// manifest (sorted), after the duplicate and disjointness checks, and the manifest sha256. It reads
+// and writes nothing.
 func SplitScopes(manifest []byte) (bySplit map[string][]string, manifestSHA256 string, err error) {
-	return nil, "", refuse("not implemented")
+	var man struct {
+		Families []struct {
+			Split           string   `json:"split"`
+			ConversationIDs []string `json:"conversation_ids"`
+		} `json:"families"`
+	}
+	if json.Unmarshal(manifest, &man) != nil {
+		return nil, "", refuse("split_manifest_invalid")
+	}
+	bySplit = map[string][]string{}
+	for _, f := range man.Families {
+		for _, id := range f.ConversationIDs {
+			if !validID(id) {
+				return nil, "", refuse("split_manifest_invalid")
+			}
+			bySplit[f.Split] = append(bySplit[f.Split], id)
+		}
+	}
+	owner := map[string]string{}
+	var names []string
+	for s := range bySplit {
+		names = append(names, s)
+	}
+	sort.Strings(names)
+	for _, s := range names {
+		ids := bySplit[s]
+		sort.Strings(ids)
+		for i := 1; i < len(ids); i++ {
+			if ids[i] == ids[i-1] {
+				return nil, "", refuse("scope_duplicate")
+			}
+		}
+	}
+	for _, s := range names {
+		for _, id := range bySplit[s] {
+			if o, ok := owner[id]; ok && o != s {
+				return nil, "", refuse("scope_overlap")
+			}
+			owner[id] = s
+		}
+	}
+	return bySplit, hex256(manifest), nil
 }

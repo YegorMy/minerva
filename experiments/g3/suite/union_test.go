@@ -57,7 +57,7 @@ func TestE01DisjointSlicesWithDifferentAliasesPassAndTheScopeIsDeduplicated(t *t
 func TestE01AgreedOverlappingRefPassesAndIsNotCountedTwice(t *testing.T) {
 	a, b := slicedPacks()
 	shared := g3fx.Ref("conv_b", "evt_b1", 1, 0, partX, 10)
-	b.Refs[refKey("B", "c01", 2, 3)] = shared // the same canonical (event, revision, part) under another local label
+	b.Refs[refKey("B", "c01", 2, 0)] = shared // the same canonical (event, revision, part) under another local label
 	got, err := openPacks(t, a, b)
 	if err != nil || len(got) != 3 {
 		t.Fatalf("scope %v err %v", got, err)
@@ -67,18 +67,18 @@ func TestE01AgreedOverlappingRefPassesAndIsNotCountedTwice(t *testing.T) {
 func TestE01ConflictingCanonicalRefIsRefused(t *testing.T) {
 	a, b := slicedPacks()
 	// same canonical (evt_b1, 1, 0), another part digest
-	b.Refs[refKey("B", "c01", 2, 3)] = g3fx.Ref("conv_b", "evt_b1", 1, 0, partY, 10)
+	b.Refs[refKey("B", "c01", 2, 0)] = g3fx.Ref("conv_b", "evt_b1", 1, 0, partY, 10)
 	if _, err := openPacks(t, a, b); ident.CodeOf(err) != ident.CodeHashMismatch {
 		t.Errorf("different part sha: %v", err)
 	}
 	a, b = slicedPacks()
-	b.Refs[refKey("B", "c01", 2, 3)] = g3fx.Ref("conv_b", "evt_b1", 1, 0, partX, 99)
+	b.Refs[refKey("B", "c01", 2, 0)] = g3fx.Ref("conv_b", "evt_b1", 1, 0, partX, 99)
 	if _, err := openPacks(t, a, b); ident.CodeOf(err) != ident.CodeHashMismatch {
 		t.Errorf("different length: %v", err)
 	}
 	// same canonical ref bound to another conversation
 	a, b = slicedPacks()
-	b.Refs[refKey("B", "c02", 2, 3)] = g3fx.Ref("conv_c", "evt_b1", 1, 0, partX, 10)
+	b.Refs[refKey("B", "c02", 2, 0)] = g3fx.Ref("conv_c", "evt_b1", 1, 0, partX, 10)
 	if _, err := openPacks(t, a, b); ident.CodeOf(err) != ident.CodeScopeMismatch {
 		t.Errorf("different conversation: %v", err)
 	}

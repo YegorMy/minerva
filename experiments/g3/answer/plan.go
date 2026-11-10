@@ -336,8 +336,8 @@ func LoadPlan(runDir string) (AnswerPlan, error) {
 	return p, nil
 }
 
-// cellSetOK: cal is exactly the five cal cells; eval is raw plus the memory and hybrid cells of
-// one extractor. Any other split name is a synthetic test split and may hold any unique cells;
+// cellSetOK: cal is exactly the five cal cells; eval is the five cells, raw plus both hybrid cells, or
+// (older shape) raw plus the memory and hybrid cells of one extractor. Any other split name is a synthetic test split and may hold any unique cells;
 // the CLI refuses such names, and CheckSchedule refuses them for judging.
 func cellSetOK(split string, cells []store.CellKey) bool {
 	set := map[store.CellKey]bool{}
@@ -353,6 +353,21 @@ func cellSetOK(split string, cells []store.CellKey) bool {
 		}
 		return len(cells) == len(store.CalCells())
 	case "eval":
+		// the owner's schedule: the five cells, or raw plus both hybrid cells when the budget forces it
+		if len(cells) == len(store.CalCells()) {
+			ok := true
+			for _, c := range store.CalCells() {
+				ok = ok && set[c]
+			}
+			if ok {
+				return true
+			}
+		}
+		raw := store.CellKey{Arm: store.ArmRaw, Extractor: store.ExtNone}
+		ht, hl := store.CellKey{Arm: store.ArmHybrid, Extractor: store.ExtTerra}, store.CellKey{Arm: store.ArmHybrid, Extractor: store.ExtLuna}
+		if len(cells) == 3 && set[raw] && set[ht] && set[hl] {
+			return true
+		}
 		if len(cells) != 3 || !set[store.CellKey{Arm: store.ArmRaw, Extractor: store.ExtNone}] {
 			return false
 		}

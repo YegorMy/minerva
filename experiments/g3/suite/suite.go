@@ -100,12 +100,46 @@ func Open(ctx context.Context, root, split string, freezeSHA ident.SHA256) (*Loa
 	return OpenWith(ctx, root, split, freezeSHA, DefaultLayout(split))
 }
 
-// FreezeSplitManifestSHA is inputs.split_manifest_sha256 of the data freeze. (types only)
+// FreezeSplitManifestSHA is inputs.split_manifest_sha256 of the data freeze whose own sha is freezeSHA.
 func FreezeSplitManifestSHA(root string, freezeSHA ident.SHA256) (ident.SHA256, error) {
-	return "", ident.Fail(ident.CodeUsage, "not implemented")
+	if !freezeSHA.Valid() {
+		return "", bad(ident.CodeHashMismatch, "freeze_sha")
+	}
+	raw, err := ident.ReadBounded(root, "DATA-FREEZE.json", maxFreeze)
+	if err != nil {
+		return "", err
+	}
+	if ident.HashBytes(raw) != freezeSHA {
+		return "", bad(ident.CodeHashMismatch, "DATA-FREEZE.json")
+	}
+	var fz freezeDoc
+	if err := ident.DecodeJSON(raw, &fz); err != nil || fz.Schema != "g3-data-freeze/1" {
+		return "", bad(ident.CodeStrictJSON, "DATA-FREEZE.json")
+	}
+	if !ident.SHA256(fz.Inputs.SplitManifestSHA).Valid() {
+		return "", bad(ident.CodeHashMismatch, "inputs.split_manifest_sha256")
+	}
+	return ident.SHA256(fz.Inputs.SplitManifestSHA), nil
 }
 
-// CheckAgainstSplitIDs requires the source scope to equal ids as sorted sets. (types only)
+// CheckAgainstSplitIDs requires the source scope of the split to equal ids exactly, as sets. A
+// conversation of another split inside the packs, a missing one or an extra one is scope_mismatch.
 func (l *Loaded) CheckAgainstSplitIDs(ids []string) error {
-	return ident.Fail(ident.CodeUsage, "not implemented")
+	want := map[string]bool{}
+	for _, id := range ids {
+		if id == "" || want[id] {
+			return bad(ident.CodeScopeMismatch, "split ids")
+		}
+		want[id] = true
+	}
+	have := l.scope.Conversations
+	if len(have) == 0 || len(have) != len(want) {
+		return bad(ident.CodeScopeMismatch, "split ids")
+	}
+	for _, id := range have {
+		if !want[id] {
+			return bad(ident.CodeScopeMismatch, "split ids")
+		}
+	}
+	return nil
 }

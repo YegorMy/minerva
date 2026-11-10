@@ -32,7 +32,8 @@ var (
 type freezeDoc struct {
 	Schema string `json:"schema"`
 	Inputs struct {
-		Splits map[string]struct {
+		SplitManifestSHA string `json:"split_manifest_sha256"`
+		Splits           map[string]struct {
 			ScopeFileSHA string `json:"scope_file_sha256"`
 			Packs        map[string]struct {
 				AliasMapSHA string `json:"alias_map_sha256"`
@@ -290,6 +291,42 @@ func chainIdentity(ch []chainEntry) (ident.SHA256, error) {
 	return ident.HashArray("g3-chain/1", rows...)
 }
 
+// aliasRef is one canonical part ref of a g3-alias-map/2 "aliases" entry. Every field is a pointer so
+// that a missing member is an error and never a zero value that could collide as a canonical key.
+type aliasRef struct {
+	ConversationID *string `json:"conversation_id"`
+	EventID        *string `json:"event_id"`
+	Revision       *int64  `json:"revision"`
+	PartIndex      *int    `json:"part_index"`
+	PartSHA256     *string `json:"part_sha256"`
+	UTF8Bytes      *int    `json:"utf8_bytes"`
+}
+
+type aliasDoc struct {
+	PackID        string              `json:"pack_id"`
+	Conversations map[string]string   `json:"conversations"`
+	Aliases       map[string]aliasRef `json:"aliases"`
+}
+
+var aliasKeyRE = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]{0,127})/(c[0-9]+)\.m([0-9]{4,})\.p([0-9]+)$`)
+
+const maxEventID = 256
+
+type canonKey struct {
+	event    string
+	revision int64
+	part     int
+}
+
+type canonVal struct {
+	conversation, sha string
+	bytes             int
+}
+
+// readScope reads the scope file of a split and returns the union of the canonical conversations of
+// all its packs. A conversation may appear in several packs (disjoint slices under different local
+// aliases) only when every such pack carries valid canonical refs of that conversation and the refs
+// the packs share agree (conversation, part digest, length). Packs are a set: each freeze pack once.
 func readScope(root, split, wantSHA string, packs map[string]struct {
 	AliasMapSHA string `json:"alias_map_sha256"`
 	SourceSHA   string `json:"source_md_sha256"`
@@ -309,11 +346,19 @@ func readScope(root, split, wantSHA string, packs map[string]struct {
 		return question.ScopeBinding{}, bad(ident.CodeSplitMismatch, lay.ScopeFile)
 	}
 	out := question.ScopeBinding{Split: split, ScopeSHA: ident.SHA256(wantSHA)}
-	seen := map[string]bool{}
+	union := map[string]bool{}
+	usedPack := map[string]bool{}
+	packsOf := map[string][]string{}         // canonical conversation -> packs listing it
+	validRefs := map[string]map[string]int{} // pack -> conversation -> number of valid refs of it
+	canon := map[canonKey]canonVal{}
 	for _, p := range sc.Packs {
 		if !idRE.MatchString(p.PackID) {
 			return out, bad(ident.CodePathEscape, "pack id")
 		}
+		if usedPack[p.PackID] {
+			return out, bad(ident.CodeDuplicateID, "pack "+p.PackID)
+		}
+		usedPack[p.PackID] = true
 		if fp, ok := packs[p.PackID]; !ok || fp.AliasMapSHA != p.AliasMapSHA || fp.SourceSHA != p.SourceSHA {
 			return out, bad(ident.CodeScopeMismatch, "pack "+p.PackID)
 		}
@@ -333,23 +378,76 @@ func readScope(root, split, wantSHA string, packs map[string]struct {
 		if string(ident.HashBytes(sb2)) != p.SourceSHA {
 			return out, bad(ident.CodeScopeMismatch, srel)
 		}
-		var am struct {
-			PackID        string            `json:"pack_id"`
-			Conversations map[string]string `json:"conversations"`
-		}
+		var am aliasDoc
 		if ident.DecodeJSON(ab, &am) != nil || am.PackID != p.PackID {
 			return out, bad(ident.CodeStrictJSON, rel)
 		}
+		inPack := map[string]bool{}
 		for _, id := range am.Conversations {
-			if id == "" || seen[id] {
+			if id == "" || inPack[id] { // one conversation under two aliases of one alias-map
 				return out, bad(ident.CodeDuplicateID, rel)
 			}
-			seen[id] = true
-			out.Conversations = append(out.Conversations, id)
+			inPack[id] = true
+			union[id] = true
+			packsOf[id] = append(packsOf[id], p.PackID)
+		}
+		validRefs[p.PackID] = map[string]int{}
+		inPackKeys := map[canonKey]bool{}
+		for key, ref := range am.Aliases {
+			m := aliasKeyRE.FindStringSubmatch(key)
+			if m == nil || m[1] != p.PackID {
+				return out, bad(ident.CodeScopeMismatch, rel+" alias")
+			}
+			conv, known := am.Conversations[m[2]]
+			if !known {
+				return out, bad(ident.CodeScopeMismatch, rel+" alias")
+			}
+			if ref.ConversationID == nil || ref.EventID == nil || ref.Revision == nil || ref.PartIndex == nil || ref.PartSHA256 == nil || ref.UTF8Bytes == nil {
+				return out, bad(ident.CodeStrictJSON, rel+" ref")
+			}
+			if *ref.EventID == "" || len(*ref.EventID) > maxEventID || !utf8.ValidString(*ref.EventID) || *ref.Revision < 1 || *ref.PartIndex < 0 ||
+				!ident.SHA256(*ref.PartSHA256).Valid() || *ref.UTF8Bytes < 0 {
+				return out, bad(ident.CodeStrictJSON, rel+" ref")
+			}
+			if *ref.ConversationID != conv || fmt.Sprint(*ref.PartIndex) != m[4] {
+				return out, bad(ident.CodeScopeMismatch, rel+" ref")
+			}
+			k := canonKey{*ref.EventID, *ref.Revision, *ref.PartIndex}
+			if inPackKeys[k] {
+				return out, bad(ident.CodeDuplicateID, rel+" ref")
+			}
+			inPackKeys[k] = true
+			v := canonVal{conv, *ref.PartSHA256, *ref.UTF8Bytes}
+			if have, seen := canon[k]; seen {
+				switch {
+				case have.conversation != v.conversation:
+					return out, bad(ident.CodeScopeMismatch, "canonical ref bound to two conversations")
+				case have.sha != v.sha || have.bytes != v.bytes:
+					return out, bad(ident.CodeHashMismatch, "canonical ref with two contents")
+				}
+			} else {
+				canon[k] = v
+			}
+			validRefs[p.PackID][conv]++
 		}
 	}
-	if len(packs) != len(sc.Packs) {
+	// the packs are exactly the freeze packs, each once
+	if len(usedPack) != len(packs) {
 		return out, bad(ident.CodeScopeMismatch, "packs")
+	}
+	// a conversation listed by several packs needs valid refs of THAT conversation in every one of them
+	for id, ps := range packsOf {
+		if len(ps) < 2 {
+			continue
+		}
+		for _, pk := range ps {
+			if validRefs[pk][id] == 0 {
+				return out, bad(ident.CodeScopeMismatch, "repeated conversation without refs in pack "+pk)
+			}
+		}
+	}
+	for id := range union {
+		out.Conversations = append(out.Conversations, id)
 	}
 	sort.Strings(out.Conversations)
 	return out, nil
