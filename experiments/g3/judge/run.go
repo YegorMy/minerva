@@ -161,8 +161,9 @@ func scopeNames(plan JudgePlan) (stageName string, maxCalls int, err error) {
 		return Stage, CallsCap, nil
 	case ReferenceScope:
 		return ReferenceStage, ReferenceCallsCap, nil
-	case SyntheticScope:
-		return SyntheticStage, SyntheticCallsCap, nil
+	}
+	if rd, ok := syntheticRoundByScope(plan.BudgetScope); ok {
+		return SyntheticStage, rd.callsCap, nil
 	}
 	return "", 0, drift("judge plan")
 }
@@ -360,6 +361,9 @@ func canonRoot(runDir string) (string, error) {
 // plan, records the judge version (at most MaxVersions per scope) and acknowledges the
 // allocation in the aggregate ledger. It sends nothing.
 func Register(runDir string, b runner.Backend, plan JudgePlan, ps []BlindPacket, sel map[string]answer.SelectedAnswer, o RunOptions) error {
+	if o.SyntheticRound != "" {
+		return ident.Fail(ident.CodeUsage, "a synthetic round belongs to judge synthetic only")
+	}
 	st, err := resolveStage(plan, b, o)
 	if err != nil {
 		return err
@@ -465,6 +469,9 @@ func dispatchable(s rundb.State) bool {
 // Run dispatches every dispatchable task of the plan through admission; resume is the same
 // call. The first parsed verdict is final; an unknown outcome is never re-sent.
 func Run(ctx context.Context, runDir string, b runner.Backend, plan JudgePlan, ps []BlindPacket, sel map[string]answer.SelectedAnswer, o RunOptions) (RunReport, error) {
+	if o.SyntheticRound != "" {
+		return RunReport{}, ident.Fail(ident.CodeUsage, "a synthetic round belongs to judge synthetic only")
+	}
 	st, err := resolveStage(plan, b, o)
 	if err != nil {
 		return RunReport{}, err
@@ -853,6 +860,9 @@ func (p JudgePlan) Verify() error {
 // table, binding, reserve) for a plan and the backend that will run it, without opening a
 // database, writing a ledger or sending anything. The CLI calls it before the key is looked up.
 func Validate(plan JudgePlan, b runner.Backend, o RunOptions) error {
+	if o.SyntheticRound != "" {
+		return ident.Fail(ident.CodeUsage, "a synthetic round belongs to judge synthetic only")
+	}
 	_, err := resolveStage(plan, b, o)
 	return err
 }

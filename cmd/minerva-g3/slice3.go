@@ -232,7 +232,7 @@ func judgeRun(ctx context.Context, resume bool, args []string, stdout, stderr io
 // that calibrate --synthetic reads, bound to the judge id and the case set.
 func judgeSynthetic(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	const name = "judge synthetic"
-	f := newFset(name, []string{"run", "judge-profile", "out", "ledger", "funding", "anthropic-ledger", "max-usd", "price-table"},
+	f := newFset(name, []string{"run", "judge-profile", "out", "ledger", "funding", "anthropic-ledger", "max-usd", "price-table", "round"},
 		map[string]int{"concurrency": 0}, []string{"allow-hosted", "quiet"})
 	if err := f.parse(args, "run", "judge-profile", "out"); err != nil {
 		return err
@@ -264,7 +264,7 @@ func judgeSynthetic(ctx context.Context, args []string, stdout, stderr io.Writer
 	}
 	o.ProfileBytes = jp
 	host, _ := os.Hostname()
-	o.Owner, o.Concurrency = fmt.Sprintf("%s:%d", host, os.Getpid()), f.i("concurrency")
+	o.Owner, o.Concurrency, o.SyntheticRound = fmt.Sprintf("%s:%d", host, os.Getpid()), f.i("concurrency"), f.s("round")
 	if verr := judge.ValidateSynthetic(profileShim{prof}, o); verr != nil {
 		return verr
 	}

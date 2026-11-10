@@ -194,7 +194,7 @@ Usage:
   minerva-g3 judge resume       (same flags as run; registers nothing new)
   minerva-g3 judge status       --run DIR --judge-plan FILE
   minerva-g3 judge synthetic    --run DIR --judge-profile API.json --price-table FILE --funding anthropic
-                                --anthropic-ledger FILE --max-usd USD --allow-hosted [--concurrency N] --out FILE
+                                --anthropic-ledger FILE --max-usd USD --allow-hosted [--concurrency N] [--round temporal-v3] --out FILE
 
 Flags:
   --run DIR            answer run directory; only accepted answers get a packet and a judge task
@@ -227,6 +227,11 @@ restart: running the same command again replays the finished cases without a req
 case set; calibrate refuses a result of another judge or case set, and an API judge's calibration
 refuses an unbound one. If a case has no final outcome (budget) no result is written. A proof of the
 plumbing only: it makes no semantic claim. Only an anthropic profile is accepted here.
+--round NAME picks the synthetic round; without it the legacy round above runs, unchanged. The one
+other round is temporal-v3: scope g3-cal-judge-synth-r2 with its own calls cap (48 = 16 cases x 3
+attempts), one judge version and its own allocation in the same Anthropic ledger. A run directory
+belongs to the round that created it (resume with the same --round; the other round is refused,
+nothing is written); an unknown round is refused before anything is read or written.
 
 export-blind writes <out>/blind-packets.jsonl (0444) and <out>/private/JUDGE-PLAN.json (0400). A
 blind packet holds exactly: blind_id, query, required_claims, prohibited_claims, answerability,

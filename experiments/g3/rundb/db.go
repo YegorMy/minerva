@@ -188,7 +188,14 @@ func randHex() string {
 }
 
 // EnsureRun creates the scope or verifies its stored identity byte for byte.
-func (d *DB) EnsureRun(s RunSpec) (RunRow, error) {
+func (d *DB) EnsureRun(s RunSpec) (RunRow, error) { return d.ensureRun(s, false) }
+
+// EnsureStandaloneRun is EnsureRun for a run directory that holds exactly one scope: in one
+// transaction it accepts an empty run.db or one whose only run row is s.Scope (anything else is
+// identity_drift and writes nothing), then ensures the row exactly as EnsureRun does.
+func (d *DB) EnsureStandaloneRun(s RunSpec) (RunRow, error) { return d.ensureRun(s, true) }
+
+func (d *DB) ensureRun(s RunSpec, standalone bool) (RunRow, error) {
 	if s.Scope == "" || s.MaxAttempts < 1 || s.CallsCap < 1 || s.StageCapPico < 0 || (s.Billing != BillingMetered && s.Billing != BillingSubscription && s.Billing != BillingLocal) {
 		return RunRow{}, ident.Fail(ident.CodeUsage, "run spec")
 	}
@@ -201,6 +208,28 @@ func (d *DB) EnsureRun(s RunSpec) (RunRow, error) {
 		return RunRow{}, err
 	}
 	err = d.tx(func(tx *sql.Tx) error {
+		if standalone {
+			rows, qe := tx.Query(`SELECT id FROM run`)
+			if qe != nil {
+				return qe
+			}
+			foreign := false
+			for rows.Next() {
+				var id string
+				if qe = rows.Scan(&id); qe != nil {
+					rows.Close()
+					return qe
+				}
+				foreign = foreign || id != s.Scope
+			}
+			rows.Close()
+			if qe = rows.Err(); qe != nil {
+				return qe
+			}
+			if foreign {
+				return ident.Fail(ident.CodeIdentityDrift, "run directory holds another scope than "+s.Scope)
+			}
+		}
 		var have string
 		switch e := tx.QueryRow(`SELECT identity_json FROM run WHERE id=?`, s.Scope).Scan(&have); {
 		case e == sql.ErrNoRows:
@@ -218,12 +247,6 @@ func (d *DB) EnsureRun(s RunSpec) (RunRow, error) {
 		return RunRow{}, err
 	}
 	return d.Run(s.Scope)
-}
-
-// EnsureStandaloneRun is EnsureRun for a run directory that holds exactly one scope: in one
-// transaction it accepts an empty run.db or one whose only run row is s.Scope. (types only)
-func (d *DB) EnsureStandaloneRun(s RunSpec) (RunRow, error) {
-	return RunRow{}, ident.Fail(ident.CodeUsage, "not implemented")
 }
 
 // Run reads a scope.

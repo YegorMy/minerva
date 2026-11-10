@@ -24,6 +24,40 @@ const (
 	SyntheticCallsCap = 60
 )
 
+// syntheticRound is one named synthetic round: its scope, its calls cap and how many judge ids it
+// may hold. Exactly two exist: the legacy round ("") and temporal-v3. Both use the legacy anchor
+// parent and the stage judge-synthetic; the scope tells their allocations apart.
+type syntheticRound struct {
+	name, scope string
+	callsCap    int
+	maxVersions int
+}
+
+const syntheticScopeR2 = "g3-cal-judge-synth-r2"
+
+var syntheticRounds = []syntheticRound{
+	{"", SyntheticScope, SyntheticCallsCap, MaxVersions},
+	{"temporal-v3", syntheticScopeR2, 48, 1},
+}
+
+func roundOf(name string) (syntheticRound, error) {
+	for _, r := range syntheticRounds {
+		if r.name == name {
+			return r, nil
+		}
+	}
+	return syntheticRound{}, ident.Fail(ident.CodeUsage, "synthetic round")
+}
+
+func syntheticRoundByScope(scope string) (syntheticRound, bool) {
+	for _, r := range syntheticRounds {
+		if r.scope == scope {
+			return r, true
+		}
+	}
+	return syntheticRound{}, false
+}
+
 const (
 	syntheticKind = "judge-synth"
 	// bindingKind marks the immutable JudgeID -> CasesSHA row of a version; it is not work.
@@ -48,7 +82,7 @@ func syntheticParent() ident.SHA256 {
 // recorded for that judge. A version marker without a binding row is a legacy (v1) version,
 // bound to the legacy case set; a binding without its marker, or any other inconsistency, is
 // refused. It returns whether the binding row has to be written with the marker.
-func checkCaseBinding(existing []rundb.TaskRow, jid ident.SHA256) (writeBinding bool, err error) {
+func checkCaseBinding(existing []rundb.TaskRow, jid ident.SHA256, scope string) (writeBinding bool, err error) {
 	marker, bound := "judge-version/"+string(jid), "judge-cases/"+string(jid)
 	var m, b *rundb.TaskRow
 	for i := range existing {
@@ -72,7 +106,7 @@ func checkCaseBinding(existing []rundb.TaskRow, jid ident.SHA256) (writeBinding 
 			return false, ident.Fail(ident.CodeIdentityDrift, differs)
 		}
 		return false, nil
-	case b.Kind != bindingKind || b.Scope != SyntheticScope || b.QID != "-" || b.State != rundb.StateUnrun:
+	case b.Kind != bindingKind || b.Scope != scope || b.QID != "-" || b.State != rundb.StateUnrun:
 		return false, ident.Fail(ident.CodeIdentityDrift, "synthetic case binding row")
 	case b.RequestSHA != SyntheticCasesSHA():
 		return false, ident.Fail(ident.CodeIdentityDrift, differs)
@@ -135,7 +169,7 @@ func isAnthropicSettings(settings []byte) bool {
 // request. It needs o.Funding (anthropic), o.StageCapPico and o.PriceTable like Run, and
 // registers nothing outside the synthetic scope of runDir.
 func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o RunOptions) (SyntheticResult, error) {
-	plan, st, cases, err := syntheticStage(b, o)
+	rd, plan, st, cases, err := syntheticStage(b, o)
 	if err != nil {
 		return SyntheticResult{}, err
 	}
@@ -171,7 +205,7 @@ func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o
 		return SyntheticResult{}, err
 	}
 	defer d.Close()
-	row, err := d.EnsureRun(st.spec(plan))
+	row, err := d.EnsureStandaloneRun(st.spec(plan))
 	if err != nil {
 		return SyntheticResult{}, err
 	}
@@ -182,13 +216,13 @@ func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o
 	if owner == "" {
 		owner = "g3-judge-synth"
 	}
-	if err := d.Lease(SyntheticScope, owner, 2*CallTimeout+60e9, o.now()); err != nil {
+	if err := d.Lease(rd.scope, owner, 2*CallTimeout+60e9, o.now()); err != nil {
 		return SyntheticResult{}, err
 	}
-	defer d.Unlease(SyntheticScope, owner)
+	defer d.Unlease(rd.scope, owner)
 	// at most the original judge and one amendment, like the judge scope; a third id is refused
 	// before the allocation, any task or any request
-	existing, err := d.Tasks(SyntheticScope)
+	existing, err := d.Tasks(rd.scope)
 	if err != nil {
 		return SyntheticResult{}, err
 	}
@@ -200,16 +234,16 @@ func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o
 			known = known || t.TaskID == marker
 		}
 	}
-	if !known && versions >= MaxVersions {
+	if !known && versions >= rd.maxVersions {
 		return SyntheticResult{}, ident.Fail(ident.CodeUsage, "judge amendment limit reached")
 	}
 	// the case set must be the one this judge id was recorded with, and what is still admissible
 	// must fit the scope cap next to every attempt already recorded; both before the allocation
-	writeBinding, err := checkCaseBinding(existing, jid)
+	writeBinding, err := checkCaseBinding(existing, jid, rd.scope)
 	if err != nil {
 		return SyntheticResult{}, err
 	}
-	recorded, err := d.Calls(SyntheticScope)
+	recorded, err := d.Calls(rd.scope)
 	if err != nil {
 		return SyntheticResult{}, err
 	}
@@ -217,7 +251,7 @@ func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o
 	if err != nil {
 		return SyntheticResult{}, err
 	}
-	if recorded+remaining > SyntheticCallsCap {
+	if recorded+remaining > rd.callsCap {
 		return SyntheticResult{}, ident.Fail(ident.CodeBudget, "the synthetic calls cap cannot cover the remaining attempts of this case set")
 	}
 	a := st.allocation(plan.AnswerPlanID, root, row.InstanceID)
@@ -231,12 +265,12 @@ func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o
 	if err := rundb.VerifyAllocation(st.ledger(o).LedgerPath, a); err != nil {
 		return SyntheticResult{}, err
 	}
-	specs := []rundb.TaskSpec{{TaskID: marker, Kind: versionKind, Scope: SyntheticScope, QID: "-", RequestSHA: jid, State: rundb.StateUnrun}}
+	specs := []rundb.TaskSpec{{TaskID: marker, Kind: versionKind, Scope: rd.scope, QID: "-", RequestSHA: jid, State: rundb.StateUnrun}}
 	if writeBinding { // a legacy version never gets a binding afterwards
-		specs = append(specs, rundb.TaskSpec{TaskID: "judge-cases/" + string(jid), Kind: bindingKind, Scope: SyntheticScope, QID: "-", RequestSHA: SyntheticCasesSHA(), State: rundb.StateUnrun})
+		specs = append(specs, rundb.TaskSpec{TaskID: "judge-cases/" + string(jid), Kind: bindingKind, Scope: rd.scope, QID: "-", RequestSHA: SyntheticCasesSHA(), State: rundb.StateUnrun})
 	}
 	for i, w := range ws {
-		specs = append(specs, rundb.TaskSpec{TaskID: w.key, Kind: syntheticKind, Scope: SyntheticScope, Cell: "synthetic", QID: cases[i].Name,
+		specs = append(specs, rundb.TaskSpec{TaskID: w.key, Kind: syntheticKind, Scope: rd.scope, Cell: "synthetic", QID: cases[i].Name,
 			RequestSHA: ident.SHA256(w.fp), State: rundb.StateUnrun})
 	}
 	if err := d.AddTasks(specs); err != nil {
@@ -245,7 +279,7 @@ func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o
 	if _, err := d.RecoverRunning(o.now()); err != nil {
 		return SyntheticResult{}, err
 	}
-	rows, err := d.Tasks(SyntheticScope)
+	rows, err := d.Tasks(rd.scope)
 	if err != nil {
 		return SyntheticResult{}, err
 	}
@@ -295,7 +329,7 @@ feed:
 		return SyntheticResult{}, ctx.Err()
 	}
 	// every case needs a final outcome; a case still unrun or budget-blocked makes the run incomplete
-	rows, err = d.Tasks(SyntheticScope)
+	rows, err = d.Tasks(rd.scope)
 	if err != nil {
 		return SyntheticResult{}, err
 	}
@@ -326,51 +360,62 @@ feed:
 
 // syntheticStage runs every local check of a synthetic run (profile kind, case set, pricing
 // binding, funding, stage cap, reserve) without a database, a ledger or a request.
-func syntheticStage(b runner.Backend, o RunOptions) (JudgePlan, stage, []SyntheticCase, error) {
+func syntheticStage(b runner.Backend, o RunOptions) (syntheticRound, JudgePlan, stage, []SyntheticCase, error) {
+	rd, err := roundOf(o.SyntheticRound)
+	if err != nil {
+		return rd, JudgePlan{}, stage{}, nil, err
+	}
 	if !isAnthropicSettings(o.ProfileBytes) {
-		return JudgePlan{}, stage{}, nil, ident.Fail(ident.CodeUsage, "synthetic cases on a metered judge need an anthropic profile")
+		return rd, JudgePlan{}, stage{}, nil, ident.Fail(ident.CodeUsage, "synthetic cases on a metered judge need an anthropic profile")
 	}
 	cases, err := SyntheticCases()
 	if err != nil {
-		return JudgePlan{}, stage{}, nil, err
+		return rd, JudgePlan{}, stage{}, nil, err
 	}
-	if MaxAttempts*len(cases) > SyntheticCallsCap {
-		return JudgePlan{}, stage{}, nil, ident.Fail(ident.CodeBudget, "the synthetic calls cap is below the case set")
+	if MaxAttempts*len(cases) > rd.callsCap {
+		return rd, JudgePlan{}, stage{}, nil, ident.Fail(ident.CodeBudget, "the synthetic calls cap is below the case set")
 	}
 	binding, err := BindPricing(b.Profile(), o.PriceTable)
 	if err != nil {
-		return JudgePlan{}, stage{}, nil, err
+		return rd, JudgePlan{}, stage{}, nil, err
 	}
-	plan := JudgePlan{AnswerPlanID: syntheticParent(), Judge: DefaultIdentity(o.ProfileBytes), Pricing: &binding, BudgetScope: SyntheticScope}
+	plan := JudgePlan{AnswerPlanID: syntheticParent(), Judge: DefaultIdentity(o.ProfileBytes), Pricing: &binding, BudgetScope: rd.scope}
 	st, err := resolveStage(plan, b, o)
-	return plan, st, cases, err
+	return rd, plan, st, cases, err
 }
 
 // ValidateSynthetic is the local half of RunSyntheticMetered, for the CLI to call before the key
 // is looked up.
 func ValidateSynthetic(b runner.Backend, o RunOptions) error {
-	_, _, _, err := syntheticStage(b, o)
+	_, _, _, _, err := syntheticStage(b, o)
 	return err
 }
 
-// SyntheticStatus reads the budget state of the synthetic scope; read-only.
+// SyntheticStatus reads the budget state of the synthetic scope of a standalone synthetic run
+// directory (the one known synthetic scope it holds; the legacy scope when it holds none); read-only.
 func SyntheticStatus(runDir string) (RunReport, error) {
 	d, err := rundb.OpenReadOnly(runDir)
 	if err != nil {
 		return RunReport{}, err
 	}
 	defer d.Close()
+	scope := SyntheticScope
+	if scopes, serr := d.Scopes(); serr == nil && len(scopes) == 1 {
+		if _, ok := syntheticRoundByScope(scopes[0]); ok {
+			scope = scopes[0]
+		}
+	}
 	var r RunReport
-	run, err := d.Run(SyntheticScope)
+	run, err := d.Run(scope)
 	if err != nil {
 		return r, err
 	}
-	if r.Calls, err = d.Calls(SyntheticScope); err != nil {
+	if r.Calls, err = d.Calls(scope); err != nil {
 		return r, err
 	}
 	r.CallsCap, r.AllocationState = run.CallsCap, run.AllocationState
 	if run.Funding.Source == rundb.FundingAnthropic {
-		ex, xerr := d.Exposure(SyntheticScope)
+		ex, xerr := d.Exposure(scope)
 		r.Funding, r.Exposure, err = rundb.FundingAnthropic, &ex, xerr
 	}
 	return r, err
