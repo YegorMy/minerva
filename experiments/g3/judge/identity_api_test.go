@@ -29,9 +29,12 @@ const (
 	// golden: rebuilt from the v1 policy hashes in TestCLIJudgeV1IdentityIsStillReproducible)
 	legacyV1CLIJudgeID = "cf53fe914934f887adb394f0db46cbe9b59ba310a8098ba0abee71e56c7413ea"
 	legacyV1CLIPlanID  = "1ab88c19ab961c1085bdb9842b0a100a5b7cedb4e6bf3c5731514c93550245a8"
-	// the same two under the active v2 policy files (golden)
-	goldenCLIJudgeID = "7455d9fa3df6d8d7ed262738875242a6ed079fd61b435fff097a07ab2e8c75e4"
-	goldenCLIPlanID  = "d653d1eaf1032a6ff101fa4cc74ae4e10cb270f21c01a2e9868092f11c4e2707"
+	// the same two under the v2 policy files (legacy golden: reproduced in TestJ3OnlyThePromptSetMoves...)
+	legacyV2CLIJudgeID = "7455d9fa3df6d8d7ed262738875242a6ed079fd61b435fff097a07ab2e8c75e4"
+	legacyV2CLIPlanID  = "d653d1eaf1032a6ff101fa4cc74ae4e10cb270f21c01a2e9868092f11c4e2707"
+	// the same two under the active v3 policy files (golden)
+	goldenCLIJudgeID = "0eb456718a2ea9587ce5d69b901ddcd988b956b553a6e79246b754bf71ecc35a"
+	goldenCLIPlanID  = "413eda71d67a14cdfdbc244086099d26ce9c9900380be761c89dd9151627900b"
 )
 
 func apiProfile(modelName, effort string) runner.Profile {
@@ -148,7 +151,7 @@ func pricedPlan(t testing.TB, w *world, p runner.Profile, table []byte) (judge.J
 
 // ---- R5: identity ----
 
-func TestCLIJudgeIDActiveV2Golden(t *testing.T) {
+func TestCLIJudgeIDActiveV3Golden(t *testing.T) {
 	if id := judge.DefaultIdentity([]byte(`{"profile":"haiku"}`)).ID(); string(id) != goldenCLIJudgeID {
 		t.Fatalf("CLI judge id changed: %s", id)
 	}

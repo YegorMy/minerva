@@ -14,8 +14,6 @@ const (
 	v2PromptSetSHA = "546bb88540d585f205a9bb871fa3ba7f8dc7b4332387da09554a7c4f99e51074"
 	v2RubricSetSHA = "80370a1eef29eb8734a77b70d89fa5ad320dfed4e0e290edfd7be0851df3e18c"
 	v2CasesSHA     = "b2db506aa81d318e023ac483eed2b6c8516281eed1643627916eb134fdffbe96"
-	// the v2 judge id of the CLI test profile `{"profile":"haiku"}`
-	v2CLIJudgeID = "7455d9fa3df6d8d7ed262738875242a6ed079fd61b435fff097a07ab2e8c75e4"
 
 	timeBulletV3 = "- Time precision — all question categories: this rule takes precedence over the general required/prohibited-claim rules and category rubrics only for clock precision that is immaterial to answering the question. Determine the granularity needed to answer the question. If finer clock precision (minutes or seconds) is immaterial, do not mark the answer incorrect solely because it adds or omits that precision, even when that precision is explicitly listed in a required or prohibited claim. A required claim is satisfied if its only missing detail is such immaterial precision; a prohibited claim is not violated if its only match is such immaterial precision. This exception never excuses a missing separate required fact, an incorrect day or period, an incorrect requested order, interval, duration or count, a time-zone conversion that changes a relevant fact, or an incorrect answerability. Do not infer a known day from an unknown one. When finer timing is material to the question, require it to be correct and supported. All other required and prohibited claims remain binding."
 )
@@ -64,8 +62,13 @@ func TestJ3OnlyThePromptSetMovesAndOldIdentitiesAreReproducible(t *testing.T) {
 	}
 	v2 := id
 	v2.PromptSetSHA = ident.SHA256(v2PromptSetSHA)
-	if string(v2.ID()) != v2CLIJudgeID {
+	if string(v2.ID()) != legacyV2CLIJudgeID {
 		t.Errorf("the v2 judge id is not reproducible: %s", v2.ID())
+	}
+	w := newWorld(t, 2)
+	w.id = v2
+	if plan, _ := w.build(t); string(plan.JudgePlanID) != legacyV2CLIPlanID {
+		t.Errorf("the v2 plan id is not reproducible: %s", plan.JudgePlanID)
 	}
 	v1 := v1Identity([]byte(`{"profile":"haiku"}`))
 	if string(v1.ID()) != legacyV1CLIJudgeID || v1.ID() == v2.ID() || id.ID() == v2.ID() {

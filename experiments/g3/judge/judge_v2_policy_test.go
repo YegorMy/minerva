@@ -58,8 +58,10 @@ func TestJ2TemporalRowIsTheV2TextAndOnlyThatRowChanged(t *testing.T) {
 	}
 }
 
+// Legacy: the v2 instructions (fixture) gained exactly the v2 bullet over v1. The active
+// instructions are v3, see TestJ3InstructionsDifferFromV2OnlyInTheTimePrecisionBullet.
 func TestJ2InstructionsGainExactlyTheTimePrecisionBullet(t *testing.T) {
-	ins := judge.Instructions()
+	ins := string(mustReadBytes(t, "testdata/instructions-v2.txt"))
 	lines := strings.Split(ins, "\n")
 	at := -1
 	for i, l := range lines {
