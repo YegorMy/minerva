@@ -155,6 +155,8 @@ func scopeNames(plan JudgePlan) (stageName string, maxCalls int, err error) {
 		return Stage, CallsCap, nil
 	case ReferenceScope:
 		return ReferenceStage, ReferenceCallsCap, nil
+	case SyntheticScope:
+		return SyntheticStage, SyntheticCallsCap, nil
 	}
 	return "", 0, drift("judge plan")
 }

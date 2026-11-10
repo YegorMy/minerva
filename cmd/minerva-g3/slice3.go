@@ -227,6 +227,68 @@ func judgeRun(ctx context.Context, resume bool, args []string, stdout, stderr io
 	return nil
 }
 
+// judgeSynthetic runs the G12 synthetic critical cases on the real (API) judge through the same
+// metered admission and funding as judge run, in their own scope, and writes the result file
+// that calibrate --synthetic reads, bound to the judge id and the case set.
+func judgeSynthetic(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	const name = "judge synthetic"
+	f := newFset(name, []string{"run", "judge-profile", "out", "ledger", "funding", "anthropic-ledger", "max-usd", "price-table"},
+		map[string]int{"concurrency": 0}, []string{"allow-hosted", "quiet"})
+	if err := f.parse(args, "run", "judge-profile", "out"); err != nil {
+		return err
+	}
+	jp, err := readLimited(f.s("judge-profile"), maxSettingsBytes, "judge profile")
+	if err != nil {
+		return err
+	}
+	if !isAnthropicJudge(jp) {
+		return fmt.Errorf("%s: only an anthropic judge profile runs synthetic cases here (try --help)", name)
+	}
+	o, err := judgeFunding(name, f, true)
+	if err != nil {
+		return err
+	}
+	if err := notExists(f.s("out")); err != nil {
+		return err
+	}
+	s, perr := rconfig.Parse(jp)
+	if perr != nil {
+		return fmt.Errorf("judge profile: %w", perr)
+	}
+	if s.APIKeyEnv != anthropicKeyEnv {
+		return errors.New("an anthropic judge reads its key from " + anthropicKeyEnv + " only")
+	}
+	prof, perr := profileFromSettings(jp)
+	if perr != nil {
+		return fmt.Errorf("judge profile: %w", perr)
+	}
+	o.ProfileBytes = jp
+	host, _ := os.Hostname()
+	o.Owner, o.Concurrency = fmt.Sprintf("%s:%d", host, os.Getpid()), f.i("concurrency")
+	if verr := judge.ValidateSynthetic(profileShim{prof}, o); verr != nil {
+		return verr
+	}
+	b, err := newJudgeBackend(jp, f.b("allow-hosted"))
+	if err != nil {
+		return fmt.Errorf("judge backend: %w", err)
+	}
+	if !f.b("quiet") {
+		fmt.Fprintf(stderr, "%s: running the synthetic cases through admission\n", name)
+	}
+	res, err := judge.RunSyntheticMetered(ctx, f.s("run"), b, o)
+	if err != nil {
+		return err
+	}
+	rb, err := json.Marshal(res)
+	if err != nil {
+		return err
+	}
+	if err := writeSealed(f.s("out"), append(rb, '\n')); err != nil {
+		return err
+	}
+	return emit(stdout, res)
+}
+
 func judgeStatus(args []string, stdout io.Writer) error {
 	f := newFset("judge status", []string{"run", "judge-plan"}, nil, nil)
 	if err := f.parse(args, "run", "judge-plan"); err != nil {

@@ -515,7 +515,7 @@ func jsonl(v any, n int, at func(int) any) ([]byte, error) {
 }
 
 func cmdJudge(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	sub, rest, err := subcommand("judge", args, "export-blind", "run", "resume", "status")
+	sub, rest, err := subcommand("judge", args, "export-blind", "run", "resume", "status", "synthetic")
 	if err != nil {
 		return err
 	}
@@ -524,6 +524,8 @@ func cmdJudge(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return judgeRun(ctx, sub == "resume", rest, stdout, stderr)
 	case "status":
 		return judgeStatus(rest, stdout)
+	case "synthetic":
+		return judgeSynthetic(ctx, rest, stdout, stderr)
 	}
 	f := newFset("judge export-blind", []string{"root", "split", "freeze-sha", "run", "judge-profile", "key-file", "out", "price-table"}, nil, []string{"create-key", "quiet"})
 	if err := f.parse(rest, "root", "split", "freeze-sha", "run", "judge-profile", "key-file", "out"); err != nil {

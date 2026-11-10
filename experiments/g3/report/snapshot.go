@@ -128,7 +128,7 @@ func LoadSnapshot(runDir string, extra StageInputs) (ExecutionSnapshot, error) {
 		return ExecutionSnapshot{}, err
 	}
 	snap.Scopes = append(snap.Scopes, sc)
-	for _, js := range []string{judge.BudgetScope, judge.ReferenceScope} {
+	for _, js := range []string{judge.BudgetScope, judge.ReferenceScope, judge.SyntheticScope} {
 		if _, err := d.Run(js); err == nil {
 			jc, err := scopeAccount(d, js)
 			if err != nil {

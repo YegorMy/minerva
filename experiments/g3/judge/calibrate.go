@@ -155,6 +155,9 @@ func Calibrate(in CalibrationInput) (Calibration, error) {
 		return Calibration{}, drift("o2 sample")
 	}
 	jid := p.Judge.ID()
+	if err := checkSyntheticBinding(p, jid, in.Synthetic); err != nil {
+		return Calibration{}, err
+	}
 	byTask := map[string]Outcome{}
 	for _, o := range in.Outcomes {
 		if o.JudgeID != jid {
@@ -332,4 +335,25 @@ func RunSynthetic(ctx context.Context, b runner.Backend) (SyntheticResult, error
 		}
 	}
 	return res, nil
+}
+
+// checkSyntheticBinding refuses a synthetic result produced by another judge or on another case
+// set, and an unbound result for an API judge (a result that never ran has nothing to bind).
+func checkSyntheticBinding(p JudgePlan, jid ident.SHA256, s SyntheticResult) error {
+	if s.JudgeID != "" && s.JudgeID != jid {
+		return drift("synthetic result of another judge")
+	}
+	if s.CasesSHA != "" {
+		cases, err := SyntheticCases()
+		if err != nil {
+			return err
+		}
+		if s.CasesSHA != SyntheticCasesSHA() || s.Total != len(cases) {
+			return drift("synthetic result of another case set")
+		}
+	}
+	if p.Pricing != nil && s.Run && (s.JudgeID == "" || s.CasesSHA == "") {
+		return drift("synthetic result of an API judge must be bound to its judge id and case set")
+	}
+	return nil
 }

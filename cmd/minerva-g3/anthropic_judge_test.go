@@ -90,7 +90,7 @@ func newG3World(t *testing.T) *g3World {
 	return &g3World{dir: dir, runDir: runDir, g3Ledger: ledger, suiteArgs: suiteArgs, rawSrc: rawSrc}
 }
 
-var blindRE = regexp.MustCompile(`\\?"blind_id\\?"\s*:\s*\\?"(b-[0-9a-f]+)`)
+var blindRE = regexp.MustCompile(`\\?"blind_id\\?"\s*:\s*\\?"(b-[0-9a-f]+|syn[0-9]+)`)
 
 // fakeMessagesAPI stands in for POST /v1/messages. onPost sees the 1-based number of the request
 // and may cancel a context; refuse(blind) says which blind ids get an early free refusal.

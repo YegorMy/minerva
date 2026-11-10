@@ -11,6 +11,8 @@ Usage:
   minerva-g3 answer plan|seal|run|resume|status    answer stage (slice 2): C1 envelope, sealed plan, run.db
   minerva-g3 judge export-blind                    blind packets for the judge
   minerva-g3 judge run|resume|status               judge stage (slice 3): durable, 3 attempts, 705 calls in total
+  minerva-g3 judge synthetic                       G12 synthetic cases on the real API judge (metered, own scope)
+  minerva-g3 price-table anthropic                 price-table/2 for an API judge profile
   minerva-g3 o2 export                             sealed O2 sample with fixed gold support
   minerva-g3 calibrate                             owner-gated calibration of the final judge (slice 3)
   minerva-g3 compare                               S1 comparison of the five cells (slice 3, read-only)
@@ -191,6 +193,8 @@ Usage:
                                 --anthropic-ledger FILE --max-usd USD [--concurrency N] --allow-hosted
   minerva-g3 judge resume       (same flags as run; registers nothing new)
   minerva-g3 judge status       --run DIR --judge-plan FILE
+  minerva-g3 judge synthetic    --run DIR --judge-profile API.json --price-table FILE --funding anthropic
+                                --anthropic-ledger FILE --max-usd USD --allow-hosted [--concurrency N] --out FILE
 
 Flags:
   --run DIR            answer run directory; only accepted answers get a packet and a judge task
@@ -212,6 +216,17 @@ Flags:
                        settled + unknown reserves of every consumer of the ledger stay within $100
   --price-table FILE   price-table/2 pricing the judge profile (hard reserve per call); export-blind and
                        o2 export bind it into the plan, run and resume must give the same table
+
+synthetic sends the pre-written G12 critical cases through the real judge (renderer, parser and the
+same metered admission as run: hard reserve per call inside --max-usd and the $100, settle by billing
+certainty) in its own scope g3-cal-judge-synth with its own calls cap (60 = two judge versions x 10
+cases x 3 attempts) and its own allocation in the Anthropic ledger. --run DIR is the run.db directory.
+A refusal of a case is a failed case, never a verdict; it is not retried and no case is re-sent after a
+restart: running the same command again replays the finished cases without a request. The result file
+(--out, never overwritten, 0444) is the one calibrate --synthetic reads, bound to the judge id and the
+case set; calibrate refuses a result of another judge or case set, and an API judge's calibration
+refuses an unbound one. If a case has no final outcome (budget) no result is written. A proof of the
+plumbing only: it makes no semantic claim. Only an anthropic profile is accepted here.
 
 export-blind writes <out>/blind-packets.jsonl (0444) and <out>/private/JUDGE-PLAN.json (0400). A
 blind packet holds exactly: blind_id, query, required_claims, prohibited_claims, answerability,
@@ -343,4 +358,32 @@ Output (stdout, JSON): packets, requested, available, sample id, judge plan id.
 Example:
   minerva-g3 o2 export --root ./g3 --split cal --freeze-sha "$SHA" --run ./run --judge-profile haiku-cli.json \
     --key-file ./private/blind.key --store ./stores/raw --space g3 --n 30 --out ./out/o2
+`
+
+const priceTableHelp = `minerva-g3 price-table - the price table of an API judge profile.
+
+Usage:
+  minerva-g3 price-table anthropic --profile FILE --model MODEL [--profile FILE --model MODEL ...]
+                                   [--max-output-tokens N] [--max-input-bytes N] --out FILE
+
+Flags:
+  --profile FILE        the exact runner profile settings (provider anthropic); its effective profile
+                        digest keys the entry. Repeat it, each with its own --model in the same order,
+                        for a second entry (the Sonnet reference) in the same table
+  --model MODEL         must equal the model of that profile and be a pinned Anthropic model
+                        (claude-haiku-5-5, claude-sonnet-5-5)
+  --max-output-tokens N optional; must equal the profile's max_output_tokens (at most 128000), otherwise the
+                        table would not cover its calls: refused. Default: the profile's value
+  --max-input-bytes N   applies_when input byte cap recorded in the entry (default 131072, the judge cap)
+  --out FILE            new file, never overwritten, written atomically (0444)
+
+Writes {"version":"price-table/2","entries":[...]} with the entries sorted by profile digest and one
+trailing newline, so the same inputs always give the same bytes. The entry carries the pinned tariff and
+the hard reserve (1M-token context cap as the prompt bound plus max output tokens at the dearest tier).
+The result is checked with Parse and Reserve for each profile before it is written.
+Output (stdout, JSON): sha256 of the file, price_table_id, and per entry the model and reserve_pico.
+Example:
+  minerva-g3 price-table anthropic --profile haiku-api.json --model claude-haiku-5-5 \
+    --profile sonnet-api.json --model claude-sonnet-5-5 --out price-table.json
+Privacy: no key is read; the profile holds only the name of the key variable.
 `
