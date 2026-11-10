@@ -110,6 +110,13 @@ func (s *ReadStore) ReadJobSnapshot(ctx context.Context, auth model.Auth, jobID 
 			if err := prows.Err(); err != nil {
 				return err
 			}
+			// no durable plan (a job created before migration 010): the denominator is unknown, so
+			// existing work never proves completeness. The plan is not inferred from other jobs.
+			noReason := reasonWindowNotStarted
+			if len(plan) == 0 && withWork[conv] {
+				withWork[conv] = false
+				noReason = reasonPlanUnknown
+			}
 			for _, wk := range plan {
 				key := model.WorkKey(job.SpaceID, job.Principal, conv, model.WindowKey(wk), job.ConfigID)
 				if !inJob[key] {
@@ -122,7 +129,7 @@ func (s *ReadStore) ReadJobSnapshot(ctx context.Context, auth model.Auth, jobID 
 			switch {
 			case errors.Is(err, sql.ErrNoRows):
 				if !withWork[conv] {
-					snap.Sources = append(snap.Sources, report.SourceHole{ConversationID: conv, Status: model.ReadUnavailable, Reason: reasonWindowNotStarted})
+					snap.Sources = append(snap.Sources, report.SourceHole{ConversationID: conv, Status: model.ReadUnavailable, Reason: noReason})
 				}
 				continue
 			case err != nil:
@@ -136,7 +143,7 @@ func (s *ReadStore) ReadJobSnapshot(ctx context.Context, auth model.Auth, jobID 
 			case status != model.ReadOK:
 				snap.Sources = append(snap.Sources, report.SourceHole{ConversationID: conv, Status: status, Reason: model.ReasonCode(reason)})
 			case !withWork[conv]:
-				snap.Sources = append(snap.Sources, report.SourceHole{ConversationID: conv, Status: model.ReadUnavailable, Reason: reasonWindowNotStarted})
+				snap.Sources = append(snap.Sources, report.SourceHole{ConversationID: conv, Status: model.ReadUnavailable, Reason: noReason})
 			}
 		}
 		sort.Slice(snap.Sources, func(i, j int) bool { return snap.Sources[i].ConversationID < snap.Sources[j].ConversationID })
@@ -161,3 +168,7 @@ func precisionName(p model.TimePrecision) string {
 // reasonWindowNotStarted marks a scope conversation that has no work yet (status only; it is
 // not a stored reason code).
 const reasonWindowNotStarted model.ReasonCode = "window_not_started"
+
+// reasonPlanUnknown marks a scope conversation whose job has no durable window plan (a job
+// created before the plan was stored): its denominator is unknown, never assumed complete.
+const reasonPlanUnknown model.ReasonCode = "plan_unknown"
