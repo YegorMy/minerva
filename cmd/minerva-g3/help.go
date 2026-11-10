@@ -399,7 +399,9 @@ Checks that the sha256 of the split manifest is the one pinned in the data freez
 eval conversation sets of the manifest are free of duplicates and pairwise disjoint, and that the
 conversations of the split's packs (the union over all of them) equal the manifest's ids for that split
 exactly: an id of another split, a missing one or an extra one is refused. Run it for cal and for eval.
-Output (stdout, JSON): split, conversations, denominator, split_manifest_sha256, scope_sha256, freeze_sha256.
+Output (stdout, JSON): split, conversations, denominator, split_manifest_sha256, scope_sha256, freeze_sha256, and arbiter_accepts only when > 0:
+the number of matched sealed arbiter (A) accept decisions, which is not necessarily the number of needs_review
+overrides (an accept on an already accepted verdict counts too).
 Example:
   minerva-g3 scope check --root ./g3 --split eval --freeze-sha "$SHA" --split-manifest ./g3/private/split-manifest.json
 Privacy: counts and hashes only; never a conversation id, question or gold.

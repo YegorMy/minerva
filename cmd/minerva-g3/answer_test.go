@@ -24,7 +24,7 @@ func TestG14AnswerCommandsAreDocumentedAndReadOnly(t *testing.T) {
 		"answer": {"answer plan", "answer seal", "answer run", "answer resume", "answer status", "--profile", "--reserve", "--ledger", "--cap-usd", "PLAN.json", "0444", "never overwritten", "run.db", "Example", "Output", "--allow-hosted", "writes nothing"},
 		"judge":  {"judge export-blind", "--key-file", "--judge-profile", "--out", "Example", "Output", "blind", "Privacy"},
 		"o2":     {"o2 export", "--n", "--store", "--key-file", "Example", "Output", "support", "--policy", "--per-cell", "--core-per-cell", "--cells", "cell-quota", "structural"},
-		"scope":  {"scope check", "--split-manifest", "--freeze-sha", "Example", "Output", "Privacy", "writes nothing"},
+		"scope":  {"scope check", "--split-manifest", "--freeze-sha", "Example", "Output", "Privacy", "writes nothing", "arbiter_accepts", "only when > 0", "sealed arbiter (A) accept", "already accepted verdict"},
 	}
 	for name, words := range want {
 		for _, flag := range []string{"-h", "--help"} {
