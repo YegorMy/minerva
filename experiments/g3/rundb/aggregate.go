@@ -225,11 +225,11 @@ func ledgerSpent(ls []ledgerLine, skipAlloc string) (int64, error) {
 	return total, nil
 }
 
-// ledgerCeiling refuses (budget_blocked) when the ledger already holds more than the funding
-// total. It runs under the ledger lock on every admission of an Anthropic-funded stage, so a
-// line another consumer appended after this stage was sealed cannot be overspent. A ledger that
-// cannot be read or parsed refuses closed with its own error.
-func ledgerCeiling(f ResolvedFunding) error {
+// ledgerGuard is the per-admission check of an Anthropic-funded stage, run under the ledger
+// lock: the global ceiling, and that this stage's own allocation line is still in the ledger,
+// bound to the same scope, instance and run directory, and not settled. A lost, truncated,
+// replaced or closed ledger refuses (budget_blocked) instead of counting as zero spend.
+func ledgerGuard(f ResolvedFunding, allocID, scope, instance, root string) error {
 	ls, err := parseLedger(f.LedgerPath)
 	if err != nil {
 		return err
@@ -240,6 +240,21 @@ func ledgerCeiling(f ResolvedFunding) error {
 	}
 	if total > f.TotalCapPico {
 		return ident.Fail(ident.CodeBudget, "ledger ceiling")
+	}
+	found := false
+	for _, l := range ls {
+		if l.kind == "settlement" && l.allocID == allocID {
+			return ident.Fail(ident.CodeBudget, "allocation settled")
+		}
+		if l.kind == "allocation" && l.allocID == allocID {
+			if l.scope != scope || l.ins != instance || l.root != root || l.funding != FundingAnthropic {
+				return ident.Fail(ident.CodeBudget, "allocation changed")
+			}
+			found = true
+		}
+	}
+	if !found {
+		return ident.Fail(ident.CodeBudget, "allocation missing from the ledger")
 	}
 	return nil
 }

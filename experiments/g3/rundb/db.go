@@ -369,9 +369,18 @@ func (d *DB) Admit(in AdmitIn) (Admission, error) {
 		return d.admit(in, nil)
 	}
 	var adm Admission
+	root, rerr := filepath.Abs(d.dir)
+	if rerr == nil {
+		root, rerr = filepath.EvalSymlinks(root)
+	}
+	if rerr != nil {
+		return Admission{}, ident.Fail(ident.CodeUnreadable, "run directory")
+	}
 	err := withLedgerLock(f.LedgerPath, func() error {
 		var e error
-		adm, e = d.admit(in, func() error { return ledgerCeiling(*f) })
+		adm, e = d.admit(in, func(allocID, scope, instance string) error {
+			return ledgerGuard(*f, allocID, scope, instance, root)
+		})
 		return e
 	})
 	if err != nil {
@@ -382,7 +391,7 @@ func (d *DB) Admit(in AdmitIn) (Admission, error) {
 
 // admit is Admit; pre, when set, runs inside the transaction after the allocation check and
 // refuses with a budget error (the task becomes budget_blocked) or fails closed with its own.
-func (d *DB) admit(in AdmitIn, pre func() error) (Admission, error) {
+func (d *DB) admit(in AdmitIn, pre func(allocID, scope, instance string) error) (Admission, error) {
 	var adm Admission
 	var blocked error
 	err := d.tx(func(tx *sql.Tx) error {
@@ -391,8 +400,8 @@ func (d *DB) admit(in AdmitIn, pre func() error) (Admission, error) {
 		if err := tx.QueryRow(`SELECT budget_scope,state,claim_seq FROM task WHERE task_id=?`, in.TaskID).Scan(&scope, &st, &claim); err != nil {
 			return ident.Fail(ident.CodeUsage, "task "+in.TaskID)
 		}
-		var idj, alloc string
-		if err := tx.QueryRow(`SELECT identity_json, allocation_state FROM run WHERE id=?`, scope).Scan(&idj, &alloc); err != nil {
+		var idj, alloc, instance string
+		if err := tx.QueryRow(`SELECT identity_json, allocation_state, instance_id FROM run WHERE id=?`, scope).Scan(&idj, &alloc, &instance); err != nil {
 			return ident.Fail(ident.CodeUsage, "run "+scope)
 		}
 		var sd specDoc
@@ -435,8 +444,8 @@ func (d *DB) admit(in AdmitIn, pre func() error) (Admission, error) {
 			return block("allocation closed")
 		}
 		if pre != nil {
-			if perr := pre(); ident.CodeOf(perr) == ident.CodeBudget {
-				return block("ledger ceiling")
+			if perr := pre(sd.AllocationID, scope, instance); ident.CodeOf(perr) == ident.CodeBudget {
+				return block("ledger")
 			} else if perr != nil {
 				return perr
 			}

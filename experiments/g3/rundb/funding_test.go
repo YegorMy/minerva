@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -286,8 +287,21 @@ func openJob(t *testing.T, dir string, s rundb.RunSpec, tasks int) (*rundb.DB, *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d1.EnsureRun(s); err != nil {
+	// the job's own allocation, bound to this run directory and instance, as judge.Register seals it
+	alloc := rundb.Allocation{Scope: s.Scope, Stage: "judge", CapPico: s.StageCapPico, CallsCap: s.CallsCap, Funding: s.Funding,
+		Binding: rundb.ExecBinding{RunDBID: "db-" + s.Scope, ParentPlanID: h("plan")}}
+	s.AllocationID = alloc.ID()
+	row, err := d1.EnsureRun(s)
+	if err != nil {
 		t.Fatal(err)
+	}
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alloc.Binding.CanonicalRoot, alloc.Binding.InstanceID = root, row.InstanceID
+	if _, err := rundb.SealAllocation(alloc, t0); err != nil {
+		t.Fatalf("seal %s: %v", s.Scope, err)
 	}
 	var ts []rundb.TaskSpec
 	for i := 0; i < tasks; i++ {
@@ -332,13 +346,9 @@ func TestTwoConcurrentJobsRespectCallsAndSubcapAnd100(t *testing.T) {
 	// jobs: A has a $5.5 sub-cap (5 reserves of $1), B a calls cap of 4
 	sa, sb := anthSpec("jobA", 6, 400, f), anthSpec("jobB", 45, 4, f)
 	sa.StageCapPico = 5*usd1 + usd1/2
-	for _, s := range []rundb.RunSpec{sa, sb} {
-		a := anthAlloc(f, s.Scope, "judge", 45, "plan")
-		a.CapPico = s.StageCapPico
-		if _, err := rundb.SealAllocation(a, t0); err != nil {
-			t.Fatalf("seal %s: %v", s.Scope, err)
-		}
-	}
+	dirA, dirB := t.TempDir(), t.TempDir()
+	a1, a2 := openJob(t, dirA, sa, 12) // seals the allocations of A and B
+	b1, b2 := openJob(t, dirB, sb, 12)
 	if _, err := rundb.SealAllocation(anthAlloc(f, "jobC", "judge", 39, "plan"), t0); err != nil {
 		t.Fatalf("10+5.5+45+39 fits: %v", err)
 	}
@@ -346,9 +356,6 @@ func TestTwoConcurrentJobsRespectCallsAndSubcapAnd100(t *testing.T) {
 		t.Fatalf("a job over $100 sealed: %v", err)
 	}
 
-	dirA, dirB := t.TempDir(), t.TempDir()
-	a1, a2 := openJob(t, dirA, sa, 12)
-	b1, b2 := openJob(t, dirB, sb, 12)
 	var okA, okB atomic.Int64
 	var wg sync.WaitGroup
 	run := func(d *rundb.DB, scope string, n *atomic.Int64, from int) {
@@ -444,10 +451,6 @@ func TestTwoConcurrentJobsRespectCallsAndSubcapAnd100(t *testing.T) {
 // line another consumer appends later cannot be overspent by a job that was sealed before it.
 func TestAdmissionChecksTheLedgerCeiling(t *testing.T) {
 	f := anthFunding(t)
-	a := anthAlloc(f, "jobA", "judge", 50, "plan")
-	if _, err := rundb.SealAllocation(a, t0); err != nil {
-		t.Fatal(err)
-	}
 	s := anthSpec("jobA", 50, 705, f)
 	d, _ := openJob(t, t.TempDir(), s, 3)
 	if _, err := d.Admit(rundb.AdmitIn{TaskID: "jobA-ta", RunnerFP: "fp", ReservePico: usd1, Now: t0}); err != nil {
@@ -476,9 +479,6 @@ func TestAdmissionChecksTheLedgerCeiling(t *testing.T) {
 
 func TestAdmissionRefusalZeroHTTP(t *testing.T) {
 	f := anthFunding(t)
-	if _, err := rundb.SealAllocation(anthAlloc(f, "jobA", "judge", 2, "plan"), t0); err != nil {
-		t.Fatal(err)
-	}
 	s := anthSpec("jobA", 2, 705, f)
 	d, _ := openJob(t, t.TempDir(), s, 4)
 	a1, err := d.Admit(rundb.AdmitIn{TaskID: "jobA-ta", RunnerFP: "fp", ReservePico: usd1, Now: t0})
@@ -576,5 +576,49 @@ func TestAttributionByFunding(t *testing.T) {
 	}
 	if _, err := rundb.Attribute([]rundb.StageExposure{{Scope: "x", Billing: rundb.BillingMetered, Funding: rundb.ResolvedFunding{Source: "voyage"}}}); err == nil {
 		t.Fatal("unknown funding source attributed")
+	}
+}
+
+// R3 (Sol review): an admission of an Anthropic-funded stage verifies, under the ledger lock,
+// that its own allocation is still there, unchanged and open. A lost ledger is not zero spend.
+func TestAdmissionGuardsItsOwnAllocation(t *testing.T) {
+	for _, mode := range []string{"missing", "empty", "replaced", "settled", "other instance"} {
+		t.Run(mode, func(t *testing.T) {
+			f := anthFunding(t)
+			s := anthSpec("jobA", 50, 705, f)
+			dir := t.TempDir()
+			d, _ := openJob(t, dir, s, 3)
+			if _, err := d.Admit(rundb.AdmitIn{TaskID: "jobA-ta", RunnerFP: "fp", ReservePico: usd1, Now: t0}); err != nil {
+				t.Fatal(err)
+			}
+			orig, _ := os.ReadFile(f.LedgerPath)
+			switch mode {
+			case "missing":
+				os.Remove(f.LedgerPath)
+			case "empty":
+				os.WriteFile(f.LedgerPath, nil, 0o600)
+			case "replaced":
+				os.WriteFile(f.LedgerPath, []byte(strings.Replace(string(orig), `"canonical_root":"`, `"canonical_root":"/elsewhere`, 1)), 0o600)
+			case "other instance":
+				os.WriteFile(f.LedgerPath, []byte(strings.Replace(string(orig), `"instance_id":"`, `"instance_id":"x`, 1)), 0o600)
+			case "settled":
+				res, err := d.Settle("jobA", t0)
+				_ = res
+				if err != nil {
+					t.Fatal(err)
+				}
+				// the run.db is closed by Settle; reopen the scope as if it were still open elsewhere
+				id := strings.Split(strings.Split(string(orig), `"allocation_id":"`)[1], `"`)[0]
+				line := `{"kind":"settlement","allocation_id":"` + id + `","usd":"0","unknown_reserve_usd":"0","open_reserve_usd":"0","released_usd":"0","report_sha256":"r"}` + "\n"
+				os.WriteFile(f.LedgerPath, append(orig, line...), 0o600)
+			}
+			_, err := d.Admit(rundb.AdmitIn{TaskID: "jobA-tb", RunnerFP: "fp", ReservePico: usd1, Now: t0})
+			if err == nil {
+				t.Fatalf("%s: admitted", mode)
+			}
+			if atts, _ := d.Attempts("jobA-tb"); len(atts) != 0 {
+				t.Fatalf("%s: a refused admission created an attempt", mode)
+			}
+		})
 	}
 }

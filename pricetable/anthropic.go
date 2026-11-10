@@ -149,3 +149,24 @@ func anthropicTieredReserve(p runner.Profile, req runner.Request, e canonEntry) 
 	}
 	return e.Reserve.PicoPerCall, nil
 }
+
+// AnthropicReserve is the hard reserve of one call of an Anthropic profile. Unlike the generic
+// Reserve it accepts only a rates_tiered entry whose tiers are exactly the pinned tariff of the
+// model, and then applies the pinned floor (pico_per_call >= HardReservePico for the request's
+// output cap). A flat rates entry, whatever the table version, is never an Anthropic reserve.
+func (t *Table) AnthropicReserve(p runner.Profile, req runner.Request) (int64, error) {
+	e, ok := t.entries[model.RunnerProfileDigest(p)]
+	pin, pinned := AnthropicPricing(p.Model)
+	if !ok || !pinned || e.Mode != ModeRatesTiered || len(e.Tiers) != len(pin.Tiers) {
+		return 0, ErrNoReserve
+	}
+	for i, ct := range pin.canon() {
+		a := e.Tiers[i]
+		same := a.Input == ct.Input && a.Output == ct.Output && a.CacheRead == ct.CacheRead && a.CacheWrite5m == ct.CacheWrite5m && a.CacheWrite1h == ct.CacheWrite1h &&
+			(a.UpToPromptTokens == nil) == (ct.UpToPromptTokens == nil) && (a.UpToPromptTokens == nil || *a.UpToPromptTokens == *ct.UpToPromptTokens)
+		if !same {
+			return 0, ErrNoReserve
+		}
+	}
+	return anthropicTieredReserve(p, req, e)
+}

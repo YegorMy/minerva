@@ -142,8 +142,11 @@ func BindPricing(prof runner.Profile, priceTable []byte) (JudgePricingBinding, e
 	if err != nil {
 		return JudgePricingBinding{}, ident.Fail(ident.CodeLedgerSchema, "judge price table")
 	}
-	if r, err := tbl.Reserve(prof, productionRequest(prof)); err != nil || r <= 0 {
-		return JudgePricingBinding{}, ident.Fail(ident.CodeBudget, "the price table has no reserve for the judge profile")
+	if prof.Kind != "anthropic" {
+		return JudgePricingBinding{}, ident.Fail(ident.CodeUsage, "pricing binds an anthropic judge profile only")
+	}
+	if r, err := tbl.AnthropicReserve(prof, productionRequest(prof)); err != nil || r <= 0 {
+		return JudgePricingBinding{}, ident.Fail(ident.CodeBudget, "the price table has no tiered Anthropic reserve for the judge profile")
 	}
 	return JudgePricingBinding{SemanticProfileDigest: model.RunnerProfileDigest(prof), PriceTableID: tbl.PriceTableID()}, nil
 }
@@ -184,6 +187,12 @@ func resolveStage(plan JudgePlan, b runner.Backend, o RunOptions) (stage, error)
 		return stage{}, err
 	}
 	st := stage{scope: plan.BudgetScope, name: name, callsCap: callsCap}
+	// backend kind, pricing and funding agree or nothing runs: an Anthropic backend is always the
+	// priced, funded path, and a priced plan always needs an Anthropic backend
+	isAPI := b.Profile().Kind == "anthropic"
+	if isAPI != (plan.Pricing != nil) {
+		return stage{}, ident.Fail(ident.CodeBudget, "an anthropic judge backend needs the priced, funded plan, and a priced plan an anthropic backend")
+	}
 	if plan.Pricing == nil {
 		if o.Funding != (rundb.Funding{}) || o.StageCapPico != 0 || len(o.PriceTable) != 0 {
 			return stage{}, ident.Fail(ident.CodeUsage, "funding options need a priced (API) judge plan")
@@ -220,9 +229,9 @@ func resolveStage(plan JudgePlan, b runner.Backend, o RunOptions) (stage, error)
 	if model.RunnerProfileDigest(prof) != plan.Pricing.SemanticProfileDigest {
 		return stage{}, drift("judge backend profile")
 	}
-	reserve, err := tbl.Reserve(prof, productionRequest(prof))
+	reserve, err := tbl.AnthropicReserve(prof, productionRequest(prof))
 	if err != nil || reserve <= 0 {
-		return stage{}, ident.Fail(ident.CodeBudget, "the price table has no reserve for the judge profile")
+		return stage{}, ident.Fail(ident.CodeBudget, "the price table has no tiered Anthropic reserve for the judge profile")
 	}
 	if o.StageCapPico < reserve {
 		return stage{}, ident.Fail(ident.CodeBudget, "the stage cap is below the reserve of one call")
