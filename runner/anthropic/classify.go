@@ -195,12 +195,13 @@ func (b *Backend) classify(raw []byte, req runner.Request) runner.Completion {
 		return malformed("malformed content block")
 	}
 
+	off := nonstandardTier(top["usage"])
 	c := runner.Completion{ActualModel: safeModelID(returned), Usage: pu.usage}
 	c.Usage.ProviderRequests = one
 	set := func(code runner.ErrorCode, detail string, bs *runner.BillingBasis) runner.Completion {
 		c.Status, c.ErrorCode, c.Content = runner.StatusFailed, code, nil
 		c.Diagnostics = runner.Diagnostics{Detail: detail}
-		c.Usage.Billing = bs
+		c.Usage.Billing = tariffGuard(bs, off)
 		return c
 	}
 	unusable := basis(runner.BillingUncertain, runner.EvidenceUsageIncomplete)
@@ -236,7 +237,7 @@ func (b *Backend) classify(raw []byte, req runner.Request) runner.Completion {
 		return set(runner.CodeOutputTooLarge, "output exceeds the byte limit", basis(runner.BillingChargeable, runner.EvidenceStopOK))
 	}
 	c.Status, c.Content = runner.StatusOK, []byte(content)
-	c.Usage.Billing = basis(runner.BillingChargeable, runner.EvidenceStopOK)
+	c.Usage.Billing = tariffGuard(basis(runner.BillingChargeable, runner.EvidenceStopOK), off)
 	return c
 }
 

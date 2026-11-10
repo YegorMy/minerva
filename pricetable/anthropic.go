@@ -19,6 +19,7 @@ import (
 	"fmt"
 
 	"aluna/minerva/model"
+	"aluna/minerva/runner"
 )
 
 // AnthropicPolicy names the pinned pricing provenance.
@@ -38,6 +39,10 @@ type ModelPricing struct {
 }
 
 const contextCap1M = 1_000_000
+
+// maxOutputTokensCap is the documented per-request output maximum of these models
+// (platform.claude.com/docs/en/build-with-claude/context-windows).
+const maxOutputTokensCap = 128_000
 
 // Tiers use the same whole-request rule as rates_tiered: the tier is chosen by the total prompt
 // (cache included) and its rates apply to the entire request.
@@ -78,13 +83,13 @@ func (p ModelPricing) canon() []canonTier {
 }
 
 // HardReservePico is the per-call reserve for model with the configured maxOutputTokens
-// (1 <= maxOutputTokens <= the context cap); errors wrap model.ErrInvalid and echo no value.
+// (1 <= maxOutputTokens <= 128000); errors wrap model.ErrInvalid and echo no value.
 func HardReservePico(modelName string, maxOutputTokens int64) (int64, error) {
 	p, ok := AnthropicPricing(modelName)
 	if !ok {
 		return 0, fmt.Errorf("price table: model has no pinned Anthropic pricing: %w", model.ErrInvalid)
 	}
-	if maxOutputTokens <= 0 || maxOutputTokens > p.ContextCapTokens {
+	if maxOutputTokens <= 0 || maxOutputTokens > min(p.ContextCapTokens, maxOutputTokensCap) {
 		return 0, fmt.Errorf("price table: max output tokens out of range: %w", model.ErrInvalid)
 	}
 	r, ok := worstReservePico(p.canon(), p.ContextCapTokens, maxOutputTokens)
@@ -125,4 +130,22 @@ func AnthropicEntryJSON(profileID, modelName string, maxInputBytes, maxOutputTok
 	entry.Reserve.PicoPerCall = reserve
 	entry.Reserve.AppliesWhen = applies{MaxInputBytes: maxInputBytes, MaxOutputTokens: maxOutputTokens, MaxPromptTokens: p.ContextCapTokens}
 	return json.Marshal(entry)
+}
+
+// anthropicTieredReserve admits a call of a tiered entry that is an Anthropic entry of a pinned
+// model: the entry's reserve and prompt bound must be at least the pinned hard values, and the
+// request's output cap must be within applies_when. No byte bound is consulted: the context cap
+// is the prompt bound, and an input above it is a provider rejection that keeps its reserve.
+func anthropicTieredReserve(p runner.Profile, req runner.Request, e canonEntry) (int64, error) {
+	pin, ok := AnthropicPricing(p.Model)
+	out := int64(req.Limits.MaxOutputTokens)
+	a := e.Reserve.AppliesWhen
+	if p.Kind != "anthropic" || !ok || out <= 0 || out > a.MaxOutputTokens || a.MaxPromptTokens < pin.ContextCapTokens {
+		return 0, ErrNoReserve
+	}
+	need, err := HardReservePico(p.Model, out)
+	if err != nil || e.Reserve.PicoPerCall < need {
+		return 0, ErrNoReserve
+	}
+	return e.Reserve.PicoPerCall, nil
 }

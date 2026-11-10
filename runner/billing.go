@@ -41,7 +41,7 @@ var allowedEvidence = map[BillingCertainty]map[string]bool{
 	BillingChargeable: {EvidenceStopOK: true, EvidenceStopOther: true, EvidenceRefusalEarlyBilled: true, EvidenceRefusalMidOutput: true},
 	BillingFreeProven: {EvidenceNoRequest: true, EvidenceRefusalEarlyFree: true},
 	BillingUncertain: {EvidenceRefusalUnknownCategory: true, EvidenceCancelledAfterSend: true, EvidenceHTTPErrorUnproven: true,
-		EvidenceModelMismatch: true, EvidenceFallbackMarker: true, EvidenceUsageIncomplete: true, EvidenceInvalidBasis: true},
+		EvidenceModelMismatch: true, EvidenceFallbackMarker: true, EvidenceNonstandardTier: true, EvidenceUsageIncomplete: true, EvidenceInvalidBasis: true},
 }
 
 // Validate reports whether the Certainty x Evidence pair is allowed (and Policy is a short

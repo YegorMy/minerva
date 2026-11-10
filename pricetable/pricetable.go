@@ -409,7 +409,7 @@ func (t *Table) Reserve(p runner.Profile, req runner.Request) (int64, error) {
 		return 0, ErrNoReserve
 	}
 	if e.Mode == ModeRatesTiered {
-		return 0, ErrNoReserve // no verified prompt-token bound exists for a byte limit
+		return anthropicTieredReserve(p, req, e)
 	}
 	l, a := req.Limits, e.Reserve.AppliesWhen
 	if l.MaxInputBytes <= 0 || int64(l.MaxInputBytes) > a.MaxInputBytes || l.MaxOutputTokens <= 0 || int64(l.MaxOutputTokens) > a.MaxOutputTokens {

@@ -35,6 +35,7 @@ import (
 
 	sdk "github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
+	"github.com/anthropics/anthropic-sdk-go/v2/packages/param"
 
 	"aluna/minerva/runner"
 )
@@ -43,7 +44,7 @@ const (
 	// Kind is the backend kind in Profile and Identity.
 	Kind = "anthropic"
 	// AdapterVersion changes when request or response handling changes semantically.
-	AdapterVersion = "anthropic/1"
+	AdapterVersion = "anthropic/2"
 	// DefaultBaseURL is the production endpoint recorded in the Profile when settings give none.
 	DefaultBaseURL = "https://api.anthropic.com"
 	// DefaultAPIVersion is the anthropic-version header the adapter pins by default.
@@ -207,7 +208,10 @@ func (b *Backend) params(req runner.Request) (sdk.MessageNewParams, error) {
 	p := sdk.MessageNewParams{
 		MaxTokens: int64(maxTokens),
 		Model:     sdk.Model(b.profile.Model),
-		Messages:  []sdk.MessageParam{sdk.NewUserMessage(sdk.NewTextBlock(req.Input))},
+		// the tariff is pinned on the request (see tariff.go); speed is never sent
+		ServiceTier:  sdk.MessageNewParamsServiceTierStandardOnly,
+		InferenceGeo: param.NewOpt(pinnedInferenceGeo),
+		Messages:     []sdk.MessageParam{sdk.NewUserMessage(sdk.NewTextBlock(req.Input))},
 		Thinking: sdk.ThinkingConfigParamUnion{OfAdaptive: &sdk.ThinkingConfigAdaptiveParam{
 			Display: sdk.ThinkingConfigAdaptiveDisplayOmitted}},
 		OutputConfig: sdk.OutputConfigParam{
