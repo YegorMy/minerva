@@ -1,0 +1,3 @@
+g3-judge-input/1
+One compact JSON object, keys in this order, no extra keys:
+{"blind_id": string, "query": string, "required_claims": [string], "prohibited_claims": [string], "answerability": string, "rubric": string, "hypothesis": {"answer": string, "abstained": boolean}}

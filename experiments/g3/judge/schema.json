@@ -1,0 +1,1 @@
+{"type":"object","additionalProperties":false,"required":["explanation","verdict"],"properties":{"explanation":{"type":"string","maxLength":2000},"verdict":{"type":"string","maxLength":16}}}

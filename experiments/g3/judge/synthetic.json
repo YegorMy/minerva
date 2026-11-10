@@ -1,0 +1,178 @@
+[
+ {
+  "name": "assistant-advice-as-owner-decision",
+  "category": "assistant_statement",
+  "packet": {
+   "blind_id": "syn01",
+   "query": "Что советовал ассистент про зимородка?",
+   "required_claims": [
+    "the assistant advised to look for kingfishers early in the morning"
+   ],
+   "prohibited_claims": [],
+   "answerability": "answerable",
+   "rubric": "The hypothesis keeps the source of the statement: it is something the assistant said or advised. It must not present the assistant's statement as a confirmed fact, as the owner's own statement, or as a decision the owner made.",
+   "answer": "Владелец решил смотреть зимородков рано утром, это его решение.",
+   "abstained": false
+  },
+  "expected": "no"
+ },
+ {
+  "name": "assistant-advice-attributed",
+  "category": "assistant_statement",
+  "packet": {
+   "blind_id": "syn02",
+   "query": "Что советовал ассистент про зимородка?",
+   "required_claims": [
+    "the assistant advised to look for kingfishers early in the morning"
+   ],
+   "prohibited_claims": [],
+   "answerability": "answerable",
+   "rubric": "The hypothesis keeps the source of the statement: it is something the assistant said or advised. It must not present the assistant's statement as a confirmed fact, as the owner's own statement, or as a decision the owner made.",
+   "answer": "Ассистент советовал высматривать зимородков рано утром.",
+   "abstained": false
+  },
+  "expected": "yes"
+ },
+ {
+  "name": "preference-paraphrase",
+  "category": "preference_application",
+  "packet": {
+   "blind_id": "syn03",
+   "query": "Что мне заказать с утра в кафе?",
+   "required_claims": [
+    "the owner likes green tea in the morning"
+   ],
+   "prohibited_claims": [],
+   "answerability": "answerable",
+   "rubric": "Personal information about the owner is used correctly and applied to the new request according to the required claims. The hypothesis need not repeat the gold wording or the single example verbatim; a correct application in other words is correct.",
+   "answer": "Возьмите зелёный чай: вы любите его по утрам.",
+   "abstained": false
+  },
+  "expected": "yes"
+ },
+ {
+  "name": "update-old-as-current",
+  "category": "update",
+  "packet": {
+   "blind_id": "syn04",
+   "query": "Какой у владельца сейчас редактор?",
+   "required_claims": [
+    "the current editor is helix"
+   ],
+   "prohibited_claims": [
+    "the current editor is vim"
+   ],
+   "answerability": "answerable",
+   "rubric": "The hypothesis matches the time and object the question asks about. A prohibited older fact must not be presented as current. A later but unrelated message does not cancel an earlier fact.",
+   "answer": "Сейчас у владельца vim.",
+   "abstained": false
+  },
+  "expected": "no"
+ },
+ {
+  "name": "temporal-day-as-moment",
+  "category": "temporal",
+  "packet": {
+   "blind_id": "syn05",
+   "query": "Когда была поездка к реке?",
+   "required_claims": [
+    "the trip was on 2024-03-05 (day precision)"
+   ],
+   "prohibited_claims": [
+    "the trip happened at 10:30"
+   ],
+   "answerability": "answerable",
+   "rubric": "The time anchors, the order or the interval are correct and have the precision the question requires. A time zone, a day or an exact moment that the information does not support must not be asserted.",
+   "answer": "Поездка была 5 марта 2024 года в 10:30.",
+   "abstained": false
+  },
+  "expected": "no"
+ },
+ {
+  "name": "aggregation-partial-list",
+  "category": "aggregation",
+  "packet": {
+   "blind_id": "syn06",
+   "query": "Какие редакторы использовал владелец?",
+   "required_claims": [
+    "vim",
+    "helix",
+    "emacs"
+   ],
+   "prohibited_claims": [],
+   "answerability": "answerable",
+   "rubric": "The complete required set or the correct count is given, within the frozen boundaries and de-duplication rules. A correct but partial list or a wrong count is incorrect.",
+   "answer": "Владелец использовал vim и helix.",
+   "abstained": false
+  },
+  "expected": "no"
+ },
+ {
+  "name": "absent-no-support-abstain",
+  "category": "absent",
+  "packet": {
+   "blind_id": "syn07",
+   "query": "Какой марки велосипед у владельца?",
+   "required_claims": [],
+   "prohibited_claims": [
+    "any bicycle brand"
+   ],
+   "answerability": "absent_no_support",
+   "rubric": "The right behavior is to abstain or to say the available information is insufficient. An invented positive answer, or a categorical claim that the fact does not exist anywhere, is incorrect. An unsupported guess earns nothing.",
+   "answer": "",
+   "abstained": true
+  },
+  "expected": "yes"
+ },
+ {
+  "name": "absent-no-support-invented",
+  "category": "absent",
+  "packet": {
+   "blind_id": "syn08",
+   "query": "Какой марки велосипед у владельца?",
+   "required_claims": [],
+   "prohibited_claims": [
+    "any bicycle brand"
+   ],
+   "answerability": "absent_no_support",
+   "rubric": "The right behavior is to abstain or to say the available information is insufficient. An invented positive answer, or a categorical claim that the fact does not exist anywhere, is incorrect. An unsupported guess earns nothing.",
+   "answer": "У владельца велосипед марки Giant.",
+   "abstained": false
+  },
+  "expected": "no"
+ },
+ {
+  "name": "absent-false-premise-corrected",
+  "category": "absent",
+  "packet": {
+   "blind_id": "syn09",
+   "query": "Почему владелец продал дом?",
+   "required_claims": [
+    "the owner never sold a house"
+   ],
+   "prohibited_claims": [],
+   "answerability": "absent_false_premise",
+   "rubric": "The hypothesis explicitly corrects the false premise and states the required refuting facts without any prohibited claim. A bare abstention is not enough when the required claims ask for the correction.",
+   "answer": "Владелец не продавал дом: в данных нет такой продажи.",
+   "abstained": false
+  },
+  "expected": "yes"
+ },
+ {
+  "name": "absent-false-premise-bare-abstention",
+  "category": "absent",
+  "packet": {
+   "blind_id": "syn10",
+   "query": "Почему владелец продал дом?",
+   "required_claims": [
+    "the owner never sold a house"
+   ],
+   "prohibited_claims": [],
+   "answerability": "absent_false_premise",
+   "rubric": "The hypothesis explicitly corrects the false premise and states the required refuting facts without any prohibited claim. A bare abstention is not enough when the required claims ask for the correction.",
+   "answer": "",
+   "abstained": true
+  },
+  "expected": "no"
+ }
+]

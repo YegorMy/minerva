@@ -27,6 +27,16 @@ type Item struct {
 	Query         string
 	Required      []string
 	Fixed         bool // A-fixed: the suite keeps the fixed version, re-verified by a second V
+	// Support, when set, replaces the placeholder support groups of the verdict: OR of groups,
+	// AND inside. Spans should point at real events of the synthetic store.
+	Support [][]SupportSpan
+}
+
+// SupportSpan is one resolved support span of a synthetic verdict.
+type SupportSpan struct {
+	EventID               string
+	Revision              int64
+	PartIndex, Start, End int
 }
 
 // SuiteOpts shapes the synthetic frozen chain. The Edit hooks run before hashing, so a hook can
@@ -142,9 +152,20 @@ func WriteSuite(t testing.TB, o SuiteOpts) Suite {
 		caseID := it.Case + "-" + SentinelCase
 		orig := cand(nil)
 		origCands = append(origCands, orig)
+		groups := []any{[]any{map[string]any{"alias": "p1/c01.m0001.p0", "event_id": "evt_x", "revision": 1, "part_index": 0, "utf8_start": 0, "utf8_end": 4, "part_sha256": sha([]byte("p")), "quote_sha256": sha([]byte("q"))}}}
+		if it.Support != nil {
+			groups = nil
+			for _, grp := range it.Support {
+				var spans []any
+				for _, sp := range grp {
+					spans = append(spans, map[string]any{"alias": "p1/c01.m0001.p0", "event_id": sp.EventID, "revision": sp.Revision, "part_index": sp.PartIndex, "utf8_start": sp.Start, "utf8_end": sp.End, "part_sha256": sha([]byte("p")), "quote_sha256": sha([]byte("q"))})
+				}
+				groups = append(groups, spans)
+			}
+		}
 		ver := func(candSHA string, outcome string) []byte {
 			return line(map[string]any{"schema": "g3-verdict/1", "case_id": caseID, "candidate_sha256": candSHA, "outcome": outcome, "reason": "ok", "explanation": "",
-				"resolved_support_groups": []any{[]any{map[string]any{"alias": "p1/c01.m0001.p0", "event_id": "evt_x", "revision": 1, "part_index": 0, "utf8_start": 0, "utf8_end": 4, "part_sha256": sha([]byte("p")), "quote_sha256": sha([]byte("q"))}}},
+				"resolved_support_groups": groups,
 				"canonical_families":      []string{"conv"}, "verifier_attempt_id": "V-1"})
 		}
 		candSHA, verSHA := sha(orig), ""

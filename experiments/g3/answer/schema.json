@@ -1,0 +1,1 @@
+{"type":"object","additionalProperties":false,"required":["answer","abstained","citations"],"properties":{"answer":{"type":"string","maxLength":4096},"abstained":{"type":"boolean"},"citations":{"type":"array","maxItems":32,"items":{"type":"string","minLength":1,"maxLength":16}}}}
