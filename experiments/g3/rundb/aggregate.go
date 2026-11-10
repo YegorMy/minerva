@@ -179,33 +179,28 @@ func VerifyAllocation(ledgerPath string, a Allocation) error {
 	if ledgerPath == "" {
 		return ident.Fail(ident.CodeBudget, "no aggregate ledger")
 	}
-	var err error
-	_ = withLedgerLock(ledgerPath, func() error {
-		ls, e := parseLedger(ledgerPath)
-		if e != nil {
-			err = e
-			return nil
+	return withLedgerLock(ledgerPath, func() error {
+		ls, err := parseLedger(ledgerPath)
+		if err != nil {
+			return err
 		}
 		found := false
 		for _, l := range ls {
 			if l.kind == "settlement" && l.allocID == a.ID() {
-				err = ident.Fail(ident.CodeBudget, "allocation closed")
-				return nil
+				return ident.Fail(ident.CodeBudget, "allocation closed")
 			}
 			if l.kind == "allocation" && l.scope == a.Scope && l.stage == a.Stage {
 				if l.allocID != a.ID() || l.root != a.Binding.CanonicalRoot || l.db != a.Binding.RunDBID || l.ins != a.Binding.InstanceID || l.parent != string(a.Binding.ParentPlanID) {
-					err = ident.Fail(ident.CodeIdentityDrift, "allocation binding")
-					return nil
+					return ident.Fail(ident.CodeIdentityDrift, "allocation binding")
 				}
 				found = true
 			}
 		}
 		if !found {
-			err = ident.Fail(ident.CodeBudget, "no allocation for this run")
+			return ident.Fail(ident.CodeBudget, "no allocation for this run")
 		}
 		return nil
 	})
-	return err
 }
 
 // withLedgerLock runs fn holding an exclusive flock beside the ledger file.

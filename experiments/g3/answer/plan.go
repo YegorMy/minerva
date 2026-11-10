@@ -142,15 +142,12 @@ func Prepare(runDir string, in PlanInput) (AnswerPlan, Preflight, error) {
 		}
 		seenCell[c.Cell] = true
 	}
-	if !in.Smoke && in.Suite.Split == "cal" {
-		for _, c := range store.CalCells() {
-			if !seenCell[c] {
-				return AnswerPlan{}, Preflight{}, ident.Fail(ident.CodeDenominator, "cal plan needs all five cells")
-			}
-		}
-		if len(in.Cells) != len(store.CalCells()) {
-			return AnswerPlan{}, Preflight{}, ident.Fail(ident.CodeDenominator, "cal plan needs exactly the five cells")
-		}
+	var keys []store.CellKey
+	for _, c := range in.Cells {
+		keys = append(keys, c.Cell)
+	}
+	if !cellSetOK(in.Suite.Split, keys) {
+		return AnswerPlan{}, Preflight{}, ident.Fail(ident.CodeDenominator, "the cell set does not match the split's schedule")
 	}
 	qs := map[question.OpaqueID]question.Question{}
 	for _, q := range in.Questions {
@@ -162,7 +159,7 @@ func Prepare(runDir string, in PlanInput) (AnswerPlan, Preflight, error) {
 	cells := append([]CellInput(nil), in.Cells...)
 	sort.Slice(cells, func(i, j int) bool { return CellName(cells[i].Cell) < CellName(cells[j].Cell) })
 	plan := AnswerPlan{Policy: in.PolicyID, InstructionsSHA: InstructionsSHA(), SchemaSHA: SchemaSHA(), ProfileSHA: ident.HashBytes(in.ProfileBytes),
-		AnswerReserveSHA: ident.HashBytes(in.Reserve), CodeSHA: in.CodeSHA, Smoke: in.Smoke, RendererVersionSHA: RendererVersionSHA(), Suite: in.Suite, Attempts: in.Attempts,
+		AnswerReserveSHA: ident.HashBytes(in.Reserve), CodeSHA: in.CodeSHA, RendererVersionSHA: RendererVersionSHA(), Suite: in.Suite, Attempts: in.Attempts,
 		Budget: BudgetPin{Scope: in.Budget.Scope, Stage: in.Budget.Stage, StageCapPico: in.Budget.StageCapPico, CallsCap: in.Budget.CallsCap, Billing: in.Budget.Billing}}
 	var pf Preflight
 	for _, c := range cells {
@@ -336,4 +333,58 @@ func LoadPlan(runDir string) (AnswerPlan, error) {
 		return p, ident.Fail(ident.CodeHashMismatch, planFile)
 	}
 	return p, nil
+}
+
+// cellSetOK: cal is exactly the five cal cells; eval is raw plus the memory and hybrid cells of
+// one extractor. Any other split name is a synthetic test split and may hold any unique cells;
+// the CLI refuses such names, and CheckSchedule refuses them for judging.
+func cellSetOK(split string, cells []store.CellKey) bool {
+	set := map[store.CellKey]bool{}
+	for _, c := range cells {
+		set[c] = true
+	}
+	switch split {
+	case "cal":
+		for _, c := range store.CalCells() {
+			if !set[c] {
+				return false
+			}
+		}
+		return len(cells) == len(store.CalCells())
+	case "eval":
+		if len(cells) != 3 || !set[store.CellKey{Arm: store.ArmRaw, Extractor: store.ExtNone}] {
+			return false
+		}
+		for _, x := range []store.Extractor{store.ExtTerra, store.ExtLuna} {
+			if set[store.CellKey{Arm: store.ArmMemory, Extractor: x}] && set[store.CellKey{Arm: store.ArmHybrid, Extractor: x}] {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
+// CheckSchedule verifies that a plan is a production schedule: a cal or eval split, the
+// split's cell set, and every question in every cell (failed rows included). Judging and
+// reports refuse anything else.
+func (p AnswerPlan) CheckSchedule() error {
+	if p.Suite.Split != "cal" && p.Suite.Split != "eval" {
+		return ident.Fail(ident.CodeSplitMismatch, "not a production split")
+	}
+	per := map[store.CellKey]int{}
+	for _, t := range p.Tasks {
+		per[t.Cell]++
+	}
+	var keys []store.CellKey
+	for c, n := range per {
+		if n != p.Suite.Denominator {
+			return ident.Fail(ident.CodeDenominator, "cell does not hold every question")
+		}
+		keys = append(keys, c)
+	}
+	if !cellSetOK(p.Suite.Split, keys) {
+		return ident.Fail(ident.CodeDenominator, "cell set")
+	}
+	return nil
 }

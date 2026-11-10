@@ -137,7 +137,7 @@ Usage:
   minerva-g3 answer status --run DIR
 
 SUITE is --root DIR --split S --freeze-sha SHA. BUDGET is [--billing metered|subscription]
-[--cap-usd 3] [--total-cap-usd 40] [--calls-cap 470] [--smoke].
+[--cap-usd 3] [--total-cap-usd 40] [--calls-cap 470].
 
 Flags:
   --run DIR       the run directory holding the retrieval records (from retrieve) and, after seal,
@@ -147,8 +147,7 @@ Flags:
                   64 KiB input plus framing and 16000 output tokens and may not be below the worst-case cost
   --ledger FILE   aggregate g3-budget ledger; required for metered seal (appends one allocation line) and for
                   run/resume, which verify the allocation's root, run.db instance and plan and refuse a copy
-  --smoke         explicit partial smoke plan (fewer than the five cal cells); it is part of the plan identity.
-                  Without it a cal plan must hold exactly the five cells and the full denominator
+  A cal plan holds exactly the five cells and the full declared denominator; there is no partial mode.
   --cap-usd       answer-stage sub-cap, default 3; seal refuses when attempts x tasks x reserve exceeds it
                   and never raises it
   --allow-hosted  allow a non-loopback answerer endpoint (run only); the key is read from the settings'

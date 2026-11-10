@@ -89,6 +89,10 @@ func newFx(t testing.TB, o fxOpts) *fx {
 	if o.callsCap == 0 {
 		o.callsCap = 470
 	}
+	split := "partial-test" // a synthetic partial schedule is not a production split
+	if o.full {
+		split = "cal"
+	}
 	f := &fx{dir: t.TempDir(), cells: o.cells, profile: testProfile()}
 	pol := retrieve.DefaultH1()
 	bigPol := pol
@@ -135,7 +139,7 @@ func newFx(t testing.TB, o fxOpts) *fx {
 		}
 	}
 	f.in = answer.PlanInput{
-		Suite:     question.SuitePin{Split: "cal", DataFreezeSHA: ident.HashBytes([]byte("df")), SuiteSHA: ident.HashBytes([]byte("su")), ChainSHA: ident.HashBytes([]byte("ch")), ScopeSHA: ident.HashBytes([]byte("sc")), Denominator: o.nq},
+		Suite:     question.SuitePin{Split: split, DataFreezeSHA: ident.HashBytes([]byte("df")), SuiteSHA: ident.HashBytes([]byte("su")), ChainSHA: ident.HashBytes([]byte("ch")), ScopeSHA: ident.HashBytes([]byte("sc")), Denominator: o.nq},
 		Questions: f.qs, Cells: cellIn, PolicyID: pol.ID(), Profile: f.profile, ProfileBytes: []byte(`{"fake":"luna-high-profile"}`),
 		Reserve: reserveFile(t, f.profile, 65536+answer.FramingBytes, 16000, goodReserve),
 		Budget:  answer.BudgetInput{Scope: answer.DefaultBudgetScope, Stage: answer.DefaultStage, StageCapPico: o.capPico, CallsCap: o.callsCap, Billing: "metered", LedgerPath: o.ledger, TotalCapPico: 40_000_000_000_000},
@@ -144,8 +148,8 @@ func newFx(t testing.TB, o fxOpts) *fx {
 			p.Backoff = nil
 			return p
 		}(),
-		CodeSHA: ident.HashBytes([]byte("code-v1")), Smoke: !o.full,
-		Now: func() time.Time { return time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC) },
+		CodeSHA: ident.HashBytes([]byte("code-v1")),
+		Now:     func() time.Time { return time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC) },
 	}
 	return f
 }

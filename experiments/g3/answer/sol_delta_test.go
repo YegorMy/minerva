@@ -48,8 +48,8 @@ func (deltaGold) SupportText(question.OpaqueID) ([]string, error) {
 func TestSolDeltaSmokeCannotProduceCalJudgePlan(t *testing.T) {
 	f := newFx(t, fxOpts{})
 	p := f.seal(t)
-	if !p.Smoke {
-		t.Fatal("setup: expected partial smoke")
+	if p.CheckSchedule() == nil {
+		t.Fatal("setup: expected a partial schedule")
 	}
 	b := newFake(f.profile)
 	if _, err := answer.Run(context.Background(), f.dir, b, f.opts()); err != nil {

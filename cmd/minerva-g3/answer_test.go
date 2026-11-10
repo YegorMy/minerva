@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,8 +99,6 @@ func TestG14FakeEndToEndAnswerAndBlindExport(t *testing.T) {
 		"tokenizer_revision": "tokenizer.json-sha256:5df1f55d60c9705a501ab9a75550728625740741fe4be308dac4806c16b7d51d", "tokenizer_limit": 8192, "max_pair_tokens": 8192})
 
 	rawSrc := g3fx.NewSource(t, g3fx.DemoConvs())
-	memSrc := g3fx.NewSource(t, g3fx.DemoConvs())
-	memSrc.Remember(t, g3fx.Beliefs(memSrc, "fx")...)
 	var convIDs []string
 	for _, id := range rawSrc.ConvID {
 		convIDs = append(convIDs, id)
@@ -119,19 +118,8 @@ func TestG14FakeEndToEndAnswerAndBlindExport(t *testing.T) {
 		return []string{cmd, "--root", fx.Root, "--split", "cal", "--freeze-sha", string(fx.FreezeSHA), "--store", storeDir, "--space", g3fx.Space,
 			"--cell", cell, "--embedding", embCfg, "--reranker", rrCfg}
 	}
-	rawID, memID := filepath.Join(dir, "raw.identity.json"), filepath.Join(dir, "hybrid.identity.json")
-	if _, stderr, err := exec(append(common("index", rawSrc.Dir, "raw"), "--out", rawID)...); err != nil {
-		t.Fatalf("index raw: %v\n%s", err, stderr)
-	}
-	if _, stderr, err := exec(append(common("index", memSrc.Dir, "hybrid:terra"), "--extraction", extFile, "--out", memID)...); err != nil {
-		t.Fatalf("index hybrid: %v\n%s", err, stderr)
-	}
 	runDir := filepath.Join(dir, "run")
-	for _, c := range []struct{ store, cell, id string }{{rawSrc.Dir, "raw", rawID}, {memSrc.Dir, "hybrid:terra", memID}} {
-		if _, stderr, err := exec(append(common("retrieve", c.store, c.cell), "--identity", c.id, "--run", runDir)...); err != nil {
-			t.Fatalf("retrieve %s: %v\n%s", c.cell, err, stderr)
-		}
-	}
+	idList := indexAndRetrieveAll(t, dir, common, extFile, rawSrc, runDir)
 
 	profFile, resFile, ledger := filepath.Join(dir, "luna-high.json"), filepath.Join(dir, "answer-reserve.json"), filepath.Join(dir, "ledger.jsonl")
 	writeFile(t, profFile, answerSettings())
@@ -142,7 +130,7 @@ func TestG14FakeEndToEndAnswerAndBlindExport(t *testing.T) {
 	}
 	writeFile(t, resFile, reserveDoc(t, prof))
 	suiteArgs := []string{"--root", fx.Root, "--split", "cal", "--freeze-sha", string(fx.FreezeSHA)}
-	planArgs := append(append([]string{}, suiteArgs...), "--identity", rawID+","+memID, "--run", runDir, "--profile", profFile, "--reserve", resFile, "--smoke")
+	planArgs := append(append([]string{}, suiteArgs...), "--identity", idList, "--run", runDir, "--profile", profFile, "--reserve", resFile)
 
 	// preflight writes nothing
 	before := listFiles(t, runDir)
@@ -153,7 +141,7 @@ func TestG14FakeEndToEndAnswerAndBlindExport(t *testing.T) {
 		Worst        int64 `json:"worst_case_pico"`
 		Cap          int64 `json:"stage_cap_pico"`
 	}
-	if err != nil || json.Unmarshal([]byte(out), &pf) != nil || pf.Tasks != 12 || pf.Dispatchable != 12 || pf.Worst != 12*2*14_000_000_000 || pf.Cap != 3_000_000_000_000 {
+	if err != nil || json.Unmarshal([]byte(out), &pf) != nil || pf.Tasks != 30 || pf.Dispatchable != 30 || pf.Worst != 30*2*14_000_000_000 || pf.Cap != 3_000_000_000_000 {
 		t.Fatalf("answer plan %q %v", out, err)
 	}
 	if after := listFiles(t, runDir); after != before {
@@ -201,7 +189,7 @@ func TestG14FakeEndToEndAnswerAndBlindExport(t *testing.T) {
 		Accepted int `json:"accepted"`
 		Calls    int `json:"calls"`
 	}
-	if json.Unmarshal([]byte(out), &rep) != nil || rep.Total != 12 || rep.Accepted != 12 || len(rec.inputs) != 12 {
+	if json.Unmarshal([]byte(out), &rep) != nil || rep.Total != 30 || rep.Accepted != 30 || len(rec.inputs) != 30 {
 		t.Fatalf("run report %q calls %d", out, len(rec.inputs))
 	}
 	for _, in := range rec.inputs {
@@ -216,11 +204,11 @@ func TestG14FakeEndToEndAnswerAndBlindExport(t *testing.T) {
 			t.Fatalf("run output leaks %q", leak)
 		}
 	}
-	if _, _, err := exec(append([]string{"answer", "resume"}, runArgs...)...); err != nil || len(rec.inputs) != 12 {
+	if _, _, err := exec(append([]string{"answer", "resume"}, runArgs...)...); err != nil || len(rec.inputs) != 30 {
 		t.Fatalf("resume called the runner again: %v (%d calls)", err, len(rec.inputs))
 	}
 	out, _, err = exec("answer", "status", "--run", runDir)
-	if err != nil || !strings.Contains(out, `"accepted": 12`) {
+	if err != nil || !strings.Contains(out, `"accepted": 30`) {
 		t.Fatalf("status %q %v", out, err)
 	}
 
@@ -240,7 +228,7 @@ func TestG14FakeEndToEndAnswerAndBlindExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(pk)), "\n")
-	if len(lines) != 12 {
+	if len(lines) != 30 {
 		t.Fatalf("%d blind packets", len(lines))
 	}
 	for _, l := range lines {
@@ -318,4 +306,31 @@ func listFiles(t *testing.T, dir string) string {
 		return nil
 	})
 	return sb.String()
+}
+
+// indexAndRetrieveAll indexes and retrieves all five cal cells of the synthetic suite (the
+// denominator equals the questions present) and returns the comma-separated identity files.
+func indexAndRetrieveAll(t *testing.T, dir string, common func(cmd, storeDir, cell string) []string, extFile string, rawSrc *g3fx.Source, runDir string) string {
+	t.Helper()
+	var ids []string
+	for i, cell := range []string{"raw", "memory:terra", "memory:luna", "hybrid:terra", "hybrid:luna"} {
+		src := rawSrc
+		if cell != "raw" {
+			src = g3fx.NewSource(t, g3fx.DemoConvs())
+			src.Remember(t, g3fx.Beliefs(src, fmt.Sprintf("fx%d", i))...)
+		}
+		idf := filepath.Join(dir, fmt.Sprintf("identity-%d.json", i))
+		args := common("index", src.Dir, cell)
+		if cell != "raw" {
+			args = append(args, "--extraction", extFile)
+		}
+		if _, stderr, err := exec(append(args, "--out", idf)...); err != nil {
+			t.Fatalf("index %s: %v\n%s", cell, err, stderr)
+		}
+		if _, stderr, err := exec(append(common("retrieve", src.Dir, cell), "--identity", idf, "--run", runDir)...); err != nil {
+			t.Fatalf("retrieve %s: %v\n%s", cell, err, stderr)
+		}
+		ids = append(ids, idf)
+	}
+	return strings.Join(ids, ",")
 }

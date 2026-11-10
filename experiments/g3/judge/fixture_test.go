@@ -80,6 +80,7 @@ func newWorld(t testing.TB, nq int) *world {
 		}
 	}
 	w.ap.PlanID = h("answer-plan")
+	w.ap.Suite = question.SuitePin{Split: "cal", Denominator: nq}
 	return w
 }
 

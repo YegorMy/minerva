@@ -100,7 +100,6 @@ type AnswerPlan struct {
 	Suite                                                                                                 question.SuitePin
 	Attempts                                                                                              AttemptPolicy
 	Budget                                                                                                BudgetPin
-	Smoke                                                                                                 bool // explicit partial smoke run; never a full cal plan
 	Tasks                                                                                                 []PlanTask
 }
 
@@ -160,7 +159,6 @@ type PlanInput struct {
 	Budget       BudgetInput
 	Attempts     AttemptPolicy
 	CodeSHA      ident.SHA256
-	Smoke        bool // allow a partial cell set; sealed into the plan identity
 	Now          func() time.Time
 }
 

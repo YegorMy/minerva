@@ -74,26 +74,20 @@ func TestR2RunRefusesAnotherSuitePin(t *testing.T) {
 func TestR4PlanMustCoverTheFrozenSchedule(t *testing.T) {
 	// a full cal plan has all five cells
 	f := newFx(t, fxOpts{full: true, nq: 2})
-	if p := f.seal(t); len(p.Tasks) != 10 || p.Smoke {
-		t.Fatalf("full plan %d tasks smoke=%v", len(p.Tasks), p.Smoke)
+	if p := f.seal(t); len(p.Tasks) != 10 || p.CheckSchedule() != nil {
+		t.Fatalf("full plan %d tasks: %v", len(p.Tasks), p.CheckSchedule())
 	}
-	// a partial cell set without the explicit smoke identity is refused
-	g := newFx(t, fxOpts{nq: 2})
-	g.in.Smoke = false
+	// cal with a partial cell set has no escape hatch
+	g := newFx(t, fxOpts{full: true, nq: 2})
+	g.in.Cells = g.in.Cells[:2]
 	if _, _, err := answer.Prepare(g.dir, g.in); ident.CodeOf(err) != ident.CodeDenominator {
 		t.Fatalf("partial cal: %v", err)
 	}
-	// smoke is a separate identity
-	g.in.Smoke = true
-	sp, _, err := answer.Prepare(g.dir, g.in)
-	if err != nil || !sp.Smoke {
-		t.Fatalf("smoke: %v", err)
-	}
-	g.in.Smoke = false
-	full := newFx(t, fxOpts{full: true, nq: 2})
-	fp, _, _ := answer.Prepare(full.dir, full.in)
-	if fp.PlanID == sp.PlanID {
-		t.Fatal("smoke and full share an identity")
+	// a synthetic partial split is not a production schedule
+	h := newFx(t, fxOpts{nq: 2})
+	hp, _, err := answer.Prepare(h.dir, h.in)
+	if err != nil || hp.CheckSchedule() == nil {
+		t.Fatalf("partial test split must not pass CheckSchedule: %v", err)
 	}
 	// duplicate cell, missing question
 	d := newFx(t, fxOpts{nq: 2})

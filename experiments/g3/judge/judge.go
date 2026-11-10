@@ -266,6 +266,9 @@ func BuildPlan(g GoldLookup, qs []question.Question, sel map[string]answer.Selec
 	if len(key) < 32 {
 		return JudgePlan{}, nil, ident.Fail(ident.CodeUsage, "blind key too short")
 	}
+	if err := ap.CheckSchedule(); err != nil {
+		return JudgePlan{}, nil, err
+	}
 	query := map[question.OpaqueID]string{}
 	for _, q := range qs {
 		query[q.ID] = q.Query

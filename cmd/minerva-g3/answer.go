@@ -190,6 +190,9 @@ func planInput(ctx context.Context, f *fset) (answer.PlanInput, error) {
 	if err != nil {
 		return in, err
 	}
+	if l.Pin.Split != "cal" && l.Pin.Split != "eval" {
+		return in, ident.Fail(ident.CodeSplitMismatch, "answer plans exist for cal and eval only")
+	}
 	var ids []store.StoreIndexIdentity
 	seen := map[store.CellKey]bool{}
 	for _, path := range strings.Split(f.s("identity"), ",") {
@@ -246,13 +249,12 @@ func planInput(ctx context.Context, f *fset) (answer.PlanInput, error) {
 	in.Budget = answer.BudgetInput{Scope: answer.DefaultBudgetScope, Stage: answer.DefaultStage, StageCapPico: capPico, CallsCap: f.i("calls-cap"),
 		Billing: billing, LedgerPath: f.s("ledger"), TotalCapPico: totalPico}
 	in.Attempts = answer.DefaultAttemptPolicy()
-	in.Smoke = f.b("smoke")
 	return in, nil
 }
 
 func planFlags(name string) *fset {
 	f := newFset(name, []string{"root", "split", "freeze-sha", "identity", "run", "profile", "reserve", "ledger", "cap-usd", "total-cap-usd", "billing"},
-		map[string]int{"calls-cap": 470}, []string{"quiet", "smoke"})
+		map[string]int{"calls-cap": 470}, []string{"quiet"})
 	*f.strs["cap-usd"], *f.strs["total-cap-usd"], *f.strs["billing"] = "3", "40", string(rundb.BillingMetered)
 	return f
 }
@@ -281,7 +283,7 @@ func answerPlanSeal(ctx context.Context, seal bool, args []string, stdout, stder
 		}
 		out := map[string]any{"split": plan.Suite.Split, "denominator": plan.Suite.Denominator, "tasks": pf.Tasks, "dispatchable": pf.Dispatchable,
 			"retrieval_failed": pf.RetrievalFailed, "preflight_oversize": pf.Oversize, "reserve_pico": pf.ReservePico, "worst_case_pico": pf.WorstCasePico,
-			"stage_cap_pico": pf.StageCapPico, "calls_cap": in.Budget.CallsCap, "plan_id": plan.PlanID, "smoke": plan.Smoke,
+			"stage_cap_pico": pf.StageCapPico, "calls_cap": in.Budget.CallsCap, "plan_id": plan.PlanID,
 			"would_seal": (pf.WorstCasePico <= pf.StageCapPico || in.Budget.Billing != rundb.BillingMetered) && pf.Dispatchable*in.Attempts.MaxAttempts <= in.Budget.CallsCap}
 		return emit(stdout, out)
 	}
