@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"aluna/minerva/experiments/g3/ident"
 	"aluna/minerva/pricetable"
+	"aluna/minerva/runner"
 )
 
 const maxLedgerBytes = 8 << 20
@@ -48,12 +50,24 @@ type ledgerLine struct {
 	spent         int64 // legacy stage lines and settlements: usd + unknown + open
 }
 
-func pico(m map[string]any, key string) (int64, bool) {
-	v, ok := m[key]
-	if !ok {
-		return 0, true
+func addPico(a, b int64) (int64, bool) {
+	if a < 0 || b < 0 || a > math.MaxInt64-b {
+		return 0, false
 	}
-	s, ok := v.(string)
+	return a + b, true
+}
+
+func bad(where string) error { return ident.Fail(ident.CodeLedgerSchema, where) }
+
+// field returns a required non-empty string field.
+func field(m map[string]any, k string) (string, bool) {
+	s, ok := m[k].(string)
+	return s, ok && s != ""
+}
+
+// usdField returns a required plain-decimal amount in pico dollars.
+func usdField(m map[string]any, k string) (int64, bool) {
+	s, ok := m[k].(string)
 	if !ok {
 		return 0, false
 	}
@@ -61,11 +75,25 @@ func pico(m map[string]any, key string) (int64, bool) {
 	return p, err == nil
 }
 
-func str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
+func sum3(m map[string]any) (int64, bool) {
+	u, ok1 := usdField(m, "usd")
+	ur, ok2 := usdField(m, "unknown_reserve_usd")
+	or, ok3 := usdField(m, "open_reserve_usd")
+	if !ok1 || !ok2 || !ok3 {
+		return 0, false
+	}
+	t, ok := addPico(u, ur)
+	if !ok {
+		return 0, false
+	}
+	return addPico(t, or)
+}
 
-// parseLedger reads the aggregate ledger. Lines without a kind are the existing per-stage
-// summary lines (usd + reserves); only allocation and settlement lines are ours; anything else
-// is a foreign schema and is refused.
+// parseLedger is the fail-closed adapter of the aggregate ledger. Every line is strict JSON
+// (no duplicate keys) with an exact shape. A line without a "kind" key is a legacy per-stage
+// summary and needs stage, usd, unknown_reserve_usd and open_reserve_usd; a present kind must
+// be the string allocation or settlement with its required fields; anything else, a settlement
+// without its allocation, or a repeated allocation or settlement id is refused.
 func parseLedger(path string) ([]ledgerLine, error) {
 	b, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -75,6 +103,7 @@ func parseLedger(path string) ([]ledgerLine, error) {
 		return nil, ident.Fail(ident.CodeUnreadable, "ledger")
 	}
 	var out []ledgerLine
+	allocs, settles := map[string]bool{}, map[string]bool{}
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	for sc.Scan() {
@@ -83,40 +112,100 @@ func parseLedger(path string) ([]ledgerLine, error) {
 			continue
 		}
 		var m map[string]any
-		if json.Unmarshal(raw, &m) != nil {
-			return nil, ident.Fail(ident.CodeLedgerSchema, "ledger line")
+		if runner.ValidateStrictJSON(raw, 8) != nil || json.Unmarshal(raw, &m) != nil || m == nil {
+			return nil, bad("ledger line")
 		}
-		l := ledgerLine{kind: str(m, "kind")}
-		switch l.kind {
-		case "":
-			u, ok1 := pico(m, "usd")
-			ur, ok2 := pico(m, "unknown_reserve_usd")
-			or, ok3 := pico(m, "open_reserve_usd")
-			if !ok1 || !ok2 || !ok3 {
-				return nil, ident.Fail(ident.CodeLedgerSchema, "ledger line")
+		var l ledgerLine
+		kindRaw, hasKind := m["kind"]
+		if hasKind {
+			k, ok := kindRaw.(string)
+			if !ok {
+				return nil, bad("ledger kind")
 			}
-			l.spent = u + ur + or
-		case "allocation":
-			c, ok := pico(m, "cap_usd")
-			if !ok || str(m, "allocation_id") == "" {
-				return nil, ident.Fail(ident.CodeLedgerSchema, "allocation line")
+			l.kind = k
+		}
+		switch {
+		case !hasKind:
+			if _, ok := field(m, "stage"); !ok {
+				return nil, bad("stage line")
 			}
-			l.allocID, l.scope, l.stage, l.capPico = str(m, "allocation_id"), str(m, "budget_scope"), str(m, "stage"), c
-			l.root, l.db, l.ins, l.parent = str(m, "canonical_root"), str(m, "run_db_id"), str(m, "instance_id"), str(m, "parent_plan_id")
-		case "settlement":
-			u, ok1 := pico(m, "usd")
-			ur, ok2 := pico(m, "unknown_reserve_usd")
-			or, ok3 := pico(m, "open_reserve_usd")
-			if !ok1 || !ok2 || !ok3 || str(m, "allocation_id") == "" {
-				return nil, ident.Fail(ident.CodeLedgerSchema, "settlement line")
+			t, ok := sum3(m)
+			if !ok {
+				return nil, bad("stage line amounts")
 			}
-			l.allocID, l.spent = str(m, "allocation_id"), u+ur+or
+			l.spent = t
+		case l.kind == "allocation":
+			c, ok := usdField(m, "cap_usd")
+			calls, okc := m["calls_cap"].(float64)
+			var ok2 [7]bool
+			l.allocID, ok2[0] = field(m, "allocation_id")
+			l.scope, ok2[1] = field(m, "budget_scope")
+			l.stage, ok2[2] = field(m, "stage")
+			l.root, ok2[3] = field(m, "canonical_root")
+			l.db, ok2[4] = field(m, "run_db_id")
+			l.ins, ok2[5] = field(m, "instance_id")
+			l.parent, ok2[6] = field(m, "parent_plan_id")
+			for _, o := range ok2 {
+				ok = ok && o
+			}
+			if !ok || !okc || calls < 1 || allocs[l.allocID] {
+				return nil, bad("allocation line")
+			}
+			l.capPico = c
+			allocs[l.allocID] = true
+		case l.kind == "settlement":
+			var ok bool
+			l.allocID, ok = field(m, "allocation_id")
+			t, ok2 := sum3(m)
+			if !ok || !ok2 || settles[l.allocID] || !allocs[l.allocID] {
+				return nil, bad("settlement line")
+			}
+			l.spent = t
+			settles[l.allocID] = true
 		default:
-			return nil, ident.Fail(ident.CodeLedgerSchema, "ledger kind")
+			return nil, bad("ledger kind")
 		}
 		out = append(out, l)
 	}
-	return out, sc.Err()
+	if sc.Err() != nil {
+		return nil, bad("ledger line")
+	}
+	return out, nil
+}
+
+// VerifyAllocation checks that the aggregate ledger holds exactly this allocation, bound to
+// the same root, run.db id and instance, and not settled. Execution needs it before admission.
+func VerifyAllocation(ledgerPath string, a Allocation) error {
+	if ledgerPath == "" {
+		return ident.Fail(ident.CodeBudget, "no aggregate ledger")
+	}
+	var err error
+	_ = withLedgerLock(ledgerPath, func() error {
+		ls, e := parseLedger(ledgerPath)
+		if e != nil {
+			err = e
+			return nil
+		}
+		found := false
+		for _, l := range ls {
+			if l.kind == "settlement" && l.allocID == a.ID() {
+				err = ident.Fail(ident.CodeBudget, "allocation closed")
+				return nil
+			}
+			if l.kind == "allocation" && l.scope == a.Scope && l.stage == a.Stage {
+				if l.allocID != a.ID() || l.root != a.Binding.CanonicalRoot || l.db != a.Binding.RunDBID || l.ins != a.Binding.InstanceID || l.parent != string(a.Binding.ParentPlanID) {
+					err = ident.Fail(ident.CodeIdentityDrift, "allocation binding")
+					return nil
+				}
+				found = true
+			}
+		}
+		if !found {
+			err = ident.Fail(ident.CodeBudget, "no allocation for this run")
+		}
+		return nil
+	})
+	return err
 }
 
 // withLedgerLock runs fn holding an exclusive flock beside the ledger file.
@@ -175,7 +264,10 @@ func SealAllocation(ledgerPath string, a Allocation, totalCapPico int64, now tim
 		for _, l := range ls {
 			switch l.kind {
 			case "":
-				total += l.spent
+				var ok bool
+				if total, ok = addPico(total, l.spent); !ok {
+					return bad("ledger total")
+				}
 			case "allocation":
 				if l.scope == a.Scope && l.stage == a.Stage {
 					if l.allocID == id && l.root == a.Binding.CanonicalRoot && l.db == a.Binding.RunDBID && l.ins == a.Binding.InstanceID {
@@ -183,14 +275,17 @@ func SealAllocation(ledgerPath string, a Allocation, totalCapPico int64, now tim
 					}
 					return ident.Fail(ident.CodeIdentityDrift, "allocation "+a.Scope)
 				}
+				add := l.capPico
 				if s, ok := settled[l.allocID]; ok {
-					total += s
-				} else {
-					total += l.capPico
+					add = s
+				}
+				var ok bool
+				if total, ok = addPico(total, add); !ok {
+					return bad("ledger total")
 				}
 			}
 		}
-		if total+a.CapPico > totalCapPico {
+		if t, ok := addPico(total, a.CapPico); !ok || t > totalCapPico {
 			return ident.Fail(ident.CodeBudget, "total cap")
 		}
 		return appendLine(ledgerPath, map[string]any{"ts": now.UTC().Format(time.RFC3339), "kind": "allocation", "stage": a.Stage, "budget_scope": a.Scope,

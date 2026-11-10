@@ -37,6 +37,7 @@ type SupportSpan struct {
 	EventID               string
 	Revision              int64
 	PartIndex, Start, End int
+	PartSHA256            string // frozen full-part digest; empty = a synthetic placeholder
 }
 
 // SuiteOpts shapes the synthetic frozen chain. The Edit hooks run before hashing, so a hook can
@@ -158,7 +159,11 @@ func WriteSuite(t testing.TB, o SuiteOpts) Suite {
 			for _, grp := range it.Support {
 				var spans []any
 				for _, sp := range grp {
-					spans = append(spans, map[string]any{"alias": "p1/c01.m0001.p0", "event_id": sp.EventID, "revision": sp.Revision, "part_index": sp.PartIndex, "utf8_start": sp.Start, "utf8_end": sp.End, "part_sha256": sha([]byte("p")), "quote_sha256": sha([]byte("q"))})
+					ps := sp.PartSHA256
+					if ps == "" {
+						ps = sha([]byte("p"))
+					}
+					spans = append(spans, map[string]any{"alias": "p1/c01.m0001.p0", "event_id": sp.EventID, "revision": sp.Revision, "part_index": sp.PartIndex, "utf8_start": sp.Start, "utf8_end": sp.End, "part_sha256": ps, "quote_sha256": sha([]byte("q"))})
 				}
 				groups = append(groups, spans)
 			}

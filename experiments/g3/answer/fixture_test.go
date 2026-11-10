@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -64,10 +65,18 @@ type fxOpts struct {
 	failTask string // retrieval failure for this task
 	bigTask  string // payload too large for a full input
 	same     bool   // identical payloads in every cell
+	noLedger bool   // no aggregate ledger path
+	full     bool   // all five cal cells, not a smoke plan
 }
 
 func newFx(t testing.TB, o fxOpts) *fx {
 	t.Helper()
+	if o.full {
+		o.cells = store.CalCells()
+	}
+	if o.ledger == "" && !o.noLedger {
+		o.ledger = filepath.Join(t.TempDir(), "ledger.jsonl")
+	}
 	if o.cells == nil {
 		o.cells = []store.CellKey{{Arm: store.ArmRaw, Extractor: store.ExtNone}, {Arm: store.ArmMemory, Extractor: store.ExtTerra}}
 	}
@@ -135,14 +144,14 @@ func newFx(t testing.TB, o fxOpts) *fx {
 			p.Backoff = nil
 			return p
 		}(),
-		CodeSHA: ident.HashBytes([]byte("code-v1")),
-		Now:     func() time.Time { return time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC) },
+		CodeSHA: ident.HashBytes([]byte("code-v1")), Smoke: !o.full,
+		Now: func() time.Time { return time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC) },
 	}
 	return f
 }
 
 func (f *fx) opts() answer.RunOptions {
-	return answer.RunOptions{Questions: f.qs, ProfileBytes: f.in.ProfileBytes, Reserve: f.in.Reserve, CodeSHA: f.in.CodeSHA, Owner: "test",
+	return answer.RunOptions{Suite: f.in.Suite, LedgerPath: f.in.Budget.LedgerPath, Questions: f.qs, ProfileBytes: f.in.ProfileBytes, Reserve: f.in.Reserve, CodeSHA: f.in.CodeSHA, Owner: "test",
 		Now: f.in.Now, Sleep: func(time.Duration) {}}
 }
 

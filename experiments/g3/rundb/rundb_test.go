@@ -518,3 +518,74 @@ func TestG09LedgerSchemaMismatchIsRefused(t *testing.T) {
 		t.Fatal("ledger modified on schema mismatch")
 	}
 }
+
+// legacyStage mirrors the shape of the four existing per-stage lines of the real aggregate
+// ledger (kind-less); the real file is never read by tests.
+const legacyStage = `{"ts":"2026-11-10T07:44:01Z","stage":"g3-dev-terra","profile":"terra-high","ledger_id":"g3-dev-terra","job_id":"xjob_1","usd":"1.4492452","unknown_reserve_usd":"0.11072","open_reserve_usd":"0","unknown_attempts":1,"report_sha256":"c902","status":"holes","windows":79,"holes":26}
+{"ts":"2026-11-10T09:08:07Z","stage":"g3-dev-luna-r2","profile":"luna-high","ledger_id":"g3-dev-luna-r2","job_id":"xjob_2","usd":"0.31514793","unknown_reserve_usd":"0","open_reserve_usd":"0","unknown_attempts":0,"report_sha256":"b2ef","status":"holes","windows":134,"holes":1}
+`
+
+func TestR5LegacyStageLinesStayCompatibleAndCount(t *testing.T) {
+	ledger := filepath.Join(t.TempDir(), "ledger.jsonl")
+	os.WriteFile(ledger, []byte(legacyStage), 0o600)
+	a := alloc("/runs/A", "plan-1")
+	a.CapPico = 38_000_000_000_000 // 40 - 1.45 - 0.11 - 0.32 = 38.12: fits; 39 would not
+	if _, err := rundb.SealAllocation(ledger, a, usd40, t0); err != nil {
+		t.Fatalf("legacy ledger refused: %v", err)
+	}
+	b := alloc("/runs/A", "plan-1")
+	b.Scope, b.CapPico = "other", 1_000_000_000_000
+	if _, err := rundb.SealAllocation(ledger, b, usd40, t0); ident.CodeOf(err) != ident.CodeBudget {
+		t.Fatalf("legacy spend not counted: %v", err)
+	}
+}
+
+func TestR5MalformedAggregateLinesAreRefused(t *testing.T) {
+	good := `{"stage":"s","usd":"1","unknown_reserve_usd":"0","open_reserve_usd":"0"}`
+	alloc1 := `{"kind":"allocation","allocation_id":"a1","budget_scope":"x","stage":"y","cap_usd":"1","calls_cap":1,"parent_plan_id":"p","canonical_root":"/r","run_db_id":"d","instance_id":"i"}`
+	for name, raw := range map[string]string{
+		"kind number": `{"kind":42,"usd":"0"}`, "kind null": `{"kind":null,"usd":"0"}`, "kind unknown": `{"kind":"reserve"}`,
+		"alloc no amount": `{"kind":"allocation","allocation_id":"other","budget_scope":"other","stage":"answer"}`,
+		"duplicate key":   `{"usd":"40","usd":"0"}`, "legacy no usd": `{"stage":"s"}`, "legacy no stage": `{"usd":"1","unknown_reserve_usd":"0","open_reserve_usd":"0"}`,
+		"legacy bad amount": `{"stage":"s","usd":"-1","unknown_reserve_usd":"0","open_reserve_usd":"0"}`, "not an object": `[1]`, "bare string": `"x"`,
+		"duplicate allocation": alloc1 + "\n" + alloc1,
+		"settlement orphan":    `{"kind":"settlement","allocation_id":"zz","usd":"0","unknown_reserve_usd":"0","open_reserve_usd":"0"}`,
+		"overflow":             `{"stage":"s","usd":"9000000","unknown_reserve_usd":"0","open_reserve_usd":"0"}`,
+	} {
+		path := filepath.Join(t.TempDir(), "ledger.jsonl")
+		os.WriteFile(path, []byte(good+"\n"+raw+"\n"), 0o600)
+		before, _ := os.ReadFile(path)
+		_, err := rundb.SealAllocation(path, alloc("/runs/N", "p"), usd40, t0)
+		if ident.CodeOf(err) != ident.CodeLedgerSchema && ident.CodeOf(err) != ident.CodeBudget {
+			t.Errorf("%s accepted: %v", name, err)
+		}
+		if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
+			t.Errorf("%s: ledger appended on refusal", name)
+		}
+	}
+}
+
+func TestR1VerifyAllocation(t *testing.T) {
+	ledger := filepath.Join(t.TempDir(), "ledger.jsonl")
+	a := alloc("/runs/A", "plan-1")
+	if err := rundb.VerifyAllocation(ledger, a); ident.CodeOf(err) != ident.CodeBudget {
+		t.Fatalf("missing allocation: %v", err)
+	}
+	if _, err := rundb.SealAllocation(ledger, a, usd40, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := rundb.VerifyAllocation(ledger, a); err != nil {
+		t.Fatal(err)
+	}
+	for name, mod := range map[string]func(*rundb.Allocation){"root": func(x *rundb.Allocation) { x.Binding.CanonicalRoot = "/runs/B" },
+		"instance": func(x *rundb.Allocation) { x.Binding.InstanceID = "other" }, "db": func(x *rundb.Allocation) { x.Binding.RunDBID = "other" }} {
+		x := a
+		mod(&x)
+		if err := rundb.VerifyAllocation(ledger, x); ident.CodeOf(err) != ident.CodeIdentityDrift {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := rundb.VerifyAllocation("", a); err == nil {
+		t.Error("empty ledger path")
+	}
+}

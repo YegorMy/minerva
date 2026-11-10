@@ -132,12 +132,12 @@ const answerHelp = `minerva-g3 answer - the cal answer stage: plan, seal, run, r
 Usage:
   minerva-g3 answer plan   SUITE --identity FILE[,FILE...] --run DIR --profile FILE [--reserve FILE] [BUDGET]
   minerva-g3 answer seal   SUITE --identity FILE[,FILE...] --run DIR --profile FILE [--reserve FILE] [BUDGET] [--ledger FILE]
-  minerva-g3 answer run    SUITE --run DIR --profile FILE [--reserve FILE] [--allow-hosted] [--concurrency N] [--quiet]
+  minerva-g3 answer run    SUITE --run DIR --profile FILE [--reserve FILE] --ledger FILE [--allow-hosted] [--concurrency N] [--quiet]
   minerva-g3 answer resume (same as run)
   minerva-g3 answer status --run DIR
 
 SUITE is --root DIR --split S --freeze-sha SHA. BUDGET is [--billing metered|subscription]
-[--cap-usd 3] [--total-cap-usd 40] [--calls-cap 470].
+[--cap-usd 3] [--total-cap-usd 40] [--calls-cap 470] [--smoke].
 
 Flags:
   --run DIR       the run directory holding the retrieval records (from retrieve) and, after seal,
@@ -145,7 +145,10 @@ Flags:
   --profile FILE  the answerer settings file; its exact bytes are the profile identity
   --reserve FILE  the AnswerReserve price-table/1 for that profile (metered billing). It must apply to a
                   64 KiB input plus framing and 16000 output tokens and may not be below the worst-case cost
-  --ledger FILE   aggregate g3-budget ledger; seal appends one allocation line (nothing else is written there)
+  --ledger FILE   aggregate g3-budget ledger; required for metered seal (appends one allocation line) and for
+                  run/resume, which verify the allocation's root, run.db instance and plan and refuse a copy
+  --smoke         explicit partial smoke plan (fewer than the five cal cells); it is part of the plan identity.
+                  Without it a cal plan must hold exactly the five cells and the full denominator
   --cap-usd       answer-stage sub-cap, default 3; seal refuses when attempts x tasks x reserve exceeds it
                   and never raises it
   --allow-hosted  allow a non-loopback answerer endpoint (run only); the key is read from the settings'

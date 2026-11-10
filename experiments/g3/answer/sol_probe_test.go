@@ -39,7 +39,7 @@ func TestSolCloneCannotDispatch(t *testing.T) {
 	}
 }
 func TestSolMeteredSealNeedsAllocation(t *testing.T) {
-	f := newFx(t, fxOpts{})
+	f := newFx(t, fxOpts{noLedger: true})
 	_, err := answer.Seal(context.Background(), f.dir, f.in)
 	if err == nil {
 		t.Error("metered plan sealed without aggregate allocation")

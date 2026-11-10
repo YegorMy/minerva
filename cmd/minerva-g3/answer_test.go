@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"aluna/minerva/experiments/g3/g3fx"
+	"aluna/minerva/experiments/g3/ident"
 	"aluna/minerva/model"
 	"aluna/minerva/runner"
 )
@@ -108,7 +109,7 @@ func TestG14FakeEndToEndAnswerAndBlindExport(t *testing.T) {
 	for i := range items {
 		items[i].Support = [][]g3fx.SupportSpan{}
 		if items[i].Answerability == "answerable" {
-			items[i].Support = [][]g3fx.SupportSpan{{{EventID: sp.EventID, Revision: sp.Revision, PartIndex: sp.PartIndex, Start: sp.Start, End: sp.End}}}
+			items[i].Support = [][]g3fx.SupportSpan{{{EventID: sp.EventID, Revision: sp.Revision, PartIndex: sp.PartIndex, Start: sp.Start, End: sp.End, PartSHA256: string(ident.HashBytes([]byte(rawSrc.Text["m1"])))}}}
 		}
 	}
 	fx := g3fx.WriteSuite(t, g3fx.SuiteOpts{Conversations: convIDs, Items: items})
@@ -141,7 +142,7 @@ func TestG14FakeEndToEndAnswerAndBlindExport(t *testing.T) {
 	}
 	writeFile(t, resFile, reserveDoc(t, prof))
 	suiteArgs := []string{"--root", fx.Root, "--split", "cal", "--freeze-sha", string(fx.FreezeSHA)}
-	planArgs := append(append([]string{}, suiteArgs...), "--identity", rawID+","+memID, "--run", runDir, "--profile", profFile, "--reserve", resFile)
+	planArgs := append(append([]string{}, suiteArgs...), "--identity", rawID+","+memID, "--run", runDir, "--profile", profFile, "--reserve", resFile, "--smoke")
 
 	// preflight writes nothing
 	before := listFiles(t, runDir)
@@ -190,7 +191,7 @@ func TestG14FakeEndToEndAnswerAndBlindExport(t *testing.T) {
 	old := newAnswerBackend
 	newAnswerBackend = func([]byte, bool) (runner.Backend, error) { return rec, nil }
 	defer func() { newAnswerBackend = old }()
-	runArgs := append(append([]string{}, suiteArgs...), "--run", runDir, "--profile", profFile, "--reserve", resFile)
+	runArgs := append(append([]string{}, suiteArgs...), "--run", runDir, "--profile", profFile, "--reserve", resFile, "--ledger", ledger)
 	out, stderr, err := exec(append([]string{"answer", "run"}, runArgs...)...)
 	if err != nil {
 		t.Fatalf("run: %v\n%s", err, stderr)

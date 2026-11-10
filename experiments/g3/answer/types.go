@@ -100,6 +100,7 @@ type AnswerPlan struct {
 	Suite                                                                                                 question.SuitePin
 	Attempts                                                                                              AttemptPolicy
 	Budget                                                                                                BudgetPin
+	Smoke                                                                                                 bool // explicit partial smoke run; never a full cal plan
 	Tasks                                                                                                 []PlanTask
 }
 
@@ -159,6 +160,7 @@ type PlanInput struct {
 	Budget       BudgetInput
 	Attempts     AttemptPolicy
 	CodeSHA      ident.SHA256
+	Smoke        bool // allow a partial cell set; sealed into the plan identity
 	Now          func() time.Time
 }
 
@@ -176,6 +178,8 @@ type RunOptions struct {
 	ProfileBytes []byte
 	Reserve      []byte
 	CodeSHA      ident.SHA256
+	Suite        question.SuitePin // must equal the sealed plan's pin
+	LedgerPath   string            // aggregate ledger holding this run's allocation (metered billing)
 	Owner        string
 	Concurrency  int // 0 = plan value; never above the plan's
 	Now          func() time.Time

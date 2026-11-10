@@ -246,12 +246,13 @@ func planInput(ctx context.Context, f *fset) (answer.PlanInput, error) {
 	in.Budget = answer.BudgetInput{Scope: answer.DefaultBudgetScope, Stage: answer.DefaultStage, StageCapPico: capPico, CallsCap: f.i("calls-cap"),
 		Billing: billing, LedgerPath: f.s("ledger"), TotalCapPico: totalPico}
 	in.Attempts = answer.DefaultAttemptPolicy()
+	in.Smoke = f.b("smoke")
 	return in, nil
 }
 
 func planFlags(name string) *fset {
 	f := newFset(name, []string{"root", "split", "freeze-sha", "identity", "run", "profile", "reserve", "ledger", "cap-usd", "total-cap-usd", "billing"},
-		map[string]int{"calls-cap": 470}, []string{"quiet"})
+		map[string]int{"calls-cap": 470}, []string{"quiet", "smoke"})
 	*f.strs["cap-usd"], *f.strs["total-cap-usd"], *f.strs["billing"] = "3", "40", string(rundb.BillingMetered)
 	return f
 }
@@ -280,7 +281,8 @@ func answerPlanSeal(ctx context.Context, seal bool, args []string, stdout, stder
 		}
 		out := map[string]any{"split": plan.Suite.Split, "denominator": plan.Suite.Denominator, "tasks": pf.Tasks, "dispatchable": pf.Dispatchable,
 			"retrieval_failed": pf.RetrievalFailed, "preflight_oversize": pf.Oversize, "reserve_pico": pf.ReservePico, "worst_case_pico": pf.WorstCasePico,
-			"stage_cap_pico": pf.StageCapPico, "calls_cap": in.Budget.CallsCap, "plan_id": plan.PlanID, "would_seal": pf.WorstCasePico <= pf.StageCapPico || in.Budget.Billing != rundb.BillingMetered}
+			"stage_cap_pico": pf.StageCapPico, "calls_cap": in.Budget.CallsCap, "plan_id": plan.PlanID, "smoke": plan.Smoke,
+			"would_seal": (pf.WorstCasePico <= pf.StageCapPico || in.Budget.Billing != rundb.BillingMetered) && pf.Dispatchable*in.Attempts.MaxAttempts <= in.Budget.CallsCap}
 		return emit(stdout, out)
 	}
 	if !f.b("quiet") {
@@ -296,7 +298,7 @@ func answerPlanSeal(ctx context.Context, seal bool, args []string, stdout, stder
 }
 
 func answerRun(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	f := newFset("answer run", []string{"root", "split", "freeze-sha", "run", "profile", "reserve"}, map[string]int{"concurrency": 0}, []string{"allow-hosted", "quiet"})
+	f := newFset("answer run", []string{"root", "split", "freeze-sha", "run", "profile", "reserve", "ledger"}, map[string]int{"concurrency": 0}, []string{"allow-hosted", "quiet"})
 	if err := f.parse(args, "root", "split", "freeze-sha", "run", "profile"); err != nil {
 		return err
 	}
@@ -322,7 +324,7 @@ func answerRun(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	if !f.b("quiet") {
 		fmt.Fprintln(stderr, "answer run: dispatching planned tasks through admission")
 	}
-	rep, err := answer.Run(ctx, f.s("run"), b, answer.RunOptions{Questions: l.Questions(), ProfileBytes: pb, Reserve: reserve, CodeSHA: codeSHA(),
+	rep, err := answer.Run(ctx, f.s("run"), b, answer.RunOptions{Suite: l.Pin, LedgerPath: f.s("ledger"), Questions: l.Questions(), ProfileBytes: pb, Reserve: reserve, CodeSHA: codeSHA(),
 		Owner: fmt.Sprintf("%s:%d", host, os.Getpid()), Concurrency: f.i("concurrency")})
 	if eerr := emit(stdout, reportJSON(rep)); eerr != nil && err == nil {
 		err = eerr
@@ -401,11 +403,14 @@ func buildJudge(ctx context.Context, f *fset, create bool) (*judgeInputs, error)
 	if err != nil {
 		return nil, err
 	}
-	key, err := loadKey(f.s("key-file"), create)
+	ap, err := answer.LoadPlan(f.s("run"))
 	if err != nil {
 		return nil, err
 	}
-	ap, err := answer.LoadPlan(f.s("run"))
+	if ap.Suite != l.Pin { // the opaque ids are positional: only the exact sealed suite may supply gold
+		return nil, ident.Fail(ident.CodeIdentityDrift, "suite pin differs from the sealed answer plan")
+	}
+	key, err := loadKey(f.s("key-file"), create)
 	if err != nil {
 		return nil, err
 	}
@@ -512,6 +517,10 @@ func cmdJudge(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 // supportFrom resolves the fixed gold support of a question from a closed store copy.
 func supportFrom(ctx context.Context, svc *minerva.Service, space string, l *suite.Loaded) func(question.OpaqueID) ([]string, error) {
 	reader := model.Auth{Principal: "g3-reader", Spaces: []string{space}}
+	inScope := map[string]bool{}
+	for _, c := range l.SourceScope().Conversations {
+		inScope[c] = true
+	}
 	return func(id question.OpaqueID) ([]string, error) {
 		g, ok := l.Gold(id)
 		if !ok {
@@ -521,10 +530,8 @@ func supportFrom(ctx context.Context, svc *minerva.Service, space string, l *sui
 		for _, grp := range g.SupportGroups {
 			var parts []string
 			for _, sp := range grp {
-				ref := sp.Ref
-				ref.PartSHA256 = ""
-				q, err := svc.OpenSpan(ctx, reader, ref)
-				if err != nil {
+				q, err := svc.OpenSpan(ctx, reader, sp.Ref) // the frozen part digest stays: a changed source refuses
+				if err != nil || !inScope[q.ConversationID] {
 					return nil, ident.Fail(ident.CodeUnreadable, "support span")
 				}
 				parts = append(parts, q.Text)

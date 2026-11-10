@@ -3,6 +3,7 @@ package answer
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -51,6 +52,8 @@ func dispatchable(s rundb.State) bool {
 func verify(plan AnswerPlan, b runner.Backend, o RunOptions) (*pricetable.Table, error) {
 	drift := func(w string) error { return ident.Fail(ident.CodeIdentityDrift, w) }
 	switch {
+	case plan.Suite != o.Suite:
+		return nil, drift("suite pin")
 	case plan.InstructionsSHA != InstructionsSHA() || plan.SchemaSHA != SchemaSHA() || plan.RendererVersionSHA != RendererVersionSHA():
 		return nil, drift("answer text")
 	case plan.ProfileSHA != ident.HashBytes(o.ProfileBytes):
@@ -111,6 +114,18 @@ func Run(ctx context.Context, runDir string, b runner.Backend, o RunOptions) (Ru
 	}
 	if _, err := d.EnsureRun(plan.runSpec()); err != nil {
 		return RunReport{}, err
+	}
+	if plan.Budget.Billing == rundb.BillingMetered {
+		root, err := filepath.Abs(runDir)
+		if err == nil {
+			root, err = filepath.EvalSymlinks(root)
+		}
+		if err != nil {
+			return RunReport{}, ident.Fail(ident.CodeUnreadable, "run directory")
+		}
+		if err := rundb.VerifyAllocation(o.LedgerPath, plan.allocation(root, row.InstanceID)); err != nil {
+			return RunReport{}, err
+		}
 	}
 	owner := o.Owner
 	if owner == "" {

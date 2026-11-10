@@ -15,6 +15,7 @@ import (
 	"aluna/minerva/experiments/g3/question"
 	"aluna/minerva/experiments/g3/retrieve"
 	"aluna/minerva/experiments/g3/rundb"
+	"aluna/minerva/experiments/g3/store"
 	"aluna/minerva/runner"
 )
 
@@ -86,6 +87,12 @@ func (p AnswerPlan) runSpec() rundb.RunSpec {
 		CallsCap: p.Budget.CallsCap, Billing: p.Budget.Billing, MaxAttempts: p.Attempts.MaxAttempts, Retry: retryStrings(p.Attempts), Extra: planExtra(p)}
 }
 
+// allocation is the aggregate allocation of the plan bound to one execution DB.
+func (p AnswerPlan) allocation(root, instance string) rundb.Allocation {
+	return rundb.Allocation{Scope: p.Budget.Scope, Stage: p.Budget.Stage, CapPico: p.Budget.StageCapPico, CallsCap: p.Budget.CallsCap,
+		Binding: rundb.ExecBinding{CanonicalRoot: root, RunDBID: "run-" + string(p.PlanID)[:16], InstanceID: instance, ParentPlanID: p.PlanID}}
+}
+
 func planBytes(p AnswerPlan) ([]byte, error) {
 	b, err := json.Marshal(p)
 	if err != nil {
@@ -125,6 +132,26 @@ func Prepare(runDir string, in PlanInput) (AnswerPlan, Preflight, error) {
 			return AnswerPlan{}, Preflight{}, err
 		}
 	}
+	if len(in.Questions) != in.Suite.Denominator {
+		return AnswerPlan{}, Preflight{}, ident.Fail(ident.CodeDenominator, "questions differ from the suite denominator")
+	}
+	seenCell := map[store.CellKey]bool{}
+	for _, c := range in.Cells {
+		if seenCell[c.Cell] {
+			return AnswerPlan{}, Preflight{}, ident.Fail(ident.CodeDuplicateID, "cell")
+		}
+		seenCell[c.Cell] = true
+	}
+	if !in.Smoke && in.Suite.Split == "cal" {
+		for _, c := range store.CalCells() {
+			if !seenCell[c] {
+				return AnswerPlan{}, Preflight{}, ident.Fail(ident.CodeDenominator, "cal plan needs all five cells")
+			}
+		}
+		if len(in.Cells) != len(store.CalCells()) {
+			return AnswerPlan{}, Preflight{}, ident.Fail(ident.CodeDenominator, "cal plan needs exactly the five cells")
+		}
+	}
 	qs := map[question.OpaqueID]question.Question{}
 	for _, q := range in.Questions {
 		if _, dup := qs[q.ID]; dup {
@@ -135,7 +162,7 @@ func Prepare(runDir string, in PlanInput) (AnswerPlan, Preflight, error) {
 	cells := append([]CellInput(nil), in.Cells...)
 	sort.Slice(cells, func(i, j int) bool { return CellName(cells[i].Cell) < CellName(cells[j].Cell) })
 	plan := AnswerPlan{Policy: in.PolicyID, InstructionsSHA: InstructionsSHA(), SchemaSHA: SchemaSHA(), ProfileSHA: ident.HashBytes(in.ProfileBytes),
-		AnswerReserveSHA: ident.HashBytes(in.Reserve), CodeSHA: in.CodeSHA, RendererVersionSHA: RendererVersionSHA(), Suite: in.Suite, Attempts: in.Attempts,
+		AnswerReserveSHA: ident.HashBytes(in.Reserve), CodeSHA: in.CodeSHA, Smoke: in.Smoke, RendererVersionSHA: RendererVersionSHA(), Suite: in.Suite, Attempts: in.Attempts,
 		Budget: BudgetPin{Scope: in.Budget.Scope, Stage: in.Budget.Stage, StageCapPico: in.Budget.StageCapPico, CallsCap: in.Budget.CallsCap, Billing: in.Budget.Billing}}
 	var pf Preflight
 	for _, c := range cells {
@@ -240,6 +267,9 @@ func Seal(ctx context.Context, runDir string, in PlanInput) (AnswerPlan, error) 
 	if err := ctx.Err(); err != nil {
 		return AnswerPlan{}, err
 	}
+	if in.Budget.Billing == rundb.BillingMetered && in.Budget.LedgerPath == "" {
+		return AnswerPlan{}, ident.Fail(ident.CodeBudget, "a metered run needs the aggregate ledger for its allocation")
+	}
 	root, err := filepath.Abs(runDir)
 	if err == nil {
 		root, err = filepath.EvalSymlinks(root)
@@ -274,8 +304,7 @@ func Seal(ctx context.Context, runDir string, in PlanInput) (AnswerPlan, error) 
 		return fail(err)
 	}
 	if in.Budget.LedgerPath != "" {
-		a := rundb.Allocation{Scope: plan.Budget.Scope, Stage: plan.Budget.Stage, CapPico: plan.Budget.StageCapPico, CallsCap: plan.Budget.CallsCap,
-			Binding: rundb.ExecBinding{CanonicalRoot: root, RunDBID: "run-" + string(plan.PlanID)[:16], InstanceID: row.InstanceID, ParentPlanID: plan.PlanID}}
+		a := plan.allocation(root, row.InstanceID)
 		if _, err := rundb.SealAllocation(in.Budget.LedgerPath, a, in.Budget.TotalCapPico, in.now()); err != nil {
 			return fail(err)
 		}

@@ -68,7 +68,7 @@ func TestSolForeignGoldAndSupport(t *testing.T) {
 	}
 	writeFile(t, resFile, reserveDoc(t, prof))
 	suiteArgs := []string{"--root", fx.Root, "--split", "cal", "--freeze-sha", string(fx.FreezeSHA)}
-	planArgs := append(append([]string{}, suiteArgs...), "--identity", rawID+","+memID, "--run", runDir, "--profile", profFile, "--reserve", resFile)
+	planArgs := append(append([]string{}, suiteArgs...), "--identity", rawID+","+memID, "--run", runDir, "--profile", profFile, "--reserve", resFile, "--smoke")
 
 	// preflight writes nothing
 	before := listFiles(t, runDir)
@@ -117,7 +117,7 @@ func TestSolForeignGoldAndSupport(t *testing.T) {
 	old := newAnswerBackend
 	newAnswerBackend = func([]byte, bool) (runner.Backend, error) { return rec, nil }
 	defer func() { newAnswerBackend = old }()
-	runArgs := append(append([]string{}, suiteArgs...), "--run", runDir, "--profile", profFile, "--reserve", resFile)
+	runArgs := append(append([]string{}, suiteArgs...), "--run", runDir, "--profile", profFile, "--reserve", resFile, "--ledger", ledger)
 	out, stderr, err := exec(append([]string{"answer", "run"}, runArgs...)...)
 	if err != nil {
 		t.Fatalf("run: %v\n%s", err, stderr)
