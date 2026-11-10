@@ -52,7 +52,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		"preflight": {preflightHelp, cmdPreflight}, "plan": {planHelp, cmdPlan},
 		"answer": {answerHelp, cmdAnswer}, "judge": {judgeHelp, cmdJudge}, "o2": {o2Help, cmdO2},
 		"calibrate": {calibrateHelp, cmdCalibrate}, "compare": {compareHelp, cmdCompare}, "report": {reportHelp, cmdReport},
-		"price-table": {priceTableHelp, cmdPriceTable},
+		"price-table": {priceTableHelp, cmdPriceTable}, "scope": {scopeHelp, cmdScope},
 	}
 	c, ok := cmds[args[0]]
 	if !ok {

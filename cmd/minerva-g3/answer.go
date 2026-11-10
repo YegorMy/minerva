@@ -131,8 +131,15 @@ func (f *fset) parse(args []string, required ...string) error {
 }
 
 func (f *fset) s(n string) string { return *f.strs[n] }
-func (f *fset) i(n string) int    { return *f.ints[n] }
-func (f *fset) b(n string) bool   { return *f.bools[n] }
+
+// set reports whether the flag was given on the command line (a default is not "given").
+func (f *fset) set(n string) bool {
+	given := false
+	f.fs.Visit(func(x *flag.Flag) { given = given || x.Name == n })
+	return given
+}
+func (f *fset) i(n string) int  { return *f.ints[n] }
+func (f *fset) b(n string) bool { return *f.bools[n] }
 
 var suiteFlags = []string{"root", "split", "freeze-sha"}
 
@@ -253,7 +260,11 @@ func planInput(ctx context.Context, f *fset) (answer.PlanInput, error) {
 	}
 	in.Suite, in.Questions, in.PolicyID = l.Pin, l.Questions(), retrieve.DefaultH1().ID()
 	in.Profile, in.ProfileBytes, in.Reserve, in.CodeSHA = prof, pb, reserve, codeSHA()
-	in.Budget = answer.BudgetInput{Scope: answer.DefaultBudgetScope, Stage: answer.DefaultStage, StageCapPico: capPico, CallsCap: f.i("calls-cap"),
+	scope := answer.DefaultBudgetScope
+	if l.Pin.Split == "eval" { // the eval run has its own answer allocation next to the cal one in a shared ledger
+		scope = answer.EvalBudgetScope
+	}
+	in.Budget = answer.BudgetInput{Scope: scope, Stage: answer.DefaultStage, StageCapPico: capPico, CallsCap: f.i("calls-cap"),
 		Billing: billing, LedgerPath: f.s("ledger"), TotalCapPico: totalPico}
 	in.Attempts = answer.DefaultAttemptPolicy()
 	return in, nil
@@ -590,8 +601,13 @@ func cmdO2(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	f := newFset("o2 export", []string{"root", "split", "freeze-sha", "run", "judge-profile", "key-file", "store", "space", "out", "price-table"}, map[string]int{"n": 30}, []string{"quiet"})
+	f := newFset("o2 export", []string{"root", "split", "freeze-sha", "run", "judge-profile", "key-file", "store", "space", "out", "price-table", "policy", "cells"},
+		map[string]int{"n": 30, "per-cell": 0, "core-per-cell": 0}, []string{"quiet"})
 	if err := f.parse(rest, "root", "split", "freeze-sha", "run", "judge-profile", "key-file", "store", "space", "out"); err != nil {
+		return err
+	}
+	pol, err := o2PolicyOf(f)
+	if err != nil {
 		return err
 	}
 	if err := notExists(f.s("out")); err != nil {
@@ -620,9 +636,10 @@ func cmdO2(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		t := task[lk.TaskID]
 		cat, _ := ji.lookup.Category(t.Question)
 		g, _ := ji.lookup.Gold(t.Question)
-		meta[lk.BlindID] = judge.StratumMeta{Cell: lk.Cell, Category: cat, Answerability: g.Answerability, Abstained: ji.sel[lk.TaskID].Output.Abstained}
+		out := ji.sel[lk.TaskID].Output
+		meta[lk.BlindID] = judge.StratumMeta{Cell: lk.Cell, Category: cat, Answerability: g.Answerability, Abstained: out.Abstained, Empty: strings.TrimSpace(out.Answer) == ""}
 	}
-	sealed, err := judge.SelectO2(ji.plan, meta, judge.O2Policy{N: f.i("n")}, ji.key)
+	sealed, err := judge.SelectO2(ji.plan, meta, pol, ji.key)
 	if err != nil {
 		return err
 	}
@@ -640,6 +657,57 @@ func cmdO2(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		map[string]os.FileMode{"o2-packets.jsonl": 0o444, "private/JUDGE-PLAN.json": 0o400, "private/O2-SAMPLE.json": 0o400}); err != nil {
 		return err
 	}
-	return emit(stdout, map[string]any{"packets": len(o2), "requested": sealed.O2.Requested, "available": sealed.O2.Available, "sample_id": sealed.O2.SampleID,
-		"judge_plan_id": sealed.JudgePlanID, "seed_commitment": sealed.SeedCommitment, "packets_sha256": ident.HashBytes(pk)})
+	res := map[string]any{"packets": len(o2), "requested": sealed.O2.Requested, "available": sealed.O2.Available, "sample_id": sealed.O2.SampleID,
+		"judge_plan_id": sealed.JudgePlanID, "seed_commitment": sealed.SeedCommitment, "packets_sha256": ident.HashBytes(pk)}
+	if sealed.O2.PolicyVersion == 2 {
+		core, short, coreShort := 0, 0, 0
+		for _, q := range sealed.O2.Cells {
+			core, short, coreShort = core+q.SelectedCore, short+q.Shortage, coreShort+q.CoreShortfall()
+		}
+		res["policy_version"], res["core_selected"], res["core_target"], res["shortage"], res["core_shortfall"] = 2, core, sealed.O2.CoreTarget, short, coreShort
+	}
+	return emit(stdout, res)
+}
+
+// o2PolicyOf validates the policy flags of o2 export: v1 (the default, --n) or cell-quota.
+func o2PolicyOf(f *fset) (judge.O2Policy, error) {
+	switch f.s("policy") {
+	case "", "v1":
+		if f.set("per-cell") || f.set("core-per-cell") || f.s("cells") != "" {
+			return judge.O2Policy{}, errors.New("o2 export: --per-cell, --core-per-cell and --cells belong to --policy cell-quota (try --help)")
+		}
+		return judge.O2Policy{N: f.i("n")}, nil
+	case "cell-quota":
+		if f.set("n") {
+			return judge.O2Policy{}, errors.New("o2 export: --n belongs to --policy v1; cell-quota derives N from --per-cell (try --help)")
+		}
+		if f.i("per-cell") < 1 {
+			return judge.O2Policy{}, errors.New("o2 export: --per-cell is required (a positive number) for --policy cell-quota (try --help)")
+		}
+		if !f.set("core-per-cell") {
+			return judge.O2Policy{}, errors.New("o2 export: --core-per-cell is required for --policy cell-quota (try --help)")
+		}
+		if f.i("core-per-cell") < 0 || f.i("core-per-cell") > f.i("per-cell") {
+			return judge.O2Policy{}, errors.New("o2 export: --core-per-cell must be between 0 and --per-cell (try --help)")
+		}
+		var cells []string
+		if f.s("cells") == "" {
+			for _, c := range store.CalCells() {
+				cells = append(cells, answer.CellName(c))
+			}
+		} else {
+			cells = strings.Split(f.s("cells"), ",")
+		}
+		known := map[string]bool{}
+		for _, c := range store.CalCells() {
+			known[answer.CellName(c)] = true
+		}
+		for _, c := range cells {
+			if !known[c] {
+				return judge.O2Policy{}, fmt.Errorf("o2 export: unknown cell %q in --cells (try --help)", c)
+			}
+		}
+		return judge.O2Policy{Version: 2, Cells: cells, PerCell: f.i("per-cell"), Core: f.i("core-per-cell")}, nil
+	}
+	return judge.O2Policy{}, fmt.Errorf("o2 export: unknown --policy %q (v1 or cell-quota; try --help)", f.s("policy"))
 }

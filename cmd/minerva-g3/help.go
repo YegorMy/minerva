@@ -14,6 +14,7 @@ Usage:
   minerva-g3 judge synthetic                       G12 synthetic cases on the real API judge (metered, own scope)
   minerva-g3 price-table anthropic                 price-table/2 for an API judge profile
   minerva-g3 o2 export                             sealed O2 sample with fixed gold support
+  minerva-g3 scope check                           offline: the reader scope equals the canonical split manifest
   minerva-g3 calibrate                             owner-gated calibration of the final judge (slice 3)
   minerva-g3 compare                               S1 comparison of the five cells (slice 3, read-only)
   minerva-g3 report [--settle]                     run report; --settle closes the allocations (slice 3)
@@ -245,7 +246,7 @@ answers: at most 3 attempts per task, 300 s per call, concurrency 2, retry only 
 http_status, malformed_response, malformed_json and schema_violation with the same request. The
 first parsed verdict is final; an explanation defect never costs another call; a verdict outside
 yes|no is unparsed; failed, unknown, unrun and budget_blocked stay distinct and are never a
-semantic no. All judge versions share one scope and 705 calls in total; at most one amendment
+semantic no. All judge versions share one scope and 705 calls in total (cal); an eval plan has its own scope g3-eval-judge with a cap sealed as 3 x the scheduled tasks of the answer plan (not the accepted ones); at most one amendment
 of the judge is allowed. resume is the same call: finished tasks replay without a request.
 
 An API judge (provider anthropic, e.g. claude-haiku-5-5, effort medium, native schema) is metered:
@@ -288,7 +289,9 @@ critical cases passed and no open rubric defect. Otherwise the status is explora
 out-of-sample and invalid labels are listed and cannot reach the minimum; unparsed, failed,
 unknown and stale judge outcomes stay in the denominator. A fake judge on the synthetic cases
 proves the plumbing only, not that the rubric is semantically valid.
-Output (stdout, JSON): status, confusion counts (fp, fn, agree, unparsed, uncertain), slices, gate.
+Output (stdout, JSON): status, confusion counts (fp, fn, agree, unparsed, uncertain), slices, gate. For an O2 policy v2
+sample it also carries fp_coverage: how many substantive (non-abstained, non-empty) entries have a human 'no' with a
+current judge verdict; with none the note says "FP on substantive errors not tested" (never "FP rate 0").
 Example:
   minerva-g3 calibrate --root ./g3 --split cal --freeze-sha "$SHA" --run ./run \
     --judge-plan ./out/o2/private/JUDGE-PLAN.json --owner-labels owner.jsonl --synthetic synthetic.json
@@ -354,9 +357,13 @@ const o2Help = `minerva-g3 o2 - the human reference sample (O2).
 Usage:
   minerva-g3 o2 export --root DIR --split S --freeze-sha SHA --run DIR --judge-profile FILE --key-file FILE
                        --store DIR --space ID [--n 30] [--price-table FILE] --out DIR [--quiet]
+                       [--policy cell-quota --per-cell K --core-per-cell C [--cells a,b,...]]
 
 Flags:
   --n N       packets to select (default 30); fewer available answers are recorded, never padded
+  --policy P  v1 (default: greedy over --n packets, unchanged) or cell-quota (the eval sample)
+  --per-cell K, --core-per-cell C, --cells LIST   cell-quota only: every listed cell (default: the five
+              cells) gets K packets, the first C of them from non-abstained non-empty answers; N is K x cells
   --store DIR a closed Minerva store copy of the split, used only to read the fixed gold support text
   --space ID  space id inside the store
   other flags as in judge export-blind (the key file must already exist)
@@ -366,10 +373,36 @@ abstained), greedy toward the least represented value, ties by the keyed blind i
 winner or cost is used. Writes <out>/o2-packets.jsonl (0444): each packet is a blind packet plus
 the fixed gold support text of its question (never taken from the answer's citations), and
 <out>/private/O2-SAMPLE.json and JUDGE-PLAN.json (0400). Nothing is overwritten.
-Output (stdout, JSON): packets, requested, available, sample id, judge plan id.
+cell-quota picks per cell: first up to C packets spread over category and answerability from
+non-abstained, non-empty answers (a structural proxy, never a statement about correctness), then the
+rest of the K positions from everything left in the cell, spread over category, answerability and
+abstention. Every packet is a different task; the answer text plays no part. A cell with fewer
+packets than K is recorded as a shortage, never padded or filled from another cell; core shortfall is
+reported separately. The policy and its numbers are part of the sample identity.
+Output (stdout, JSON): packets, requested, available, sample id, judge plan id (cell-quota adds policy_version,
+core_selected, core_target, shortage, core_shortfall).
 Example:
   minerva-g3 o2 export --root ./g3 --split cal --freeze-sha "$SHA" --run ./run --judge-profile haiku-cli.json \
     --key-file ./private/blind.key --store ./stores/raw --space g3 --n 30 --out ./out/o2
+`
+
+const scopeHelp = `minerva-g3 scope - offline scope gates; writes nothing.
+
+Usage:
+  minerva-g3 scope check --root DIR --split S --freeze-sha SHA --split-manifest FILE
+
+Flags:
+  --root, --split, --freeze-sha  the frozen suite, as in preflight
+  --split-manifest FILE          the canonical private split manifest ({"families":[{"split","conversation_ids"}]})
+
+Checks that the sha256 of the split manifest is the one pinned in the data freeze, that the dev, cal and
+eval conversation sets of the manifest are free of duplicates and pairwise disjoint, and that the
+conversations of the split's packs (the union over all of them) equal the manifest's ids for that split
+exactly: an id of another split, a missing one or an extra one is refused. Run it for cal and for eval.
+Output (stdout, JSON): split, conversations, denominator, split_manifest_sha256, scope_sha256, freeze_sha256.
+Example:
+  minerva-g3 scope check --root ./g3 --split eval --freeze-sha "$SHA" --split-manifest ./g3/private/split-manifest.json
+Privacy: counts and hashes only; never a conversation id, question or gold.
 `
 
 const priceTableHelp = `minerva-g3 price-table - the price table of an API judge profile.
