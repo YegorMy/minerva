@@ -75,7 +75,8 @@ Flags:
 Per question: raw does one SearchEvidence plus OpenSpan; memory one Recall; hybrid one Recall,
 one SearchEvidence and one Evidence page for the first 5 Recall refs. Policy dense-rerank-v1,
 candidates 50/0/50, context cap 16384 bytes of exact serialized payload, whole items only. A
-failed, unavailable or stale route is counted as a retrieval failure and saves nothing.
+failed, unavailable or stale route is counted as a retrieval failure; it saves only a durable
+failure.json (identities and code, no query text and no payload) and never an empty result.
 Existing records are never overwritten. Stage files are created with mode 0600 in directories 0700.
 
 Output (stdout, JSON): questions, saved, failed, failures by code, empty reasons by name,

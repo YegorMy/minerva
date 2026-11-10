@@ -99,6 +99,19 @@ func routeOf(name, status string, cov model.SearchCoverage, pinned string) (Rout
 	return rs, nil
 }
 
+// checkRuntime ties the effective runtime that answered to the frozen binding: the search
+// profile and rerank profile the service reports must equal the pins. A search must report them.
+func checkRuntime(cov model.SearchCoverage, b store.StoreBinding, required bool, route string) error {
+	wantID := model.SearchProfileID(b.Search)
+	if required && cov.SearchProfileID != wantID || cov.SearchProfileID != "" && cov.SearchProfileID != wantID {
+		return fail(ident.CodeIdentityDrift, route)
+	}
+	if cov.Rerank != nil && cov.Rerank.ProfileID != "" && cov.Rerank.ProfileID != b.Reranker.ID {
+		return fail(ident.CodeIdentityDrift, route)
+	}
+	return nil
+}
+
 func search(ctx context.Context, svc Service, reader model.Auth, p RetrievalPolicy, b store.StoreBinding, want store.StoreIndexIdentity, q question.Question) ([]RawItem, RouteStatus, error) {
 	res, err := svc.SearchEvidence(ctx, reader, model.SearchEvidenceRequest{SpaceID: b.SpaceID, Query: q.Query, Strategy: p.Strategy,
 		MaxItems: p.SearchItems, MaxTokens: p.SearchMaxTokens, VectorGeneration: want.Evidence.ID})
@@ -107,6 +120,9 @@ func search(ctx context.Context, svc Service, reader model.Auth, p RetrievalPoli
 	}
 	rs, err := routeOf("search", res.Status, res.Coverage, want.Evidence.ID)
 	if err != nil {
+		return nil, RouteStatus{}, err
+	}
+	if err := checkRuntime(res.Coverage, b, len(res.Hits) > 0, "search"); err != nil {
 		return nil, RouteStatus{}, err
 	}
 	var out []RawItem
@@ -134,6 +150,9 @@ func recall(ctx context.Context, svc Service, reader model.Auth, p RetrievalPoli
 	}
 	rs, err := routeOf("recall", res.Status, res.Coverage, gen)
 	if err != nil {
+		return nil, RouteStatus{}, err
+	}
+	if err := checkRuntime(res.Coverage, b, false, "recall"); err != nil {
 		return nil, RouteStatus{}, err
 	}
 	for _, r := range res.Coverage.Routes {

@@ -67,17 +67,17 @@ func TestDeltaStateDoesNotEraseCorruption(t *testing.T) {
 	if _, err := retrieve.LoadFailure(root, f.TaskID); err == nil {
 		t.Fatal("corruption was not detected by loader")
 	}
-	if state := retrieve.StateOf(root, f.TaskID); state == retrieve.TaskUnrun {
+	if state, err := retrieve.StateOf(root, f.TaskID); err == nil || state == retrieve.TaskUnrun {
 		t.Error("known failed task with corrupt outcome became unrun")
 	}
 	if err := os.Mkdir(filepath.Join(root, "private/retrieval/raw--q002"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if state := retrieve.StateOf(root, "raw/q002"); state == retrieve.TaskUnrun {
+	if state, err := retrieve.StateOf(root, "raw/q002"); err == nil || state == retrieve.TaskUnrun {
 		t.Error("incomplete published task directory became unrun")
 	}
-	if state := retrieve.StateOf(root, "raw/q003"); state != retrieve.TaskUnrun {
-		t.Errorf("absent task got %s", state)
+	if state, err := retrieve.StateOf(root, "raw/q003"); err != nil || state != retrieve.TaskUnrun {
+		t.Errorf("absent task got %s %v", state, err)
 	}
 }
 

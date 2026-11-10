@@ -20,10 +20,10 @@ func TestFailureRecordIsDurableAndDistinctFromUnrun(t *testing.T) {
 	if err != nil || got != f {
 		t.Fatalf("got %+v, %v", got, err)
 	}
-	if s := retrieve.StateOf(root, "raw/q001"); s != retrieve.TaskFailed {
-		t.Errorf("state %s", s)
+	if s, err := retrieve.StateOf(root, "raw/q001"); err != nil || s != retrieve.TaskFailed {
+		t.Errorf("state %s %v", s, err)
 	}
-	if s := retrieve.StateOf(root, "raw/q002"); s != retrieve.TaskUnrun {
-		t.Errorf("state %s", s)
+	if s, err := retrieve.StateOf(root, "raw/q002"); err != nil || s != retrieve.TaskUnrun {
+		t.Errorf("state %s %v", s, err)
 	}
 }

@@ -207,15 +207,51 @@ const (
 	TaskUnrun  TaskState = "unrun"
 )
 
-// StateOf distinguishes saved, failed and unrun tasks from what is on disk.
-func StateOf(runDir, taskID string) TaskState {
-	if _, _, err := LoadRecord(runDir, taskID); err == nil {
-		return TaskSaved
+// StateOf distinguishes saved, failed and unrun tasks from what is on disk. Unrun means the
+// task directory is confirmed absent; a published outcome that is corrupt, incomplete,
+// contradictory or unreadable is an error, never unrun.
+func StateOf(runDir, taskID string) (TaskState, error) {
+	rel, err := stageDir(taskID)
+	if err != nil {
+		return "", err
 	}
-	if _, err := LoadFailure(runDir, taskID); err == nil {
-		return TaskFailed
+	cur := runDir
+	for _, el := range strings.Split(rel, "/") {
+		cur = filepath.Join(cur, el)
+		st, err := os.Lstat(cur)
+		if os.IsNotExist(err) {
+			return TaskUnrun, nil
+		}
+		if err != nil || st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+			return "", ident.Fail(ident.CodeUnreadable, rel)
+		}
 	}
-	return TaskUnrun
+	has := func(name string) (bool, error) {
+		_, err := os.Lstat(filepath.Join(cur, name))
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	rec, err1 := has("record.json")
+	fail, err2 := has(failureFile)
+	switch {
+	case err1 != nil || err2 != nil:
+		return "", ident.Fail(ident.CodeUnreadable, rel)
+	case rec && fail:
+		return "", ident.Fail(ident.CodeHashMismatch, rel+" both outcomes")
+	case rec:
+		if _, _, err := LoadRecord(runDir, taskID); err != nil {
+			return "", err
+		}
+		return TaskSaved, nil
+	case fail:
+		if _, err := LoadFailure(runDir, taskID); err != nil {
+			return "", err
+		}
+		return TaskFailed, nil
+	}
+	return "", ident.Fail(ident.CodeUnreadable, rel+" incomplete")
 }
 
 // LoadRecord re-reads a record and verifies every SHA and the canonical form of the record file.

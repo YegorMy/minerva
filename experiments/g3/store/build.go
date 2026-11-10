@@ -195,11 +195,11 @@ type (
 // of the active one.
 func ensure(ctx context.Context, b StoreBinding, kind model.GenerationKind, obs observation, active activeFn, build buildFn) (model.GenerationManifest, error) {
 	cur, err := active(ctx, b.Auth, b.SpaceID, kind)
-	if err == nil && cur.ID != "" && cur.State == model.GenerationReady && cur.CorpusWatermark == obs.corpus && cur.ControlWatermark == obs.control && (!beliefKind(kind) || cur.MemoryWatermark == obs.memory) {
+	if err == nil && cur.ID != "" && cur.State == model.GenerationReady && cur.EmbeddingProfileID == b.Embedding.ID && cur.CorpusWatermark == obs.corpus && cur.ControlWatermark == obs.control && (!beliefKind(kind) || cur.MemoryWatermark == obs.memory) {
 		return cur, nil
 	}
 	g, err := build(ctx, b.Auth, model.BuildRequest{SpaceID: b.SpaceID, Kind: kind, ExpectedActive: cur.ID})
-	if err != nil || g.State != model.GenerationReady {
+	if err != nil || g.State != model.GenerationReady || g.EmbeddingProfileID != b.Embedding.ID {
 		return model.GenerationManifest{}, ident.Fail(ident.CodeRetrievalFailed, "index build "+string(kind))
 	}
 	return g, nil
@@ -231,13 +231,13 @@ func Verify(ctx context.Context, svc Service, b StoreBinding, want StoreIndexIde
 	}
 	if needsEvidence(want.Cell) {
 		g, err := svc.ActiveEvidenceGeneration(ctx, b.Auth, b.SpaceID, model.GenerationVector)
-		if err != nil || genPin(g) != want.Evidence {
+		if err != nil || genPin(g) != want.Evidence || g.EmbeddingProfileID != b.Embedding.ID {
 			return drift("evidence generation")
 		}
 	}
 	if needsBeliefs(want.Cell) {
 		g, err := svc.ActiveBeliefGeneration(ctx, b.Auth, b.SpaceID, model.GenerationBeliefVector)
-		if err != nil || want.Belief == nil || genPin(g) != *want.Belief || g.MemoryWatermark != want.MemoryWM || obs.memory != want.MemoryWM {
+		if err != nil || want.Belief == nil || genPin(g) != *want.Belief || g.EmbeddingProfileID != b.Embedding.ID || g.MemoryWatermark != want.MemoryWM || obs.memory != want.MemoryWM {
 			return drift("belief generation")
 		}
 	}
