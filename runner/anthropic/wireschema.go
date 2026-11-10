@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"sort"
 	"strings"
@@ -60,7 +61,7 @@ func wireSchemaMap(schema []byte) (map[string]any, error) {
 	if err := dec.Decode(&root); err != nil {
 		return nil, incompatible("not JSON")
 	}
-	if _, err := dec.Token(); err == nil {
+	if _, err := dec.Token(); err != io.EOF {
 		return nil, incompatible("trailing data")
 	}
 	m, ok := root.(map[string]any)
@@ -148,6 +149,10 @@ func wireNode(n map[string]any) error {
 				return err
 			}
 		}
+	}
+	// An explicit additionalProperties must be exactly false whatever the node's inferred type.
+	if ap, has := n["additionalProperties"]; has && ap != false {
+		return incompatible("additionalProperties must be false when present")
 	}
 	if isObject && n["additionalProperties"] != false {
 		return incompatible("an object schema must set additionalProperties to false")

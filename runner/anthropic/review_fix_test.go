@@ -1,6 +1,7 @@
 package anthropic_test
 
 import (
+	"aluna/minerva/runner/anthropic"
 	"testing"
 
 	"aluna/minerva/runner"
@@ -62,5 +63,17 @@ func TestPartialTTLConsistentAndIncompleteBlocks(t *testing.T) {
 		if certainty(res) == runner.BillingFreeProven {
 			t.Errorf("incomplete thinking block %v proved free", blk)
 		}
+	}
+}
+
+// N1: anything after the schema value is refused, not ignored.
+func TestWireSchemaRefusesTrailingBytes(t *testing.T) {
+	for _, in := range []string{`{"type":"string"} garbage`, `{"type":"string"} {}`, `{"type":"string"}x`} {
+		if out, err := anthropic.WireSchema([]byte(in)); err == nil {
+			t.Errorf("%q accepted: %s", in, out)
+		}
+	}
+	if _, err := anthropic.WireSchema([]byte(" {\"type\":\"string\"}\n")); err != nil {
+		t.Errorf("surrounding whitespace is fine: %v", err)
 	}
 }
