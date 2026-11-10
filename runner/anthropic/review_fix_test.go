@@ -43,3 +43,24 @@ func TestNoTraceContextHeaders(t *testing.T) {
 		}
 	}
 }
+
+// D2/D3: consistent partial splits stay known; incomplete known blocks never prove a free refusal.
+func TestPartialTTLConsistentAndIncompleteBlocks(t *testing.T) {
+	u := usage(10, 7, 0, 9)
+	u["cache_creation"] = obj{"ephemeral_1h_input_tokens": 4}
+	res := run(t, newBackend(t, newFake(t, replier(200, message("end_turn", u)))))
+	if res.Status != runner.StatusOK || !eq(res.Usage.CacheWrite1hTokens, 4) {
+		t.Fatalf("%s %+v", res.Status, res.Usage)
+	}
+	u["cache_creation"] = obj{"ephemeral_1h_input_tokens": 10}
+	res = run(t, newBackend(t, newFake(t, replier(200, message("end_turn", u)))))
+	if res.Status == runner.StatusOK || res.Usage.CacheWrite1hTokens != nil || !eq(res.Usage.OutputTokens, 7) {
+		t.Fatalf("subset above total: %s %+v", res.Status, res.Usage)
+	}
+	for _, blk := range []obj{{"type": "thinking", "thinking": ""}, {"type": "thinking", "signature": "s"}} {
+		res = run(t, newBackend(t, newFake(t, replier(200, refusalBody("cyber", 0, blk)))))
+		if certainty(res) == runner.BillingFreeProven {
+			t.Errorf("incomplete thinking block %v proved free", blk)
+		}
+	}
+}
