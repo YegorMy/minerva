@@ -329,27 +329,26 @@ func TestG08CancelThenResumeDispatchesOnlyUnstartedTasks(t *testing.T) {
 	f.seal(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	b := newFake(f.profile)
-	b.respond = func(req runner.Request, n int) runner.Completion {
-		if b.callCount() == 2 {
-			cancel()
-		}
-		return runner.Completion{Status: runner.StatusOK, Content: okJSON("a", false, "c001"), Usage: usage()}
-	}
 	o := f.opts()
 	o.Concurrency = 1
+	finished := 0
+	o.Faults.OnFinish = func(string) {
+		if finished++; finished == 2 {
+			cancel()
+		}
+	}
 	rep, err := answer.Run(ctx, f.dir, b, o)
 	if err == nil && rep.Unrun == 0 {
 		t.Fatalf("cancel did not stop dispatch: %+v", rep)
 	}
 	done := b.callCount()
-	if done < 2 || done >= 6 {
+	if done != 2 {
 		t.Fatalf("calls before cancel: %d", done)
 	}
 	st, err := answer.Status(f.dir)
 	if err != nil || st.Accepted+st.Unrun != 6 || st.Unrun == 0 {
 		t.Fatalf("status after cancel %+v %v", st, err)
 	}
-	b.respond = nil
 	rep2, err := run(t, f, b, nil)
 	if err != nil || rep2.Accepted != 6 || b.callCount() != 6 {
 		t.Fatalf("resume %+v calls %d %v", rep2, b.callCount(), err)
@@ -366,14 +365,14 @@ func TestG09SettleThenResumeCallsNothing(t *testing.T) {
 	f.seal(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	b := newFake(f.profile)
-	b.respond = func(req runner.Request, n int) runner.Completion {
-		if b.callCount() == 2 {
-			cancel()
-		}
-		return runner.Completion{Status: runner.StatusOK, Content: okJSON("a", false, "c001"), Usage: usage()}
-	}
 	o := f.opts()
 	o.Concurrency = 1
+	finished := 0
+	o.Faults.OnFinish = func(string) {
+		if finished++; finished == 2 {
+			cancel()
+		}
+	}
 	_, _ = answer.Run(ctx, f.dir, b, o)
 	done := b.callCount()
 	d, err := rundb.Open(f.dir)

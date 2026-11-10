@@ -102,10 +102,10 @@ func TestG09AdmissionIsAtomicAgainstStageCap(t *testing.T) {
 	if ex, _ = d.Exposure("s"); ex.SettledPico != 30 || ex.OpenReservePico != 200 {
 		t.Fatalf("after settle %+v", ex)
 	}
-	// the freed 70 lets a budget_blocked task re-enter admission
-	admit(t, d, "td", 100)
-	_ = a2
+	fin(t, d, a2, "accepted", "", 10, true)
 	_ = a3
+	// the released reserve (300-30-10-100=160) lets a budget_blocked task re-enter admission
+	admit(t, d, "td", 100)
 }
 
 func TestG09SubscriptionIsNotZeroUSD(t *testing.T) {

@@ -188,6 +188,7 @@ type RunOptions struct {
 type Faults struct {
 	CrashAfterAdmit  func(taskID string) bool // intent is durable, reply not yet recorded
 	CrashAfterFinish func(taskID string) bool // reply durable, confirmation lost
+	OnFinish         func(taskID string)      // called after every recorded outcome (tests cancel here)
 }
 
 // RunReport counts the final state of every planned task.
