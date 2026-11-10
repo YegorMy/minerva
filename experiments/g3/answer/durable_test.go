@@ -399,7 +399,7 @@ func TestG08ConcurrencyIsBoundedByThePlan(t *testing.T) {
 	f := newFx(t, fxOpts{nq: 5})
 	f.seal(t)
 	b := newFake(f.profile)
-	b.hold = 10 * time.Millisecond
+	b.hold = 80 * time.Millisecond
 	rep, err := run(t, f, b, func(o *answer.RunOptions) { o.Concurrency = 16 })
 	if err != nil || rep.Accepted != 10 {
 		t.Fatalf("%+v %v", rep, err)

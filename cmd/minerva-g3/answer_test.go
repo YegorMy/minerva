@@ -98,14 +98,19 @@ func TestG14FakeEndToEndAnswerAndBlindExport(t *testing.T) {
 
 	rawSrc := g3fx.NewSource(t, g3fx.DemoConvs())
 	memSrc := g3fx.NewSource(t, g3fx.DemoConvs())
-	memSrc.Remember(t, g3fx.Beliefs(memSrc, "terra")...)
+	memSrc.Remember(t, g3fx.Beliefs(memSrc, "fx")...)
 	var convIDs []string
 	for _, id := range rawSrc.ConvID {
 		convIDs = append(convIDs, id)
 	}
 	items := g3fx.DefaultItems()
 	sp := rawSrc.Span("m1")
-	items[0].Support = [][]g3fx.SupportSpan{{{EventID: sp.EventID, Revision: sp.Revision, PartIndex: sp.PartIndex, Start: sp.Start, End: sp.End}}}
+	for i := range items {
+		items[i].Support = [][]g3fx.SupportSpan{}
+		if items[i].Answerability == "answerable" {
+			items[i].Support = [][]g3fx.SupportSpan{{{EventID: sp.EventID, Revision: sp.Revision, PartIndex: sp.PartIndex, Start: sp.Start, End: sp.End}}}
+		}
+	}
 	fx := g3fx.WriteSuite(t, g3fx.SuiteOpts{Conversations: convIDs, Items: items})
 	extFile := filepath.Join(dir, "extraction.json")
 	writeFile(t, extFile, map[string]any{"config_id": "cfg-terra", "job_id": "job-1", "report_sha256": strings.Repeat("ab", 32), "holes": 0, "plan_unknown": false})

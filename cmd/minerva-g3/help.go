@@ -1,6 +1,6 @@
 package main
 
-const rootHelp = `minerva-g3 - G3 cal answer harness, slice 1: index, retrieve, preflight, plan.
+const rootHelp = `minerva-g3 - G3 cal answer harness, slices 1-2: index, retrieve, preflight, plan, answer, judge, o2.
 
 Usage:
   minerva-g3 index     --root DIR --split S --freeze-sha SHA --store DIR --space ID --cell CELL
@@ -8,15 +8,21 @@ Usage:
   minerva-g3 retrieve  (same flags as index, minus --out/--extraction) --identity FILE --run DIR
   minerva-g3 preflight --root DIR --split S --freeze-sha SHA --identity FILE[,FILE...]
   minerva-g3 plan      (same as preflight) --out FILE
+  minerva-g3 answer plan|seal|run|resume|status    answer stage (slice 2): C1 envelope, sealed plan, run.db
+  minerva-g3 judge export-blind                    blind packets for the judge (no judge is run in slice 2)
+  minerva-g3 o2 export                             sealed O2 sample with fixed gold support
   minerva-g3 --help | -h        print this help (every command also accepts --help and -h)
 
 CELL is raw, memory:terra, memory:luna, hybrid:terra or hybrid:luna. Retrieval uses only the
-product APIs (SearchEvidence, Recall, Evidence, OpenSpan) under the frozen H1 policy; there is
-no answer, judge or compare command in this slice.
+product APIs (SearchEvidence, Recall, Evidence, OpenSpan) under the frozen H1 policy. The answer
+stage sends one model request per task through a durable admission and only with an answerer
+profile of the owner's choosing; hosted endpoints need --allow-hosted. There is no compare
+command in this slice.
 
 Privacy: commands print counts, hashes and codes on stdout (JSON) and progress on stderr; they
-never print questions, gold, categories or conversation text. Embedding and reranker settings
-must name a loopback endpoint; hosted endpoints are refused. Nothing contacts a model.
+never print questions, gold, categories, answers or conversation text. Embedding and reranker
+settings must name a loopback endpoint; hosted endpoints are refused. Only answer run/resume
+contacts a model.
 Unknown flags and positional arguments are errors and nothing is read or written before they
 are rejected.
 
@@ -119,4 +125,100 @@ and the per-cell store ids. It carries no query, category or gold.
 Output (stdout, JSON): the same summary as preflight plus the plan file hash.
 Example:
   minerva-g3 plan --root ./g3 --split cal --freeze-sha "$SHA" --identity a.json,b.json --out ./out/PLAN-RETRIEVAL.json
+`
+
+const answerHelp = `minerva-g3 answer - the cal answer stage: plan, seal, run, resume, status.
+
+Usage:
+  minerva-g3 answer plan   SUITE --identity FILE[,FILE...] --run DIR --profile FILE [--reserve FILE] [BUDGET]
+  minerva-g3 answer seal   SUITE --identity FILE[,FILE...] --run DIR --profile FILE [--reserve FILE] [BUDGET] [--ledger FILE]
+  minerva-g3 answer run    SUITE --run DIR --profile FILE [--reserve FILE] [--allow-hosted] [--concurrency N] [--quiet]
+  minerva-g3 answer resume (same as run)
+  minerva-g3 answer status --run DIR
+
+SUITE is --root DIR --split S --freeze-sha SHA. BUDGET is [--billing metered|subscription]
+[--cap-usd 3] [--total-cap-usd 40] [--calls-cap 470].
+
+Flags:
+  --run DIR       the run directory holding the retrieval records (from retrieve) and, after seal,
+                  PLAN.json and run.db (required)
+  --profile FILE  the answerer settings file; its exact bytes are the profile identity
+  --reserve FILE  the AnswerReserve price-table/1 for that profile (metered billing). It must apply to a
+                  64 KiB input plus framing and 16000 output tokens and may not be below the worst-case cost
+  --ledger FILE   aggregate g3-budget ledger; seal appends one allocation line (nothing else is written there)
+  --cap-usd       answer-stage sub-cap, default 3; seal refuses when attempts x tasks x reserve exceeds it
+                  and never raises it
+  --allow-hosted  allow a non-loopback answerer endpoint (run only); the key is read from the settings'
+                  environment variable name and is never printed
+
+plan   preflights the plan from the durable retrieval records and writes nothing: task counts,
+       dispatchable and retrieval_failed rows, reserve, worst case, whether seal would be refused.
+seal   writes run.db with every task, appends the allocation line and last PLAN.json (mode 0444,
+       atomic, never overwritten): all rows are kept, including retrieval_failed ones. A repeated
+       seal fails and changes nothing.
+run    dispatches each never-dispatched task once through admission (at most 2 attempts per task,
+       concurrency 2, 600 s per call, retry only for the frozen whitelist with the same request).
+       Accepted answers are final and are never sent again. A crash leaves running attempts that
+       become unknown and keep their reserve. resume is the same call; it only dispatches tasks
+       that were never dispatched. Identity drift (profile, prompt, reserve, code, payload,
+       query) is refused before any call.
+status reads run.db and prints counts; it needs no network and no key.
+
+Output (stdout, JSON): counts by task state, calls and exposure in pico-USD. Progress goes to
+stderr. Exit status 1 if any task is not accepted.
+Example:
+  minerva-g3 answer seal --root ./g3 --split cal --freeze-sha "$SHA" --identity raw.json,hybrid.json \
+    --run ./run --profile luna-high.json --reserve answer-reserve.json --ledger ./g3-budget/ledger.jsonl
+  minerva-g3 answer run --root ./g3 --split cal --freeze-sha "$SHA" --run ./run --profile luna-high.json \
+    --reserve answer-reserve.json --allow-hosted
+Privacy: stdout has counts and hashes only; questions, answers and payloads stay in run.db and the
+private run directory.
+`
+
+const judgeHelp = `minerva-g3 judge - judge inputs (slice 2: blind export only).
+
+Usage:
+  minerva-g3 judge export-blind --root DIR --split S --freeze-sha SHA --run DIR --judge-profile FILE
+                                --key-file FILE [--create-key] --out DIR [--quiet]
+
+Flags:
+  --run DIR            answer run directory; only accepted answers get a packet
+  --judge-profile FILE judge runner profile bytes (their sha is part of the judge identity)
+  --key-file FILE      the private blind key (mode 0600); only its commitment is public.
+                       --create-key creates it when missing; an existing key is never replaced
+  --out DIR            new output directory (never overwritten, written atomically)
+
+Writes <out>/blind-packets.jsonl (mode 0444) and <out>/private/JUDGE-PLAN.json (0400). A blind
+packet holds exactly: blind_id, query, required_claims, prohibited_claims, answerability, rubric,
+answer, abstained. It never holds the cell, extractor, model, cost, path, citations, context,
+task id, attempt history or an old verdict. Packets are ordered by the keyed blind id. The judge
+is not run here.
+Output (stdout, JSON): packet count, judge id, judge plan id, seed commitment and file hash.
+Example:
+  minerva-g3 judge export-blind --root ./g3 --split cal --freeze-sha "$SHA" --run ./run \
+    --judge-profile haiku-cli.json --key-file ./private/blind.key --create-key --out ./out/blind
+Privacy: the blind export carries gold claims for the judge; keep the private directory private.
+`
+
+const o2Help = `minerva-g3 o2 - the human reference sample (O2).
+
+Usage:
+  minerva-g3 o2 export --root DIR --split S --freeze-sha SHA --run DIR --judge-profile FILE --key-file FILE
+                       --store DIR --space ID [--n 30] --out DIR [--quiet]
+
+Flags:
+  --n N       packets to select (default 30); fewer available answers are recorded, never padded
+  --store DIR a closed Minerva store copy of the split, used only to read the fixed gold support text
+  --space ID  space id inside the store
+  other flags as in judge export-blind (the key file must already exist)
+
+Selects the sample before any label exists: metadata-only strata (cell, category, answerability,
+abstained), greedy toward the least represented value, ties by the keyed blind id; no verdict,
+winner or cost is used. Writes <out>/o2-packets.jsonl (0444): each packet is a blind packet plus
+the fixed gold support text of its question (never taken from the answer's citations), and
+<out>/private/O2-SAMPLE.json and JUDGE-PLAN.json (0400). Nothing is overwritten.
+Output (stdout, JSON): packets, requested, available, sample id, judge plan id.
+Example:
+  minerva-g3 o2 export --root ./g3 --split cal --freeze-sha "$SHA" --run ./run --judge-profile haiku-cli.json \
+    --key-file ./private/blind.key --store ./stores/raw --space g3 --n 30 --out ./out/o2
 `

@@ -154,7 +154,7 @@ func WriteSuite(t testing.TB, o SuiteOpts) Suite {
 		origCands = append(origCands, orig)
 		groups := []any{[]any{map[string]any{"alias": "p1/c01.m0001.p0", "event_id": "evt_x", "revision": 1, "part_index": 0, "utf8_start": 0, "utf8_end": 4, "part_sha256": sha([]byte("p")), "quote_sha256": sha([]byte("q"))}}}
 		if it.Support != nil {
-			groups = nil
+			groups = []any{}
 			for _, grp := range it.Support {
 				var spans []any
 				for _, sp := range grp {

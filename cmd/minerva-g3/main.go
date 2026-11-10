@@ -50,6 +50,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}{
 		"index": {indexHelp, cmdIndex}, "retrieve": {retrieveHelp, cmdRetrieve},
 		"preflight": {preflightHelp, cmdPreflight}, "plan": {planHelp, cmdPlan},
+		"answer": {answerHelp, cmdAnswer}, "judge": {judgeHelp, cmdJudge}, "o2": {o2Help, cmdO2},
 	}
 	c, ok := cmds[args[0]]
 	if !ok {
