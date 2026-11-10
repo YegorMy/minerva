@@ -38,20 +38,15 @@ func TestJ2PolicyChangeKeepsBlindIdsAndTheO2SampleAndMovesTheJudgePlan(t *testin
 			t.Errorf("link %d: blind id, task, answer or gold changed", i)
 		}
 	}
-	// the temporal packets render another rubric row, so their hashes move; the others do not
-	moved, same := 0, 0
-	for i := range ps1 {
-		if v1.Links[i].PacketSHA != v2.Links[i].PacketSHA {
-			moved++
-			if ps1[i].Rubric == ps2[i].Rubric {
-				t.Errorf("packet %d hash moved but its rubric did not", i)
-			}
-		} else {
-			same++
+	// the temporal packets render the v2 row (so their hashes differ from a v1 build); the others do not
+	temporal := 0
+	for i := range ps2 {
+		if ps2[i].Rubric == temporalV2 {
+			temporal++
 		}
 	}
-	if moved == 0 || same == 0 {
-		t.Errorf("packet hashes: %d moved, %d same", moved, same)
+	if temporal == 0 {
+		t.Error("no temporal packet renders the v2 row")
 	}
 	pol := judge.O2Policy{N: 8}
 	s1, err1 := judge.SelectO2(v1, w.meta(v1), pol, key)

@@ -19,19 +19,108 @@ import (
 const (
 	SyntheticScope = "g3-cal-judge-synth"
 	SyntheticStage = "judge-synthetic"
-	// SyntheticCallsCap: two judge versions (the original and one amendment) x 10 cases x 3 attempts.
+	// SyntheticCallsCap bounds every attempt of every judge version in the scope (the original and
+	// one amendment, whatever their case sets): per-call admission refuses the 61st.
 	SyntheticCallsCap = 60
 )
 
-const syntheticKind = "judge-synth"
+const (
+	syntheticKind = "judge-synth"
+	// bindingKind marks the immutable JudgeID -> CasesSHA row of a version; it is not work.
+	bindingKind = "judge-synth-cases"
+	// legacySyntheticCasesSHA is the CasesSHA of the v1 case set. The scope's parent, and with it
+	// the RunSpec and the allocation of the first synthetic run, was derived from it; it stays
+	// the family anchor for every later case set, so nothing is migrated.
+	legacySyntheticCasesSHA = "e6d1318baef57007a0f61b5de2aa3799b56fefb02b4f0ea3e4133be52bcd216d"
+)
 
 // SyntheticCasesSHA identifies the pre-written case set.
 func SyntheticCasesSHA() ident.SHA256 { return ident.HashBytes(syntheticBytes) }
 
-// syntheticParent is the fixed parent of the scope: every judge version shares it.
+// syntheticParent is the fixed parent of the scope: every judge version and every case set
+// shares it. It is anchored on the legacy v1 case set, not on the active one.
 func syntheticParent() ident.SHA256 {
-	h, _ := ident.HashArray("g3-judge-synth/1", string(SyntheticCasesSHA()))
+	h, _ := ident.HashArray("g3-judge-synth/1", legacySyntheticCasesSHA)
 	return h
+}
+
+// checkCaseBinding compares the case set this binary would run for jid with the one the scope
+// recorded for that judge. A version marker without a binding row is a legacy (v1) version,
+// bound to the legacy case set; a binding without its marker, or any other inconsistency, is
+// refused. It returns whether the binding row has to be written with the marker.
+func checkCaseBinding(existing []rundb.TaskRow, jid ident.SHA256) (writeBinding bool, err error) {
+	marker, bound := "judge-version/"+string(jid), "judge-cases/"+string(jid)
+	var m, b *rundb.TaskRow
+	for i := range existing {
+		switch existing[i].TaskID {
+		case marker:
+			m = &existing[i]
+		case bound:
+			b = &existing[i]
+		}
+	}
+	const differs = "synthetic case set differs from the one recorded for this judge"
+	switch {
+	case m == nil && b == nil:
+		return true, nil
+	case m == nil:
+		return false, ident.Fail(ident.CodeIdentityDrift, "synthetic case binding without its judge version")
+	case m.Kind != versionKind || m.RequestSHA != jid:
+		return false, ident.Fail(ident.CodeIdentityDrift, "synthetic judge version row")
+	case b == nil: // a legacy version: it ran the v1 case set
+		if SyntheticCasesSHA() != ident.SHA256(legacySyntheticCasesSHA) {
+			return false, ident.Fail(ident.CodeIdentityDrift, differs)
+		}
+		return false, nil
+	case b.Kind != bindingKind || b.Scope != SyntheticScope || b.QID != "-" || b.State != rundb.StateUnrun:
+		return false, ident.Fail(ident.CodeIdentityDrift, "synthetic case binding row")
+	case b.RequestSHA != SyntheticCasesSHA():
+		return false, ident.Fail(ident.CodeIdentityDrift, differs)
+	}
+	return true, nil
+}
+
+// remainingAttempts is how many more attempts the active case set may still be admitted for,
+// by the same rules Admit applies: an unrun or budget-blocked case has what is left of
+// MaxAttempts, a failed or unparsed case only while its last error is on the retry list, and a
+// finished, exhausted, unknown or running case none.
+func remainingAttempts(d *rundb.DB, ws []work, existing []rundb.TaskRow) (int, error) {
+	byID := map[string]rundb.TaskRow{}
+	for _, t := range existing {
+		byID[t.TaskID] = t
+	}
+	total := 0
+	for _, w := range ws {
+		t, ok := byID[w.key]
+		if !ok {
+			total += MaxAttempts
+			continue
+		}
+		atts, err := d.Attempts(w.key)
+		if err != nil {
+			return 0, err
+		}
+		dispatched, lastCode := 0, ""
+		for _, a := range atts {
+			if a.Status != rundb.StatusCancelled {
+				dispatched++
+			}
+			lastCode = a.ErrorCode
+		}
+		left := MaxAttempts - dispatched
+		if left < 0 {
+			left = 0
+		}
+		switch t.State {
+		case rundb.StateUnrun, rundb.StateBudgetBlocked:
+			total += left
+		case rundb.StateFailed, rundb.StateProtocolError:
+			if retryable(lastCode) {
+				total += left
+			}
+		}
+	}
+	return total, nil
 }
 
 func isAnthropicSettings(settings []byte) bool {
@@ -114,6 +203,23 @@ func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o
 	if !known && versions >= MaxVersions {
 		return SyntheticResult{}, ident.Fail(ident.CodeUsage, "judge amendment limit reached")
 	}
+	// the case set must be the one this judge id was recorded with, and what is still admissible
+	// must fit the scope cap next to every attempt already recorded; both before the allocation
+	writeBinding, err := checkCaseBinding(existing, jid)
+	if err != nil {
+		return SyntheticResult{}, err
+	}
+	recorded, err := d.Calls(SyntheticScope)
+	if err != nil {
+		return SyntheticResult{}, err
+	}
+	remaining, err := remainingAttempts(d, ws, existing)
+	if err != nil {
+		return SyntheticResult{}, err
+	}
+	if recorded+remaining > SyntheticCallsCap {
+		return SyntheticResult{}, ident.Fail(ident.CodeBudget, "the synthetic calls cap cannot cover the remaining attempts of this case set")
+	}
 	a := st.allocation(plan.AnswerPlanID, root, row.InstanceID)
 	a.Funding = st.ledger(o)
 	if err := d.BindAllocation(a); err != nil {
@@ -126,6 +232,9 @@ func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o
 		return SyntheticResult{}, err
 	}
 	specs := []rundb.TaskSpec{{TaskID: marker, Kind: versionKind, Scope: SyntheticScope, QID: "-", RequestSHA: jid, State: rundb.StateUnrun}}
+	if writeBinding { // a legacy version never gets a binding afterwards
+		specs = append(specs, rundb.TaskSpec{TaskID: "judge-cases/" + string(jid), Kind: bindingKind, Scope: SyntheticScope, QID: "-", RequestSHA: SyntheticCasesSHA(), State: rundb.StateUnrun})
+	}
 	for i, w := range ws {
 		specs = append(specs, rundb.TaskSpec{TaskID: w.key, Kind: syntheticKind, Scope: SyntheticScope, Cell: "synthetic", QID: cases[i].Name,
 			RequestSHA: ident.SHA256(w.fp), State: rundb.StateUnrun})
@@ -225,7 +334,7 @@ func syntheticStage(b runner.Backend, o RunOptions) (JudgePlan, stage, []Synthet
 	if err != nil {
 		return JudgePlan{}, stage{}, nil, err
 	}
-	if 2*MaxAttempts*len(cases) > SyntheticCallsCap {
+	if MaxAttempts*len(cases) > SyntheticCallsCap {
 		return JudgePlan{}, stage{}, nil, ident.Fail(ident.CodeBudget, "the synthetic calls cap is below the case set")
 	}
 	binding, err := BindPricing(b.Profile(), o.PriceTable)

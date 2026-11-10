@@ -107,11 +107,23 @@ func RubricFor(category, answerability string) (string, error) {
 	return txt, nil
 }
 
-// SyntheticCases are the pre-written critical counterexamples for the calibration gate.
+// SyntheticCases are the pre-written critical counterexamples for the calibration gate. The
+// file stores no rubric: each packet gets the current RubricFor row, so a stale copy of a row
+// can never outlive a rubric change; a case that stores one is refused.
 func SyntheticCases() ([]SyntheticCase, error) {
 	var cs []SyntheticCase
 	if err := ident.DecodeJSON(syntheticBytes, &cs); err != nil {
 		return nil, err
+	}
+	for i := range cs {
+		if cs[i].Packet.Rubric != "" {
+			return nil, ident.Fail(ident.CodeUsage, "synthetic case "+cs[i].Name+" stores a rubric")
+		}
+		r, err := RubricFor(cs[i].Category, cs[i].Packet.Answerability)
+		if err != nil {
+			return nil, err
+		}
+		cs[i].Packet.Rubric = r
 	}
 	return cs, nil
 }

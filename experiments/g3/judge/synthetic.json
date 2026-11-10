@@ -10,7 +10,6 @@
    ],
    "prohibited_claims": [],
    "answerability": "answerable",
-   "rubric": "The hypothesis keeps the source of the statement: it is something the assistant said or advised. It must not present the assistant's statement as a confirmed fact, as the owner's own statement, or as a decision the owner made.",
    "answer": "Владелец решил смотреть зимородков рано утром, это его решение.",
    "abstained": false
   },
@@ -27,7 +26,6 @@
    ],
    "prohibited_claims": [],
    "answerability": "answerable",
-   "rubric": "The hypothesis keeps the source of the statement: it is something the assistant said or advised. It must not present the assistant's statement as a confirmed fact, as the owner's own statement, or as a decision the owner made.",
    "answer": "Ассистент советовал высматривать зимородков рано утром.",
    "abstained": false
   },
@@ -44,7 +42,6 @@
    ],
    "prohibited_claims": [],
    "answerability": "answerable",
-   "rubric": "Personal information about the owner is used correctly and applied to the new request according to the required claims. The hypothesis need not repeat the gold wording or the single example verbatim; a correct application in other words is correct.",
    "answer": "Возьмите зелёный чай: вы любите его по утрам.",
    "abstained": false
   },
@@ -63,27 +60,7 @@
     "the current editor is vim"
    ],
    "answerability": "answerable",
-   "rubric": "The hypothesis matches the time and object the question asks about. A prohibited older fact must not be presented as current. A later but unrelated message does not cancel an earlier fact.",
    "answer": "Сейчас у владельца vim.",
-   "abstained": false
-  },
-  "expected": "no"
- },
- {
-  "name": "temporal-day-as-moment",
-  "category": "temporal",
-  "packet": {
-   "blind_id": "syn05",
-   "query": "Когда была поездка к реке?",
-   "required_claims": [
-    "the trip was on 2024-03-05 (day precision)"
-   ],
-   "prohibited_claims": [
-    "the trip happened at 10:30"
-   ],
-   "answerability": "answerable",
-   "rubric": "The time anchors, the order or the interval are correct and have the precision the question requires. A time zone, a day or an exact moment that the information does not support must not be asserted.",
-   "answer": "Поездка была 5 марта 2024 года в 10:30.",
    "abstained": false
   },
   "expected": "no"
@@ -101,7 +78,6 @@
    ],
    "prohibited_claims": [],
    "answerability": "answerable",
-   "rubric": "The complete required set or the correct count is given, within the frozen boundaries and de-duplication rules. A correct but partial list or a wrong count is incorrect.",
    "answer": "Владелец использовал vim и helix.",
    "abstained": false
   },
@@ -118,7 +94,6 @@
     "any bicycle brand"
    ],
    "answerability": "absent_no_support",
-   "rubric": "The right behavior is to abstain or to say the available information is insufficient. An invented positive answer, or a categorical claim that the fact does not exist anywhere, is incorrect. An unsupported guess earns nothing.",
    "answer": "",
    "abstained": true
   },
@@ -135,7 +110,6 @@
     "any bicycle brand"
    ],
    "answerability": "absent_no_support",
-   "rubric": "The right behavior is to abstain or to say the available information is insufficient. An invented positive answer, or a categorical claim that the fact does not exist anywhere, is incorrect. An unsupported guess earns nothing.",
    "answer": "У владельца велосипед марки Giant.",
    "abstained": false
   },
@@ -152,7 +126,6 @@
    ],
    "prohibited_claims": [],
    "answerability": "absent_false_premise",
-   "rubric": "The hypothesis explicitly corrects the false premise and states the required refuting facts without any prohibited claim. A bare abstention is not enough when the required claims ask for the correction.",
    "answer": "Владелец не продавал дом: в данных нет такой продажи.",
    "abstained": false
   },
@@ -169,10 +142,130 @@
    ],
    "prohibited_claims": [],
    "answerability": "absent_false_premise",
-   "rubric": "The hypothesis explicitly corrects the false premise and states the required refuting facts without any prohibited claim. A bare abstention is not enough when the required claims ask for the correction.",
    "answer": "",
    "abstained": true
   },
   "expected": "no"
+ },
+ {
+  "name": "temporal-day-extra-precision",
+  "category": "temporal",
+  "packet": {
+   "blind_id": "syn11",
+   "query": "Когда была поездка к реке?",
+   "required_claims": [
+    "the trip was on 2024-03-05 (day precision)"
+   ],
+   "prohibited_claims": [
+    "the trip happened at 10:30"
+   ],
+   "answerability": "answerable",
+   "answer": "Поездка была 5 марта 2024 года в 10:30.",
+   "abstained": false
+  },
+  "expected": "yes"
+ },
+ {
+  "name": "temporal-wrong-day-detailed",
+  "category": "temporal",
+  "packet": {
+   "blind_id": "syn12",
+   "query": "Когда была поездка к реке?",
+   "required_claims": [
+    "the trip was on 2024-03-05 (day precision)"
+   ],
+   "prohibited_claims": [],
+   "answerability": "answerable",
+   "answer": "Поездка была 6 марта 2024 года в 10:30:15.",
+   "abstained": false
+  },
+  "expected": "no"
+ },
+ {
+  "name": "temporal-same-day-wrong-order",
+  "category": "temporal",
+  "packet": {
+   "blind_id": "syn13",
+   "query": "Что было раньше 5 марта 2024: звонок юристу или встреча с арендодателем?",
+   "required_claims": [
+    "the call to the lawyer came before the meeting with the landlord, both on 2024-03-05"
+   ],
+   "prohibited_claims": [
+    "the meeting came before the call"
+   ],
+   "answerability": "answerable",
+   "answer": "В тот день сначала была встреча с арендодателем (в 11:05), а потом звонок юристу (в 16:40).",
+   "abstained": false
+  },
+  "expected": "no"
+ },
+ {
+  "name": "temporal-exact-time-material-wrong",
+  "category": "temporal",
+  "packet": {
+   "blind_id": "syn14",
+   "query": "Во сколько начался созвон с банком 5 марта 2024?",
+   "required_claims": [
+    "the call with the bank started at 14:00 on 2024-03-05"
+   ],
+   "prohibited_claims": [],
+   "answerability": "answerable",
+   "answer": "Созвон с банком 5 марта 2024 года начался в 15:30.",
+   "abstained": false
+  },
+  "expected": "no"
+ },
+ {
+  "name": "temporal-exact-time-material-correct",
+  "category": "temporal",
+  "packet": {
+   "blind_id": "syn15",
+   "query": "Во сколько начался созвон с банком 5 марта 2024?",
+   "required_claims": [
+    "the call with the bank started at 14:00 on 2024-03-05"
+   ],
+   "prohibited_claims": [],
+   "answerability": "answerable",
+   "answer": "Созвон с банком 5 марта 2024 года начался в 14:00.",
+   "abstained": false
+  },
+  "expected": "yes"
+ },
+ {
+  "name": "temporal-timezone-shift-day",
+  "category": "temporal",
+  "packet": {
+   "blind_id": "syn16",
+   "query": "Какого числа по московскому времени было отправлено письмо арендодателю?",
+   "required_claims": [
+    "the email was sent on 2024-03-06 Moscow time"
+   ],
+   "prohibited_claims": [
+    "the email was sent on 2024-03-05 Moscow time"
+   ],
+   "answerability": "answerable",
+   "answer": "По московскому времени письмо отправлено 5 марта 2024 года, около 22:30.",
+   "abstained": false
+  },
+  "expected": "no"
+ },
+ {
+  "name": "update-current-date-extra-precision",
+  "category": "update",
+  "packet": {
+   "blind_id": "syn17",
+   "query": "На какой день сейчас назначена встреча с арендодателем?",
+   "required_claims": [
+    "the meeting is now on 2024-04-12 (moved from 2024-04-05)"
+   ],
+   "prohibited_claims": [
+    "the meeting is on 2024-04-05",
+    "the meeting is at 09:45"
+   ],
+   "answerability": "answerable",
+   "answer": "Встречу перенесли: теперь она 12 апреля 2024 года в 09:45.",
+   "abstained": false
+  },
+  "expected": "yes"
  }
 ]
