@@ -39,7 +39,9 @@ func afterSend(status runner.Status, code runner.ErrorCode, detail string, reque
 // outcome maps the transport record of one call to a Completion.
 func (b *Backend) outcome(ctx context.Context, req runner.Request, st *callState, callErr error) runner.Completion {
 	status := int(st.status.Load())
-	unsent := !st.connected.Load() // no connection was ever acquired: nothing can have been written
+	// Unsent is proven only when the request never reached the transport, or an instrumented
+	// transport never acquired a connection. An opaque transport proves nothing.
+	unsent := st.posts.Load() == 0 || (st.instrumented && !st.connected.Load())
 	if status == 0 {
 		switch {
 		case ctx.Err() != nil && unsent:
@@ -105,15 +107,22 @@ func scanBlocks(items []json.RawMessage) blockInfo {
 			bi.badStructure = true
 			continue
 		}
-		str := func(key string) (string, bool) {
-			var s string
-			ok := json.Unmarshal(m[key], &s) == nil
-			return s, ok
+		// str reports the member's string value; ok is false when it is present but not a
+		// JSON string (null included). An absent member reports present=false, ok=true.
+		str := func(key string) (s string, present, ok bool) {
+			raw, has := m[key]
+			if !has {
+				return "", false, true
+			}
+			if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &s) != nil {
+				return "", true, false
+			}
+			return s, true, true
 		}
 		switch {
 		case typ == "text":
-			s, ok := str("text")
-			if !ok {
+			s, present, ok := str("text")
+			if !present || !ok {
 				bi.badStructure = true
 				continue
 			}
@@ -122,11 +131,25 @@ func scanBlocks(items []json.RawMessage) blockInfo {
 				bi.visibleText = true
 			}
 		case typ == "thinking":
-			if s, _ := str("thinking"); s != "" {
+			s, _, ok := str("thinking")
+			if !ok {
+				bi.badStructure = true
+				continue
+			}
+			if _, _, ok := str("signature"); !ok {
+				bi.badStructure = true
+				continue
+			}
+			if s != "" {
 				bi.visibleText = true // dropped from the payload, but proof that output existed
 			}
 		case typ == "redacted_thinking":
-			if s, _ := str("data"); s != "" {
+			s, _, ok := str("data")
+			if !ok {
+				bi.badStructure = true
+				continue
+			}
+			if s != "" {
 				bi.visibleText = true
 			}
 		case typ == "fallback":
@@ -143,16 +166,20 @@ func scanBlocks(items []json.RawMessage) blockInfo {
 // classify turns the raw 2xx body into a Completion (see the outcome table in the package doc).
 func (b *Backend) classify(raw []byte, req runner.Request) runner.Completion {
 	one := count(1)
+	var pu parsedUsage
 	malformed := func(detail string) runner.Completion {
-		return fail(runner.CodeMalformedResponse, detail, runner.Usage{ProviderRequests: one, Billing: basis(runner.BillingUncertain, runner.EvidenceUsageIncomplete)})
+		u := pu.usage
+		u.ProviderRequests, u.Billing = one, basis(runner.BillingUncertain, runner.EvidenceUsageIncomplete)
+		return fail(runner.CodeMalformedResponse, detail, u)
 	}
 	if runner.ValidateStrictJSON(raw, 32) != nil {
-		return malformed("response is not strict JSON")
+		return malformed("response is not strict JSON") // ambiguous or incomplete JSON: nothing is salvaged
 	}
 	var top map[string]json.RawMessage
 	if json.Unmarshal(raw, &top) != nil || top == nil {
 		return malformed("response is not a message object")
 	}
+	pu = parseUsage(top["usage"]) // independent counters survive a bad envelope
 	var typ, role, returned string
 	json.Unmarshal(top["type"], &typ)
 	json.Unmarshal(top["role"], &role)
@@ -163,12 +190,9 @@ func (b *Backend) classify(raw []byte, req runner.Request) runner.Completion {
 	}
 	var stop string
 	hasStop := json.Unmarshal(top["stop_reason"], &stop) == nil && stop != ""
-	pu := parseUsage(top["usage"])
 	bi := scanBlocks(items)
 	if bi.badStructure {
-		u := pu.usage
-		u.ProviderRequests, u.Billing = one, basis(runner.BillingUncertain, runner.EvidenceUsageIncomplete)
-		return fail(runner.CodeMalformedResponse, "malformed content block", u)
+		return malformed("malformed content block")
 	}
 
 	c := runner.Completion{ActualModel: safeModelID(returned), Usage: pu.usage}
