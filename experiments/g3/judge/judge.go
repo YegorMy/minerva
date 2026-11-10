@@ -200,7 +200,7 @@ func ParseFull(raw []byte) (Parsed, *ParseError) {
 	switch {
 	case !ok:
 		p.ExplanationDefect = "missing"
-	case json.Unmarshal(eraw, &p.Explanation) != nil:
+	case bytes.Equal(bytes.TrimSpace(eraw), []byte("null")) || json.Unmarshal(eraw, &p.Explanation) != nil:
 		p.Explanation, p.ExplanationDefect = "", "not_string"
 	case utf8.RuneCountInString(p.Explanation) > MaxExplanationRune:
 		p.Explanation, p.ExplanationDefect = string([]rune(p.Explanation)[:MaxExplanationRune]), "too_long"

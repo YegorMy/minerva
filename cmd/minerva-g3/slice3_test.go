@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"aluna/minerva/experiments/g3/g3fx"
@@ -296,5 +295,4 @@ func TestG14Slice3FakeEndToEndThroughCompareAndSettle(t *testing.T) {
 	if _, _, err := exec(append([]string{"answer", "resume"}, runArgs...)...); err == nil || len(rec.inputs) != acalls {
 		t.Fatalf("answer resume after settle: %v", err)
 	}
-	var _ atomic.Int32
 }
