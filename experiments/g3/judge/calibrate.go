@@ -88,6 +88,20 @@ type Calibration struct {
 	BySlice           map[string]Counts `json:"by_slice"`
 	Gate              GateResult        `json:"gate"`
 	RubricDisposition []RubricDefect    `json:"rubric_disposition"`
+	// FPCoverage is set for a policy v2 sample only: how far the sample tested false positives on
+	// non-abstained, non-empty answers. nil (and absent from the JSON) for the legacy policy.
+	FPCoverage *FPCoverage `json:"fp_coverage,omitempty"`
+}
+
+// FPCoverage reports false-positive coverage separately from the gate. Tested is true only when
+// at least one substantive entry has an owner "no" and a current judge verdict yes|no.
+type FPCoverage struct {
+	Substantive int    `json:"substantive"` // sealed entries that are non-abstained and non-empty
+	Decisive    int    `json:"decisive"`    // valid yes/no owner labels on those
+	HumanNo     int    `json:"human_no"`    // valid owner "no" labels on those
+	FP          int    `json:"fp"`          // judge yes where the owner said no, over the usable pairs
+	Tested      bool   `json:"tested"`
+	Note        string `json:"note"` // "FP on substantive errors not tested" when !Tested; never "FP rate 0"
 }
 
 // CalibrationInput gathers everything Calibrate needs. Meta supplies the metadata-only slices.

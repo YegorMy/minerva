@@ -47,9 +47,54 @@ type SuiteOpts struct {
 	Items         []Item
 	Conversations []string // scope conversations (store conversation ids) listed by the alias map
 
+	// Packs, when non-empty, replaces Conversations and the single pack p1: every pack is written
+	// (alias-map, source.md), listed by the scope file and by the freeze.
+	Packs []PackOpts
+	// SplitManifestSHA, when set, is written as inputs.split_manifest_sha256 of the freeze.
+	SplitManifestSHA string
+
 	EditSuite  func(lines [][]byte) [][]byte
 	EditFreeze func(m map[string]any)
 	Tamper     map[string]func([]byte) []byte // relative path -> byte rewrite after writing
+}
+
+// PackOpts is one pack of a multi-pack scope.
+type PackOpts struct {
+	ID            string
+	Conversations map[string]string // local alias "cNN" -> canonical conversation id
+	// Refs, when non-nil, becomes the alias-map "aliases" member: key "<ID>/cNN.mMMMM.pK" -> raw
+	// canonical ref object (see Ref). nil omits the member; an empty non-nil map writes {}.
+	Refs map[string]map[string]any
+}
+
+// Ref builds a well-formed canonical ref object; a test deletes keys to make it malformed.
+func Ref(conversation, event string, revision int64, part int, partSHA string, utf8Bytes int) map[string]any {
+	return map[string]any{"conversation_id": conversation, "event_id": event, "revision": revision, "part_index": part,
+		"part_sha256": partSHA, "utf8_bytes": utf8Bytes}
+}
+
+// PartSHA is the sha256 hex of a part text, for building refs.
+func PartSHA(text string) string { return sha([]byte(text)) }
+
+// WriteSplitManifest writes a split manifest ({"families":[{"split","conversation_ids"}]}) and
+// returns its path and sha256.
+func WriteSplitManifest(t testing.TB, bySplit map[string][]string) (string, string) {
+	t.Helper()
+	var fams []any
+	var names []string
+	for s := range bySplit {
+		names = append(names, s)
+	}
+	sort.Strings(names)
+	for _, s := range names {
+		fams = append(fams, map[string]any{"split": s, "conversation_ids": bySplit[s]})
+	}
+	b := line(map[string]any{"families": fams})
+	p := filepath.Join(t.TempDir(), "split-manifest.json")
+	if err := os.WriteFile(p, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p, sha(b)
 }
 
 // Suite is a written synthetic chain.
@@ -123,8 +168,24 @@ func WriteSuite(t testing.TB, o SuiteOpts) Suite {
 	am := line(map[string]any{"pack_id": "p1", "conversations": conv})
 	write(t, root, "private/packs-v2/p1/alias-map.json", am)
 	write(t, root, "private/packs-v2/p1/source.md", []byte("source"))
-	scope := line(map[string]any{"schema": "g3-scope/2", "split": o.Split, "packs": []any{
-		map[string]any{"pack_id": "p1", "source_md_sha256": sha([]byte("source")), "alias_map_sha256": sha(am)}}})
+	scopePacks := []any{map[string]any{"pack_id": "p1", "source_md_sha256": sha([]byte("source")), "alias_map_sha256": sha(am)}}
+	freezePacks := map[string]any{"p1": map[string]any{"alias_map_sha256": sha(am), "source_md_sha256": sha([]byte("source"))}}
+	if len(o.Packs) > 0 {
+		scopePacks, freezePacks = nil, map[string]any{}
+		for _, p := range o.Packs {
+			doc := map[string]any{"schema": "g3-alias-map/2", "pack_id": p.ID, "conversations": p.Conversations}
+			if p.Refs != nil {
+				doc["aliases"] = p.Refs
+			}
+			pam := line(doc)
+			src := []byte("source-" + p.ID)
+			write(t, root, "private/packs-v2/"+p.ID+"/alias-map.json", pam)
+			write(t, root, "private/packs-v2/"+p.ID+"/source.md", src)
+			scopePacks = append(scopePacks, map[string]any{"pack_id": p.ID, "source_md_sha256": sha(src), "alias_map_sha256": sha(pam)})
+			freezePacks[p.ID] = map[string]any{"alias_map_sha256": sha(pam), "source_md_sha256": sha(src)}
+		}
+	}
+	scope := line(map[string]any{"schema": "g3-scope/2", "split": o.Split, "packs": scopePacks})
 	write(t, root, "private/packs-v2/"+o.Split+"-scope.json", scope)
 	scopeSHA := sha(scope)
 
@@ -210,11 +271,14 @@ func WriteSuite(t testing.TB, o SuiteOpts) Suite {
 
 	freeze := map[string]any{"schema": "g3-data-freeze/1",
 		"inputs": map[string]any{"splits": map[string]any{o.Split: map[string]any{"scope_file_sha256": scopeSHA,
-			"packs": map[string]any{"p1": map[string]any{"alias_map_sha256": sha(am), "source_md_sha256": sha([]byte("source"))}}}}},
+			"packs": freezePacks}}},
 		"splits": map[string]any{o.Split: map[string]any{
 			"final_c": map[string]any{"attempt_id": "C-fin", "suite_sha256": sha(suite), "suite_lines": len(suiteLines)},
 			"kept":    map[string]any{"total": len(suiteLines)},
 			"chain":   chain}}}
+	if o.SplitManifestSHA != "" {
+		freeze["inputs"].(map[string]any)["split_manifest_sha256"] = o.SplitManifestSHA
+	}
 	if o.EditFreeze != nil {
 		o.EditFreeze(freeze)
 	}

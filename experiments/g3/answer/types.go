@@ -39,7 +39,10 @@ const DefaultStageCapPico = 3_000_000_000_000
 // DefaultBudgetScope and DefaultStage name the answer allocation.
 const (
 	DefaultBudgetScope = "g3-cal-answer"
-	DefaultStage       = "answer"
+	// EvalBudgetScope is the answer allocation of the eval run (a second allocation under the cal
+	// scope in one ledger would be a different binding of the same scope and stage).
+	EvalBudgetScope = "g3-eval-answer"
+	DefaultStage    = "answer"
 )
 
 // Output is the g3-answer/1 envelope.

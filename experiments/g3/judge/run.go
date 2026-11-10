@@ -866,3 +866,8 @@ func Validate(plan JudgePlan, b runner.Backend, o RunOptions) error {
 	_, err := resolveStage(plan, b, o)
 	return err
 }
+
+// PlanCallsCap reads the calls cap of the judge scope of a plan; read-only. (types only)
+func PlanCallsCap(runDir string, plan JudgePlan) (int, error) {
+	return 0, ident.Fail(ident.CodeUsage, "not implemented")
+}

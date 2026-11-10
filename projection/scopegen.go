@@ -152,3 +152,9 @@ func GenerateScopes(ctx context.Context, req ScopeRequest) (ScopeReport, error) 
 	}
 	return rep, nil
 }
+
+// SplitScopes is the pure half of GenerateScopes: the conversation ids of every split of a split
+// manifest, after the duplicate and disjointness checks, and the manifest sha256. (types only)
+func SplitScopes(manifest []byte) (bySplit map[string][]string, manifestSHA256 string, err error) {
+	return nil, "", refuse("not implemented")
+}

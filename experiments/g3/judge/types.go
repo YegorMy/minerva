@@ -21,6 +21,9 @@ const (
 	// BudgetScope is shared by every judge version of the cal run: one calls cap of 705.
 	BudgetScope = "g3-cal-judge"
 	CallsCap    = 705
+	// EvalScope is the judge scope of the eval run: its calls cap is sealed from the number of
+	// scheduled tasks of the frozen answer plan (JudgePlan.Scheduled), not a constant.
+	EvalScope   = "g3-eval-judge"
 	MaxAttempts = 3
 
 	// ReferenceScope is the separate scope of a reference judge (the Sonnet secondary
@@ -91,6 +94,10 @@ type JudgePlan struct {
 	Links                     []PacketLink
 	JudgeTaskIDs              []string
 	O2                        O2SampleManifest
+	// Scheduled is set for an eval plan only: the number of scheduled tasks of the frozen answer
+	// plan, from which the sealed calls cap of EvalScope is derived (3 attempts each). It is 0 and
+	// absent from the JSON of every cal, reference and synthetic plan.
+	Scheduled int `json:",omitempty"`
 }
 
 // SampleEntry is one selected O2 packet.
@@ -105,16 +112,48 @@ type O2SampleManifest struct {
 	SampleID, AnswerPlanID, PolicySHA, SeedCommitment ident.SHA256
 	Requested, Available                              int
 	Selected                                          []SampleEntry
+	// Policy v2 only (all omitted for the legacy policy, whose JSON and sample id are unchanged):
+	PolicyVersion int           `json:",omitempty"`
+	PerCell       int           `json:",omitempty"`
+	CoreTarget    int           `json:",omitempty"` // sum of the per-cell core quotas
+	Cells         []O2CellQuota `json:",omitempty"`
+}
+
+// O2CellQuota is the explicit account of one cell of a v2 sample. Shortages are recorded, never padded.
+type O2CellQuota struct {
+	Cell                     string
+	Requested, CoreRequested int
+	Eligible, EligibleCore   int // pool sizes of the cell in the plan (counts only)
+	Selected                 int // every packet picked in the cell
+	SelectedCore             int // FINAL: every picked non-abstained non-empty packet, stage A and stage B
+	Shortage                 int // Requested - Selected
+}
+
+// CoreShortfall is how many of the requested core positions the final sample could not fill.
+func (q O2CellQuota) CoreShortfall() int {
+	if d := q.CoreRequested - q.SelectedCore; d > 0 {
+		return d
+	}
+	return 0
 }
 
 // StratumMeta is the metadata-only stratification input (never a verdict or a winner).
 type StratumMeta struct {
 	Cell, Category, Answerability string
 	Abstained                     bool
+	Empty                         bool // strings.TrimSpace(answer) == "": structural, derived from the stored answer text; policy v2 only
 }
 
-// O2Policy is the pinned selection policy.
-type O2Policy struct{ N int }
+// O2Policy is the pinned selection policy. Version 0 or 1 is the legacy greedy policy (N only).
+// Version 2 gives every listed cell PerCell positions, the first Core of them from non-abstained
+// non-empty answers; N is then derived (PerCell*len(Cells)) and must be 0 or equal to it.
+type O2Policy struct {
+	N       int
+	Version int
+	Cells   []string
+	PerCell int
+	Core    int
+}
 
 // ParseError says why a judge output is unparsed. It never carries output text.
 type ParseError struct{ Reason string }

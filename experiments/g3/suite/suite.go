@@ -99,3 +99,13 @@ func (l *Loaded) SourceScope() question.ScopeBinding { return l.scope }
 func Open(ctx context.Context, root, split string, freezeSHA ident.SHA256) (*Loaded, error) {
 	return OpenWith(ctx, root, split, freezeSHA, DefaultLayout(split))
 }
+
+// FreezeSplitManifestSHA is inputs.split_manifest_sha256 of the data freeze. (types only)
+func FreezeSplitManifestSHA(root string, freezeSHA ident.SHA256) (ident.SHA256, error) {
+	return "", ident.Fail(ident.CodeUsage, "not implemented")
+}
+
+// CheckAgainstSplitIDs requires the source scope to equal ids as sorted sets. (types only)
+func (l *Loaded) CheckAgainstSplitIDs(ids []string) error {
+	return ident.Fail(ident.CodeUsage, "not implemented")
+}
