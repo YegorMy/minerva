@@ -358,14 +358,22 @@ func cmdRetrieve(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		Reasons   map[string]int `json:"reasons"`
 		Delivered int            `json:"delivered_items"`
 	}{cellName(k), want.ID(), p.ID(), len(qs), 0, 0, map[string]int{}, map[string]int{}, 0}
+	if err := os.MkdirAll(f.runDir, artifact.DirMode); err != nil {
+		return errors.New("cannot create run directory")
+	}
 	for i, q := range qs {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		taskID := cellName(k) + "/" + string(q.ID)
 		c, err := retrieve.Retrieve(ctx, svc, p, b, want, k, q)
 		if err != nil {
 			var re *retrieve.RetrievalError
 			if !errors.As(err, &re) {
+				return err
+			}
+			fail := retrieve.RetrievalFailure{TaskID: taskID, Question: q.ID, QuerySHA: ident.HashBytes([]byte(q.Query)), PolicyID: p.ID(), StoreID: want.ID(), Code: re.Code, Route: re.Route}
+			if err := retrieve.SaveFailure(f.runDir, fail); err != nil {
 				return err
 			}
 			sum.Failed++
@@ -376,7 +384,7 @@ func cmdRetrieve(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		if err != nil {
 			return err
 		}
-		rec := retrieve.RetrievalRecord{TaskID: cellName(k) + "/" + string(q.ID), Question: q.ID, QuerySHA: ident.HashBytes([]byte(q.Query)), PolicyID: p.ID(), StoreID: want.ID()}
+		rec := retrieve.RetrievalRecord{TaskID: taskID, Question: q.ID, QuerySHA: ident.HashBytes([]byte(q.Query)), PolicyID: p.ID(), StoreID: want.ID()}
 		if err := retrieve.SaveRecord(f.runDir, pc, rec); err != nil {
 			return err
 		}

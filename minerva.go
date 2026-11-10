@@ -299,6 +299,16 @@ func (s *Service) Remember(ctx context.Context, auth model.Auth, w model.BeliefW
 	return s.beliefs.Remember(ctx, auth, w)
 }
 
+// MemoryWatermarks returns the current monotonic memory and control counters of space, so a
+// caller can tell whether canonical memory moved since an index generation was built.
+func (s *Service) MemoryWatermarks(ctx context.Context, auth model.Auth, space string) (memory, control int64, err error) {
+	src, ok := s.reader.(storage.BeliefIndexSource)
+	if !ok {
+		return 0, 0, fmt.Errorf("memory watermarks unavailable: %w", model.ErrInvalid)
+	}
+	return src.MemoryWatermarks(ctx, auth, space)
+}
+
 // Revise stores an immutable correction and its writes atomically (policy MemoryWrite).
 func (s *Service) Revise(ctx context.Context, auth model.Auth, r model.ReviseRequest) (model.CorrectionReceipt, error) {
 	if s.beliefs == nil {

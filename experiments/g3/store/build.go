@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"strconv"
+	"time"
 
 	"aluna/minerva"
 	"aluna/minerva/experiments/g3/ident"
@@ -16,7 +18,7 @@ func (s StoreIndexIdentity) ID() ident.SHA256 {
 	if s.Belief != nil {
 		bel = s.Belief.ID + "|" + string(s.Belief.ManifestSHA)
 	}
-	h, _ := ident.HashArray("g3-store-index/1", s.Split, string(s.Cell.Arm), string(s.Cell.Extractor), string(s.SnapshotSHA), string(s.LogicalSourceSHA), string(s.ScopeSHA),
+	h, _ := ident.HashArray("g3-store-index/1", s.Split, string(s.Cell.Arm), string(s.Cell.Extractor), string(s.SnapshotSHA), string(s.LogicalSourceSHA), string(s.ScopeSHA), string(s.RuntimeSHA),
 		s.ExtractionConfigID, s.ExtractionJobID, string(s.ExtractionReportSHA), i64(s.CorpusWM), i64(s.ControlWM), i64(s.MemoryWM),
 		s.Evidence.ID, string(s.Evidence.ManifestSHA), bel, strconv.Itoa(s.Holes), strconv.FormatBool(s.PlanUnknown))
 	return h
@@ -52,9 +54,25 @@ func genPin(m model.GenerationManifest) GenerationPin {
 	return GenerationPin{ID: m.ID, ManifestSHA: h}
 }
 
+// runtimeSHA hashes the exact runtime pins: embedding and reranker profile ids and settings
+// bytes, and the search profile.
+func runtimeSHA(b StoreBinding) ident.SHA256 {
+	sp, _ := json.Marshal(b.Search)
+	h, _ := ident.HashArray("g3-runtime/1", b.Embedding.ID, string(b.Embedding.SettingsSHA), b.Reranker.ID, string(b.Reranker.SettingsSHA), string(sp))
+	return h
+}
+
+func eventTime(t *time.Time) string {
+	if t == nil {
+		return "unknown"
+	}
+	return "instant:" + strconv.FormatInt(t.UTC().UnixNano(), 10)
+}
+
 type observation struct {
 	logical          ident.SHA256
 	corpus, control  int64
+	memory           int64
 	events           int
 	conversationsSet []string
 }
@@ -85,6 +103,7 @@ func observe(ctx context.Context, svc Service, b StoreBinding) (observation, err
 				return observation{}, ident.Fail(ident.CodeUnreadable, "source event")
 			}
 			conv[ev.ConversationID] = true
+			parts = append(parts, "event|"+ev.Role+"|"+ev.Kind+"|"+eventTime(ev.OccurredAt))
 		}
 	}
 	got := make([]string, 0, len(conv))
@@ -102,12 +121,18 @@ func observe(ctx context.Context, svc Service, b StoreBinding) (observation, err
 			return observation{}, ident.Fail(ident.CodeScopeMismatch, "sources")
 		}
 	}
-	logical, err := ident.HashArray("g3-logical-source/1", parts...)
+	logical, err := ident.HashArray("g3-logical-source/2", parts...)
 	if err != nil {
 		return observation{}, err
 	}
-	return observation{logical: logical, corpus: m.CorpusWatermark, control: m.ControlWatermark, events: len(seen), conversationsSet: got}, nil
+	mem, _, err := svc.MemoryWatermarks(ctx, b.Auth, b.SpaceID)
+	if err != nil {
+		return observation{}, ident.Fail(ident.CodeUnreadable, "memory watermark")
+	}
+	return observation{logical: logical, corpus: m.CorpusWatermark, control: m.ControlWatermark, memory: mem, events: len(seen), conversationsSet: got}, nil
 }
+
+func beliefKind(k model.GenerationKind) bool { return k == model.GenerationBeliefVector }
 
 func needsEvidence(k CellKey) bool { return k.Arm == ArmRaw || k.Arm == ArmHybrid }
 func needsBeliefs(k CellKey) bool  { return k.Arm == ArmMemory || k.Arm == ArmHybrid }
@@ -140,7 +165,7 @@ func Build(ctx context.Context, svc Service, b StoreBinding, k CellKey) (StoreIn
 	if err != nil {
 		return StoreIndexIdentity{}, err
 	}
-	id := StoreIndexIdentity{Split: b.Scope.Split, Cell: k, SnapshotSHA: b.SnapshotSHA, LogicalSourceSHA: obs.logical, ScopeSHA: b.Scope.ScopeSHA,
+	id := StoreIndexIdentity{Split: b.Scope.Split, Cell: k, SnapshotSHA: b.SnapshotSHA, LogicalSourceSHA: obs.logical, ScopeSHA: b.Scope.ScopeSHA, RuntimeSHA: runtimeSHA(b),
 		CorpusWM: obs.corpus, ControlWM: obs.control, ExtractionConfigID: b.Extraction.ConfigID, ExtractionJobID: b.Extraction.JobID,
 		ExtractionReportSHA: b.Extraction.ReportSHA, Holes: b.Extraction.Holes, PlanUnknown: b.Extraction.PlanUnknown}
 	if needsEvidence(k) {
@@ -170,7 +195,7 @@ type (
 // of the active one.
 func ensure(ctx context.Context, b StoreBinding, kind model.GenerationKind, obs observation, active activeFn, build buildFn) (model.GenerationManifest, error) {
 	cur, err := active(ctx, b.Auth, b.SpaceID, kind)
-	if err == nil && cur.ID != "" && cur.State == model.GenerationReady && cur.CorpusWatermark == obs.corpus && cur.ControlWatermark == obs.control {
+	if err == nil && cur.ID != "" && cur.State == model.GenerationReady && cur.CorpusWatermark == obs.corpus && cur.ControlWatermark == obs.control && (!beliefKind(kind) || cur.MemoryWatermark == obs.memory) {
 		return cur, nil
 	}
 	g, err := build(ctx, b.Auth, model.BuildRequest{SpaceID: b.SpaceID, Kind: kind, ExpectedActive: cur.ID})
@@ -197,6 +222,9 @@ func Verify(ctx context.Context, svc Service, b StoreBinding, want StoreIndexIde
 	if obs.logical != want.LogicalSourceSHA || obs.corpus != want.CorpusWM || obs.control != want.ControlWM {
 		return drift("source")
 	}
+	if runtimeSHA(b) != want.RuntimeSHA || b.SnapshotSHA != want.SnapshotSHA {
+		return drift("runtime pins")
+	}
 	e := b.Extraction
 	if e.ConfigID != want.ExtractionConfigID || e.JobID != want.ExtractionJobID || e.ReportSHA != want.ExtractionReportSHA || e.Holes != want.Holes || e.PlanUnknown != want.PlanUnknown {
 		return drift("extraction")
@@ -209,7 +237,7 @@ func Verify(ctx context.Context, svc Service, b StoreBinding, want StoreIndexIde
 	}
 	if needsBeliefs(want.Cell) {
 		g, err := svc.ActiveBeliefGeneration(ctx, b.Auth, b.SpaceID, model.GenerationBeliefVector)
-		if err != nil || want.Belief == nil || genPin(g) != *want.Belief || g.MemoryWatermark != want.MemoryWM {
+		if err != nil || want.Belief == nil || genPin(g) != *want.Belief || g.MemoryWatermark != want.MemoryWM || obs.memory != want.MemoryWM {
 			return drift("belief generation")
 		}
 	}

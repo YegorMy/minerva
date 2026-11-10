@@ -99,10 +99,13 @@ type StoreIndexIdentity struct {
 	ExtractionConfigID, ExtractionJobID string
 	ExtractionReportSHA                 ident.SHA256
 	CorpusWM, ControlWM, MemoryWM       int64
-	Evidence                            GenerationPin
-	Belief                              *GenerationPin
-	Holes                               int
-	PlanUnknown                         bool
+	// RuntimeSHA binds the exact embedding/reranker settings and profile pins and the search
+	// profile the indexes were built and are to be queried with.
+	RuntimeSHA  ident.SHA256
+	Evidence    GenerationPin
+	Belief      *GenerationPin
+	Holes       int
+	PlanUnknown bool
 }
 
 // Service is the product API surface the store layer needs; *minerva.Service satisfies it.
@@ -113,6 +116,7 @@ type Service interface {
 	ActiveBeliefGeneration(ctx context.Context, auth model.Auth, space string, kind model.GenerationKind) (model.GenerationManifest, error)
 	PlanEvidenceIndex(ctx context.Context, auth model.Auth, space string, projection model.ProjectionProfile) (model.ChunkManifest, error)
 	OpenSource(ctx context.Context, auth model.Auth, ref model.SourceRef) (model.Event, error)
+	MemoryWatermarks(ctx context.Context, auth model.Auth, space string) (memory, control int64, err error)
 }
 
 var _ Service = (*minerva.Service)(nil)
