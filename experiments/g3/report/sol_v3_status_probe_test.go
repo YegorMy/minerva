@@ -1,13 +1,13 @@
 package report_test
 
 import (
-	"testing"
 	"aluna/minerva/experiments/g3/judge"
+	"testing"
 )
 
 func TestSolV3StatusMustRejectAmbiguousScopes(t *testing.T) {
 	for name, scopes := range map[string][]string{
-		"both rounds": {"g3-cal-judge-synth", "g3-cal-judge-synth-r2"},
+		"both rounds":     {"g3-cal-judge-synth", "g3-cal-judge-synth-r2"},
 		"legacy plus cal": {"g3-cal-judge-synth", "g3-cal-judge"},
 	} {
 		t.Run(name, func(t *testing.T) {

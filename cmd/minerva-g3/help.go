@@ -219,8 +219,9 @@ Flags:
 
 synthetic sends the pre-written G12 critical cases through the real judge (renderer, parser and the
 same metered admission as run: hard reserve per call inside --max-usd and the $100, settle by billing
-certainty) in its own scope g3-cal-judge-synth with its own calls cap (60 = two judge versions x 10
-cases x 3 attempts) and its own allocation in the Anthropic ledger. --run DIR is the run.db directory.
+certainty) in its own scope g3-cal-judge-synth with its own calls cap (the legacy round has a shared cap of 60 calls and
+at most two judge versions; the active case set must fit the attempts still left) and its own
+allocation in the Anthropic ledger. --run DIR is the run.db directory.
 A refusal of a case is a failed case, never a verdict; it is not retried and no case is re-sent after a
 restart: running the same command again replays the finished cases without a request. The result file
 (--out, never overwritten, 0444) is the one calibrate --synthetic reads, bound to the judge id and the
@@ -231,7 +232,8 @@ plumbing only: it makes no semantic claim. Only an anthropic profile is accepted
 other round is temporal-v3: scope g3-cal-judge-synth-r2 with its own calls cap (48 = 16 cases x 3
 attempts), one judge version and its own allocation in the same Anthropic ledger. A run directory
 belongs to the round that created it (resume with the same --round; the other round is refused,
-nothing is written); an unknown round is refused before anything is read or written.
+nothing is written); an unknown round is refused with
+no database or ledger write, no key lookup and no provider call (the profile and price table are read first).
 
 export-blind writes <out>/blind-packets.jsonl (0444) and <out>/private/JUDGE-PLAN.json (0400). A
 blind packet holds exactly: blind_id, query, required_claims, prohibited_claims, answerability,
