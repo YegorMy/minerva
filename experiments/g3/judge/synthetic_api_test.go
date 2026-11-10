@@ -217,3 +217,35 @@ func TestCalibrateRefusesAForeignOrUnboundSyntheticResult(t *testing.T) {
 		t.Errorf("an API judge's result accepted for the CLI judge: %v", err)
 	}
 }
+
+// Decision §4: one amendment at most. The synthetic scope mirrors the judge scope: the original
+// judge and one amendment, a third judge id in the same run dir is refused before any write or call.
+func TestSyntheticMeteredThirdJudgeVersionIsRefused(t *testing.T) {
+	p := haikuProfile()
+	table := priceTable(t, p)
+	f := anthropicFunding(t)
+	dir := t.TempDir()
+	for _, s := range []string{haikuSettings, haikuSettingsReformatted} {
+		if _, err := judge.RunSyntheticMetered(context.Background(), dir, synthBackend(t, nil), apiOpts(t, s, f, 20*usd, table)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, _ := os.ReadFile(f.LedgerPath)
+	b := synthBackend(t, nil)
+	third := haikuSettings + " "
+	_, err := judge.RunSyntheticMetered(context.Background(), dir, b, apiOpts(t, third, f, 20*usd, table))
+	if ident.CodeOf(err) != ident.CodeUsage || b.callCount() != 0 {
+		t.Fatalf("third version: %v (%d calls)", err, b.callCount())
+	}
+	if after, _ := os.ReadFile(f.LedgerPath); string(after) != string(before) {
+		t.Fatal("a refused third version wrote the ledger")
+	}
+	st, _ := judge.SyntheticStatus(dir)
+	if st.Calls != 20 {
+		t.Fatalf("calls %d", st.Calls)
+	}
+	// the two known versions still replay, and a known version is not a new one
+	if _, err := judge.RunSyntheticMetered(context.Background(), dir, synthBackend(t, nil), apiOpts(t, haikuSettings, f, 20*usd, table)); err != nil {
+		t.Fatalf("known version: %v", err)
+	}
+}
