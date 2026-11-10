@@ -76,6 +76,7 @@ func TestHardReserveRefusals(t *testing.T) {
 		"zero output":   {"claude-haiku-5-5", 0},
 		"negative":      {"claude-haiku-5-5", -1},
 		"above cap":     {"claude-haiku-5-5", 1_000_001},
+		"above 128k":    {"claude-sonnet-5-5", 128_001},
 	} {
 		if v, err := HardReservePico(c.model, c.out); !errors.Is(err, model.ErrInvalid) || v != 0 {
 			t.Errorf("%s: %d %v", name, v, err)
@@ -170,6 +171,18 @@ func TestAnthropicEntryRefusals(t *testing.T) {
 	} {
 		if b, err := f(); !errors.Is(err, model.ErrInvalid) || b != nil {
 			t.Errorf("%s: %q %v", name, b, err)
+		}
+	}
+}
+
+// 128000 is the documented per-request output maximum of these models.
+func TestHardReserveOutputMax128k(t *testing.T) {
+	for _, m := range []string{"claude-haiku-5-5", "claude-sonnet-5-5"} {
+		if _, err := HardReservePico(m, 128_000); err != nil {
+			t.Errorf("%s at 128000: %v", m, err)
+		}
+		if _, err := HardReservePico(m, 128_001); !errors.Is(err, model.ErrInvalid) {
+			t.Errorf("%s at 128001: %v", m, err)
 		}
 	}
 }

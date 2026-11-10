@@ -63,6 +63,7 @@ func TestBillingValidate(t *testing.T) {
 		{Certainty: runner.BillingUncertain, Evidence: runner.EvidenceFallbackMarker},
 		{Certainty: runner.BillingUncertain, Evidence: runner.EvidenceUsageIncomplete},
 		{Certainty: runner.BillingUncertain, Evidence: runner.EvidenceInvalidBasis},
+		{Certainty: runner.BillingUncertain, Evidence: runner.EvidenceNonstandardTier},
 		{Certainty: runner.BillingUncertain, Policy: "anthropic-refusal-billing/2026-11-10", Evidence: runner.EvidenceHTTPErrorUnproven},
 	}
 	for _, b := range ok {
@@ -81,6 +82,8 @@ func TestBillingValidate(t *testing.T) {
 		{Certainty: runner.BillingFreeProven, Evidence: runner.EvidenceHTTPErrorUnproven},
 		{Certainty: runner.BillingUncertain, Evidence: runner.EvidenceNoRequest},
 		{Certainty: runner.BillingUncertain, Evidence: runner.EvidenceStopOK},
+		{Certainty: runner.BillingChargeable, Evidence: runner.EvidenceNonstandardTier},
+		{Certainty: runner.BillingFreeProven, Evidence: runner.EvidenceNonstandardTier},
 		{Certainty: runner.BillingUncertain, Policy: string(make([]byte, 300)), Evidence: runner.EvidenceHTTPErrorUnproven},
 	}
 	for _, b := range bad {

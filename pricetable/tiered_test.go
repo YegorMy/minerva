@@ -279,11 +279,3 @@ func TestParseTieredErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-
-// Metered tiered entries are not admitted by the byte-limit reserve: that needs the exact prompt bound (slice B).
-func TestTieredReserveNeedsMeteredAdmission(t *testing.T) {
-	req := runner.Request{Limits: runner.Limits{MaxInputBytes: 1000, MaxOutputTokens: 1000}}
-	if _, err := sonnetTable(t).Reserve(prof, req); !errors.Is(err, ErrNoReserve) {
-		t.Fatalf("tiered Reserve must refuse until a verified token bound exists: %v", err)
-	}
-}

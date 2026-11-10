@@ -24,6 +24,7 @@ const (
 	EvidenceFallbackMarker         = "fallback_marker"
 	EvidenceUsageIncomplete        = "usage_incomplete"
 	EvidenceInvalidBasis           = "invalid_basis"
+	EvidenceNonstandardTier        = "nonstandard_tier"
 )
 
 // BillingBasis is the typed billing statement of one attempt.

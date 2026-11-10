@@ -44,7 +44,7 @@ func TestRequestShapeGolden(t *testing.T) {
 		t.Fatalf("beta header sent: %q", c.Header.Get("Anthropic-Beta"))
 	}
 	m := decodeBody(t, c)
-	allowed := map[string]bool{"model": true, "max_tokens": true, "system": true, "messages": true, "thinking": true, "output_config": true}
+	allowed := map[string]bool{"model": true, "max_tokens": true, "system": true, "messages": true, "thinking": true, "output_config": true, "service_tier": true, "inference_geo": true}
 	for k := range m {
 		if !allowed[k] {
 			t.Errorf("unexpected request member %q", k)
@@ -85,7 +85,7 @@ func TestRequestShapeGolden(t *testing.T) {
 	if !strings.Contains(body, "the input text") || !strings.Contains(body, "Judge the answer.") {
 		t.Fatalf("input/instructions missing from the request")
 	}
-	for _, bad := range []string{"cache_control", "fallbacks", "temperature", "top_p", "top_k", "tools", "stop_sequences", `"stream"`, "service_tier", "speed"} {
+	for _, bad := range []string{"cache_control", "fallbacks", "temperature", "top_p", "top_k", "tools", "stop_sequences", `"stream"`, `"speed"`} {
 		if strings.Contains(body, bad) {
 			t.Errorf("request must not contain %q", bad)
 		}
@@ -198,7 +198,7 @@ func TestProfileIsACopy(t *testing.T) {
 	f := okFake(t)
 	b := newBackend(t, f)
 	p := b.Profile()
-	if p.Kind != "anthropic" || p.Model != "claude-haiku-5-5" || p.APIVersion != "2026-10-21" || p.Thinking != "adaptive-omitted" || p.AdapterVersion != "anthropic/1" {
+	if p.Kind != "anthropic" || p.Model != "claude-haiku-5-5" || p.APIVersion != "2026-10-21" || p.Thinking != "adaptive-omitted" || p.AdapterVersion != "anthropic/2" {
 		t.Fatalf("%+v", p)
 	}
 }
