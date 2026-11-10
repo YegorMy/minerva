@@ -18,8 +18,8 @@ import (
 func TestG14Slice3CommandsAreDocumentedAndReadOnly(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "never-created")
 	want := map[string][]string{
-		"judge":     {"judge run", "judge resume", "judge status", "--ledger", "705", "Example", "Output", "Privacy"},
-		"calibrate": {"--owner-labels", "--synthetic", "--sonnet-labels", "Sonnet", "exploratory", "Example", "Output", "Privacy"},
+		"judge":     {"judge run", "judge resume", "judge status", "--ledger", "705", "Example", "Output", "Privacy", "g3-eval-judge", "scheduled"},
+		"calibrate": {"--owner-labels", "--synthetic", "--sonnet-labels", "Sonnet", "exploratory", "Example", "Output", "Privacy", "fp_coverage"},
 		"compare":   {"--calibration", "--judge-plan", "47", "Example", "Output", "Privacy", "different"},
 		"report":    {"--settle", "--ledger", "idempotent", "Example", "Output", "Privacy", "resume"},
 	}

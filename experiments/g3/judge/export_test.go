@@ -193,3 +193,10 @@ func WithV1PolicyForTest(instr, rubric []byte, fn func()) {
 	defer func() { instructions, rubricBytes = oi, or }()
 	fn()
 }
+
+// ResealPlanForTest recomputes JudgePlanID after a test edited the plan, so that a hand-built
+// plan (an out-of-range Scheduled, a foreign scope) reaches the checks behind the id check.
+func ResealPlanForTest(p JudgePlan) JudgePlan {
+	p.JudgePlanID = planID(p)
+	return p
+}

@@ -50,6 +50,9 @@ type SuiteOpts struct {
 	// Packs, when non-empty, replaces Conversations and the single pack p1: every pack is written
 	// (alias-map, source.md), listed by the scope file and by the freeze.
 	Packs []PackOpts
+	// ScopePackIDs, when set, is the pack list the scope file names (it may repeat or omit packs of
+	// Packs), while the freeze still lists every pack of Packs: a scope/freeze pack-set mismatch.
+	ScopePackIDs []string
 	// SplitManifestSHA, when set, is written as inputs.split_manifest_sha256 of the freeze.
 	SplitManifestSHA string
 
@@ -183,6 +186,16 @@ func WriteSuite(t testing.TB, o SuiteOpts) Suite {
 			write(t, root, "private/packs-v2/"+p.ID+"/source.md", src)
 			scopePacks = append(scopePacks, map[string]any{"pack_id": p.ID, "source_md_sha256": sha(src), "alias_map_sha256": sha(pam)})
 			freezePacks[p.ID] = map[string]any{"alias_map_sha256": sha(pam), "source_md_sha256": sha(src)}
+		}
+	}
+	if len(o.ScopePackIDs) > 0 {
+		byID := map[string]any{}
+		for _, sp := range scopePacks {
+			byID[sp.(map[string]any)["pack_id"].(string)] = sp
+		}
+		scopePacks = nil
+		for _, id := range o.ScopePackIDs {
+			scopePacks = append(scopePacks, byID[id])
 		}
 	}
 	scope := line(map[string]any{"schema": "g3-scope/2", "split": o.Split, "packs": scopePacks})

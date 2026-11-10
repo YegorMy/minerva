@@ -23,7 +23,8 @@ func TestG14AnswerCommandsAreDocumentedAndReadOnly(t *testing.T) {
 	want := map[string][]string{
 		"answer": {"answer plan", "answer seal", "answer run", "answer resume", "answer status", "--profile", "--reserve", "--ledger", "--cap-usd", "PLAN.json", "0444", "never overwritten", "run.db", "Example", "Output", "--allow-hosted", "writes nothing"},
 		"judge":  {"judge export-blind", "--key-file", "--judge-profile", "--out", "Example", "Output", "blind", "Privacy"},
-		"o2":     {"o2 export", "--n", "--store", "--key-file", "Example", "Output", "support"},
+		"o2":     {"o2 export", "--n", "--store", "--key-file", "Example", "Output", "support", "--policy", "--per-cell", "--core-per-cell", "--cells", "cell-quota", "structural"},
+		"scope":  {"scope check", "--split-manifest", "--freeze-sha", "Example", "Output", "Privacy", "writes nothing"},
 	}
 	for name, words := range want {
 		for _, flag := range []string{"-h", "--help"} {
@@ -45,7 +46,7 @@ func TestG14AnswerCommandsAreDocumentedAndReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, w := range []string{"answer", "judge", "o2", "slice 2"} {
+	for _, w := range []string{"answer", "judge", "o2", "slice 2", "scope check"} {
 		if !strings.Contains(root, w) {
 			t.Errorf("root help lacks %q", w)
 		}
