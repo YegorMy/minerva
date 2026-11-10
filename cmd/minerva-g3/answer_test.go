@@ -236,8 +236,10 @@ func TestG14FakeEndToEndAnswerAndBlindExport(t *testing.T) {
 		if err := json.Unmarshal([]byte(l), &m); err != nil || len(m) != 8 {
 			t.Fatalf("packet %q", l)
 		}
+		delete(m, "blind_id") // a random hex id may contain any hex-looking word
+		body, _ := json.Marshal(m)
 		for _, leak := range []string{"hybrid", "terra", "raw", "c001", "citation", "attempt", "task", "run"} {
-			if strings.Contains(strings.ToLower(l), leak) {
+			if strings.Contains(strings.ToLower(string(body)), leak) {
 				t.Fatalf("blind packet leaks %q: %s", leak, l)
 			}
 		}

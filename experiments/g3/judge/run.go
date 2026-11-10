@@ -142,6 +142,11 @@ func verified(plan JudgePlan, ps []BlindPacket, sel map[string]answer.SelectedAn
 	if ident.HashBytes(o.ProfileBytes) != plan.Judge.RunnerProfileSHA {
 		return nil, drift("judge runner profile bytes")
 	}
+	// the identity must be that of the prompt, template, schema, parser, retry policy and rubric
+	// this code actually executes; an older identity is refused, not run with today's code
+	if plan.Judge != DefaultIdentity(o.ProfileBytes) {
+		return nil, drift("judge identity differs from the implementation")
+	}
 	byBlind := map[string]BlindPacket{}
 	for _, p := range ps {
 		byBlind[p.BlindID] = p

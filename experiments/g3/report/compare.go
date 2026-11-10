@@ -1,6 +1,7 @@
 package report
 
 import (
+	"math"
 	"sort"
 
 	"aluna/minerva/experiments/g3/answer"
@@ -11,9 +12,56 @@ import (
 
 func drift(w string) error { return ident.Fail(ident.CodeIdentityDrift, w) }
 
-func calibrated(snap ExecutionSnapshot) bool {
+// calibrated: the gate passed for this final judge on exactly this plan's sealed O2 sample.
+func calibrated(snap ExecutionSnapshot, sample ident.SHA256) bool {
 	c := snap.Calibration
-	return c.Gate.Passed && c.Status == "calibrated" && c.FinalJudge == snap.ExpectedJudgeID && snap.ExpectedJudgeID != ""
+	return c.Gate.Passed && c.Status == "calibrated" && c.FinalJudge == snap.ExpectedJudgeID && snap.ExpectedJudgeID != "" && sample != "" && c.SampleID == sample
+}
+
+// Stage names every cell must have measured for a full cost: extraction (memory and hybrid
+// only), index and retrieval. A missing measurement is unknown, never a known zero.
+const (
+	StageExtraction = "extraction"
+	StageIndex      = "index"
+	StageRetrieval  = "retrieval"
+)
+
+func requiredStages(c store.CellKey) []string {
+	if c.Arm == store.ArmRaw {
+		return []string{StageIndex, StageRetrieval}
+	}
+	return []string{StageExtraction, StageIndex, StageRetrieval}
+}
+
+func addChecked(a, b int64) (int64, bool) {
+	if a < 0 || b < 0 || a > math.MaxInt64-b {
+		return 0, false
+	}
+	return a + b, true
+}
+
+// validateStages refuses malformed accounting before any arithmetic.
+func validateStages(stages []StageCost, cells map[store.CellKey]*CellRow) error {
+	seen := map[string]bool{}
+	for _, s := range stages {
+		switch {
+		case s.ID == "" || s.Stage == "" || len(s.Cells) == 0:
+			return ident.Fail(ident.CodeUsage, "stage cost identity")
+		case seen[s.ID]:
+			return ident.Fail(ident.CodeDuplicateID, "stage cost")
+		case !s.InputSHA.Valid():
+			return ident.Fail(ident.CodeUsage, "stage cost binding")
+		case s.KnownPico < 0 || (s.LatencyMS != nil && *s.LatencyMS < 0):
+			return ident.Fail(ident.CodeUsage, "stage cost amount")
+		}
+		seen[s.ID] = true
+		for _, k := range s.Cells {
+			if cells[k] == nil {
+				return ident.Fail(ident.CodeUsage, "stage cost cell")
+			}
+		}
+	}
+	return nil
 }
 
 // Compare builds the report from the read-only snapshot, the judge plan and the final judge's
@@ -47,6 +95,9 @@ func compare(p ComparisonPolicy, snap ExecutionSnapshot, jp *judge.JudgePlan, ou
 		}
 		if jid != snap.ExpectedJudgeID || (snap.Calibration.FinalJudge != "" && snap.Calibration.FinalJudge != jid) {
 			return Report{}, drift("final judge")
+		}
+		if snap.Calibration.SampleID != "" && snap.Calibration.SampleID != jp.O2.SampleID {
+			return Report{}, drift("calibration of another O2 sample")
 		}
 		for _, l := range jp.Links {
 			links[l.TaskID] = l
@@ -194,18 +245,34 @@ func compare(p ComparisonPolicy, snap ExecutionSnapshot, jp *judge.JudgePlan, ou
 			}
 		}
 	}
+	if err := validateStages(snap.Stage, cellIdx); err != nil {
+		return Report{}, err
+	}
+	have := map[store.CellKey]map[string]bool{}
 	for _, s := range snap.Stage {
 		for _, k := range s.Cells {
 			c := cellIdx[k]
-			if c == nil {
-				continue
+			sum, ok := addChecked(c.FullCostKnownPico, s.KnownPico)
+			if !ok {
+				return Report{}, ident.Fail(ident.CodeUsage, "stage cost overflow")
 			}
-			c.FullCostKnownPico += s.KnownPico
+			c.FullCostKnownPico = sum
+			if have[k] == nil {
+				have[k] = map[string]bool{}
+			}
+			have[k][s.Stage] = true
 			c.CostUnknown = c.CostUnknown || s.Unknown
 			if s.LatencyMS == nil {
 				latKnown[k] = false
 			} else {
 				latSum[k] += *s.LatencyMS
+			}
+		}
+	}
+	for _, c := range cells {
+		for _, st := range requiredStages(c.Cell) {
+			if !have[c.Cell][st] {
+				c.CostUnknown, latKnown[c.Cell] = true, false
 			}
 		}
 	}
@@ -262,14 +329,14 @@ func compare(p ComparisonPolicy, snap ExecutionSnapshot, jp *judge.JudgePlan, ou
 		rep.Calibration.Status = "none"
 	}
 	if jp != nil {
-		rep.Selection = selectS1(p, snap, rep.Cells)
+		rep.Selection = selectS1(p, snap, rep.Cells, jp.O2.SampleID)
 	}
 	return rep, nil
 }
 
 // selectS1 applies the S1 rule over the hybrid cells with a complete schedule.
-func selectS1(p ComparisonPolicy, snap ExecutionSnapshot, cells []CellRow) Selection {
-	sel := Selection{Calibrated: calibrated(snap), ConditionalOn: []string{}}
+func selectS1(p ComparisonPolicy, snap ExecutionSnapshot, cells []CellRow, sample ident.SHA256) Selection {
+	sel := Selection{Calibrated: calibrated(snap, sample), ConditionalOn: []string{}}
 	disp := map[string]string{}
 	for _, g := range snap.Guardrails {
 		disp[g.ID] = g.Status

@@ -65,12 +65,25 @@ func newFx(t *testing.T, nq int) *fx {
 	}
 	f.snap.Plan = ap
 	f.snap.ExpectedJudgeID = jid.ID()
-	f.snap.Calibration = judge.Calibration{FinalJudge: jid.ID(), Status: "calibrated", Gate: judge.GateResult{Passed: true}}
+	f.jp.O2.SampleID = h("o2 sample")
+	f.snap.Calibration = judge.Calibration{FinalJudge: jid.ID(), SampleID: f.jp.O2.SampleID, Status: "calibrated", Gate: judge.GateResult{Passed: true}}
 	for _, g := range []string{"actor_time_loss", "source_first_omission", "scope_protocol_defect"} {
 		f.snap.Guardrails = append(f.snap.Guardrails, report.GuardrailDisposition{ID: g, Status: "closed"})
 	}
 	f.pol = report.DefaultPolicy(ap)
 	return f
+}
+
+// stages is a complete, bound set of stage costs: one extraction per extractor plus an index and a
+// retrieval stage for all five cells (measured zero cost and latency).
+func (f *fx) stages(extTerra, extLuna int64, latTerra, latLuna *int64) []report.StageCost {
+	all := store.CalCells()
+	return []report.StageCost{
+		{ID: "ext-terra", Stage: "extraction", Cells: []store.CellKey{cMemT, cHybT}, KnownPico: extTerra, LatencyMS: latTerra, InputSHA: h("ext-terra")},
+		{ID: "ext-luna", Stage: "extraction", Cells: []store.CellKey{cMemL, cHybL}, KnownPico: extLuna, LatencyMS: latLuna, InputSHA: h("ext-luna")},
+		{ID: "index", Stage: "index", Cells: all, LatencyMS: i64(0), InputSHA: h("index")},
+		{ID: "retrieval", Stage: "retrieval", Cells: all, LatencyMS: i64(0), InputSHA: h("retrieval")},
+	}
 }
 
 func (f *fx) task(cell store.CellKey, i int) string {
@@ -284,10 +297,7 @@ func TestG13S1SelectionAndTieBreaks(t *testing.T) {
 	}
 	// equal correct: the lower measured full cost wins
 	f = newFx(t, 5)
-	f.snap.Stage = []report.StageCost{
-		{ID: "ext-terra", Stage: "extraction", Cells: []store.CellKey{cMemT, cHybT}, KnownPico: 500},
-		{ID: "ext-luna", Stage: "extraction", Cells: []store.CellKey{cMemL, cHybL}, KnownPico: 300},
-	}
+	f.snap.Stage = f.stages(500, 300, i64(0), i64(0))
 	r = f.must(t)
 	if r.Selection.Status != "Chosen" || *r.Selection.Winner != cHybL || r.Selection.Reason != "tie_break_cost" {
 		t.Fatalf("%+v", r.Selection)
@@ -318,8 +328,7 @@ func TestG13S1SelectionAndTieBreaks(t *testing.T) {
 	}
 	// equal cost: latency decides; unknown latency cannot decide
 	f = newFx(t, 5)
-	f.snap.Stage = []report.StageCost{{ID: "ext-terra", Stage: "extraction", Cells: []store.CellKey{cHybT}, KnownPico: 1, LatencyMS: i64(900)},
-		{ID: "ext-luna", Stage: "extraction", Cells: []store.CellKey{cHybL}, KnownPico: 1, LatencyMS: i64(400)}}
+	f.snap.Stage = f.stages(1, 1, i64(900), i64(400))
 	r = f.must(t)
 	if r.Selection.Status != "Chosen" || *r.Selection.Winner != cHybL || r.Selection.Reason != "tie_break_latency" {
 		t.Fatalf("%+v", r.Selection)
@@ -330,6 +339,7 @@ func TestG13S1SelectionAndTieBreaks(t *testing.T) {
 	}
 	// a perfect tie stays a tie
 	f = newFx(t, 5)
+	f.snap.Stage = f.stages(0, 0, i64(0), i64(0))
 	if r = f.must(t); r.Selection.Status != "Tie" || r.Selection.Winner != nil {
 		t.Fatalf("%+v", r.Selection)
 	}
@@ -382,5 +392,80 @@ func TestG13ReportCarriesNoAnswerTextAndIsDeterministic(t *testing.T) {
 	}
 	if a.JudgeID != f.jp.Judge.ID() || a.PlanID != f.snap.Plan.PlanID || a.PolicyID == "" {
 		t.Fatalf("%+v", a)
+	}
+}
+
+func TestR1MissingStagesAreUnknownNotZeroAndMeasuredZeroIsKnown(t *testing.T) {
+	f := newFx(t, 3)
+	r := f.must(t)
+	for _, c := range r.Cells {
+		if !c.CostUnknown || c.LatencyMS != nil {
+			t.Fatalf("no stage inputs must be unknown: %+v", c)
+		}
+	}
+	f.snap.Stage = f.stages(0, 0, i64(0), i64(0))
+	r = f.must(t)
+	for _, c := range r.Cells {
+		if c.CostUnknown || c.LatencyMS == nil {
+			t.Fatalf("an explicit measured zero is known: %+v", c)
+		}
+	}
+	if r.Selection.Status != "Tie" {
+		t.Fatalf("%+v", r.Selection)
+	}
+	// raw needs index and retrieval only; dropping retrieval makes it unknown, the rest stay known
+	f.snap.Stage[3].Cells = []store.CellKey{cMemT, cMemL, cHybT, cHybL}
+	r = f.must(t)
+	if !cellRow(t, r, cRaw).CostUnknown || cellRow(t, r, cHybT).CostUnknown {
+		t.Fatalf("%+v", r.Cells)
+	}
+}
+
+func TestR2StageCostEdgeCases(t *testing.T) {
+	bad := map[string]func([]report.StageCost){
+		"empty id": func(s []report.StageCost) { s[0].ID = "" },
+		"no cells": func(s []report.StageCost) { s[0].Cells = nil },
+		"foreign":  func(s []report.StageCost) { s[0].Cells = []store.CellKey{{Arm: store.ArmHybrid, Extractor: "other"}} },
+		"neg lat":  func(s []report.StageCost) { s[0].LatencyMS = i64(-1) },
+		"overflow": func(s []report.StageCost) {
+			s[0].KnownPico, s[2].KnownPico = 1<<62, 1<<62
+			s[2].Cells = s[0].Cells
+			s[3].KnownPico = 1 << 62
+			s[3].Cells = s[0].Cells
+		},
+		"short hash": func(s []report.StageCost) { s[0].InputSHA = "abc" },
+	}
+	for name, mut := range bad {
+		f := newFx(t, 3)
+		f.snap.Stage = f.stages(1, 1, i64(1), i64(1))
+		mut(f.snap.Stage)
+		if _, err := f.compare(t); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+}
+
+func TestR3CalibrationBoundToTheExactSample(t *testing.T) {
+	f := newFx(t, 3)
+	f.setJudge(cHybL, 0, judge.StateNo)
+	if r := f.must(t); !r.Selection.Calibrated {
+		t.Fatalf("matching sample: %+v", r.Selection)
+	}
+	f.snap.Calibration.SampleID = h("previous sample")
+	if _, err := f.compare(t); ident.CodeOf(err) != ident.CodeIdentityDrift {
+		t.Fatalf("foreign sample: %v", err)
+	}
+	f.snap.Calibration.SampleID = ""
+	if r, err := f.compare(t); err != nil || r.Selection.Calibrated || r.Selection.Status != "Exploratory" {
+		t.Fatalf("a calibration with no sample identity is not calibrated: %v %+v", err, r.Selection)
+	}
+	f = newFx(t, 3)
+	f.jp.O2 = judge.O2SampleManifest{}
+	if _, err := f.compare(t); ident.CodeOf(err) != ident.CodeIdentityDrift {
+		t.Fatalf("a calibration of a sample the plan does not hold: %v", err)
+	}
+	f.snap.Calibration = judge.Calibration{}
+	if r, err := f.compare(t); err != nil || r.Selection.Calibrated {
+		t.Fatalf("a plan with no sealed sample cannot be calibrated: %v %+v", err, r.Selection)
 	}
 }
