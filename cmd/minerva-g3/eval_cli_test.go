@@ -47,12 +47,19 @@ func TestScopeCheckComparesTheReaderUnionWithTheCanonicalSplitManifest(t *testin
 		"an extra id in the packs":       {"dev": {"conv_d1"}, "cal": {"conv_k1"}, "eval": {"conv_a", "conv_b"}},
 		"splits that overlap":            {"dev": {"conv_d1"}, "cal": {"conv_a"}, "eval": {"conv_a", "conv_b", "conv_c"}},
 	} {
-		_, other := evalPacksFixture(t, m)
-		bad := append([]string{}, args...)
-		bad[len(bad)-1] = other
+		// a complete fixture of its own (root, freeze and manifest agree), so only the semantic rule can refuse it
+		fx2, other := evalPacksFixture(t, m)
+		bad := []string{"scope", "check", "--root", fx2.Root, "--split", "eval", "--freeze-sha", string(fx2.FreezeSHA), "--split-manifest", other}
 		if out, _, err := exec(bad...); err == nil || out != "" {
 			t.Errorf("%s: accepted (%q)", name, out)
 		}
+	}
+	// the hash gate on its own: a manifest the freeze does not pin
+	_, foreign := evalPacksFixture(t, map[string][]string{"dev": {"conv_d9"}, "cal": {"conv_k1"}, "eval": {"conv_a", "conv_b", "conv_c"}})
+	hashBad := append([]string{}, args...)
+	hashBad[len(hashBad)-1] = foreign
+	if out, _, err := exec(hashBad...); err == nil || out != "" {
+		t.Errorf("a manifest that differs from the freeze pin was accepted (%q)", out)
 	}
 	if _, _, err := exec(append(args[:len(args)-1:len(args)-1], filepath.Join(t.TempDir(), "nope.json"))...); err == nil {
 		t.Error("missing manifest accepted")

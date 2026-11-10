@@ -129,3 +129,24 @@ func TestFPCoverageVectors(t *testing.T) {
 	// a "no" on an abstention is not a substantive error
 	run("no on abstention", append(label(abst[:1], "no"), yes...), judge.FPCoverage{Decisive: 20})
 }
+
+// Sol N1: a policy v2 calibration needs metadata for EVERY selected entry. A missing entry used to
+// read as a zero-value (substantive) one and could turn "not tested" into a tested false positive.
+func TestFPCoverageRefusesAV2SampleWithMissingMetadata(t *testing.T) {
+	c, sub, abst := newCalV2(t)
+	c.in.Owner = append([]judge.OwnerLabel{{BlindID: abst[0], Label: "no"}}, label(sub, "yes")...)
+	if got, err := judge.Calibrate(c.in); err != nil || got.FPCoverage == nil || got.FPCoverage.Tested {
+		t.Fatalf("complete metadata: %+v %v", got.FPCoverage, err)
+	}
+	delete(c.in.Meta, abst[0]) // the abstention with owner=no / judge=yes loses its metadata
+	if got, err := judge.Calibrate(c.in); err == nil {
+		t.Fatalf("accepted: %+v", got.FPCoverage)
+	}
+	// legacy samples keep their behaviour: no metadata requirement
+	l := newCal(t)
+	l.in.Owner = l.owner(30, "yes")
+	delete(l.in.Meta, l.blinds[0])
+	if _, err := judge.Calibrate(l.in); err != nil {
+		t.Fatalf("legacy sample with a missing metadata entry: %v", err)
+	}
+}
