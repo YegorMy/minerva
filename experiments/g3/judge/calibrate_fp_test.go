@@ -69,7 +69,7 @@ func TestFPCoverageNilForTheLegacyPolicyAndAbsentFromItsJSON(t *testing.T) {
 
 func TestFPCoverageVectors(t *testing.T) {
 	c, sub, abst := newCalV2(t)
-	if len(sub) != 18 || len(abst) != 12 {
+	if len(sub) != 20 || len(abst) != 10 {
 		t.Fatalf("%d substantive %d abstained", len(sub), len(abst))
 	}
 	run := func(name string, owner []judge.OwnerLabel, want judge.FPCoverage) {
@@ -80,7 +80,7 @@ func TestFPCoverageVectors(t *testing.T) {
 			t.Fatalf("%s: %+v %v", name, got.FPCoverage, err)
 		}
 		fp := *got.FPCoverage
-		if fp.Tested != want.Tested || fp.HumanNo != want.HumanNo || fp.FP != want.FP || fp.Decisive != want.Decisive || fp.Substantive != 18 {
+		if fp.Tested != want.Tested || fp.HumanNo != want.HumanNo || fp.FP != want.FP || fp.Decisive != want.Decisive || fp.Substantive != 20 {
 			t.Errorf("%s: %+v want %+v", name, fp, want)
 		}
 		if fp.Tested && fp.Note != "" || !fp.Tested && fp.Note != fpNote {
@@ -93,14 +93,14 @@ func TestFPCoverageVectors(t *testing.T) {
 	yes := label(sub, "yes")
 	// owner=no, judge=no  => tested, FP 0
 	c.setVerdict(sub[0], judge.StateNo)
-	run("no/no", append([]judge.OwnerLabel{{BlindID: sub[0], Label: "no"}}, label(sub[1:], "yes")...), judge.FPCoverage{Tested: true, HumanNo: 1, Decisive: 18})
+	run("no/no", append([]judge.OwnerLabel{{BlindID: sub[0], Label: "no"}}, label(sub[1:], "yes")...), judge.FPCoverage{Tested: true, HumanNo: 1, Decisive: 20})
 	// owner=no, judge=yes => tested, FP 1
 	c.setVerdict(sub[0], judge.StateYes)
-	run("no/yes", append([]judge.OwnerLabel{{BlindID: sub[0], Label: "no"}}, label(sub[1:], "yes")...), judge.FPCoverage{Tested: true, HumanNo: 1, FP: 1, Decisive: 18})
+	run("no/yes", append([]judge.OwnerLabel{{BlindID: sub[0], Label: "no"}}, label(sub[1:], "yes")...), judge.FPCoverage{Tested: true, HumanNo: 1, FP: 1, Decisive: 20})
 	// owner=no only with a judge verdict that cannot be used: HumanNo counts, FP is not tested
 	for _, st := range []judge.OutcomeState{judge.StateUnknown, judge.StateUnparsed, judge.StateFailed, judge.StateUnrun} {
 		c.setVerdict(sub[0], st)
-		run("no/"+string(st), append([]judge.OwnerLabel{{BlindID: sub[0], Label: "no"}}, label(sub[1:], "yes")...), judge.FPCoverage{HumanNo: 1, Decisive: 18})
+		run("no/"+string(st), append([]judge.OwnerLabel{{BlindID: sub[0], Label: "no"}}, label(sub[1:], "yes")...), judge.FPCoverage{HumanNo: 1, Decisive: 20})
 	}
 	c.setVerdict(sub[0], judge.StateYes)
 	// a stale outcome (answer sha moved) is not a usable verdict
@@ -110,7 +110,7 @@ func TestFPCoverageVectors(t *testing.T) {
 			c.in.Outcomes[i].AnswerSHA = "0000000000000000000000000000000000000000000000000000000000000000"
 		}
 	}
-	run("no/stale", append([]judge.OwnerLabel{{BlindID: sub[0], Label: "no"}}, label(sub[1:], "yes")...), judge.FPCoverage{HumanNo: 1, Decisive: 18})
+	run("no/stale", append([]judge.OwnerLabel{{BlindID: sub[0], Label: "no"}}, label(sub[1:], "yes")...), judge.FPCoverage{HumanNo: 1, Decisive: 20})
 	_ = stale
 	for i, l := range c.plan.Links {
 		if l.BlindID == sub[0] {
@@ -118,14 +118,14 @@ func TestFPCoverageVectors(t *testing.T) {
 		}
 	}
 	// only owner=yes
-	run("only yes", yes, judge.FPCoverage{Decisive: 18})
+	run("only yes", yes, judge.FPCoverage{Decisive: 20})
 	// duplicates, out-of-sample ids and uncertain labels create no negative pair
 	dup := append(label(sub[1:], "yes"), judge.OwnerLabel{BlindID: sub[0], Label: "no"}, judge.OwnerLabel{BlindID: sub[0], Label: "no"})
-	run("duplicate no", dup, judge.FPCoverage{Decisive: 17})
+	run("duplicate no", dup, judge.FPCoverage{Decisive: 19})
 	out := append(label(sub, "yes"), judge.OwnerLabel{BlindID: "b-not-in-the-sample", Label: "no"})
-	run("out of sample no", out, judge.FPCoverage{Decisive: 18})
+	run("out of sample no", out, judge.FPCoverage{Decisive: 20})
 	unc := append([]judge.OwnerLabel{{BlindID: sub[0], Label: "uncertain"}}, label(sub[1:], "yes")...)
-	run("uncertain", unc, judge.FPCoverage{Decisive: 17})
+	run("uncertain", unc, judge.FPCoverage{Decisive: 19})
 	// a "no" on an abstention is not a substantive error
-	run("no on abstention", append(label(abst[:1], "no"), yes...), judge.FPCoverage{Decisive: 18})
+	run("no on abstention", append(label(abst[:1], "no"), yes...), judge.FPCoverage{Decisive: 20})
 }

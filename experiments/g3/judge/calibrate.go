@@ -234,8 +234,17 @@ func Calibrate(in CalibrationInput) (Calibration, error) {
 		}
 		return "", true // present but unresolved: unparsed, failed, unknown, unrun, budget
 	}
+	var fp *FPCoverage
+	usable := 0
+	if in.Sample.PolicyVersion == 2 {
+		fp = &FPCoverage{}
+	}
 	for _, e := range in.Sample.Selected {
 		m := in.Meta[e.BlindID]
+		subst := fp != nil && substantive(m)
+		if subst {
+			fp.Substantive++
+		}
 		v, present := verdict(e)
 		if s, ok := sonnet[e.BlindID]; ok && s != "uncertain" {
 			c.SonnetDecisive++
@@ -255,6 +264,18 @@ func Calibrate(in CalibrationInput) (Calibration, error) {
 		}
 		c.OwnerDecisive++
 		bump(m, func(s *Counts) { s.Decisive++ })
+		if subst {
+			fp.Decisive++
+			if l == "no" {
+				fp.HumanNo++
+				if v == "yes" || v == "no" { // a current judge verdict: the false-positive check really happened
+					usable++
+					if v == "yes" {
+						fp.FP++
+					}
+				}
+			}
+		}
 		switch {
 		case v == l:
 			c.OwnerAgree++
@@ -272,6 +293,13 @@ func Calibrate(in CalibrationInput) (Calibration, error) {
 			c.Missing++
 			bump(m, func(s *Counts) { s.Missing++ })
 		}
+	}
+	if fp != nil {
+		fp.Tested = usable > 0
+		if !fp.Tested {
+			fp.Note = "FP on substantive errors not tested"
+		}
+		c.FPCoverage = fp
 	}
 	sort.Strings(c.MissingSelected)
 	sort.Strings(c.Stale)

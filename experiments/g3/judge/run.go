@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -156,7 +157,17 @@ func BindPricing(prof runner.Profile, priceTable []byte) (JudgePricingBinding, e
 
 // scopeNames maps a plan scope to its allocation stage and default (and maximum) calls cap.
 func scopeNames(plan JudgePlan) (stageName string, maxCalls int, err error) {
+	if plan.BudgetScope != EvalScope && plan.Scheduled != 0 { // an eval-only field in another scope
+		return "", 0, drift("judge plan")
+	}
 	switch plan.BudgetScope {
+	case EvalScope:
+		// the cap is sealed from the SCHEDULED tasks of the frozen answer plan, never from the accepted ones
+		n := plan.Scheduled
+		if n < 1 || n > math.MaxInt/MaxAttempts || n < len(plan.Links) {
+			return "", 0, drift("judge plan")
+		}
+		return Stage, MaxAttempts * n, nil
 	case BudgetScope:
 		return Stage, CallsCap, nil
 	case ReferenceScope:
@@ -294,7 +305,7 @@ type work struct {
 // verified checks the plan against the packets, the selected answers and the profile bytes
 // before anything is written or sent.
 func verified(plan JudgePlan, ps []BlindPacket, sel map[string]answer.SelectedAnswer, o RunOptions) ([]work, error) {
-	if (plan.BudgetScope != BudgetScope && plan.BudgetScope != ReferenceScope) || plan.JudgePlanID == "" || planID(plan) != plan.JudgePlanID {
+	if (plan.BudgetScope != BudgetScope && plan.BudgetScope != ReferenceScope && plan.BudgetScope != EvalScope) || plan.JudgePlanID == "" || planID(plan) != plan.JudgePlanID {
 		return nil, drift("judge plan")
 	}
 	if ident.HashBytes(o.ProfileBytes) != plan.Judge.RunnerProfileSHA {
@@ -867,7 +878,14 @@ func Validate(plan JudgePlan, b runner.Backend, o RunOptions) error {
 	return err
 }
 
-// PlanCallsCap reads the calls cap of the judge scope of a plan; read-only. (types only)
+// PlanCallsCap reads the calls cap of the judge scope of a plan; read-only. ScopeCallsCap stays the
+// lookup of the cal scope.
 func PlanCallsCap(runDir string, plan JudgePlan) (int, error) {
-	return 0, ident.Fail(ident.CodeUsage, "not implemented")
+	d, err := rundb.OpenReadOnly(runDir)
+	if err != nil {
+		return 0, err
+	}
+	defer d.Close()
+	r, err := d.Run(plan.BudgetScope)
+	return r.CallsCap, err
 }

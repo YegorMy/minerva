@@ -127,7 +127,7 @@ func TestEvalScopeSealedCapRejectsResumeDriftAndStaysWithMoreVersionsOrAnswers(t
 		t.Fatal("scheduled changed with the accepted count")
 	}
 	d2 := t.TempDir()
-	if err := judge.Register(d2, newFakeJudge(), plan2, ps2, w2.sel, o); err != nil {
+	if err := judge.Register(d2, newFakeJudge(), plan2, ps2, w2.sel, opts(t)); err != nil {
 		t.Fatal(err)
 	}
 	if rowOf(t, d2, judge.EvalScope).CallsCap != rowOf(t, dir, judge.EvalScope).CallsCap {

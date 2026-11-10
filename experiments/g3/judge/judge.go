@@ -15,6 +15,7 @@ import (
 	"aluna/minerva/experiments/g3/answer"
 	"aluna/minerva/experiments/g3/ident"
 	"aluna/minerva/experiments/g3/question"
+	"aluna/minerva/experiments/g3/store"
 	"aluna/minerva/experiments/g3/suite"
 	"aluna/minerva/runner"
 )
@@ -275,17 +276,23 @@ func drift(where string) error { return ident.Fail(ident.CodeIdentityDrift, wher
 // mismatch between question, gold, selected answer and answer plan is an error; accepted
 // answers only are packaged, the other tasks stay in the answer plan.
 func BuildPlan(g GoldLookup, qs []question.Question, sel map[string]answer.SelectedAnswer, ap answer.AnswerPlan, id JudgeIdentity, key HMACKey) (JudgePlan, []BlindPacket, error) {
-	return buildPlan(BudgetScope, g, qs, sel, ap, id, key)
+	if ap.Suite.Split == "eval" { // the eval judge has its own scope; its cap is sealed from the scheduled tasks
+		return buildPlan(EvalScope, len(ap.Tasks), g, qs, sel, ap, id, key)
+	}
+	return buildPlan(BudgetScope, 0, g, qs, sel, ap, id, key)
 }
 
 // BuildReferencePlan is BuildPlan for a reference judge (the Sonnet secondary reference): the
 // same blind packets, its own judge identity, scope, stage, calls cap and results. A reference
 // is never a fallback for the primary judge and never an owner label.
 func BuildReferencePlan(g GoldLookup, qs []question.Question, sel map[string]answer.SelectedAnswer, ap answer.AnswerPlan, id JudgeIdentity, key HMACKey) (JudgePlan, []BlindPacket, error) {
-	return buildPlan(ReferenceScope, g, qs, sel, ap, id, key)
+	if ap.Suite.Split == "eval" {
+		return JudgePlan{}, nil, ident.Fail(ident.CodeUsage, "a reference judge plan is not part of eval")
+	}
+	return buildPlan(ReferenceScope, 0, g, qs, sel, ap, id, key)
 }
 
-func buildPlan(scope string, g GoldLookup, qs []question.Question, sel map[string]answer.SelectedAnswer, ap answer.AnswerPlan, id JudgeIdentity, key HMACKey) (JudgePlan, []BlindPacket, error) {
+func buildPlan(scope string, scheduled int, g GoldLookup, qs []question.Question, sel map[string]answer.SelectedAnswer, ap answer.AnswerPlan, id JudgeIdentity, key HMACKey) (JudgePlan, []BlindPacket, error) {
 	if len(key) < 32 {
 		return JudgePlan{}, nil, ident.Fail(ident.CodeUsage, "blind key too short")
 	}
@@ -306,7 +313,7 @@ func buildPlan(scope string, g GoldLookup, qs []question.Question, sel map[strin
 	}
 	sort.Strings(ids)
 	jid := id.ID()
-	plan := JudgePlan{AnswerPlanID: ap.PlanID, Judge: id, BudgetScope: scope, SeedCommitment: key.Commitment()}
+	plan := JudgePlan{AnswerPlanID: ap.PlanID, Judge: id, BudgetScope: scope, SeedCommitment: key.Commitment(), Scheduled: scheduled}
 	type item struct {
 		link   PacketLink
 		packet BlindPacket
@@ -372,10 +379,23 @@ func sampleID(m O2SampleManifest) ident.SHA256 {
 }
 
 // SelectO2 seals the O2 sample into the plan, once. The choice is metadata-only (cell,
-// category, answerability, abstained), greedy toward the least represented values, with the
-// keyed blind id as the tie order. No verdict, winner or cost takes part. Fewer packets than
-// requested are recorded as Available, never padded.
+// category, answerability, abstained, and for policy v2 the structural Empty), never a verdict,
+// winner, cost or gold content. Version 0/1 is the legacy greedy policy; version 2 gives every
+// listed cell its quota. Fewer packets than requested are recorded, never padded.
 func SelectO2(p JudgePlan, meta map[string]StratumMeta, pol O2Policy, key HMACKey) (JudgePlan, error) {
+	switch pol.Version {
+	case 0, 1:
+		if pol.Cells != nil || pol.PerCell != 0 || pol.Core != 0 {
+			return JudgePlan{}, ident.Fail(ident.CodeUsage, "o2 policy v1 takes no cell quota")
+		}
+		return selectO2V1(p, meta, pol, key)
+	case 2:
+		return selectO2V2(p, meta, pol, key)
+	}
+	return JudgePlan{}, ident.Fail(ident.CodeUsage, "o2 policy version")
+}
+
+func selectO2V1(p JudgePlan, meta map[string]StratumMeta, pol O2Policy, key HMACKey) (JudgePlan, error) {
 	if pol.N < 1 || p.O2.SampleID != "" || len(p.O2.Selected) > 0 {
 		return JudgePlan{}, ident.Fail(ident.CodeUsage, "o2 policy or sealed sample")
 	}
@@ -421,6 +441,145 @@ func SelectO2(p JudgePlan, meta map[string]StratumMeta, pol O2Policy, key HMACKe
 	sort.Slice(picked, func(i, j int) bool { return picked[i].BlindID < picked[j].BlindID })
 	pol256, _ := ident.HashArray("g3-o2-policy/1", "greedy-least-represented", strconv.Itoa(pol.N))
 	m := O2SampleManifest{AnswerPlanID: p.AnswerPlanID, PolicySHA: pol256, SeedCommitment: p.SeedCommitment, Requested: pol.N, Available: len(p.Links), Selected: picked}
+	m.SampleID = sampleID(m)
+	p.O2 = m
+	p.JudgePlanID = planID(p)
+	return p, nil
+}
+
+// ---- O2 policy v2: per-cell quotas ----
+
+const (
+	o2MaxCells   = 16
+	o2MaxPerCell = 1000
+)
+
+func knownCell(name string) bool {
+	for _, c := range store.CalCells() {
+		if answer.CellName(c) == name {
+			return true
+		}
+	}
+	return false
+}
+
+func substantive(m StratumMeta) bool { return !m.Abstained && !m.Empty }
+
+type o2Cand struct {
+	link  PacketLink
+	m     StratumMeta
+	score string
+}
+
+// o2Pick takes the best of the candidates by (local cost, global cost, keyed tie order) and
+// counts its strata. local counts the picks of its cell, global all picks.
+func o2Pick(cs []o2Cand, local, global counter, withAbs bool) int {
+	dims := func(m StratumMeta) []string {
+		d := []string{"cat:" + m.Category, "ans:" + m.Answerability}
+		if withAbs {
+			d = append(d, "abs:"+strconv.FormatBool(m.Abstained))
+		}
+		return d
+	}
+	best, bl, bg := -1, 0, 0
+	for i, c := range cs {
+		l, g := 0, 0
+		for _, d := range dims(c.m) {
+			l += local[d]
+			g += global[d]
+		}
+		if best < 0 || l < bl || (l == bl && (g < bg || (g == bg && c.score < cs[best].score))) {
+			best, bl, bg = i, l, g
+		}
+	}
+	return best
+}
+
+func selectO2V2(p JudgePlan, meta map[string]StratumMeta, pol O2Policy, key HMACKey) (JudgePlan, error) {
+	if p.O2.SampleID != "" || len(p.O2.Selected) > 0 {
+		return JudgePlan{}, ident.Fail(ident.CodeUsage, "sealed sample")
+	}
+	if len(pol.Cells) < 1 || len(pol.Cells) > o2MaxCells || pol.PerCell < 1 || pol.PerCell > o2MaxPerCell || pol.Core < 0 || pol.Core > pol.PerCell {
+		return JudgePlan{}, ident.Fail(ident.CodeUsage, "o2 policy v2 parameters")
+	}
+	cells := append([]string(nil), pol.Cells...)
+	sort.Strings(cells)
+	for i, c := range cells {
+		if !knownCell(c) || (i > 0 && cells[i-1] == c) {
+			return JudgePlan{}, ident.Fail(ident.CodeUsage, "o2 policy v2 cells")
+		}
+	}
+	requested := pol.PerCell * len(cells)
+	if pol.N != 0 && pol.N != requested {
+		return JudgePlan{}, ident.Fail(ident.CodeUsage, "o2 policy v2 N")
+	}
+	if key.Commitment() != p.SeedCommitment {
+		return JudgePlan{}, drift("blind key")
+	}
+	byCell := map[string][]o2Cand{}
+	for _, l := range p.Links {
+		m, ok := meta[l.BlindID]
+		if !ok || m.Cell != l.Cell {
+			return JudgePlan{}, drift("o2 metadata of " + l.BlindID)
+		}
+		byCell[l.Cell] = append(byCell[l.Cell], o2Cand{l, m, mac(key, "g3-o2/2", l.BlindID)})
+	}
+	global := counter{}
+	var picked []SampleEntry
+	var quotas []O2CellQuota
+	for _, cell := range cells {
+		pool := byCell[cell]
+		q := O2CellQuota{Cell: cell, Requested: pol.PerCell, CoreRequested: pol.Core, Eligible: len(pool)}
+		var core []o2Cand
+		for _, c := range pool {
+			if substantive(c.m) {
+				core = append(core, c)
+			}
+		}
+		q.EligibleCore = len(core)
+		local := counter{}
+		take := func(c o2Cand) {
+			for _, d := range []string{"cat:" + c.m.Category, "ans:" + c.m.Answerability, "abs:" + strconv.FormatBool(c.m.Abstained)} {
+				local[d]++
+				global[d]++
+			}
+			picked = append(picked, SampleEntry{BlindID: c.link.BlindID, AnswerTaskID: c.link.TaskID, AnswerSHA: c.link.AnswerSHA})
+			q.Selected++
+			if substantive(c.m) {
+				q.SelectedCore++
+			}
+		}
+		used := map[string]bool{}
+		for q.Selected < pol.Core && len(core) > 0 { // stage A: the core, from non-abstained non-empty answers
+			i := o2Pick(core, local, global, false)
+			c := core[i]
+			core = append(core[:i], core[i+1:]...)
+			used[c.link.BlindID] = true
+			take(c)
+		}
+		var rest []o2Cand
+		for _, c := range pool {
+			if !used[c.link.BlindID] {
+				rest = append(rest, c)
+			}
+		}
+		for q.Selected < pol.PerCell && len(rest) > 0 { // stage B: spread and fill from everything left in the cell
+			i := o2Pick(rest, local, global, true)
+			c := rest[i]
+			rest = append(rest[:i], rest[i+1:]...)
+			take(c)
+		}
+		q.Shortage = pol.PerCell - q.Selected
+		quotas = append(quotas, q)
+	}
+	sort.Slice(picked, func(i, j int) bool { return picked[i].BlindID < picked[j].BlindID })
+	sha, err := ident.HashArray("g3-o2-policy/2", "cell-quota-spread", strings.Join(cells, ","), strconv.Itoa(pol.PerCell), strconv.Itoa(pol.Core),
+		"core=abstained:false+trim(answer)!=empty;unique=task", "dims=cat,ans,abs", "order=local,global,hmac:g3-o2/2")
+	if err != nil {
+		return JudgePlan{}, err
+	}
+	m := O2SampleManifest{AnswerPlanID: p.AnswerPlanID, PolicySHA: sha, SeedCommitment: p.SeedCommitment, Requested: requested, Available: len(p.Links), Selected: picked,
+		PolicyVersion: 2, PerCell: pol.PerCell, CoreTarget: pol.Core * len(cells), Cells: quotas}
 	m.SampleID = sampleID(m)
 	p.O2 = m
 	p.JudgePlanID = planID(p)

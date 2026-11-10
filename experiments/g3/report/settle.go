@@ -37,7 +37,7 @@ func SettleFunded(runDir, ledgerPath, anthropicLedger string, now time.Time, bod
 	}
 	defer d.Close()
 	scopes := []string{plan.Budget.Scope}
-	for _, js := range []string{judge.BudgetScope, judge.ReferenceScope, judge.SyntheticScope} {
+	for _, js := range []string{judge.BudgetScope, judge.EvalScope, judge.ReferenceScope, judge.SyntheticScope} {
 		if _, err := d.Run(js); err == nil {
 			scopes = append(scopes, js)
 		}
