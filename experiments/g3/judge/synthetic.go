@@ -391,19 +391,25 @@ func ValidateSynthetic(b runner.Backend, o RunOptions) error {
 	return err
 }
 
-// SyntheticStatus reads the budget state of the synthetic scope of a standalone synthetic run
-// directory (the one known synthetic scope it holds; the legacy scope when it holds none); read-only.
+// SyntheticStatus reads the budget state of a standalone synthetic run directory: the one known
+// synthetic scope it holds. Two scopes, a foreign or unknown scope, an empty run.db or an
+// unreadable scope list is an error, never a status of some other scope; read-only.
 func SyntheticStatus(runDir string) (RunReport, error) {
 	d, err := rundb.OpenReadOnly(runDir)
 	if err != nil {
 		return RunReport{}, err
 	}
 	defer d.Close()
-	scope := SyntheticScope
-	if scopes, serr := d.Scopes(); serr == nil && len(scopes) == 1 {
-		if _, ok := syntheticRoundByScope(scopes[0]); ok {
-			scope = scopes[0]
-		}
+	scopes, err := d.Scopes()
+	if err != nil {
+		return RunReport{}, err
+	}
+	if len(scopes) != 1 {
+		return RunReport{}, ident.Fail(ident.CodeScopeMismatch, "the run.db does not hold exactly one synthetic scope")
+	}
+	scope := scopes[0]
+	if _, ok := syntheticRoundByScope(scope); !ok {
+		return RunReport{}, ident.Fail(ident.CodeScopeMismatch, "the run.db scope is not a synthetic scope")
 	}
 	var r RunReport
 	run, err := d.Run(scope)
