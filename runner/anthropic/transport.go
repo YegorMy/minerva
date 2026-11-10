@@ -21,23 +21,24 @@ var (
 // callState is the transport-level record of one Generate call. It is carried in the request
 // context so one shared client serves concurrent calls.
 type callState struct {
-	posts        atomic.Int64
-	instrumented bool        // the transport reports GotConn: absence of a connection is then a proof
-	connected    atomic.Bool // a connection was acquired: from here on the request may have left
-	status       atomic.Int64
-	mu           sync.Mutex
-	raw          []byte
-	rawErr       error
-	tooLarge     bool
+	posts      atomic.Int64
+	owned      bool        // the transport is ours, so a recorded dial failure is a proof
+	dialFailed atomic.Bool // our dialer failed before any byte could be written
+	connected  atomic.Bool // a connection was acquired: from here on the request may have left
+	status     atomic.Int64
+	mu         sync.Mutex
+	raw        []byte
+	rawErr     error
+	tooLarge   bool
 }
 
 // countingTransport counts the requests of a call, records whether a connection was acquired,
 // refuses replay, and reads a 2xx body itself under the byte limit so that the SDK never sees
 // more than the limit and the raw bytes stay available for strict parsing.
 type countingTransport struct {
-	inner        http.RoundTripper
-	maxResp      int64
-	instrumented bool
+	inner   http.RoundTripper
+	maxResp int64
+	owned   bool
 }
 
 func (t *countingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -45,7 +46,7 @@ func (t *countingTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	if st == nil {
 		return nil, errNoState
 	}
-	st.instrumented = t.instrumented
+	st.owned = t.owned
 	if st.posts.Add(1) > 1 {
 		return nil, errSecond
 	}

@@ -39,9 +39,9 @@ func afterSend(status runner.Status, code runner.ErrorCode, detail string, reque
 // outcome maps the transport record of one call to a Completion.
 func (b *Backend) outcome(ctx context.Context, req runner.Request, st *callState, callErr error) runner.Completion {
 	status := int(st.status.Load())
-	// Unsent is proven only when the request never reached the transport, or an instrumented
-	// transport never acquired a connection. An opaque transport proves nothing.
-	unsent := st.posts.Load() == 0 || (st.instrumented && !st.connected.Load())
+	// Unsent is proven only when the request never reached the transport, or our own dialer
+	// failed before any connection existed. Any other transport proves nothing.
+	unsent := st.posts.Load() == 0 || (st.owned && st.dialFailed.Load() && !st.connected.Load())
 	if status == 0 {
 		switch {
 		case ctx.Err() != nil && unsent:
@@ -131,12 +131,9 @@ func scanBlocks(items []json.RawMessage) blockInfo {
 				bi.visibleText = true
 			}
 		case typ == "thinking":
-			s, _, ok := str("thinking")
-			if !ok {
-				bi.badStructure = true
-				continue
-			}
-			if _, _, ok := str("signature"); !ok {
+			s, present, ok := str("thinking")
+			_, sigPresent, sigOK := str("signature")
+			if !ok || !present || !sigOK || !sigPresent {
 				bi.badStructure = true
 				continue
 			}
@@ -144,8 +141,8 @@ func scanBlocks(items []json.RawMessage) blockInfo {
 				bi.visibleText = true // dropped from the payload, but proof that output existed
 			}
 		case typ == "redacted_thinking":
-			s, _, ok := str("data")
-			if !ok {
+			s, present, ok := str("data")
+			if !ok || !present {
 				bi.badStructure = true
 				continue
 			}
@@ -245,6 +242,9 @@ func (b *Backend) classify(raw []byte, req runner.Request) runner.Completion {
 func (b *Backend) refusalBilling(details json.RawMessage, bi blockInfo, pu parsedUsage) *runner.BillingBasis {
 	if !pu.valid {
 		return basis(runner.BillingUncertain, runner.EvidenceUsageIncomplete)
+	}
+	if bi.unknown || bi.tool {
+		return basis(runner.BillingUncertain, runner.EvidenceRefusalUnknownCategory) // an uninterpretable block cannot show that no output existed
 	}
 	var sd struct {
 		Category *string `json:"category"`

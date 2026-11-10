@@ -114,6 +114,16 @@ func parseUsage(raw json.RawMessage) parsedUsage {
 					} else {
 						oneH = &h1
 					}
+				case has1:
+					if h1 > cc {
+						splitOK = false // a subset cannot exceed its total
+					} else {
+						oneH = &h1
+					}
+				case has5:
+					if h5 > cc {
+						splitOK = false
+					}
 				}
 			}
 		}

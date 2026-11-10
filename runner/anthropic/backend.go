@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -143,14 +144,29 @@ func New(o Options) (*Backend, error) {
 		hc = &c
 	}
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	// Positive "nothing was sent" evidence exists only on a transport this package builds and
+	// owns: its dialer records a failed dial. A caller-supplied transport (even a stock
+	// *http.Transport, which can delegate through RegisterProtocol) proves nothing.
+	owned := hc.Transport == nil
 	inner := hc.Transport
-	if inner == nil {
-		inner = http.DefaultTransport
+	if owned {
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		dial := tr.DialContext
+		if dial == nil {
+			dial = (&net.Dialer{}).DialContext
+		}
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			c, err := dial(ctx, network, addr)
+			if err != nil {
+				if st, _ := ctx.Value(stateKey{}).(*callState); st != nil {
+					st.dialFailed.Store(true)
+				}
+			}
+			return c, err
+		}
+		inner = tr
 	}
-	// Only the standard library transport reports connection events reliably; any other
-	// transport is opaque and gives no proof that nothing was sent.
-	_, instrumented := inner.(*http.Transport)
-	hc.Transport = &countingTransport{inner: inner, maxResp: int64(b.maxResp), instrumented: instrumented}
+	hc.Transport = &countingTransport{inner: inner, maxResp: int64(b.maxResp), owned: owned}
 	timeout := requestTimeoutCeiling
 	if o.ClientTimeout > 0 {
 		timeout = o.ClientTimeout
