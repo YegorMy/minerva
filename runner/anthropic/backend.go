@@ -150,10 +150,18 @@ func New(o Options) (*Backend, error) {
 	owned := hc.Transport == nil
 	inner := hc.Transport
 	if owned {
-		tr := http.DefaultTransport.(*http.Transport).Clone()
-		dial := tr.DialContext
-		if dial == nil {
-			dial = (&net.Dialer{}).DialContext
+		// Built from scratch: http.DefaultTransport is never read (an application may have
+		// replaced it). Proxy is nil on purpose: proxy environment variables are not honoured,
+		// consistent with the SDK's environment defaults being off.
+		dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+		dial := dialer.DialContext
+		tr := &http.Transport{
+			Proxy:                 nil,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          16,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
 		}
 		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			c, err := dial(ctx, network, addr)
