@@ -30,6 +30,31 @@ type Item struct {
 	// Support, when set, replaces the placeholder support groups of the verdict: OR of groups,
 	// AND inside. Spans should point at real events of the synthetic store.
 	Support [][]SupportSpan
+	// VerdictOutcome is the outcome of the original verifier verdict; empty means "accepted".
+	VerdictOutcome string
+	// CandExtra overrides members of the original candidate line (for example "split" or "fixed_from").
+	CandExtra map[string]any
+}
+
+// ArbDecision is one line of the synthetic arbiter decisions.jsonl. Case names an Item.Case; the
+// zero values mean the well-formed default (the original candidate of that case, schema
+// g3-decision/1).
+type ArbDecision struct {
+	Case         string
+	Outcome      string
+	CaseID       string // raw case_id override
+	CandidateSHA string // raw candidate_sha256 override
+	Schema       string // raw schema override
+}
+
+// ArbiterOpts writes a sealed selected completed A attempt and registers it in the freeze
+// (attempts.list and a_decisions.accept = number of accept decisions). Hooks run before hashing,
+// so they build a valid-but-different chain; Tamper afterwards breaks a pinned hash.
+type ArbiterOpts struct {
+	Attempt       string // default "A-1"
+	Decisions     []ArbDecision
+	EditDecisions func(lines [][]byte) [][]byte
+	EditSeal      func(m map[string]any)
 }
 
 // SupportSpan is one resolved support span of a synthetic verdict.
@@ -55,6 +80,9 @@ type SuiteOpts struct {
 	ScopePackIDs []string
 	// SplitManifestSHA, when set, is written as inputs.split_manifest_sha256 of the freeze.
 	SplitManifestSHA string
+
+	// Arbiter, when set, adds a sealed A attempt (see ArbiterOpts).
+	Arbiter *ArbiterOpts
 
 	EditSuite  func(lines [][]byte) [][]byte
 	EditFreeze func(m map[string]any)
@@ -204,6 +232,7 @@ func WriteSuite(t testing.TB, o SuiteOpts) Suite {
 
 	var origCands, verds, fixCands, reVerds [][]byte
 	var suiteItems []map[string]any
+	origSHA := map[string]string{} // case -> original candidate sha
 	var chain []any
 	sorted := append([]Item(nil), o.Items...)
 	sort.Slice(sorted, func(i, j int) bool {
@@ -225,7 +254,7 @@ func WriteSuite(t testing.TB, o SuiteOpts) Suite {
 			return line(m)
 		}
 		caseID := it.Case + "-" + SentinelCase
-		orig := cand(nil)
+		orig := cand(it.CandExtra)
 		origCands = append(origCands, orig)
 		groups := []any{[]any{map[string]any{"alias": "p1/c01.m0001.p0", "event_id": "evt_x", "revision": 1, "part_index": 0, "utf8_start": 0, "utf8_end": 4, "part_sha256": sha([]byte("p")), "quote_sha256": sha([]byte("q"))}}}
 		if it.Support != nil {
@@ -248,7 +277,12 @@ func WriteSuite(t testing.TB, o SuiteOpts) Suite {
 				"canonical_families":      []string{"conv"}, "verifier_attempt_id": "V-1"})
 		}
 		candSHA, verSHA := sha(orig), ""
-		v := ver(candSHA, "accepted")
+		origSHA[it.Case] = candSHA
+		vo := it.VerdictOutcome
+		if vo == "" {
+			vo = "accepted"
+		}
+		v := ver(candSHA, vo)
 		verds = append(verds, v)
 		verSHA = sha(v)
 		if it.Fixed {
@@ -289,6 +323,48 @@ func WriteSuite(t testing.TB, o SuiteOpts) Suite {
 			"final_c": map[string]any{"attempt_id": "C-fin", "suite_sha256": sha(suite), "suite_lines": len(suiteLines)},
 			"kept":    map[string]any{"total": len(suiteLines)},
 			"chain":   chain}}}
+	if o.Arbiter != nil {
+		a := o.Arbiter
+		aid := a.Attempt
+		if aid == "" {
+			aid = "A-1"
+		}
+		var dl [][]byte
+		accepts := 0
+		for _, d := range a.Decisions {
+			m := map[string]any{"schema": "g3-decision/1", "case_id": d.Case + "-" + SentinelCase, "candidate_sha256": origSHA[d.Case],
+				"outcome": d.Outcome, "reason": "r", "explanation": ""}
+			if d.CaseID != "" {
+				m["case_id"] = d.CaseID
+			}
+			if d.CandidateSHA != "" {
+				m["candidate_sha256"] = d.CandidateSHA
+			}
+			if d.Schema != "" {
+				m["schema"] = d.Schema
+			}
+			if d.Outcome == "accept" {
+				accepts++
+			}
+			dl = append(dl, line(m))
+		}
+		if a.EditDecisions != nil {
+			dl = a.EditDecisions(dl)
+		}
+		db := jsonl(dl)
+		write(t, root, "private/attempts/"+aid+"/decisions.jsonl", db)
+		seal := map[string]any{"schema": "g3-seal/1", "attempt_id": aid, "outcome": "completed", "tokens": "unknown", "sealed": "t",
+			"files": map[string]any{"decisions.jsonl": sha(db)}}
+		if a.EditSeal != nil {
+			a.EditSeal(seal)
+		}
+		sb := line(seal)
+		write(t, root, "private/attempts/"+aid+"/seal.json", sb)
+		sp := freeze["splits"].(map[string]any)[o.Split].(map[string]any)
+		sp["a_decisions"] = map[string]any{"accept": accepts}
+		sp["attempts"] = map[string]any{"list": []any{map[string]any{"attempt_id": aid, "role": "A", "task": "arbiter", "outcome": "completed",
+			"tokens": "unknown", "seal_sha256": sha(sb), "selected": true, "sealed_validation_ok": true}}}
+	}
 	if o.SplitManifestSHA != "" {
 		freeze["inputs"].(map[string]any)["split_manifest_sha256"] = o.SplitManifestSHA
 	}

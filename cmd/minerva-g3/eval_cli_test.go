@@ -11,7 +11,7 @@ import (
 
 // scope check: the offline E02 caller. Reader union == the canonical split manifest, nothing written.
 
-func evalPacksFixture(t *testing.T, manifest map[string][]string) (g3fx.Suite, string) {
+func evalPacksFixture(t *testing.T, manifest map[string][]string, mod ...func(*g3fx.SuiteOpts)) (g3fx.Suite, string) {
 	t.Helper()
 	x := g3fx.Ref("conv_b", "evt_b1", 1, 0, g3fx.PartSHA("x"), 10)
 	y := g3fx.Ref("conv_b", "evt_b2", 1, 0, g3fx.PartSHA("y"), 20)
@@ -20,7 +20,11 @@ func evalPacksFixture(t *testing.T, manifest map[string][]string) (g3fx.Suite, s
 	b := g3fx.PackOpts{ID: "B", Conversations: map[string]string{"c01": "conv_b", "c02": "conv_c"}, Refs: map[string]map[string]any{
 		"B/c01.m0001.p0": y, "B/c02.m0001.p0": g3fx.Ref("conv_c", "evt_c1", 1, 0, g3fx.PartSHA("x"), 10)}}
 	path, sha := g3fx.WriteSplitManifest(t, manifest)
-	return g3fx.WriteSuite(t, g3fx.SuiteOpts{Split: "eval", Packs: []g3fx.PackOpts{a, b}, SplitManifestSHA: sha}), path
+	o := g3fx.SuiteOpts{Split: "eval", Packs: []g3fx.PackOpts{a, b}, SplitManifestSHA: sha}
+	for _, m := range mod {
+		m(&o)
+	}
+	return g3fx.WriteSuite(t, o), path
 }
 
 func TestScopeCheckComparesTheReaderUnionWithTheCanonicalSplitManifest(t *testing.T) {

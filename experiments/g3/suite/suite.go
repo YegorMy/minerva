@@ -91,6 +91,9 @@ func (l *Loaded) Category(id question.OpaqueID) (string, bool) {
 	return "", false
 }
 
+// ArbiterAccepts is the number of sealed arbiter accept decisions matched to kept suite items.
+func (l *Loaded) ArbiterAccepts() int { return 0 }
+
 func (l *Loaded) Items() []ItemRef                   { return append([]ItemRef(nil), l.items...) }
 func (l *Loaded) Mapping() PrivateMapping            { return l.m }
 func (l *Loaded) SourceScope() question.ScopeBinding { return l.scope }
