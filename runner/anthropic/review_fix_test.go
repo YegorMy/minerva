@@ -1,0 +1,45 @@
+package anthropic_test
+
+import (
+	"testing"
+
+	"aluna/minerva/runner"
+)
+
+// R4: every present block member is type-checked; none of these may be ok or prove a free refusal.
+func TestMalformedBlockVariants(t *testing.T) {
+	bad := []obj{
+		{"type": "text"},
+		{"type": "text", "text": nil},
+		{"type": "text", "text": 7},
+		{"type": "thinking", "thinking": nil},
+		{"type": "thinking", "thinking": "", "signature": 5},
+		{"type": "redacted_thinking", "data": []int{1}},
+	}
+	for i, blk := range bad {
+		res := run(t, newBackend(t, newFake(t, replier(200, message("end_turn", usage(10, 7, 0, 0), blk, text(`{"ok":true}`))))))
+		if res.Status == runner.StatusOK || res.ErrorCode != runner.CodeMalformedResponse || !eq(res.Usage.OutputTokens, 7) || certainty(res) != runner.BillingUncertain {
+			t.Errorf("case %d: %s/%s %q", i, res.Status, res.ErrorCode, certainty(res))
+		}
+		res = run(t, newBackend(t, newFake(t, replier(200, refusalBody("cyber", 0, blk)))))
+		if certainty(res) == runner.BillingFreeProven {
+			t.Errorf("case %d: malformed block proved a free refusal", i)
+		}
+	}
+	// the real omitted-thinking shape stays valid
+	ok := message("end_turn", usage(10, 7, 0, 0), obj{"type": "thinking", "thinking": "", "signature": "sig"}, text(`{"ok":true}`))
+	if res := run(t, newBackend(t, newFake(t, replier(200, ok)))); res.Status != runner.StatusOK {
+		t.Fatalf("%s/%s", res.Status, res.ErrorCode)
+	}
+}
+
+// R1: no trace-context header leaves the process either.
+func TestNoTraceContextHeaders(t *testing.T) {
+	f := okFake(t)
+	run(t, newBackend(t, f))
+	for _, h := range []string{"Traceparent", "Tracestate", "Baggage"} {
+		if f.last(t).Header.Get(h) != "" {
+			t.Errorf("%s sent", h)
+		}
+	}
+}

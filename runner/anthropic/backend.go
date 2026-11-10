@@ -147,7 +147,10 @@ func New(o Options) (*Backend, error) {
 	if inner == nil {
 		inner = http.DefaultTransport
 	}
-	hc.Transport = &countingTransport{inner: inner, maxResp: int64(b.maxResp)}
+	// Only the standard library transport reports connection events reliably; any other
+	// transport is opaque and gives no proof that nothing was sent.
+	_, instrumented := inner.(*http.Transport)
+	hc.Transport = &countingTransport{inner: inner, maxResp: int64(b.maxResp), instrumented: instrumented}
 	timeout := requestTimeoutCeiling
 	if o.ClientTimeout > 0 {
 		timeout = o.ClientTimeout
@@ -160,6 +163,11 @@ func New(o Options) (*Backend, error) {
 		option.WithHTTPClient(hc),
 		option.WithHeader("anthropic-version", p.APIVersion),
 		option.WithRequestTimeout(timeout),
+		// The SDK has its own telemetry path that WithoutEnvironmentDefaults does not touch:
+		// switch spans, trace-context headers and content capture off explicitly.
+		option.WithoutOpenTelemetry(),
+		option.WithOpenTelemetryPropagation(false),
+		option.WithOpenTelemetryTracesContentMode(option.OpenTelemetryContentModeMetadataOnly),
 	)
 	return b, nil
 }
@@ -195,9 +203,7 @@ func (b *Backend) params(req runner.Request) (sdk.MessageNewParams, error) {
 	if err := dec.Decode(&schema); err != nil || schema == nil {
 		return sdk.MessageNewParams{}, errors.New("schema is not a JSON object")
 	}
-	if _, err := plainNumbers(schema); err != nil {
-		return sdk.MessageNewParams{}, err
-	}
+	exactNumbers(schema)
 	p := sdk.MessageNewParams{
 		MaxTokens: int64(maxTokens),
 		Model:     sdk.Model(b.profile.Model),
@@ -215,38 +221,21 @@ func (b *Backend) params(req runner.Request) (sdk.MessageNewParams, error) {
 	return p, nil
 }
 
-// plainNumbers replaces json.Number (which the SDK's encoder would emit as a string) by int64
-// for integers and float64 otherwise. An integer outside int64 is refused rather than rounded.
-func plainNumbers(v any) (any, error) {
+// exactNumbers replaces every json.Number (which the SDK's encoder would emit as a string)
+// by a json.RawMessage holding the original number text, so the wire value is byte-identical
+// to the schema the fingerprint and the local validator describe. Nothing is rounded.
+func exactNumbers(v any) any {
 	switch x := v.(type) {
 	case json.Number:
-		if n, err := x.Int64(); err == nil {
-			return n, nil
-		}
-		if strings.ContainsAny(string(x), ".eE") {
-			f, err := x.Float64()
-			if err != nil {
-				return nil, errors.New("schema number out of range")
-			}
-			return f, nil
-		}
-		return nil, errors.New("schema integer out of range")
+		return json.RawMessage(string(x))
 	case map[string]any:
 		for k, e := range x {
-			n, err := plainNumbers(e)
-			if err != nil {
-				return nil, err
-			}
-			x[k] = n
+			x[k] = exactNumbers(e)
 		}
 	case []any:
 		for i, e := range x {
-			n, err := plainNumbers(e)
-			if err != nil {
-				return nil, err
-			}
-			x[i] = n
+			x[i] = exactNumbers(e)
 		}
 	}
-	return v, nil
+	return v
 }

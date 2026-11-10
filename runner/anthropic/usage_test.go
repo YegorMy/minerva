@@ -56,49 +56,61 @@ func TestCacheBreakdownMustSumToTotal(t *testing.T) {
 	u := usage(10, 3, 0, 40)
 	u["cache_creation"] = obj{"ephemeral_5m_input_tokens": 30, "ephemeral_1h_input_tokens": 5}
 	res := run(t, newBackend(t, newFake(t, replier(200, message("end_turn", u)))))
-	if res.Status != runner.StatusFailed || res.ErrorCode != runner.CodeMalformedResponse || res.Usage.InputTokens != nil || certainty(res) != runner.BillingUncertain {
-		t.Fatalf("%s/%s %+v %q", res.Status, res.ErrorCode, res.Usage, certainty(res))
+	// the bad split is dropped; every independently valid counter stays known
+	if res.Status != runner.StatusFailed || res.ErrorCode != runner.CodeMalformedResponse || certainty(res) != runner.BillingUncertain {
+		t.Fatalf("%s/%s %q", res.Status, res.ErrorCode, certainty(res))
+	}
+	if !eq(res.Usage.InputTokens, 50) || !eq(res.Usage.OutputTokens, 3) || !eq(res.Usage.CacheWriteTokens, 40) || res.Usage.CacheWrite1hTokens != nil {
+		t.Fatalf("%+v", res.Usage)
 	}
 }
 
-// A05: missing, null, negative, fractional, string and overflowing counters make the whole usage unknown, never zero.
+// A05 + R3: a missing, null, negative, fractional, string or overflowing counter is unknown,
+// never zero, and never erases the counters that are valid on their own.
 func TestUsageMissingNullNegativeOverflow(t *testing.T) {
 	big := int64(math.MaxInt64)
-	tests := map[string]obj{
-		"missing input":    {"output_tokens": 3},
-		"missing output":   {"input_tokens": 3},
-		"null input":       {"input_tokens": nil, "output_tokens": 3},
-		"null output":      {"input_tokens": 3, "output_tokens": nil},
-		"negative input":   {"input_tokens": -1, "output_tokens": 3},
-		"negative cache":   {"input_tokens": 3, "output_tokens": 3, "cache_read_input_tokens": -4},
-		"null cache":       {"input_tokens": 3, "output_tokens": 3, "cache_creation_input_tokens": nil},
-		"fractional":       {"input_tokens": 1.5, "output_tokens": 3},
-		"string":           {"input_tokens": "12", "output_tokens": 3},
-		"sum overflow":     {"input_tokens": big, "output_tokens": 3, "cache_read_input_tokens": 1},
-		"usage not object": nil,
+	const unknown = int64(-1)
+	tests := []struct {
+		name            string
+		u               obj
+		wantIn, wantOut int64
+	}{
+		{"missing input", obj{"output_tokens": 3}, unknown, 3},
+		{"missing output", obj{"input_tokens": 3}, 3, unknown},
+		{"null input", obj{"input_tokens": nil, "output_tokens": 3}, unknown, 3},
+		{"null output", obj{"input_tokens": 3, "output_tokens": nil}, 3, unknown},
+		{"negative input", obj{"input_tokens": -1, "output_tokens": 3}, unknown, 3},
+		{"negative cache", obj{"input_tokens": 3, "output_tokens": 3, "cache_read_input_tokens": -4}, unknown, 3},
+		{"null cache", obj{"input_tokens": 3, "output_tokens": 3, "cache_creation_input_tokens": nil}, unknown, 3},
+		{"fractional", obj{"input_tokens": 1.5, "output_tokens": 3}, unknown, 3},
+		{"string", obj{"input_tokens": "12", "output_tokens": 3}, unknown, 3},
+		{"sum overflow", obj{"input_tokens": big, "output_tokens": 3, "cache_read_input_tokens": 1}, unknown, 3},
+		{"usage not object", nil, unknown, unknown},
 	}
-	for name, u := range tests {
-		var usageVal any = u
-		if u == nil {
-			usageVal = []int{1}
-		}
-		f := newFake(t, replier(200, message("end_turn", nil)))
+	for _, tc := range tests {
 		body := message("end_turn", nil)
-		body["usage"] = usageVal
-		f.handler = replier(200, body)
-		res := run(t, newBackend(t, f))
-		us := res.Usage
-		if us.InputTokens != nil || us.OutputTokens != nil || us.CacheReadTokens != nil || us.CacheWriteTokens != nil || us.CacheWrite1hTokens != nil {
-			t.Errorf("%s: counters must be unknown: %+v", name, us)
+		if tc.u == nil {
+			body["usage"] = []int{1}
+		} else {
+			body["usage"] = tc.u
 		}
+		res := run(t, newBackend(t, newFake(t, replier(200, body))))
+		us := res.Usage
+		check := func(field string, got *int64, want int64) {
+			if want == unknown && got != nil || want != unknown && !eq(got, want) {
+				t.Errorf("%s: %s = %v, want %d", tc.name, field, got, want)
+			}
+		}
+		check("input", us.InputTokens, tc.wantIn)
+		check("output", us.OutputTokens, tc.wantOut)
 		if res.Status != runner.StatusFailed || res.ErrorCode != runner.CodeMalformedResponse {
-			t.Errorf("%s: %s/%s", name, res.Status, res.ErrorCode)
+			t.Errorf("%s: %s/%s", tc.name, res.Status, res.ErrorCode)
 		}
 		if certainty(res) != runner.BillingUncertain {
-			t.Errorf("%s: certainty %q", name, certainty(res))
+			t.Errorf("%s: certainty %q", tc.name, certainty(res))
 		}
 		if !eq(us.ProviderRequests, 1) {
-			t.Errorf("%s: a response arrived, ProviderRequests must be 1: %+v", name, us.ProviderRequests)
+			t.Errorf("%s: a response arrived, ProviderRequests must be 1: %+v", tc.name, us.ProviderRequests)
 		}
 	}
 }
