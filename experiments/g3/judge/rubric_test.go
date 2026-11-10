@@ -33,7 +33,7 @@ func TestG12RubricCoversTheEightRows(t *testing.T) {
 		{"assistant_statement", "answerable"}:    {"assistant", "not present"},
 		{"preference_application", "answerable"}: {"verbatim", "other words"},
 		{"update", "answerable"}:                 {"current", "unrelated"},
-		{"temporal", "answerable"}:               {"time zone", "precision"},
+		{"temporal", "answerable"}:               {"time-zone", "precision"},
 		{"aggregation", "answerable"}:            {"partial", "complete"},
 		{"absent", "absent_no_support"}:          {"abstain", "invented"},
 		{"absent", "absent_false_premise"}:       {"premise", "bare abstention"},

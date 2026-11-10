@@ -25,9 +25,13 @@ const (
 	haikuSettingsReformatted = `{ "api_key_env": "MINERVA_ANTHROPIC_API_KEY", "max_output_tokens": 8192, "schema_mode": "native", "reasoning_effort": "medium", "model": "claude-haiku-5-5", "provider": "anthropic" }`
 	sonnetSettings           = `{"provider":"anthropic","model":"claude-sonnet-5-5","reasoning_effort":"high","schema_mode":"native","max_output_tokens":8192,"api_key_env":"MINERVA_ANTHROPIC_API_KEY"}`
 
-	// the pre-slice-C identity of the CLI judge and of the plan built from it (golden)
-	goldenCLIJudgeID = "cf53fe914934f887adb394f0db46cbe9b59ba310a8098ba0abee71e56c7413ea"
-	goldenCLIPlanID  = "1ab88c19ab961c1085bdb9842b0a100a5b7cedb4e6bf3c5731514c93550245a8"
+	// the identity of the CLI judge and of the plan built from it with the v1 policy files (legacy
+	// golden: rebuilt from the v1 policy hashes in TestCLIJudgeV1IdentityIsStillReproducible)
+	legacyV1CLIJudgeID = "cf53fe914934f887adb394f0db46cbe9b59ba310a8098ba0abee71e56c7413ea"
+	legacyV1CLIPlanID  = "1ab88c19ab961c1085bdb9842b0a100a5b7cedb4e6bf3c5731514c93550245a8"
+	// the same two under the active v2 policy files (golden)
+	goldenCLIJudgeID = "7455d9fa3df6d8d7ed262738875242a6ed079fd61b435fff097a07ab2e8c75e4"
+	goldenCLIPlanID  = "d653d1eaf1032a6ff101fa4cc74ae4e10cb270f21c01a2e9868092f11c4e2707"
 )
 
 func apiProfile(modelName, effort string) runner.Profile {
@@ -144,7 +148,7 @@ func pricedPlan(t testing.TB, w *world, p runner.Profile, table []byte) (judge.J
 
 // ---- R5: identity ----
 
-func TestCLIJudgeIDUnchanged(t *testing.T) {
+func TestCLIJudgeIDActiveV2Golden(t *testing.T) {
 	if id := judge.DefaultIdentity([]byte(`{"profile":"haiku"}`)).ID(); string(id) != goldenCLIJudgeID {
 		t.Fatalf("CLI judge id changed: %s", id)
 	}
@@ -156,6 +160,19 @@ func TestCLIJudgeIDUnchanged(t *testing.T) {
 	b, _ := json.Marshal(plan)
 	if strings.Contains(string(b), "Pricing") {
 		t.Fatal("a CLI plan serializes a pricing member")
+	}
+}
+
+// The v1 goldens stay meaningful: the v1 policy hashes reproduce them.
+func TestCLIJudgeV1IdentityIsStillReproducible(t *testing.T) {
+	if id := v1Identity([]byte(`{"profile":"haiku"}`)).ID(); string(id) != legacyV1CLIJudgeID {
+		t.Fatalf("v1 judge id: %s", id)
+	}
+	w := newWorld(t, 2)
+	w.id = v1Identity(profileBytes)
+	plan, _ := w.build(t)
+	if string(plan.JudgePlanID) != legacyV1CLIPlanID {
+		t.Fatalf("v1 plan id: %s", plan.JudgePlanID)
 	}
 }
 

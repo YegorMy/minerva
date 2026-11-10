@@ -152,21 +152,31 @@ func TestSyntheticMeteredValidatesFundingFirst(t *testing.T) {
 	}
 }
 
+// seedV1Synthetic writes the original judge's scope the way the v1 code did: ten cases, no case
+// binding. Two v2-sized (16-case) versions cannot share the 60-attempt cap in the worst case
+// (16 + 3*16 > 60), so the original version is the legacy one and the amendment the v2 set.
+func seedV1Synthetic(t *testing.T, dir string, o judge.RunOptions) {
+	t.Helper()
+	cases := legacyCases(t)
+	err := judge.SeedSyntheticForTest(context.Background(), dir, casesBackend(cases, nil), o, judge.SeedOpts{Cases: cases, Dispatch: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSyntheticMeteredTwoJudgesShareTheScopeCap(t *testing.T) {
 	p := haikuProfile()
 	table := priceTable(t, p)
 	f := anthropicFunding(t)
 	dir := t.TempDir()
-	for _, s := range []string{haikuSettings, haikuSettingsReformatted} {
-		o := apiOpts(t, s, f, 20*usd, table)
-		b := synthBackend(t, nil)
-		res, err := judge.RunSyntheticMetered(context.Background(), dir, b, o)
-		if err != nil || res.JudgeID != judge.DefaultIdentity([]byte(s)).ID() {
-			t.Fatalf("%s: %+v %v", s[:20], res, err)
-		}
+	seedV1Synthetic(t, dir, apiOpts(t, haikuSettings, f, 20*usd, table))
+	o := apiOpts(t, haikuSettingsReformatted, f, 20*usd, table)
+	res, err := judge.RunSyntheticMetered(context.Background(), dir, synthBackend(t, nil), o)
+	if err != nil || res.JudgeID != judge.DefaultIdentity([]byte(haikuSettingsReformatted)).ID() || res.Total != 16 || res.Passed != 16 {
+		t.Fatalf("amendment: %+v %v", res, err)
 	}
 	st, _ := judge.SyntheticStatus(dir)
-	if st.Calls != 20 || st.CallsCap != judge.SyntheticCallsCap {
+	if st.Calls != 26 || st.CallsCap != judge.SyntheticCallsCap {
 		t.Fatalf("%+v", st)
 	}
 }
@@ -227,10 +237,9 @@ func TestSyntheticMeteredThirdJudgeVersionIsRefused(t *testing.T) {
 	table := priceTable(t, p)
 	f := anthropicFunding(t)
 	dir := t.TempDir()
-	for _, s := range []string{haikuSettings, haikuSettingsReformatted} {
-		if _, err := judge.RunSyntheticMetered(context.Background(), dir, synthBackend(t, nil), apiOpts(t, s, f, 20*usd, table)); err != nil {
-			t.Fatal(err)
-		}
+	seedV1Synthetic(t, dir, apiOpts(t, haikuSettings, f, 20*usd, table))
+	if _, err := judge.RunSyntheticMetered(context.Background(), dir, synthBackend(t, nil), apiOpts(t, haikuSettingsReformatted, f, 20*usd, table)); err != nil {
+		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(f.LedgerPath)
 	b := synthBackend(t, nil)
@@ -243,12 +252,15 @@ func TestSyntheticMeteredThirdJudgeVersionIsRefused(t *testing.T) {
 		t.Fatal("a refused third version wrote the ledger")
 	}
 	st, _ := judge.SyntheticStatus(dir)
-	if st.Calls != 20 {
+	if st.Calls != 26 {
 		t.Fatalf("calls %d", st.Calls)
 	}
-	// the two known versions still replay, and a known version is not a new one
-	if _, err := judge.RunSyntheticMetered(context.Background(), dir, synthBackend(t, nil), apiOpts(t, haikuSettings, f, 20*usd, table)); err != nil {
+	// the known amendment still replays; the legacy version is bound to the v1 case set and is not rerun with the v2 one
+	if _, err := judge.RunSyntheticMetered(context.Background(), dir, synthBackend(t, nil), apiOpts(t, haikuSettingsReformatted, f, 20*usd, table)); err != nil {
 		t.Fatalf("known version: %v", err)
+	}
+	if _, err := judge.RunSyntheticMetered(context.Background(), dir, synthBackend(t, nil), apiOpts(t, haikuSettings, f, 20*usd, table)); ident.CodeOf(err) != ident.CodeIdentityDrift {
+		t.Fatalf("the legacy version with the v2 set: %v", err)
 	}
 }
 
