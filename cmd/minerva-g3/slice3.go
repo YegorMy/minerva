@@ -368,7 +368,7 @@ func cmdCalibrate(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		t := task[lk.TaskID]
 		cat, _ := j.l.Category(t.Question)
 		g, _ := j.l.Gold(t.Question)
-		in.Meta[lk.BlindID] = judge.StratumMeta{Cell: lk.Cell, Category: cat, Answerability: g.Answerability, Abstained: j.sel[lk.TaskID].Output.Abstained}
+		in.Meta[lk.BlindID] = stratumOf(lk.Cell, cat, g.Answerability, j.sel[lk.TaskID].Output)
 	}
 	if in.Owner, err = readJSONL[judge.OwnerLabel](f.s("owner-labels"), "owner labels"); err != nil {
 		return err

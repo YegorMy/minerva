@@ -637,7 +637,7 @@ func cmdO2(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		cat, _ := ji.lookup.Category(t.Question)
 		g, _ := ji.lookup.Gold(t.Question)
 		out := ji.sel[lk.TaskID].Output
-		meta[lk.BlindID] = judge.StratumMeta{Cell: lk.Cell, Category: cat, Answerability: g.Answerability, Abstained: out.Abstained, Empty: strings.TrimSpace(out.Answer) == ""}
+		meta[lk.BlindID] = stratumOf(lk.Cell, cat, g.Answerability, out)
 	}
 	sealed, err := judge.SelectO2(ji.plan, meta, pol, ji.key)
 	if err != nil {
@@ -710,4 +710,10 @@ func o2PolicyOf(f *fset) (judge.O2Policy, error) {
 		return judge.O2Policy{Version: 2, Cells: cells, PerCell: f.i("per-cell"), Core: f.i("core-per-cell")}, nil
 	}
 	return judge.O2Policy{}, fmt.Errorf("o2 export: unknown --policy %q (v1 or cell-quota; try --help)", f.s("policy"))
+}
+
+// stratumOf is the metadata-only stratum of one selected answer: cell, category, answerability and
+// the two structural flags (abstained, and non-blank answer text). Calibration and o2 export use it.
+func stratumOf(cell, category, answerability string, out answer.Output) judge.StratumMeta {
+	return judge.StratumMeta{Cell: cell, Category: category, Answerability: answerability, Abstained: out.Abstained, Empty: strings.TrimSpace(out.Answer) == ""}
 }

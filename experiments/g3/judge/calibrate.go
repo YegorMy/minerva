@@ -185,6 +185,9 @@ func Calibrate(in CalibrationInput) (Calibration, error) {
 	inSample := map[string]SampleEntry{}
 	member := map[string]bool{}
 	for _, e := range in.Sample.Selected {
+		if _, ok := in.Meta[e.BlindID]; !ok && in.Sample.PolicyVersion == 2 { // v2 reads the structural metadata of every entry
+			return Calibration{}, drift("o2 metadata of " + e.BlindID)
+		}
 		inSample[e.BlindID] = e
 		member[e.BlindID] = true
 	}
