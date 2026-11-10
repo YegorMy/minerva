@@ -87,6 +87,9 @@ type RunOptions struct {
 	Now          func() time.Time
 	Sleep        func(time.Duration)
 	Faults       Faults
+	// SyntheticRound names the synthetic round of judge synthetic ("" = the legacy round). It
+	// belongs to the synthetic path only.
+	SyntheticRound string
 }
 
 func (o RunOptions) now() time.Time {

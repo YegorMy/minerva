@@ -220,6 +220,12 @@ func (d *DB) EnsureRun(s RunSpec) (RunRow, error) {
 	return d.Run(s.Scope)
 }
 
+// EnsureStandaloneRun is EnsureRun for a run directory that holds exactly one scope: in one
+// transaction it accepts an empty run.db or one whose only run row is s.Scope. (types only)
+func (d *DB) EnsureStandaloneRun(s RunSpec) (RunRow, error) {
+	return RunRow{}, ident.Fail(ident.CodeUsage, "not implemented")
+}
+
 // Run reads a scope.
 func (d *DB) Run(scope string) (RunRow, error) {
 	var r RunRow
