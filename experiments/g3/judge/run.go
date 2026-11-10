@@ -652,3 +652,11 @@ func Outcomes(runDir string, plan JudgePlan) ([]Outcome, error) {
 	sort.Slice(out, func(i, j int) bool { return out[i].TaskID < out[j].TaskID })
 	return out, nil
 }
+
+// Verify checks that the plan is canonical: its id is the hash of its content.
+func (p JudgePlan) Verify() error {
+	if p.JudgePlanID == "" || planID(p) != p.JudgePlanID {
+		return drift("judge plan")
+	}
+	return nil
+}

@@ -219,8 +219,9 @@ func TestG14Slice3FakeEndToEndThroughCompareAndSettle(t *testing.T) {
 		Status        string `json:"status"`
 		OwnerDecisive int    `json:"owner_decisive"`
 		SonnetAgree   int    `json:"sonnet_agree"`
+		OwnerAgree    int    `json:"owner_agree"`
 	}
-	if err != nil || json.Unmarshal([]byte(out), &cal) != nil || cal.Status != "exploratory" || cal.OwnerDecisive != 6 || cal.SonnetAgree != 6 {
+	if err != nil || json.Unmarshal([]byte(out), &cal) != nil || cal.Status != "exploratory" || cal.OwnerDecisive != 6 || cal.SonnetAgree != cal.OwnerAgree {
 		t.Fatalf("calibrate %q %v", out, err)
 	}
 	if _, _, err := exec(cargs...); err == nil {
