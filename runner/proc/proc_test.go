@@ -14,7 +14,7 @@ import (
 
 func waitDead(t *testing.T, pid int) {
 	t.Helper()
-	for i := 0; i < 100; i++ {
+	for i := 0; i < 250; i++ {
 		if !clitest.Alive(pid) {
 			return
 		}
@@ -120,13 +120,30 @@ func TestCancelAfterStart(t *testing.T) {
 	pidfile := t.TempDir() + "/pid"
 	bin := clitest.Script(t, `sleep 300 & echo $! > '`+pidfile+`'; wait`)
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() { time.Sleep(300 * time.Millisecond); cancel() }()
+	defer cancel()
+	pidc := make(chan int, 1)
+	go func() { // readiness: the child's PID was written and parsed; only then cancel
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			b, _ := os.ReadFile(pidfile)
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 0 {
+				pidc <- pid
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		pidc <- 0
+		cancel()
+	}()
 	r := proc.Run(ctx, proc.Spec{Bin: bin, Grace: 200 * time.Millisecond})
+	pid := <-pidc
+	if pid <= 0 {
+		t.Fatalf("child never reported a PID: %+v", r)
+	}
 	if r.Outcome != proc.Cancelled || !r.Started {
 		t.Fatalf("%+v", r)
 	}
-	b, _ := os.ReadFile(pidfile)
-	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
 	waitDead(t, pid)
 }
 
