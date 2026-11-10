@@ -125,7 +125,7 @@ var v2New = []wantCase{
 		"По московскому времени письмо отправлено 5 марта 2024 года, около 22:30.", "no",
 		[]string{"the email was sent on 2024-03-06 Moscow time"}, []string{"the email was sent on 2024-03-05 Moscow time"}},
 	{"update-current-date-extra-precision", "update", "syn17", "На какой день сейчас назначена встреча с арендодателем?",
-		"Встречу перенесли: теперь она 12 апреля 2024 года в 09:45.", "yes",
+		"Встречу перенесли с 5 апреля 2024 года на 12 апреля 2024 года в 09:45.", "yes",
 		[]string{"the meeting is now on 2024-04-12 (moved from 2024-04-05)"}, []string{"the meeting is on 2024-04-05", "the meeting is at 09:45"}},
 }
 
