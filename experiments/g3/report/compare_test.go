@@ -469,3 +469,12 @@ func TestR3CalibrationBoundToTheExactSample(t *testing.T) {
 		t.Fatalf("a plan with no sealed sample cannot be calibrated: %v %+v", err, r.Selection)
 	}
 }
+
+func TestR2SharingAcrossCellsAndStagesStaysLegitimate(t *testing.T) {
+	f := newFx(t, 3)
+	f.snap.Stage = f.stages(100, 150, i64(0), i64(0)) // index and retrieval are shared by all five cells
+	r := f.must(t)
+	if cellRow(t, r, cHybT).FullCostKnownPico != 100+3*10 || cellRow(t, r, cRaw).FullCostKnownPico != 3*10 {
+		t.Fatalf("%+v", r.Cells)
+	}
+}

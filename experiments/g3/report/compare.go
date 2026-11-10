@@ -55,10 +55,15 @@ func validateStages(stages []StageCost, cells map[store.CellKey]*CellRow) error 
 			return ident.Fail(ident.CodeUsage, "stage cost amount")
 		}
 		seen[s.ID] = true
+		in := map[store.CellKey]bool{}
 		for _, k := range s.Cells {
 			if cells[k] == nil {
 				return ident.Fail(ident.CodeUsage, "stage cost cell")
 			}
+			if in[k] { // a repeated cell would be charged twice
+				return ident.Fail(ident.CodeDuplicateID, "stage cost cell")
+			}
+			in[k] = true
 		}
 	}
 	return nil
@@ -178,10 +183,12 @@ func compare(p ComparisonPolicy, snap ExecutionSnapshot, jp *judge.JudgePlan, ou
 				c.CostUnknown = true
 				c.UnknownReservePic += a.UnknownReservePico
 			}
-			if a.LatencyMS == nil {
+			if a.LatencyMS == nil || *a.LatencyMS < 0 {
 				latKnown[t.Cell] = false
+			} else if v, ok := addChecked(latSum[t.Cell], *a.LatencyMS); ok {
+				latSum[t.Cell] = v
 			} else {
-				latSum[t.Cell] += *a.LatencyMS
+				return Report{}, ident.Fail(ident.CodeUsage, "latency overflow")
 			}
 		}
 		switch x.State {
@@ -264,8 +271,10 @@ func compare(p ComparisonPolicy, snap ExecutionSnapshot, jp *judge.JudgePlan, ou
 			c.CostUnknown = c.CostUnknown || s.Unknown
 			if s.LatencyMS == nil {
 				latKnown[k] = false
+			} else if v, ok := addChecked(latSum[k], *s.LatencyMS); ok {
+				latSum[k] = v
 			} else {
-				latSum[k] += *s.LatencyMS
+				return Report{}, ident.Fail(ident.CodeUsage, "latency overflow")
 			}
 		}
 	}
