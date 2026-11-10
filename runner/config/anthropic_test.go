@@ -78,7 +78,7 @@ func TestAnthropicHostedBeforeLookupEnv(t *testing.T) {
 	}
 	p := b.Profile()
 	if p.Kind != "anthropic" || p.BaseURL != "https://api.anthropic.com" || p.APIVersion != "2026-10-21" || p.Thinking != "adaptive-omitted" ||
-		p.AdapterVersion != "anthropic/2" || p.ReasoningEffort != "medium" || p.JSONSchemaMode != runner.SchemaModeNative || p.MaxOutputTokens != 2048 || p.Temperature != nil {
+		p.AdapterVersion != "anthropic/3" || p.ReasoningEffort != "medium" || p.JSONSchemaMode != runner.SchemaModeNative || p.MaxOutputTokens != 2048 || p.Temperature != nil {
 		t.Fatalf("%+v", p)
 	}
 }
@@ -116,7 +116,7 @@ func TestAnthropicNewBuildsWorkingBackend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := runner.Run(t.Context(), b, runner.Request{TaskID: "t", AttemptID: "a", Input: "x", Schema: []byte(`{"type":"object"}`)})
+	res, err := runner.Run(t.Context(), b, runner.Request{TaskID: "t", AttemptID: "a", Input: "x", Schema: []byte(`{"type":"object","properties":{"ok":{"type":"boolean"}},"additionalProperties":false}`)})
 	if err != nil || res.Status != runner.StatusOK {
 		t.Fatalf("%v %s/%s", err, res.Status, res.ErrorCode)
 	}

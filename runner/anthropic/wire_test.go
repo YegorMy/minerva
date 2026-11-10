@@ -198,7 +198,7 @@ func TestProfileIsACopy(t *testing.T) {
 	f := okFake(t)
 	b := newBackend(t, f)
 	p := b.Profile()
-	if p.Kind != "anthropic" || p.Model != "claude-haiku-5-5" || p.APIVersion != "2026-10-21" || p.Thinking != "adaptive-omitted" || p.AdapterVersion != "anthropic/2" {
+	if p.Kind != "anthropic" || p.Model != "claude-haiku-5-5" || p.APIVersion != "2026-10-21" || p.Thinking != "adaptive-omitted" || p.AdapterVersion != "anthropic/3" {
 		t.Fatalf("%+v", p)
 	}
 }

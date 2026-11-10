@@ -23,7 +23,6 @@
 package anthropic
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,7 +44,7 @@ const (
 	// Kind is the backend kind in Profile and Identity.
 	Kind = "anthropic"
 	// AdapterVersion changes when request or response handling changes semantically.
-	AdapterVersion = "anthropic/2"
+	AdapterVersion = "anthropic/3"
 	// DefaultBaseURL is the production endpoint recorded in the Profile when settings give none.
 	DefaultBaseURL = "https://api.anthropic.com"
 	// DefaultAPIVersion is the anthropic-version header the adapter pins by default.
@@ -206,6 +205,9 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 		return noRequest(runner.StatusCancelled, runner.CodeCancelled, "")
 	}
 	params, err := b.params(req)
+	if errors.Is(err, errSchemaIncompatible) {
+		return noRequest(runner.StatusFailed, runner.CodeUnsupported, "schema cannot be expressed as a structured output")
+	}
 	if err != nil {
 		return noRequest(runner.StatusFailed, runner.CodeInvalidRequest, "request cannot be encoded within limits")
 	}
@@ -222,13 +224,10 @@ func (b *Backend) params(req runner.Request) (sdk.MessageNewParams, error) {
 	if maxTokens <= 0 {
 		maxTokens = b.profile.MaxOutputTokens
 	}
-	dec := json.NewDecoder(bytes.NewReader(req.Schema))
-	dec.UseNumber()
-	var schema map[string]any
-	if err := dec.Decode(&schema); err != nil || schema == nil {
-		return sdk.MessageNewParams{}, errors.New("schema is not a JSON object")
+	schema, err := wireSchemaMap(req.Schema)
+	if err != nil {
+		return sdk.MessageNewParams{}, err
 	}
-	exactNumbers(schema)
 	p := sdk.MessageNewParams{
 		MaxTokens: int64(maxTokens),
 		Model:     sdk.Model(b.profile.Model),
@@ -248,25 +247,3 @@ func (b *Backend) params(req runner.Request) (sdk.MessageNewParams, error) {
 	}
 	return p, nil
 }
-
-// exactNumbers replaces every json.Number (which the SDK's encoder would emit as a string)
-// by a json.RawMessage holding the original number text, so the wire value is byte-identical
-// to the schema the fingerprint and the local validator describe. Nothing is rounded.
-func exactNumbers(v any) any {
-	switch x := v.(type) {
-	case json.Number:
-		return json.RawMessage(string(x))
-	case map[string]any:
-		for k, e := range x {
-			x[k] = exactNumbers(e)
-		}
-	case []any:
-		for i, e := range x {
-			x[i] = exactNumbers(e)
-		}
-	}
-	return v
-}
-
-// WireSchema derives the schema sent to the provider from the semantic schema. STUB.
-func WireSchema(schema []byte) ([]byte, error) { return schema, nil }
