@@ -156,9 +156,14 @@ func TestJudgeSyntheticHelpDocumentsTheRound(t *testing.T) {
 		if args[0] == "--help" {
 			continue
 		}
-		for _, w := range []string{"--round", "temporal-v3", "g3-cal-judge-synth-r2", "48"} {
+		for _, w := range []string{"--round", "temporal-v3", "g3-cal-judge-synth-r2", "48", "shared cap of 60 calls", "at most two judge versions", "no database or ledger write, no key lookup and no provider call"} {
 			if !strings.Contains(out, w) {
 				t.Errorf("%v help lacks %q", args, w)
+			}
+		}
+		for _, w := range []string{"60 = two judge versions", "before anything is read"} {
+			if strings.Contains(out, w) {
+				t.Errorf("%v help still says %q", args, w)
 			}
 		}
 	}
