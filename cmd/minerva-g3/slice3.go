@@ -504,9 +504,9 @@ func cmdCompare(ctx context.Context, args []string, stdout, stderr io.Writer) er
 
 // reportSynthetic is report for a standalone synthetic run (no answer plan): the budget state of the
 // synthetic scope and, with --settle, its explicit settlement in the recorded Anthropic ledger.
-// --ledger is accepted for symmetry and never read or written.
+// --ledger (the G3 budget) is refused: nothing here may touch it.
 func reportSynthetic(f *fset, stdout, stderr io.Writer) error {
-	for _, n := range []string{"judge-plan", "calibration", "stages", "guardrails", "root", "split", "freeze-sha"} {
+	for _, n := range []string{"judge-plan", "calibration", "stages", "guardrails", "root", "split", "freeze-sha", "ledger"} {
 		if f.s(n) != "" {
 			return fmt.Errorf("report: --%s does not apply to a standalone synthetic run (try --help)", n)
 		}

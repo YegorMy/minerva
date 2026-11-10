@@ -675,3 +675,57 @@ func TestBindAllocationIsIdempotentAndRequiredForAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// E1: a binding must describe the run it funds; an incompatible bind leaves no row, so a later
+// correct registration is not poisoned.
+func TestBindAllocationMustMatchTheRunAndLeavesNoRow(t *testing.T) {
+	f := anthFunding(t)
+	dir := t.TempDir()
+	d, err := rundb.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	s := anthSpec("jobA", 50, 705, f)
+	good := rundb.Allocation{Scope: "jobA", Stage: "judge", CapPico: s.StageCapPico, CallsCap: s.CallsCap, Funding: f,
+		Binding: rundb.ExecBinding{RunDBID: "db", ParentPlanID: h("plan")}}
+	s.AllocationID = good.ID()
+	row, err := d.EnsureRun(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, _ := filepath.EvalSymlinks(dir)
+	good.Binding.CanonicalRoot, good.Binding.InstanceID = root, row.InstanceID
+	mut := map[string]func(a *rundb.Allocation){
+		"cap":      func(a *rundb.Allocation) { a.CapPico = usd1 },
+		"calls":    func(a *rundb.Allocation) { a.CallsCap = 1 },
+		"stage":    func(a *rundb.Allocation) { a.Stage = "other" },
+		"parent":   func(a *rundb.Allocation) { a.Binding.ParentPlanID = h("another") },
+		"instance": func(a *rundb.Allocation) { a.Binding.InstanceID = "x" },
+		"root":     func(a *rundb.Allocation) { a.Binding.CanonicalRoot = "/elsewhere" },
+		"funding":  func(a *rundb.Allocation) { a.Funding.LedgerPath = filepath.Join(t.TempDir(), "other.jsonl") },
+	}
+	for name, m := range mut {
+		a := good
+		m(&a)
+		if err := d.BindAllocation(a); ident.CodeOf(err) != ident.CodeIdentityDrift && ident.CodeOf(err) != ident.CodeUsage {
+			t.Errorf("%s: incompatible bind accepted: %v", name, err)
+		}
+	}
+	// nothing was stored: admission still refuses (no binding), and the correct bind then works
+	if err := d.AddTasks([]rundb.TaskSpec{{TaskID: "t1", Kind: "judge", Scope: "jobA", QID: "q", RequestSHA: h("t1"), State: rundb.StateUnrun}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rundb.SealAllocation(good, t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Admit(rundb.AdmitIn{TaskID: "t1", RunnerFP: "fp", ReservePico: usd1, Now: t0}); ident.CodeOf(err) != ident.CodeBudget {
+		t.Fatalf("a refused bind left a binding: %v", err)
+	}
+	if err := d.BindAllocation(good); err != nil {
+		t.Fatalf("correct bind after refused ones: %v", err)
+	}
+	if _, err := d.Admit(rundb.AdmitIn{TaskID: "t1", RunnerFP: "fp", ReservePico: usd1, Now: t0}); err != nil {
+		t.Fatal(err)
+	}
+}

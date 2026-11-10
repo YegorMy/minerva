@@ -1,6 +1,8 @@
 package report
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -14,9 +16,12 @@ import (
 // and no answer plan (judge synthetic creates it). It has its own small report and an explicit
 // settlement; nothing here needs an answer plan or touches the G3 ledger.
 
-// IsStandaloneSynthetic says whether runDir has the synthetic scope but no answer plan.
+// IsStandaloneSynthetic says whether runDir really is a standalone synthetic run: the answer plan
+// is absent (as absence, not as any other error) and the run.db holds the synthetic scope and no
+// other scope. A run.db with other scopes whose plan is missing is a damaged mixed run: it is not
+// routed here, so the ordinary report refuses it instead of hiding those scopes.
 func IsStandaloneSynthetic(runDir string) bool {
-	if _, err := os.Lstat(filepath.Join(runDir, "PLAN.json")); err == nil {
+	if _, err := os.Lstat(filepath.Join(runDir, "PLAN.json")); !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
 	d, err := rundb.OpenReadOnly(runDir)
@@ -24,8 +29,19 @@ func IsStandaloneSynthetic(runDir string) bool {
 		return false
 	}
 	defer d.Close()
-	_, err = d.Run(judge.SyntheticScope)
-	return err == nil
+	scopes, err := d.Scopes()
+	return err == nil && len(scopes) == 1 && scopes[0] == judge.SyntheticScope
+}
+
+func requireOnlySynthetic(d *rundb.DB) error {
+	scopes, err := d.Scopes()
+	if err != nil {
+		return err
+	}
+	if len(scopes) != 1 || scopes[0] != judge.SyntheticScope {
+		return ident.Fail(ident.CodeScopeMismatch, "the run.db holds scopes besides the synthetic one")
+	}
+	return nil
 }
 
 // SyntheticReport is the budget state of a standalone synthetic run.
@@ -41,6 +57,9 @@ func LoadSyntheticReport(runDir string) (SyntheticReport, error) {
 		return SyntheticReport{}, err
 	}
 	defer d.Close()
+	if err := requireOnlySynthetic(d); err != nil {
+		return SyntheticReport{}, err
+	}
 	sa, err := scopeAccount(d, judge.SyntheticScope)
 	if err != nil {
 		return SyntheticReport{}, err
@@ -60,6 +79,9 @@ func SettleSynthetic(runDir, anthropicLedger string, now time.Time, body func() 
 		return rundb.SettleResult{}, err
 	}
 	defer d.Close()
+	if err := requireOnlySynthetic(d); err != nil {
+		return rundb.SettleResult{}, err
+	}
 	row, err := d.Run(judge.SyntheticScope)
 	if err != nil {
 		return rundb.SettleResult{}, ident.Fail(ident.CodeUsage, "no synthetic scope in this run directory")

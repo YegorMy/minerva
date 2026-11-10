@@ -67,8 +67,11 @@ func TestStandaloneSyntheticReportAndExplicitSettlement(t *testing.T) {
 	if out, _, _ := exec("report", "--run", runDir); !strings.Contains(out, `"allocation_state": "open"`) {
 		t.Fatal("a refused settlement closed the allocation")
 	}
+	if _, _, err := exec("report", "--run", runDir, "--settle", "--ledger", g3unused); err == nil {
+		t.Fatal("the G3 ledger flag was accepted for a standalone synthetic run")
+	}
 	for i := 0; i < 2; i++ { // explicit and idempotent
-		if _, _, err := exec("report", "--run", runDir, "--settle", "--ledger", g3unused, "--anthropic-ledger", ledger); err != nil {
+		if _, _, err := exec("report", "--run", runDir, "--settle", "--anthropic-ledger", ledger); err != nil {
 			t.Fatalf("settle %d: %v", i, err)
 		}
 	}

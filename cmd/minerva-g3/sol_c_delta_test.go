@@ -34,7 +34,7 @@ func TestSolCStandaloneSyntheticCanBeReportedAndSettled(t *testing.T) {
 	if _, _, err := exec("report", "--run", runDir); err != nil {
 		t.Errorf("successful standalone synthetic run cannot be reported: %v", err)
 	}
-	if _, _, err := exec("report", "--run", runDir, "--settle", "--ledger", filepath.Join(dir, "g3-unused.jsonl"), "--anthropic-ledger", ledger); err != nil {
+	if _, _, err := exec("report", "--run", runDir, "--settle", "--anthropic-ledger", ledger); err != nil {
 		t.Errorf("cannot release its allocation through report --settle: %v", err)
 	}
 	if b, err := os.ReadFile(ledger); err == nil {

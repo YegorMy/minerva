@@ -371,7 +371,29 @@ func (d *DB) BindAllocation(a Allocation) error {
 	}
 	want := allocBinding{id: a.ID(), scope: a.Scope, stage: a.Stage, parent: string(a.Binding.ParentPlanID), dbID: a.Binding.RunDBID, root: a.Binding.CanonicalRoot,
 		instance: a.Binding.InstanceID, capPico: a.CapPico, callsCap: a.CallsCap}
+	root, rerr := filepath.Abs(d.dir)
+	if rerr == nil {
+		root, rerr = filepath.EvalSymlinks(root)
+	}
+	if rerr != nil {
+		return ident.Fail(ident.CodeUnreadable, "run directory")
+	}
 	return d.tx(func(tx *sql.Tx) error {
+		// the binding must describe the run it funds: allocation id, money and calls terms,
+		// parent plan, resolved funding, instance and this run directory, all taken from the run
+		// itself; an incompatible bind returns here and leaves no row
+		var idj, instance string
+		if err := tx.QueryRow(`SELECT identity_json, instance_id FROM run WHERE id=?`, a.Scope).Scan(&idj, &instance); err != nil {
+			return ident.Fail(ident.CodeUsage, "allocation scope")
+		}
+		var sd specDoc
+		if json.Unmarshal([]byte(idj), &sd) != nil {
+			return ident.Fail(ident.CodeStrictJSON, "run identity")
+		}
+		if sd.Funding == nil || *sd.Funding != rf || sd.AllocationID != want.id || sd.StageCapPico != a.CapPico || sd.CallsCap != a.CallsCap ||
+			sd.PlanSHA != a.Binding.ParentPlanID || instance != a.Binding.InstanceID || root != a.Binding.CanonicalRoot {
+			return ident.Fail(ident.CodeIdentityDrift, "allocation does not match the run it funds: "+a.Scope)
+		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO alloc_binding(scope,allocation_id,stage,cap_pico,calls_cap,parent,run_db_id,root,instance) VALUES(?,?,?,?,?,?,?,?,?)`,
 			want.scope, want.id, want.stage, want.capPico, want.callsCap, want.parent, want.dbID, want.root, want.instance); err != nil {
 			return ident.Fail(ident.CodeUsage, "allocation scope")

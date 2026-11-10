@@ -47,3 +47,21 @@ func (d *DB) AttemptCosts(scope string) (map[string]AttemptCost, error) {
 	}
 	return out, rows.Err()
 }
+
+// Scopes lists the budget scopes of the run.db in id order; read-only.
+func (d *DB) Scopes() ([]string, error) {
+	rows, err := d.db.Query(`SELECT id FROM run ORDER BY id`)
+	if err != nil {
+		return nil, ident.Fail(ident.CodeUnreadable, "run scopes")
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
