@@ -1,0 +1,211 @@
+package g3fx
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"testing"
+
+	"aluna/minerva/experiments/g3/ident"
+)
+
+// Sentinels are planted in every private-only field so tests can prove they never reach a
+// retrieval request or the wire payload.
+const (
+	SentinelGold = "GOLD-SENTINEL-7c1"
+	SentinelCase = "CASE-SENTINEL-7c1"
+)
+
+// Item is one synthetic suite entry.
+type Item struct {
+	Case          string
+	Category      string
+	Answerability string
+	Query         string
+	Required      []string
+	Fixed         bool // A-fixed: the suite keeps the fixed version, re-verified by a second V
+}
+
+// SuiteOpts shapes the synthetic frozen chain. The Edit hooks run before hashing, so a hook can
+// build a valid-but-different chain; Tamper hooks run after and break an existing hash.
+type SuiteOpts struct {
+	Split         string
+	Items         []Item
+	Conversations []string // scope conversations (store conversation ids) listed by the alias map
+
+	EditSuite  func(lines [][]byte) [][]byte
+	EditFreeze func(m map[string]any)
+	Tamper     map[string]func([]byte) []byte // relative path -> byte rewrite after writing
+}
+
+// Suite is a written synthetic chain.
+type Suite struct {
+	Root      string
+	Split     string
+	FreezeSHA ident.SHA256
+	ScopeSHA  ident.SHA256
+	QIDs      []string
+	Queries   map[string]string // case -> query
+}
+
+func line(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+func sha(b []byte) string { return string(ident.HashBytes(b)) }
+
+func write(t testing.TB, root, rel string, data []byte) {
+	t.Helper()
+	p := filepath.Join(root, rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func jsonl(lines [][]byte) []byte {
+	var buf bytes.Buffer
+	for _, l := range lines {
+		buf.Write(l)
+		buf.WriteByte('\n')
+	}
+	return buf.Bytes()
+}
+
+// DefaultItems is a small cal-like suite: seven answerable and absent items, one A-fixed.
+func DefaultItems() []Item {
+	return []Item{
+		{Case: "c-01", Category: "user_fact", Answerability: "answerable", Query: "Какой чай любит владелец?", Required: []string{SentinelGold + " required"}},
+		{Case: "c-02", Category: "assistant_statement", Answerability: "answerable", Query: "Что советовал ассистент про зимородка?", Required: []string{"advice"}},
+		{Case: "c-03", Category: "update", Answerability: "answerable", Query: "Какой у владельца сейчас редактор?", Required: []string{"editor"}, Fixed: true},
+		{Case: "c-04", Category: "temporal", Answerability: "answerable", Query: "Когда была поездка к реке?", Required: []string{"date"}},
+		{Case: "c-05", Category: "absent", Answerability: "absent_no_support", Query: "Какой марки велосипед у владельца?"},
+		{Case: "c-06", Category: "absent", Answerability: "absent_false_premise", Query: "Почему владелец продал дом?", Required: []string{"never sold"}},
+	}
+}
+
+// WriteSuite writes a synthetic frozen chain (g3-data-freeze/1, g3-candidate/2,
+// g3-verdict/1, g3-suite-item/1, g3-scope/2, alias map) under a fresh temp root.
+func WriteSuite(t testing.TB, o SuiteOpts) Suite {
+	t.Helper()
+	if o.Split == "" {
+		o.Split = "cal"
+	}
+	if o.Items == nil {
+		o.Items = DefaultItems()
+	}
+	root := t.TempDir()
+	// alias map and scope
+	conv := map[string]string{}
+	for i, id := range o.Conversations {
+		conv[fmt.Sprintf("c%02d", i+1)] = id
+	}
+	am := line(map[string]any{"pack_id": "p1", "conversations": conv})
+	write(t, root, "private/packs/p1/alias-map.json", am)
+	scope := line(map[string]any{"schema": "g3-scope/2", "split": o.Split, "packs": []any{
+		map[string]any{"pack_id": "p1", "source_md_sha256": sha([]byte("source")), "alias_map_sha256": sha(am)}}})
+	write(t, root, "private/scope/"+o.Split+".json", scope)
+	scopeSHA := sha(scope)
+
+	var origCands, verds, fixCands, reVerds [][]byte
+	var suiteItems []map[string]any
+	var chain []any
+	sorted := append([]Item(nil), o.Items...)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].Category != sorted[j].Category {
+			return sorted[i].Category < sorted[j].Category
+		}
+		return sorted[i].Case < sorted[j].Case
+	})
+	for n, it := range sorted {
+		cand := func(extra map[string]any) []byte {
+			m := map[string]any{"schema": "g3-candidate/2", "case_id": it.Case + "-" + SentinelCase, "split": o.Split, "scope_manifest_sha": scopeSHA,
+				"author": map[string]any{"role": "G", "task": "t", "attempt_id": "G-1"}, "families": []string{"p1/c01"},
+				"query": it.Query, "language": "ru", "primary_category": it.Category, "tags": []string{},
+				"answerability": it.Answerability, "required_claims": nz(it.Required), "prohibited_claims": []string{SentinelGold + " prohibited"},
+				"support_groups": []any{}, "absence_rationale": "", "scope_checked": "pack", "uncertain": false, "generation_notes": ""}
+			for k, v := range extra {
+				m[k] = v
+			}
+			return line(m)
+		}
+		caseID := it.Case + "-" + SentinelCase
+		orig := cand(nil)
+		origCands = append(origCands, orig)
+		ver := func(candSHA string, outcome string) []byte {
+			return line(map[string]any{"schema": "g3-verdict/1", "case_id": caseID, "candidate_sha256": candSHA, "outcome": outcome, "reason": "ok", "explanation": "",
+				"resolved_support_groups": []any{[]any{map[string]any{"alias": "p1/c01.m0001.p0", "event_id": "evt_x", "revision": 1, "part_index": 0, "utf8_start": 0, "utf8_end": 4, "part_sha256": sha([]byte("p")), "quote_sha256": sha([]byte("q"))}}},
+				"canonical_families":      []string{"conv"}, "verifier_attempt_id": "V-1"})
+		}
+		candSHA, verSHA := sha(orig), ""
+		v := ver(candSHA, "accepted")
+		verds = append(verds, v)
+		verSHA = sha(v)
+		if it.Fixed {
+			fixed := cand(map[string]any{"fixed_from": candSHA, "required_claims": []string{"fixed " + SentinelGold}})
+			fixCands = append(fixCands, fixed)
+			rv := ver(sha(fixed), "accepted")
+			reVerds = append(reVerds, rv)
+			chain = append(chain, map[string]any{"case_id": caseID, "disposition": "fixed", "original_candidate_sha256": candSHA, "fixed_line_sha256": sha(fixed), "reverify_verdict_line_sha256": sha(rv)})
+			candSHA, verSHA = sha(fixed), sha(rv)
+		}
+		suiteItems = append(suiteItems, map[string]any{"schema": "g3-suite-item/1", "qid": fmt.Sprintf("%s-Q-%03d", o.Split, n+1), "case_id": caseID,
+			"candidate_sha256": candSHA, "verdict_sha256": verSHA, "primary_category": it.Category, "language": "ru", "answerability": it.Answerability})
+	}
+	var suiteLines [][]byte
+	var qids []string
+	queries := map[string]string{}
+	for i, m := range suiteItems {
+		suiteLines = append(suiteLines, line(m))
+		qids = append(qids, m["qid"].(string))
+		queries[sorted[i].Case] = sorted[i].Query
+	}
+	if o.EditSuite != nil {
+		suiteLines = o.EditSuite(suiteLines)
+	}
+	suite := jsonl(suiteLines)
+	write(t, root, "private/attempts/G-1/candidates.jsonl", jsonl(origCands))
+	write(t, root, "private/attempts/V-1/verdicts.jsonl", jsonl(verds))
+	if len(fixCands) > 0 {
+		write(t, root, "private/attempts/R-1/candidates.jsonl", jsonl(fixCands))
+		write(t, root, "private/attempts/R-1/verdicts.jsonl", jsonl(reVerds))
+	}
+	write(t, root, "private/attempts/C-fin/suite.jsonl", suite)
+
+	freeze := map[string]any{"schema": "g3-data-freeze/1",
+		"inputs": map[string]any{"splits": map[string]any{o.Split: map[string]any{"scope_file_sha256": scopeSHA,
+			"packs": map[string]any{"p1": map[string]any{"alias_map_sha256": sha(am), "source_md_sha256": sha([]byte("source"))}}}}},
+		"splits": map[string]any{o.Split: map[string]any{
+			"final_c": map[string]any{"attempt_id": "C-fin", "suite_sha256": sha(suite), "suite_lines": len(suiteLines)},
+			"kept":    map[string]any{"total": len(suiteLines)},
+			"chain":   chain}}}
+	if o.EditFreeze != nil {
+		o.EditFreeze(freeze)
+	}
+	fb := line(freeze)
+	write(t, root, "DATA-FREEZE.json", fb)
+	for rel, f := range o.Tamper {
+		b, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, root, rel, f(b))
+	}
+	return Suite{Root: root, Split: o.Split, FreezeSHA: ident.HashBytes(fb), ScopeSHA: ident.SHA256(scopeSHA), QIDs: qids, Queries: queries}
+}
+
+func nz(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
