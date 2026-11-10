@@ -86,7 +86,24 @@ func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o
 	if err != nil {
 		return SyntheticResult{}, err
 	}
-	var specs []rundb.TaskSpec
+	// at most the original judge and one amendment, like the judge scope; a third id is refused
+	// before the allocation, any task or any request
+	existing, err := d.Tasks(SyntheticScope)
+	if err != nil {
+		return SyntheticResult{}, err
+	}
+	marker := "judge-version/" + string(jid)
+	versions, known := 0, false
+	for _, t := range existing {
+		if t.Kind == versionKind {
+			versions++
+			known = known || t.TaskID == marker
+		}
+	}
+	if !known && versions >= MaxVersions {
+		return SyntheticResult{}, ident.Fail(ident.CodeUsage, "judge amendment limit reached")
+	}
+	specs := []rundb.TaskSpec{{TaskID: marker, Kind: versionKind, Scope: SyntheticScope, QID: "-", RequestSHA: jid, State: rundb.StateUnrun}}
 	for i, w := range ws {
 		specs = append(specs, rundb.TaskSpec{TaskID: w.key, Kind: syntheticKind, Scope: SyntheticScope, Cell: "synthetic", QID: cases[i].Name,
 			RequestSHA: ident.SHA256(w.fp), State: rundb.StateUnrun})
