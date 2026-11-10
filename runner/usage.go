@@ -107,7 +107,7 @@ func (a *Aggregate) Add(u Usage) error {
 		return usageErr("Add takes the usage of a single Run (0 or 1 attempts)")
 	}
 	if u.AdapterAttempts == 0 {
-		for _, p := range []*int64{u.ProviderRequests, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.ReasoningTokens} {
+		for _, p := range []*int64{u.ProviderRequests, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.ReasoningTokens, u.CacheWrite1hTokens} {
 			if p != nil && *p != 0 {
 				return usageErr("non-zero usage without an attempt")
 			}
@@ -120,8 +120,24 @@ func (a *Aggregate) Add(u Usage) error {
 	if u.AdapterAttempts > math.MaxInt64-a.Attempts {
 		return usageErr("attempts overflow")
 	}
+	if err := u.Billing.Validate(); err != nil {
+		return err
+	}
+	if h := u.CacheWrite1hTokens; h != nil && (*h < 0 || u.CacheWriteTokens == nil || *h > *u.CacheWriteTokens) {
+		return usageErr("cache_write_1h_tokens must be within 0..cache_write_tokens")
+	}
 	n := *a
 	n.Attempts += u.AdapterAttempts
+	if u.Billing != nil {
+		n.BillingByCertainty = make(map[BillingCertainty]int64, len(a.BillingByCertainty)+1)
+		for k, v := range a.BillingByCertainty {
+			n.BillingByCertainty[k] = v
+		}
+		if n.BillingByCertainty[u.Billing.Certainty] == math.MaxInt64 {
+			return usageErr("counter overflow")
+		}
+		n.BillingByCertainty[u.Billing.Certainty]++
+	}
 	var err error
 	for _, f := range []struct {
 		dst *Subtotal
@@ -196,6 +212,18 @@ func (u Usage) sanitized() Usage {
 	}
 	u.ProviderRequests, u.InputTokens, u.OutputTokens = fix(u.ProviderRequests), fix(u.InputTokens), fix(u.OutputTokens)
 	u.CacheReadTokens, u.CacheWriteTokens, u.ReasoningTokens = fix(u.CacheReadTokens), fix(u.CacheWriteTokens), fix(u.ReasoningTokens)
+	u.CacheWrite1hTokens = fix(u.CacheWrite1hTokens)
+	if u.CacheWrite1hTokens != nil && (u.CacheWriteTokens == nil || *u.CacheWrite1hTokens > *u.CacheWriteTokens) {
+		u.CacheWrite1hTokens = nil // a TTL subset above its total (or without one) is not trusted
+	}
+	if u.Billing != nil {
+		if u.Billing.Validate() != nil {
+			u.Billing = &BillingBasis{Certainty: BillingUncertain, Evidence: EvidenceInvalidBasis}
+		} else {
+			b := *u.Billing
+			u.Billing = &b
+		}
+	}
 	if u.Cost.Amount == nil || u.Cost.Source != CostReported || u.Cost.Currency == "" || !amountRE.MatchString(*u.Cost.Amount) {
 		u.Cost = Cost{Source: CostUnknown}
 	} else {

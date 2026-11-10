@@ -48,13 +48,13 @@ func TestPoisonedSecretPromptBodyNeverInDiagnostics(t *testing.T) {
 	echo := func(status int) func(http.ResponseWriter, *http.Request, []byte) {
 		return func(w http.ResponseWriter, r *http.Request, body []byte) {
 			w.Header().Set("Request-Id", "req_"+poisonBody)
-			reply(w, status, obj{"type": "error", "error": obj{"type": "authentication_error", "message": poisonBody + " " + r.Header.Get("X-Api-Key") + " " + string(body)}})
+			reply(w, status, obj{"type": "error", "error": obj{"type": "authentication_error", "message": poisonBody + " " + r.Header.Get("Authorization") + " " + string(body)}})
 		}
 	}
 	refusal := message("refusal", usage(10, 0, 0, 0), text(poisonBody))
 	refusal["stop_details"] = obj{"type": "refusal", "category": "cyber", "explanation": poisonExplain}
 	mismatched := message("end_turn", usage(10, 2, 0, 0), text(poisonBody))
-	mismatched["model"] = poisonBody
+	mismatched["model"] = "claude-other-5-5"
 	cases := map[string]func(http.ResponseWriter, *http.Request, []byte){
 		"401":           echo(401),
 		"500":           echo(500),

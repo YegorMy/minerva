@@ -102,7 +102,7 @@ func TestAnthropicNewBuildsWorkingBackend(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "poison-ambient")
 	var gotKey, gotVersion string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotKey, gotVersion = r.Header.Get("X-Api-Key"), r.Header.Get("Anthropic-Version")
+		gotKey, gotVersion = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), r.Header.Get("Anthropic-Version")
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"type":"message","role":"assistant","model":"claude-haiku-5-5","content":[{"type":"text","text":"{\"ok\":true}"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":2}}`))
 	}))

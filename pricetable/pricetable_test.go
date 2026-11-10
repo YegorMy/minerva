@@ -219,7 +219,7 @@ func TestParseRefusals(t *testing.T) {
 		"empty":             ``,
 		"not an object":     `[]`,
 		"trailing data":     doc(entry("")) + ` x`,
-		"wrong version":     strings.Replace(doc(entry("")), "price-table/1", "price-table/2", 1),
+		"wrong version":     strings.Replace(doc(entry("")), "price-table/1", "price-table/3", 1),
 		"no entries":        doc(``),
 		"too many entries":  doc(strings.Join(many, ",")),
 		"unknown field":     doc(entry(`,"price_table_id":"x"`)),

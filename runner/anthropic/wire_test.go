@@ -33,7 +33,8 @@ func TestRequestShapeGolden(t *testing.T) {
 	if c.Method != "POST" || c.Path != "/v1/messages" {
 		t.Fatalf("%s %s", c.Method, c.Path)
 	}
-	if c.Header.Get("X-Api-Key") != dummyKey || c.Header.Get("Authorization") != "" {
+	// the official SDK sends its API key as a bearer credential; nothing else may carry it
+	if c.Header.Get("Authorization") != "Bearer "+dummyKey || c.Header.Get("X-Api-Key") != "" {
 		t.Fatalf("auth headers: key=%q authz=%q", c.Header.Get("X-Api-Key"), c.Header.Get("Authorization"))
 	}
 	if v := c.Header.Get("Anthropic-Version"); v != "2026-10-21" {
@@ -112,6 +113,28 @@ func TestEmptyInstructionsOmitSystem(t *testing.T) {
 	}
 	if _, ok := decodeBody(t, f.last(t))["system"]; ok {
 		t.Fatal("empty system block sent")
+	}
+}
+
+func TestAPIVersionHeaderFollowsProfile(t *testing.T) {
+	f := okFake(t)
+	b := newBackend(t, f, func(o *anthropic.Options) { o.Profile.APIVersion = "2026-11-01" })
+	if res := run(t, b); res.Status != runner.StatusOK {
+		t.Fatal(res.Status)
+	}
+	if v := f.last(t).Header.Get("Anthropic-Version"); v != "2026-11-01" {
+		t.Fatalf("anthropic-version %q", v)
+	}
+}
+
+// Integers in the schema must stay integers on the wire.
+func TestSchemaNumbersSurviveTheWire(t *testing.T) {
+	f := okFake(t)
+	req := request()
+	req.Schema = []byte(`{"type":"object","properties":{"n":{"type":"integer","enum":[1,9007199254740993]}},"additionalProperties":false}`)
+	newBackend(t, f).Generate(t.Context(), req)
+	if body := string(f.last(t).Body); !strings.Contains(body, `"enum":[1,9007199254740993]`) {
+		t.Fatalf("schema numbers changed: %s", body)
 	}
 }
 

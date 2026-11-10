@@ -33,5 +33,28 @@ type BillingBasis struct {
 	Evidence  string           `json:"evidence,omitempty"`
 }
 
-// Validate reports whether the Certainty x Evidence pair is allowed. STUB.
-func (b *BillingBasis) Validate() error { return nil }
+const maxPolicyBytes = 128
+
+// allowedEvidence lists, per certainty, the evidence values that can support it.
+var allowedEvidence = map[BillingCertainty]map[string]bool{
+	BillingChargeable: {EvidenceStopOK: true, EvidenceStopOther: true, EvidenceRefusalEarlyBilled: true, EvidenceRefusalMidOutput: true},
+	BillingFreeProven: {EvidenceNoRequest: true, EvidenceRefusalEarlyFree: true},
+	BillingUncertain: {EvidenceRefusalUnknownCategory: true, EvidenceCancelledAfterSend: true, EvidenceHTTPErrorUnproven: true,
+		EvidenceModelMismatch: true, EvidenceFallbackMarker: true, EvidenceUsageIncomplete: true, EvidenceInvalidBasis: true},
+}
+
+// Validate reports whether the Certainty x Evidence pair is allowed (and Policy is a short
+// token). A nil basis is legacy and valid; a present but empty or inconsistent basis is not,
+// and callers must treat it as uncertain, never as legacy. Errors wrap ErrUsage.
+func (b *BillingBasis) Validate() error {
+	if b == nil {
+		return nil
+	}
+	if len(b.Policy) > maxPolicyBytes {
+		return usageErr("billing policy too long")
+	}
+	if !allowedEvidence[b.Certainty][b.Evidence] {
+		return usageErr("billing certainty and evidence do not match")
+	}
+	return nil
+}

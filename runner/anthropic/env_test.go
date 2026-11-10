@@ -22,10 +22,10 @@ func TestPoisonedAmbientEnv(t *testing.T) {
 		t.Fatalf("status %s %s", res.Status, res.ErrorCode)
 	}
 	c := f.last(t)
-	if c.Header.Get("X-Api-Key") != dummyKey {
-		t.Fatalf("api key header %q", c.Header.Get("X-Api-Key"))
+	if c.Header.Get("Authorization") != "Bearer "+dummyKey {
+		t.Fatalf("authorization header %q", c.Header.Get("Authorization"))
 	}
-	if c.Header.Get("Authorization") != "" || c.Header.Get("X-Poison") != "" {
+	if c.Header.Get("X-Api-Key") != "" || c.Header.Get("X-Poison") != "" {
 		t.Fatalf("ambient header leaked: %v", c.Header)
 	}
 	if c.Header.Get("Anthropic-Version") != "2026-10-21" {
