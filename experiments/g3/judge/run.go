@@ -76,6 +76,12 @@ type RunOptions struct {
 	Owner        string
 	Concurrency  int // 0 = 2; never above 2
 	CallsCap     int // 0 = 705; a lower cap is allowed, a higher one never
+	// Anthropic-funded (metered) judge: the funding names the one ledger (the legacy LedgerPath
+	// and TotalCapPico must then be empty), StageCapPico is the batch --max-usd and PriceTable
+	// the price-table/2 bytes behind the plan's pricing binding.
+	Funding      rundb.Funding
+	StageCapPico int64
+	PriceTable   []byte
 	Now          func() time.Time
 	Sleep        func(time.Duration)
 	Faults       Faults
@@ -111,6 +117,9 @@ type RunReport struct {
 	Calls           int    `json:"calls"`
 	CallsCap        int    `json:"calls_cap"`
 	AllocationState string `json:"allocation_state"`
+	// Funded (API) judge only; omitted for the legacy subscription judge.
+	Funding  string          `json:"funding,omitempty"`
+	Exposure *rundb.Exposure `json:"exposure,omitempty"`
 }
 
 func scopeSpec(parent ident.SHA256, callsCap int) rundb.RunSpec {
@@ -256,7 +265,9 @@ func Register(runDir string, b runner.Backend, plan JudgePlan, ps []BlindPacket,
 	if total == 0 {
 		total = defaultTotalCap
 	}
-	_, err = rundb.SealAllocation(o.LedgerPath, allocationFor(plan.AnswerPlanID, callsCap, root, row.InstanceID), total, o.now())
+	a := allocationFor(plan.AnswerPlanID, callsCap, root, row.InstanceID)
+	a.Funding = rundb.Funding{LedgerPath: o.LedgerPath, TotalCapPico: total}
+	_, err = rundb.SealAllocation(a, o.now())
 	return err
 }
 

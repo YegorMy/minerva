@@ -74,6 +74,7 @@ type RunSpec struct {
 	MaxAttempts  int      // per task
 	Retry        []string // frozen whitelist of error codes that may be retried (same request)
 	Extra        string   // caller identity text (profile, prompt, reserve table...)
+	Funding      Funding  // zero or g3-openai: legacy (not part of the identity); anthropic: resolved and compared byte for byte
 }
 
 // RunRow is a stored scope.
@@ -160,7 +161,8 @@ type SettleResult struct {
 	AllocationID string
 	Exposure
 	ReleasedPico int64
-	Newly        bool // false when the allocation was already closed
+	Newly        bool            // false when the allocation was already closed
+	Funding      ResolvedFunding // the funding recorded in the scope identity (zero for legacy G3 scopes)
 }
 
 // ExecBinding pins the one canonical execution DB of an allocation.
@@ -171,10 +173,12 @@ type ExecBinding struct {
 	ParentPlanID  ident.SHA256
 }
 
-// Allocation is an aggregate-ledger allocation for one scope and stage.
+// Allocation is an aggregate-ledger allocation for one scope and stage. Funding names the one
+// ledger the allocation lives in; its zero value is the legacy G3 behaviour.
 type Allocation struct {
 	Scope, Stage string
 	CapPico      int64
 	CallsCap     int
 	Binding      ExecBinding
+	Funding      Funding
 }

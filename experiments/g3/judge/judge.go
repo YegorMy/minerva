@@ -439,3 +439,25 @@ func BuildO2(p JudgePlan, g GoldLookup, packets []BlindPacket) ([]O2Packet, erro
 	}
 	return out, nil
 }
+
+// ---- slice C scaffolding (red phase) ----
+
+// RetryWhitelist is the frozen list of error codes a judge call may be retried on.
+func RetryWhitelist() []string { return append([]string(nil), retryCodes...) }
+
+// WithPricing returns the plan with the pricing binding stored beside the identity.
+func (p JudgePlan) WithPricing(b JudgePricingBinding) JudgePlan {
+	p.Pricing = &b
+	p.JudgePlanID = planID(p)
+	return p
+}
+
+// BindPricing is a red-phase stub.
+func BindPricing(prof runner.Profile, priceTable []byte) (JudgePricingBinding, error) {
+	return JudgePricingBinding{}, ident.Fail(ident.CodeUsage, "not implemented")
+}
+
+// BuildReferencePlan is a red-phase stub.
+func BuildReferencePlan(g GoldLookup, qs []question.Question, sel map[string]answer.SelectedAnswer, ap answer.AnswerPlan, id JudgeIdentity, key HMACKey) (JudgePlan, []BlindPacket, error) {
+	return BuildPlan(g, qs, sel, ap, id, key)
+}

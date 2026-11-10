@@ -30,7 +30,7 @@ func TestR1RunNeedsTheAcknowledgedAllocation(t *testing.T) {
 		},
 		"closed allocation": func() {
 			id := strings.Split(strings.Split(string(orig), `"allocation_id":"`)[1], `"`)[0]
-			if err := rundb.SettleAllocation(ledger, rundb.SettleResult{AllocationID: id}, "r", time.Now()); err != nil {
+			if err := rundb.SettleAllocation(rundb.SettleResult{AllocationID: id}, rundb.ResolvedFunding{Source: rundb.FundingG3OpenAI, LedgerPath: ledger}, "r", time.Now()); err != nil {
 				t.Fatal(err)
 			}
 		},

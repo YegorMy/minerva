@@ -433,11 +433,11 @@ const usd40 = 40_000_000_000_000
 func TestG09AllocationSealIsIdempotentAndPinsOneRoot(t *testing.T) {
 	ledger := filepath.Join(t.TempDir(), "ledger.jsonl")
 	a := alloc("/runs/A", "plan-1")
-	id1, err := rundb.SealAllocation(ledger, a, usd40, t0)
+	id1, err := sealAt(ledger, a, usd40, t0)
 	if err != nil || id1 == "" || id1 != a.ID() {
 		t.Fatalf("seal %q %v", id1, err)
 	}
-	id2, err := rundb.SealAllocation(ledger, a, usd40, t0.Add(time.Hour)) // crash-retry: same binding
+	id2, err := sealAt(ledger, a, usd40, t0.Add(time.Hour)) // crash-retry: same binding
 	if err != nil || id2 != id1 {
 		t.Fatalf("repeat seal %q %v", id2, err)
 	}
@@ -447,7 +447,7 @@ func TestG09AllocationSealIsIdempotentAndPinsOneRoot(t *testing.T) {
 	}
 	// the same scope+stage in another root (or another parent plan) is a second admission store
 	for name, b := range map[string]rundb.Allocation{"other root": alloc("/runs/B", "plan-1"), "other plan": alloc("/runs/A", "plan-2")} {
-		if _, err := rundb.SealAllocation(ledger, b, usd40, t0); ident.CodeOf(err) != ident.CodeIdentityDrift {
+		if _, err := sealAt(ledger, b, usd40, t0); ident.CodeOf(err) != ident.CodeIdentityDrift {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -459,25 +459,25 @@ func TestG09AllocationSealIsIdempotentAndPinsOneRoot(t *testing.T) {
 func TestG09ClosedAllocationCannotReopenElsewhere(t *testing.T) {
 	ledger := filepath.Join(t.TempDir(), "ledger.jsonl")
 	a := alloc("/runs/A", "plan-1")
-	id, err := rundb.SealAllocation(ledger, a, usd40, t0)
+	id, err := sealAt(ledger, a, usd40, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sr := rundb.SettleResult{AllocationID: id, Exposure: rundb.Exposure{SettledPico: 5, UnknownReservePico: 7}, ReleasedPico: 9, Newly: true}
-	if err := rundb.SettleAllocation(ledger, sr, "rep-sha", t0); err != nil {
+	if err := settleAt(ledger, sr, "rep-sha", t0); err != nil {
 		t.Fatal(err)
 	}
-	if err := rundb.SettleAllocation(ledger, sr, "rep-sha", t0.Add(time.Hour)); err != nil {
+	if err := settleAt(ledger, sr, "rep-sha", t0.Add(time.Hour)); err != nil {
 		t.Fatalf("settle twice: %v", err)
 	}
 	ls := lines(t, ledger)
 	if len(ls) != 2 || ls[1]["kind"] != "settlement" || ls[1]["allocation_id"] != id {
 		t.Fatalf("settlement lines: %v", ls)
 	}
-	if _, err := rundb.SealAllocation(ledger, alloc("/runs/B", "plan-1"), usd40, t0); ident.CodeOf(err) != ident.CodeIdentityDrift {
+	if _, err := sealAt(ledger, alloc("/runs/B", "plan-1"), usd40, t0); ident.CodeOf(err) != ident.CodeIdentityDrift {
 		t.Fatalf("closed allocation reopened in another root: %v", err)
 	}
-	if err := rundb.SettleAllocation(ledger, rundb.SettleResult{AllocationID: "nope"}, "r", t0); err == nil {
+	if err := settleAt(ledger, rundb.SettleResult{AllocationID: "nope"}, "r", t0); err == nil {
 		t.Fatal("settlement of an unknown allocation")
 	}
 }
@@ -486,16 +486,16 @@ func TestG09TotalCapAcrossAllocations(t *testing.T) {
 	ledger := filepath.Join(t.TempDir(), "ledger.jsonl")
 	first := alloc("/runs/A", "plan-1")
 	first.CapPico = 30_000_000_000_000
-	if _, err := rundb.SealAllocation(ledger, first, usd40, t0); err != nil {
+	if _, err := sealAt(ledger, first, usd40, t0); err != nil {
 		t.Fatal(err)
 	}
 	second := rundb.Allocation{Scope: "g3-cal-judge", Stage: "judge", CapPico: 11_000_000_000_000, CallsCap: 705,
 		Binding: rundb.ExecBinding{CanonicalRoot: "/runs/A", RunDBID: "run-1", InstanceID: "inst-1", ParentPlanID: h("plan-1")}}
-	if _, err := rundb.SealAllocation(ledger, second, usd40, t0); ident.CodeOf(err) != ident.CodeBudget {
+	if _, err := sealAt(ledger, second, usd40, t0); ident.CodeOf(err) != ident.CodeBudget {
 		t.Fatalf("over the $40 total: %v", err)
 	}
 	second.CapPico = 10_000_000_000_000
-	if _, err := rundb.SealAllocation(ledger, second, usd40, t0); err != nil {
+	if _, err := sealAt(ledger, second, usd40, t0); err != nil {
 		t.Fatal(err)
 	}
 	for _, l := range lines(t, ledger) {
@@ -511,7 +511,7 @@ func TestG09LedgerSchemaMismatchIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(ledger)
-	if _, err := rundb.SealAllocation(ledger, alloc("/runs/A", "plan-1"), usd40, t0); ident.CodeOf(err) != ident.CodeLedgerSchema {
+	if _, err := sealAt(ledger, alloc("/runs/A", "plan-1"), usd40, t0); ident.CodeOf(err) != ident.CodeLedgerSchema {
 		t.Fatalf("foreign reservation line accepted: %v", err)
 	}
 	if after, _ := os.ReadFile(ledger); !bytes.Equal(before, after) {
@@ -530,12 +530,12 @@ func TestR5LegacyStageLinesStayCompatibleAndCount(t *testing.T) {
 	os.WriteFile(ledger, []byte(legacyStage), 0o600)
 	a := alloc("/runs/A", "plan-1")
 	a.CapPico = 38_000_000_000_000 // 40 - 1.45 - 0.11 - 0.32 = 38.12: fits; 39 would not
-	if _, err := rundb.SealAllocation(ledger, a, usd40, t0); err != nil {
+	if _, err := sealAt(ledger, a, usd40, t0); err != nil {
 		t.Fatalf("legacy ledger refused: %v", err)
 	}
 	b := alloc("/runs/A", "plan-1")
 	b.Scope, b.CapPico = "other", 1_000_000_000_000
-	if _, err := rundb.SealAllocation(ledger, b, usd40, t0); ident.CodeOf(err) != ident.CodeBudget {
+	if _, err := sealAt(ledger, b, usd40, t0); ident.CodeOf(err) != ident.CodeBudget {
 		t.Fatalf("legacy spend not counted: %v", err)
 	}
 }
@@ -555,7 +555,7 @@ func TestR5MalformedAggregateLinesAreRefused(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "ledger.jsonl")
 		os.WriteFile(path, []byte(good+"\n"+raw+"\n"), 0o600)
 		before, _ := os.ReadFile(path)
-		_, err := rundb.SealAllocation(path, alloc("/runs/N", "p"), usd40, t0)
+		_, err := sealAt(path, alloc("/runs/N", "p"), usd40, t0)
 		if ident.CodeOf(err) != ident.CodeLedgerSchema && ident.CodeOf(err) != ident.CodeBudget {
 			t.Errorf("%s accepted: %v", name, err)
 		}
@@ -571,7 +571,7 @@ func TestR1VerifyAllocation(t *testing.T) {
 	if err := rundb.VerifyAllocation(ledger, a); ident.CodeOf(err) != ident.CodeBudget {
 		t.Fatalf("missing allocation: %v", err)
 	}
-	if _, err := rundb.SealAllocation(ledger, a, usd40, t0); err != nil {
+	if _, err := sealAt(ledger, a, usd40, t0); err != nil {
 		t.Fatal(err)
 	}
 	if err := rundb.VerifyAllocation(ledger, a); err != nil {

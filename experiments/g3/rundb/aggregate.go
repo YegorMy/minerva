@@ -239,12 +239,17 @@ func appendLine(path string, m map[string]any) error {
 // SealAllocation appends the allocation line under the ledger's file lock. It is idempotent
 // for the same binding; any other binding, parent plan or cap for the same scope and stage is
 // identity_drift, and the sum of allocations may not exceed totalCapPico.
-func SealAllocation(ledgerPath string, a Allocation, totalCapPico int64, now time.Time) (string, error) {
+func SealAllocation(a Allocation, now time.Time) (string, error) {
+	rf, err := a.Funding.Resolve()
+	if err != nil || rf.LedgerPath == "" {
+		return "", ident.Fail(ident.CodeUsage, "allocation funding")
+	}
+	ledgerPath, totalCapPico := rf.LedgerPath, rf.TotalCapPico
 	id := a.ID()
 	if id == "" || a.Scope == "" || a.Stage == "" || a.CapPico < 0 || a.CallsCap < 1 || a.Binding.CanonicalRoot == "" || a.Binding.RunDBID == "" {
 		return "", ident.Fail(ident.CodeUsage, "allocation")
 	}
-	err := withLedgerLock(ledgerPath, func() error {
+	err = withLedgerLock(ledgerPath, func() error {
 		ls, err := parseLedger(ledgerPath)
 		if err != nil {
 			return err
@@ -299,7 +304,11 @@ func SealAllocation(ledgerPath string, a Allocation, totalCapPico int64, now tim
 var errAlreadySealed = ident.Fail(ident.CodeExists, "allocation")
 
 // SettleAllocation appends the settlement line once.
-func SettleAllocation(ledgerPath string, s SettleResult, reportSHA string, now time.Time) error {
+func SettleAllocation(s SettleResult, f ResolvedFunding, reportSHA string, now time.Time) error {
+	ledgerPath := f.LedgerPath
+	if ledgerPath == "" {
+		return ident.Fail(ident.CodeBudget, "no aggregate ledger")
+	}
 	return withLedgerLock(ledgerPath, func() error {
 		ls, err := parseLedger(ledgerPath)
 		if err != nil {

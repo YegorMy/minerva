@@ -50,7 +50,7 @@ func Settle(runDir, ledgerPath string, now time.Time, body func() ([]byte, error
 	}
 	sha := string(ident.HashBytes(b))
 	for _, r := range results {
-		if err := rundb.SettleAllocation(ledgerPath, r, sha, now); err != nil {
+		if err := rundb.SettleAllocation(r, rundb.ResolvedFunding{Source: rundb.FundingG3OpenAI, LedgerPath: ledgerPath}, sha, now); err != nil {
 			return nil, err
 		}
 	}

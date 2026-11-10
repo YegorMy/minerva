@@ -22,12 +22,27 @@ const (
 	BudgetScope = "g3-cal-judge"
 	CallsCap    = 705
 	MaxAttempts = 3
+
+	// ReferenceScope is the separate scope of a reference judge (the Sonnet secondary
+	// reference): its own plan, calls cap, sub-cap, allocation and results. It is never a
+	// fallback for the primary judge.
+	ReferenceScope    = "g3-cal-judge-ref"
+	ReferenceStage    = "judge-reference"
+	ReferenceCallsCap = 300
 )
 
 // JudgeIdentity pins everything that decides a verdict. A name alone is not an identity.
 type JudgeIdentity struct {
 	Version                                                                                              string
 	PromptSetSHA, InputTemplateSHA, SchemaSHA, ParserSHA, RetryPolicySHA, RubricSetSHA, RunnerProfileSHA ident.SHA256
+}
+
+// JudgePricingBinding ties an API judge to the pricing facts of its stage. The identity hash
+// stays the SHA of the exact profile bytes; pricing is looked up with the semantic digest of the
+// effective runner profile (what the backend reports), not with the settings bytes.
+type JudgePricingBinding struct {
+	SemanticProfileDigest string
+	PriceTableID          string
 }
 
 // BlindPacket is the only thing a model judge sees. Nothing else may be added: no arm, cell,
@@ -70,6 +85,7 @@ type PacketLink struct {
 type JudgePlan struct {
 	JudgePlanID, AnswerPlanID ident.SHA256
 	Judge                     JudgeIdentity
+	Pricing                   *JudgePricingBinding `json:"Pricing,omitempty"` // API judges only; outside the identity hash
 	BudgetScope               string
 	SeedCommitment            ident.SHA256
 	Links                     []PacketLink

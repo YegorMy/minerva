@@ -302,7 +302,8 @@ func Seal(ctx context.Context, runDir string, in PlanInput) (AnswerPlan, error) 
 	}
 	if in.Budget.LedgerPath != "" {
 		a := plan.allocation(root, row.InstanceID)
-		if _, err := rundb.SealAllocation(in.Budget.LedgerPath, a, in.Budget.TotalCapPico, in.now()); err != nil {
+		a.Funding = rundb.Funding{LedgerPath: in.Budget.LedgerPath, TotalCapPico: in.Budget.TotalCapPico}
+		if _, err := rundb.SealAllocation(a, in.now()); err != nil {
 			return fail(err)
 		}
 	}
