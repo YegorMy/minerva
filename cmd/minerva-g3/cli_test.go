@@ -170,37 +170,37 @@ func TestG14FakeEndToEndIndexRetrievePlan(t *testing.T) {
 	extFile := filepath.Join(dir, "extraction.json")
 	writeFile(t, extFile, map[string]any{"config_id": "cfg-terra", "job_id": "job-1", "report_sha256": strings.Repeat("ab", 32), "holes": 1, "plan_unknown": false})
 
-	common := func(storeDir, cell string) []string {
-		return []string{"--root", fx.Root, "--split", "cal", "--freeze-sha", string(fx.FreezeSHA), "--store", storeDir, "--space", g3fx.Space,
+	common := func(cmd, storeDir, cell string) []string {
+		return []string{cmd, "--root", fx.Root, "--split", "cal", "--freeze-sha", string(fx.FreezeSHA), "--store", storeDir, "--space", g3fx.Space,
 			"--cell", cell, "--embedding", embCfg, "--reranker", rrCfg}
 	}
 	rawID, memID := filepath.Join(dir, "raw.identity.json"), filepath.Join(dir, "hybrid.identity.json")
-	out, stderr, err := exec(append(common(rawSrc.Dir, "raw"), "--out", rawID)...)
+	out, stderr, err := exec(append(common("index", rawSrc.Dir, "raw"), "--out", rawID)...)
 	if err != nil {
 		t.Fatalf("index raw: %v\n%s", err, stderr)
 	}
 	if !json.Valid([]byte(out)) {
 		t.Fatalf("stdout is not JSON: %q", out)
 	}
-	if _, _, err := exec(append(common(memSrc.Dir, "hybrid:terra"), "--extraction", extFile, "--out", memID)...); err != nil {
+	if _, _, err := exec(append(common("index", memSrc.Dir, "hybrid:terra"), "--extraction", extFile, "--out", memID)...); err != nil {
 		t.Fatalf("index hybrid: %v", err)
 	}
 	// collision: the identity file is sealed
 	before, _ := os.ReadFile(rawID)
-	if _, _, err := exec(append(common(rawSrc.Dir, "raw"), "--out", rawID)...); err == nil {
+	if _, _, err := exec(append(common("index", rawSrc.Dir, "raw"), "--out", rawID)...); err == nil {
 		t.Fatal("identity overwritten")
 	}
 	if after, _ := os.ReadFile(rawID); !bytes.Equal(before, after) {
 		t.Fatal("identity file changed")
 	}
 	// raw refuses an extraction file
-	if _, _, err := exec(append(common(rawSrc.Dir, "raw"), "--extraction", extFile, "--out", filepath.Join(dir, "x.json"))...); err == nil {
+	if _, _, err := exec(append(common("index", rawSrc.Dir, "raw"), "--extraction", extFile, "--out", filepath.Join(dir, "x.json"))...); err == nil {
 		t.Fatal("raw accepted extraction")
 	}
 
 	runDir := filepath.Join(dir, "run")
 	for _, c := range []struct{ store, cell, id string }{{rawSrc.Dir, "raw", rawID}, {memSrc.Dir, "hybrid:terra", memID}} {
-		out, stderr, err := exec(append(common(c.store, c.cell), "--identity", c.id, "--run", runDir)...)
+		out, stderr, err := exec(append(common("retrieve", c.store, c.cell), "--identity", c.id, "--run", runDir)...)
 		if err != nil {
 			t.Fatalf("retrieve %s: %v\n%s", c.cell, err, stderr)
 		}
@@ -233,7 +233,7 @@ func TestG14FakeEndToEndIndexRetrievePlan(t *testing.T) {
 		t.Fatalf("expected retrieval stage files, found %d", staged)
 	}
 	// a second retrieve into the same run must not overwrite
-	if _, _, err := exec(append(common(rawSrc.Dir, "raw"), "--identity", rawID, "--run", runDir)...); err == nil {
+	if _, _, err := exec(append(common("retrieve", rawSrc.Dir, "raw"), "--identity", rawID, "--run", runDir)...); err == nil {
 		t.Fatal("retrieval records overwritten")
 	}
 

@@ -10,7 +10,6 @@ package store
 
 import (
 	"context"
-	"errors"
 
 	"aluna/minerva"
 	"aluna/minerva/embed"
@@ -106,9 +105,6 @@ type StoreIndexIdentity struct {
 	PlanUnknown                         bool
 }
 
-// ID is the stable identity of the whole record.
-func (s StoreIndexIdentity) ID() ident.SHA256 { return "" }
-
 // Service is the product API surface the store layer needs; *minerva.Service satisfies it.
 type Service interface {
 	BuildEvidenceIndex(ctx context.Context, auth model.Auth, req model.BuildRequest) (model.GenerationManifest, error)
@@ -120,25 +116,3 @@ type Service interface {
 }
 
 var _ Service = (*minerva.Service)(nil)
-
-var errNotImplemented = errors.New("not implemented")
-
-// Open opens the bound store with the bound adapters.
-func Open(ctx context.Context, b StoreBinding) (*minerva.Service, error) {
-	return nil, errNotImplemented
-}
-
-// Build verifies the store holds exactly the scope's sources, then builds the indexes the cell
-// needs (raw: evidence; memory: beliefs; hybrid: both) and returns the identity.
-func Build(ctx context.Context, svc Service, b StoreBinding, k CellKey) (StoreIndexIdentity, error) {
-	return StoreIndexIdentity{}, errNotImplemented
-}
-
-// Verify re-reads scope, source identity, watermarks and active generations; any difference
-// from want is ident.CodeIdentityDrift (or CodeScopeMismatch for a foreign scope).
-func Verify(ctx context.Context, svc Service, b StoreBinding, want StoreIndexIdentity) error {
-	return errNotImplemented
-}
-
-// SameCorpus requires equal logical source and scope identities (raw vs Terra vs Luna).
-func SameCorpus(ids ...StoreIndexIdentity) error { return errNotImplemented }

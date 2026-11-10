@@ -48,6 +48,7 @@ func TestG05FailedAndUnavailableRoutesAreErrorsNotAbsence(t *testing.T) {
 
 func TestG05RerankFailureOfTheRealRouteIsNotNoMatches(t *testing.T) {
 	c := newCell(t, rawKey, "", 0, false)
+	c.svc.Close()
 	c.b.Rerank = failingReranker{c.b.Rerank}
 	svc, err := store.Open(context.Background(), c.b)
 	if err != nil {

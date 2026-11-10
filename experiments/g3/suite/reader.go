@@ -1,0 +1,404 @@
+package suite
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/g3/question"
+	"aluna/minerva/model"
+)
+
+// Bounds of every file the reader opens.
+const (
+	maxFreeze = 8 << 20
+	maxSuite  = 1 << 20
+	maxScope  = 1 << 20
+	maxAlias  = 1 << 20
+	maxPool   = 32 << 20
+)
+
+var (
+	idRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	categor = map[string]bool{"user_fact": true, "assistant_statement": true, "preference_application": true, "temporal": true, "update": true, "aggregation": true, "absent": true}
+	answers = map[string]bool{"answerable": true, "absent_no_support": true, "absent_false_premise": true}
+)
+
+type freezeDoc struct {
+	Schema string `json:"schema"`
+	Inputs struct {
+		Splits map[string]struct {
+			ScopeFileSHA string `json:"scope_file_sha256"`
+			Packs        map[string]struct {
+				AliasMapSHA string `json:"alias_map_sha256"`
+			} `json:"packs"`
+		} `json:"splits"`
+	} `json:"inputs"`
+	Splits map[string]struct {
+		FinalC struct {
+			AttemptID  string `json:"attempt_id"`
+			SuiteSHA   string `json:"suite_sha256"`
+			SuiteLines int    `json:"suite_lines"`
+		} `json:"final_c"`
+		Kept struct {
+			Total int `json:"total"`
+		} `json:"kept"`
+		Chain []chainEntry `json:"chain"`
+	} `json:"splits"`
+}
+
+type chainEntry struct {
+	CaseID      string `json:"case_id"`
+	Disposition string `json:"disposition"`
+	Original    string `json:"original_candidate_sha256"`
+	Fixed       string `json:"fixed_line_sha256"`
+	Reverify    string `json:"reverify_verdict_line_sha256"`
+}
+
+type scopeDoc struct {
+	Schema string `json:"schema"`
+	Split  string `json:"split"`
+	Packs  []struct {
+		PackID      string `json:"pack_id"`
+		AliasMapSHA string `json:"alias_map_sha256"`
+	} `json:"packs"`
+}
+
+type suiteLine struct {
+	Schema, QID, CaseID, CandidateSHA, VerdictSHA, Category, Language, Answerability string
+}
+
+type suiteRaw struct {
+	Schema          string `json:"schema"`
+	QID             string `json:"qid"`
+	CaseID          string `json:"case_id"`
+	CandidateSHA    string `json:"candidate_sha256"`
+	VerdictSHA      string `json:"verdict_sha256"`
+	PrimaryCategory string `json:"primary_category"`
+	Language        string `json:"language"`
+	Answerability   string `json:"answerability"`
+}
+
+type candidate struct {
+	Schema          string   `json:"schema"`
+	CaseID          string   `json:"case_id"`
+	Split           string   `json:"split"`
+	ScopeSHA        string   `json:"scope_manifest_sha"`
+	Query           string   `json:"query"`
+	Language        string   `json:"language"`
+	PrimaryCategory string   `json:"primary_category"`
+	Answerability   string   `json:"answerability"`
+	Required        []string `json:"required_claims"`
+	Prohibited      []string `json:"prohibited_claims"`
+	FixedFrom       string   `json:"fixed_from"`
+}
+
+type verdict struct {
+	Schema       string `json:"schema"`
+	CaseID       string `json:"case_id"`
+	CandidateSHA string `json:"candidate_sha256"`
+	Outcome      string `json:"outcome"`
+	Groups       [][]struct {
+		EventID    string `json:"event_id"`
+		Revision   int64  `json:"revision"`
+		PartIndex  int    `json:"part_index"`
+		Start      int    `json:"utf8_start"`
+		End        int    `json:"utf8_end"`
+		PartSHA256 string `json:"part_sha256"`
+	} `json:"resolved_support_groups"`
+}
+
+func bad(c ident.Code, where string) error { return ident.Fail(c, where) }
+
+// OpenWith verifies the freeze, the A-fixed + accepted re-V chain, joins, uniqueness and the
+// denominator before returning anything. Errors carry codes and file names only.
+func OpenWith(ctx context.Context, root, split string, freezeSHA ident.SHA256, lay Layout) (*Loaded, error) {
+	if !freezeSHA.Valid() {
+		return nil, bad(ident.CodeHashMismatch, "freeze_sha")
+	}
+	raw, err := ident.ReadBounded(root, "DATA-FREEZE.json", maxFreeze)
+	if err != nil {
+		return nil, err
+	}
+	if ident.HashBytes(raw) != freezeSHA {
+		return nil, bad(ident.CodeHashMismatch, "DATA-FREEZE.json")
+	}
+	var fz freezeDoc
+	if err := ident.DecodeJSON(raw, &fz); err != nil || fz.Schema != "g3-data-freeze/1" {
+		return nil, bad(ident.CodeStrictJSON, "DATA-FREEZE.json")
+	}
+	sp, ok := fz.Splits[split]
+	in, ok2 := fz.Inputs.Splits[split]
+	if !ok || !ok2 || !idRE.MatchString(split) {
+		return nil, bad(ident.CodeSplitMismatch, "split")
+	}
+	scope, err := readScope(root, split, in.ScopeFileSHA, in.Packs, lay)
+	if err != nil {
+		return nil, err
+	}
+	if !idRE.MatchString(sp.FinalC.AttemptID) {
+		return nil, bad(ident.CodePathEscape, "final_c.attempt_id")
+	}
+	suiteRel := "private/attempts/" + sp.FinalC.AttemptID + "/suite.jsonl"
+	sb, err := ident.ReadBounded(root, suiteRel, maxSuite)
+	if err != nil {
+		return nil, err
+	}
+	if string(ident.HashBytes(sb)) != sp.FinalC.SuiteSHA {
+		return nil, bad(ident.CodeHashMismatch, suiteRel)
+	}
+	lines, err := splitLines(sb, suiteRel)
+	if err != nil {
+		return nil, err
+	}
+	if len(lines) == 0 || len(lines) != sp.FinalC.SuiteLines || len(lines) != sp.Kept.Total {
+		return nil, bad(ident.CodeDenominator, suiteRel)
+	}
+	items := make([]suiteRaw, len(lines))
+	qids, cases := map[string]bool{}, map[string]bool{}
+	for i, l := range lines {
+		if err := ident.DecodeJSON(l, &items[i]); err != nil {
+			return nil, bad(ident.CodeStrictJSON, suiteRel)
+		}
+		it := items[i]
+		if it.Schema != "g3-suite-item/1" || it.QID == "" || it.CaseID == "" || !categor[it.PrimaryCategory] || !answers[it.Answerability] ||
+			!ident.SHA256(it.CandidateSHA).Valid() || !ident.SHA256(it.VerdictSHA).Valid() {
+			return nil, bad(ident.CodeStrictJSON, suiteRel)
+		}
+		if qids[it.QID] || cases[it.CaseID] {
+			return nil, bad(ident.CodeDuplicateID, suiteRel)
+		}
+		qids[it.QID], cases[it.CaseID] = true, true
+	}
+	candPool, verdPool, err := readPools(root)
+	if err != nil {
+		return nil, err
+	}
+	chain := map[string]chainEntry{}
+	for _, c := range sp.Chain {
+		if _, dup := chain[c.CaseID]; dup {
+			return nil, bad(ident.CodeDuplicateID, "chain")
+		}
+		chain[c.CaseID] = c
+	}
+	l := &Loaded{gold: map[question.OpaqueID]Gold{}, scope: scope}
+	cands := make([]candidate, len(items))
+	vs := make([]verdict, len(items))
+	for i, it := range items {
+		cb, vb := candPool[it.CandidateSHA], verdPool[it.VerdictSHA]
+		if cb == nil || vb == nil {
+			return nil, bad(ident.CodeHashMismatch, "join "+it.QID)
+		}
+		var c candidate
+		var v verdict
+		if ident.DecodeJSON(cb, &c) != nil || ident.DecodeJSON(vb, &v) != nil || c.Schema != "g3-candidate/2" || v.Schema != "g3-verdict/1" {
+			return nil, bad(ident.CodeStrictJSON, "join "+it.QID)
+		}
+		switch {
+		case c.Split != split:
+			return nil, bad(ident.CodeSplitMismatch, "candidate "+it.QID)
+		case c.ScopeSHA != string(scope.ScopeSHA):
+			return nil, bad(ident.CodeScopeMismatch, "candidate "+it.QID)
+		case c.CaseID != it.CaseID || v.CaseID != it.CaseID || v.CandidateSHA != it.CandidateSHA || v.Outcome != "accepted",
+			c.PrimaryCategory != it.PrimaryCategory || c.Answerability != it.Answerability || c.Language != it.Language:
+			return nil, bad(ident.CodeHashMismatch, "join "+it.QID)
+		case strings.TrimSpace(c.Query) == "" || !utf8.ValidString(c.Query):
+			return nil, bad(ident.CodeStrictJSON, "query "+it.QID)
+		case len(c.Query) > question.MaxQueryBytes:
+			return nil, bad(ident.CodeOversize, "query "+it.QID)
+		}
+		if ch, fixed := chain[it.CaseID]; fixed {
+			if ch.Disposition != "fixed" || ch.Fixed != it.CandidateSHA || ch.Reverify != it.VerdictSHA || ch.Original != c.FixedFrom || c.FixedFrom == "" {
+				return nil, bad(ident.CodeHashMismatch, "chain "+it.QID)
+			}
+			delete(chain, it.CaseID)
+		} else if c.FixedFrom != "" {
+			return nil, bad(ident.CodeHashMismatch, "chain "+it.QID) // an A-fixed version outside the chain
+		}
+		cands[i], vs[i] = c, v
+	}
+	for _, c := range chain {
+		if c.Disposition == "fixed" {
+			return nil, bad(ident.CodeHashMismatch, "chain entry without suite item")
+		}
+	}
+	chainSHA, err := chainIdentity(sp.Chain)
+	if err != nil {
+		return nil, err
+	}
+	l.Pin = question.SuitePin{Split: split, DataFreezeSHA: freezeSHA, SuiteSHA: ident.SHA256(sp.FinalC.SuiteSHA), ChainSHA: chainSHA, ScopeSHA: scope.ScopeSHA, Denominator: len(items)}
+	return l.assign(items, cands, vs)
+}
+
+// assign gives every item a per-run OpaqueID by a pinned deterministic order that is unrelated
+// to category or suite order, then builds the safe and private views.
+func (l *Loaded) assign(items []suiteRaw, cands []candidate, vs []verdict) (*Loaded, error) {
+	type keyed struct {
+		i   int
+		key ident.SHA256
+	}
+	ks := make([]keyed, len(items))
+	for i, it := range items {
+		k, err := ident.HashArray("g3-opaque/1", string(l.Pin.DataFreezeSHA), it.QID)
+		if err != nil {
+			return nil, err
+		}
+		ks[i] = keyed{i, k}
+	}
+	sort.Slice(ks, func(a, b int) bool { return ks[a].key < ks[b].key })
+	l.m = PrivateMapping{QIDOf: map[question.OpaqueID]string{}, OpaqueOf: map[string]question.OpaqueID{}}
+	l.items = make([]ItemRef, len(items))
+	for i, it := range items {
+		l.items[i] = ItemRef{QID: it.QID, CaseID: it.CaseID, CandidateSHA: ident.SHA256(it.CandidateSHA), VerdictSHA: ident.SHA256(it.VerdictSHA),
+			PrimaryCategory: it.PrimaryCategory, Language: it.Language, Answerability: it.Answerability}
+	}
+	for n, k := range ks {
+		id := question.OpaqueID(fmt.Sprintf("q%03d", n+1))
+		it, c, v := items[k.i], cands[k.i], vs[k.i]
+		l.qs = append(l.qs, question.Question{ID: id, Query: c.Query})
+		l.m.QIDOf[id], l.m.OpaqueOf[it.QID] = it.QID, id
+		g := Gold{ID: id, Answerability: it.Answerability, Required: append([]string{}, c.Required...), Prohibited: append([]string{}, c.Prohibited...)}
+		for _, grp := range v.Groups {
+			var spans []GoldSpan
+			for _, s := range grp {
+				spans = append(spans, GoldSpan{Ref: model.SpanRef{EventID: s.EventID, Revision: s.Revision, PartIndex: s.PartIndex, Start: s.Start, End: s.End, PartSHA256: s.PartSHA256}, PartSHA256: ident.SHA256(s.PartSHA256)})
+			}
+			g.SupportGroups = append(g.SupportGroups, spans)
+		}
+		l.gold[id] = g
+	}
+	return l, nil
+}
+
+func chainIdentity(ch []chainEntry) (ident.SHA256, error) {
+	rows := make([]string, 0, len(ch))
+	for _, c := range ch {
+		h, err := ident.HashArray("g3-chain-row/1", c.CaseID, c.Disposition, c.Original, c.Fixed, c.Reverify)
+		if err != nil {
+			return "", err
+		}
+		rows = append(rows, string(h))
+	}
+	sort.Strings(rows)
+	return ident.HashArray("g3-chain/1", rows...)
+}
+
+func readScope(root, split, wantSHA string, packs map[string]struct {
+	AliasMapSHA string `json:"alias_map_sha256"`
+}, lay Layout) (question.ScopeBinding, error) {
+	sb, err := ident.ReadBounded(root, lay.ScopeFile, maxScope)
+	if err != nil {
+		return question.ScopeBinding{}, err
+	}
+	if string(ident.HashBytes(sb)) != wantSHA {
+		return question.ScopeBinding{}, bad(ident.CodeScopeMismatch, lay.ScopeFile)
+	}
+	var sc scopeDoc
+	if ident.DecodeJSON(sb, &sc) != nil || sc.Schema != "g3-scope/2" || len(sc.Packs) == 0 {
+		return question.ScopeBinding{}, bad(ident.CodeStrictJSON, lay.ScopeFile)
+	}
+	if sc.Split != split {
+		return question.ScopeBinding{}, bad(ident.CodeSplitMismatch, lay.ScopeFile)
+	}
+	out := question.ScopeBinding{Split: split, ScopeSHA: ident.SHA256(wantSHA)}
+	seen := map[string]bool{}
+	for _, p := range sc.Packs {
+		if !idRE.MatchString(p.PackID) {
+			return out, bad(ident.CodePathEscape, "pack id")
+		}
+		if fp, ok := packs[p.PackID]; !ok || fp.AliasMapSHA != p.AliasMapSHA {
+			return out, bad(ident.CodeScopeMismatch, "pack "+p.PackID)
+		}
+		rel := lay.PacksDir + "/" + p.PackID + "/alias-map.json"
+		ab, err := ident.ReadBounded(root, rel, maxAlias)
+		if err != nil {
+			return out, err
+		}
+		if string(ident.HashBytes(ab)) != p.AliasMapSHA {
+			return out, bad(ident.CodeScopeMismatch, rel)
+		}
+		var am struct {
+			PackID        string            `json:"pack_id"`
+			Conversations map[string]string `json:"conversations"`
+		}
+		if ident.DecodeJSON(ab, &am) != nil || am.PackID != p.PackID {
+			return out, bad(ident.CodeStrictJSON, rel)
+		}
+		for _, id := range am.Conversations {
+			if id == "" || seen[id] {
+				return out, bad(ident.CodeDuplicateID, rel)
+			}
+			seen[id] = true
+			out.Conversations = append(out.Conversations, id)
+		}
+	}
+	if len(packs) != len(sc.Packs) {
+		return out, bad(ident.CodeScopeMismatch, "packs")
+	}
+	sort.Strings(out.Conversations)
+	return out, nil
+}
+
+// readPools indexes every candidate and verdict line under private/attempts by its exact-byte sha.
+func readPools(root string) (cands, verds map[string][]byte, err error) {
+	cands, verds = map[string][]byte{}, map[string][]byte{}
+	atts, err := ident.ListDir(root, "private/attempts")
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, a := range atts {
+		if !idRE.MatchString(a) {
+			continue
+		}
+		names, err := ident.ListDir(root, "private/attempts/"+a)
+		if err != nil {
+			continue
+		}
+		for _, n := range names {
+			var pool map[string][]byte
+			switch n {
+			case "candidates.jsonl":
+				pool = cands
+			case "verdicts.jsonl":
+				pool = verds
+			default:
+				continue
+			}
+			rel := "private/attempts/" + a + "/" + n
+			b, err := ident.ReadBounded(root, rel, maxPool)
+			if err != nil {
+				return nil, nil, err
+			}
+			ls, err := splitLines(b, rel)
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, l := range ls {
+				pool[string(ident.HashBytes(l))] = l
+			}
+		}
+	}
+	return cands, verds, nil
+}
+
+// splitLines requires LF-terminated, non-blank lines and returns them without the LF.
+func splitLines(b []byte, where string) ([][]byte, error) {
+	if len(b) == 0 {
+		return nil, nil
+	}
+	if b[len(b)-1] != '\n' {
+		return nil, bad(ident.CodeStrictJSON, where)
+	}
+	parts := bytes.Split(b[:len(b)-1], []byte("\n"))
+	for _, p := range parts {
+		if len(bytes.TrimSpace(p)) == 0 {
+			return nil, bad(ident.CodeStrictJSON, where)
+		}
+	}
+	return parts, nil
+}

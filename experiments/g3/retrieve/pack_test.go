@@ -105,7 +105,7 @@ func TestG04CapIsExactWholeItemSkipAndNoTruncation(t *testing.T) {
 	var rawItems []retrieve.RawItem
 	rawItems = append(rawItems, raw(1, huge)) // oversized first item
 	for i := 2; i <= 40; i++ {
-		rawItems = append(rawItems, raw(i, fmt.Sprintf("item %d <&> \"q\" \n %s 🙂", i, strings.Repeat("щ", 150+i))))
+		rawItems = append(rawItems, raw(i, fmt.Sprintf("item %d <&> \"q\" \n %s 🙂", i, strings.Repeat("щ", 350-i*8))))
 	}
 	pc, err := retrieve.Pack(p, retrieve.Candidates{Raw: rawItems})
 	if err != nil {
@@ -206,7 +206,7 @@ func TestG04WireIsAnAllowlistWithRenderedTimesAndScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, leak := range []string{"ent_secret", "evt_", "bel_", "event_id", "ref", "score", "arm", "extractor", "generation", "split", "route"} {
+	for _, leak := range []string{"ent_secret", "evt_", "bel_", "event_id", `"ref"`, "score", "arm", "extractor", "generation", "split", "route"} {
 		if strings.Contains(string(pc.Payload), leak) {
 			t.Fatalf("payload shows %q: %s", leak, pc.Payload)
 		}

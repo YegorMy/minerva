@@ -4,17 +4,12 @@
 package retrieve
 
 import (
-	"context"
-	"errors"
+	"encoding/json"
 	"time"
 
 	"aluna/minerva/experiments/g3/ident"
-	"aluna/minerva/experiments/g3/question"
-	"aluna/minerva/experiments/g3/store"
 	"aluna/minerva/model"
 )
-
-var errNotImplemented = errors.New("not implemented")
 
 // RetrievalPolicy is the accepted H1 policy. Every number is frozen before cal answers exist.
 type RetrievalPolicy struct {
@@ -30,21 +25,33 @@ type RetrievalPolicy struct {
 
 // DefaultH1 is dense-rerank-v1, 50/0/50, Recall 20/65536, Search 50/65536, Evidence 5 refs
 // depth 8 items 10 bytes 16384, context cap 16384, pack order raw, memory, evidence.
-func DefaultH1() RetrievalPolicy { return RetrievalPolicy{} }
+func DefaultH1() RetrievalPolicy {
+	return RetrievalPolicy{Strategy: model.StrategyDenseRerankV1, DenseTopK: 50, LexicalTopK: 0, MaxPairs: 50,
+		RecallItems: 20, RecallMaxTokens: 65536, SearchItems: 50, SearchMaxTokens: 65536,
+		EvidenceRefs: 5, EvidenceMaxDepth: 8, EvidenceMaxItems: 10, EvidenceBytes: 16384,
+		ContextCapBytes: 16384, PackOrder: []string{"raw", "memory", "evidence"}}
+}
 
 // ID is the content identity of the policy.
-func (p RetrievalPolicy) ID() ident.SHA256 { return "" }
+func (p RetrievalPolicy) ID() ident.SHA256 {
+	b, _ := json.Marshal(p)
+	return ident.HashBytes(append([]byte("g3-retrieval-policy/1\n"), b...))
+}
 
 // SearchProfile derives the store search profile for the policy and adapter profile ids.
 func (p RetrievalPolicy) SearchProfile(embeddingID, rerankerID string) model.SearchProfile {
-	return model.SearchProfile{}
+	sp := model.SearchProfile{EmbeddingProfileID: embeddingID, RerankerProfileID: rerankerID,
+		CandidatePolicy: model.CandidatePolicyDenseRerankV1, DenseTopK: p.DenseTopK, LexicalTopK: p.LexicalTopK, MaxPairs: p.MaxPairs}
+	sp.ID = model.SearchProfileID(sp)
+	return sp
 }
 
 // RouteStatus is the honest state of one route: ok|failed|unavailable|partial|lagging.
 type RouteStatus struct {
-	Route, Status string
-	Partial       bool
-	Limit         string
+	Route   string `json:"route"`
+	Status  string `json:"status"`
+	Partial bool   `json:"partial,omitempty"`
+	Limit   string `json:"limit,omitempty"`
 }
 
 // SourceTime is a known source timestamp; nil At means unknown.
@@ -96,17 +103,3 @@ type RetrievalError struct {
 }
 
 func (e *RetrievalError) Error() string { return string(e.Code) + " route " + e.Route }
-
-// Service is the product API surface retrieval uses; *minerva.Service satisfies it.
-type Service interface {
-	store.Service
-	SearchEvidence(ctx context.Context, auth model.Auth, req model.SearchEvidenceRequest) (model.SearchEvidenceResult, error)
-	Recall(ctx context.Context, auth model.Auth, req model.RecallRequest) (model.RecallResult, error)
-	Evidence(ctx context.Context, auth model.Auth, req model.EvidenceRequest) (model.EvidenceResult, error)
-	OpenSpan(ctx context.Context, auth model.Auth, ref model.SpanRef) (model.SpanQuote, error)
-}
-
-// Retrieve verifies the store identity, then runs the arm's fixed calls for one question.
-func Retrieve(ctx context.Context, svc Service, p RetrievalPolicy, b store.StoreBinding, want store.StoreIndexIdentity, k store.CellKey, q question.Question) (Candidates, error) {
-	return Candidates{}, errNotImplemented
-}

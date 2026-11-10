@@ -40,7 +40,15 @@ type WireScope struct {
 // RenderTime renders a time by its own precision: "instant" as RFC 3339 UTC, "day" as
 // YYYY-MM-DD (never a moment). An empty or unknown precision claims nothing and is omitted;
 // time is never derived from text and an unsupported precision is not normalized.
-func RenderTime(t time.Time, p model.TimePrecision) (string, bool) { return "", false }
+func RenderTime(t time.Time, p model.TimePrecision) (string, bool) {
+	switch p {
+	case model.PrecisionDay:
+		return t.UTC().Format("2006-01-02"), true
+	case model.PrecisionInstant:
+		return t.UTC().Format("2006-01-02T15:04:05Z"), true
+	}
+	return "", false
+}
 
 type ContextID string
 
@@ -51,7 +59,12 @@ type CitationTarget struct {
 	TextSHA ident.SHA256
 }
 
-func (t CitationTarget) Validate() error { return errNotImplemented }
+func (t CitationTarget) Validate() error {
+	if (t.Span == nil) == (t.Mem == nil) {
+		return ident.Fail(ident.CodeProtocol, "citation target needs exactly one ref")
+	}
+	return nil
+}
 
 // CitationMap is private.
 type CitationMap struct{ m map[ContextID]CitationTarget }
@@ -73,10 +86,13 @@ const (
 )
 
 type PackDiagnostics struct {
-	Ranked, Included, Oversized, BudgetDropped []ContextID
-	Routes                                     []RouteStatus
-	Holes                                      int
-	PlanUnknown                                bool
+	Ranked        []ContextID   `json:"ranked"`
+	Included      []ContextID   `json:"included"`
+	Oversized     []ContextID   `json:"oversized"`
+	BudgetDropped []ContextID   `json:"budget_dropped"`
+	Routes        []RouteStatus `json:"routes"`
+	Holes         int           `json:"holes"`
+	PlanUnknown   bool          `json:"plan_unknown"`
 }
 
 type PackedContext struct {
@@ -89,25 +105,16 @@ type PackedContext struct {
 	Diag       PackDiagnostics
 }
 
-// Pack is pure and deterministic: round-robin whole-item packing into ContextCapBytes of the
-// exact serialized payload.
-func Pack(p RetrievalPolicy, c Candidates) (PackedContext, error) {
-	return PackedContext{}, errNotImplemented
-}
-
 // RetrievalRecord is the durable private stage re-read before answering.
 type RetrievalRecord struct {
-	TaskID                                                   string
-	Question                                                 question.OpaqueID
-	QuerySHA, PolicyID, StoreID, PayloadSHA, MapSHA, DiagSHA ident.SHA256
-	Reason                                                   EmptyReason
-	Delivered                                                int
-}
-
-// SaveRecord writes payload, map, diagnostics and record atomically; it never overwrites.
-func SaveRecord(runDir string, pc PackedContext, r RetrievalRecord) error { return errNotImplemented }
-
-// LoadRecord re-reads a record and verifies every SHA.
-func LoadRecord(runDir, taskID string) (PackedContext, RetrievalRecord, error) {
-	return PackedContext{}, RetrievalRecord{}, errNotImplemented
+	TaskID     string            `json:"task_id"`
+	Question   question.OpaqueID `json:"question"`
+	QuerySHA   ident.SHA256      `json:"query_sha256"`
+	PolicyID   ident.SHA256      `json:"policy_id"`
+	StoreID    ident.SHA256      `json:"store_id"`
+	PayloadSHA ident.SHA256      `json:"payload_sha256"`
+	MapSHA     ident.SHA256      `json:"map_sha256"`
+	DiagSHA    ident.SHA256      `json:"diag_sha256"`
+	Reason     EmptyReason       `json:"reason"`
+	Delivered  int               `json:"delivered"`
 }

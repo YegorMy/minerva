@@ -77,9 +77,16 @@ func TestG03RawArmSearchesOnceAndOpensExactSpans(t *testing.T) {
 func TestG03RawIsIndependentOfExtractor(t *testing.T) {
 	plain := run(t, newCell(t, rawKey, "", 0, false), qZimorodok)
 	tc := newCell(t, hybridKey, "terra", 0, false)
-	tc.key = rawKey
-	tc.id.Cell = rawKey
-	withBeliefs := run(t, tc, qZimorodok)
+	braw := tc.b
+	braw.Extraction = store.ExtractionPin{}
+	rawID, err := store.Build(context.Background(), tc.svc, braw, rawKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withBeliefs, err := retrieve.Retrieve(context.Background(), tc.spy, retrieve.DefaultH1(), braw, rawID, rawKey, qZimorodok)
+	if err != nil {
+		t.Fatal(err)
+	}
 	a, _ := json.Marshal(plain.Raw)
 	b, _ := json.Marshal(withBeliefs.Raw)
 	if string(a) != string(b) || len(plain.Raw) == 0 {

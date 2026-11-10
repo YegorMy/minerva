@@ -13,7 +13,6 @@ package suite
 
 import (
 	"context"
-	"errors"
 
 	"aluna/minerva/experiments/g3/ident"
 	"aluna/minerva/experiments/g3/question"
@@ -76,15 +75,7 @@ func (l *Loaded) Items() []ItemRef                   { return append([]ItemRef(n
 func (l *Loaded) Mapping() PrivateMapping            { return l.m }
 func (l *Loaded) SourceScope() question.ScopeBinding { return l.scope }
 
-var errNotImplemented = errors.New("not implemented")
-
 // Open reads the chain with the default layout.
 func Open(ctx context.Context, root, split string, freezeSHA ident.SHA256) (*Loaded, error) {
 	return OpenWith(ctx, root, split, freezeSHA, DefaultLayout(split))
-}
-
-// OpenWith verifies the freeze, the A-fixed + accepted re-V chain, joins, uniqueness and the
-// denominator, before returning anything.
-func OpenWith(ctx context.Context, root, split string, freezeSHA ident.SHA256, lay Layout) (*Loaded, error) {
-	return nil, errNotImplemented
 }
