@@ -49,6 +49,10 @@ func cmdScope(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	if err := l.CheckAgainstSplitIDs(ids); err != nil {
 		return err
 	}
-	return emit(stdout, map[string]any{"split": f.s("split"), "conversations": len(l.SourceScope().Conversations), "denominator": l.Pin.Denominator,
-		"split_manifest_sha256": want, "scope_sha256": l.Pin.ScopeSHA, "freeze_sha256": l.Pin.DataFreezeSHA})
+	out := map[string]any{"split": f.s("split"), "conversations": len(l.SourceScope().Conversations), "denominator": l.Pin.Denominator,
+		"split_manifest_sha256": want, "scope_sha256": l.Pin.ScopeSHA, "freeze_sha256": l.Pin.DataFreezeSHA}
+	if n := l.ArbiterAccepts(); n > 0 {
+		out["arbiter_accepts"] = n
+	}
+	return emit(stdout, out)
 }

@@ -69,6 +69,8 @@ type Loaded struct {
 	gold  map[question.OpaqueID]Gold
 	scope question.ScopeBinding
 	m     PrivateMapping
+	// arbiter is the number of sealed A accept decisions matched to kept suite items.
+	arbiter int
 }
 
 func (l *Loaded) Questions() []question.Question { return append([]question.Question(nil), l.qs...) }
@@ -92,7 +94,7 @@ func (l *Loaded) Category(id question.OpaqueID) (string, bool) {
 }
 
 // ArbiterAccepts is the number of sealed arbiter accept decisions matched to kept suite items.
-func (l *Loaded) ArbiterAccepts() int { return 0 }
+func (l *Loaded) ArbiterAccepts() int { return l.arbiter }
 
 func (l *Loaded) Items() []ItemRef                   { return append([]ItemRef(nil), l.items...) }
 func (l *Loaded) Mapping() PrivateMapping            { return l.m }

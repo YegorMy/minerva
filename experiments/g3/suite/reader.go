@@ -3,6 +3,7 @@ package suite
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -50,7 +51,11 @@ type freezeDoc struct {
 		Kept struct {
 			Total int `json:"total"`
 		} `json:"kept"`
-		Chain []chainEntry `json:"chain"`
+		Chain      []chainEntry `json:"chain"`
+		ADecisions *struct {
+			Accept json.RawMessage `json:"accept"`
+		} `json:"a_decisions"`
+		Attempts json.RawMessage `json:"attempts"`
 	} `json:"splits"`
 }
 
@@ -182,6 +187,20 @@ func OpenWith(ctx context.Context, root, split string, freezeSHA ident.SHA256, l
 	if err != nil {
 		return nil, err
 	}
+	pinned, err := pinnedAccepts(sp.ADecisions)
+	if err != nil {
+		return nil, err
+	}
+	var arb map[string]string // case -> candidate sha of the sealed A accept decisions; read only for a positive pinned count
+	if pinned > 0 {
+		if arb, err = readArbiterAccepts(root, lay, sp.Attempts); err != nil {
+			return nil, err
+		}
+		if len(arb) != pinned {
+			return nil, bad(ident.CodeHashMismatch, "a_decisions.accept")
+		}
+	}
+	matched := 0
 	chain := map[string]chainEntry{}
 	for _, c := range sp.Chain {
 		if _, dup := chain[c.CaseID]; dup {
@@ -202,18 +221,27 @@ func OpenWith(ctx context.Context, root, split string, freezeSHA ident.SHA256, l
 		if ident.DecodeJSON(cb, &c) != nil || ident.DecodeJSON(vb, &v) != nil || c.Schema != "g3-candidate/2" || v.Schema != "g3-verdict/1" {
 			return nil, bad(ident.CodeStrictJSON, "join "+it.QID)
 		}
+		// An original candidate (not an A-fixed version, not a chain case) whose verifier verdict is
+		// needs_review stays when the sealed arbiter accepted exactly this case and candidate.
+		_, inChain := chain[it.CaseID]
+		asha, hasArb := arb[it.CaseID]
+		arbOK := hasArb && asha == it.CandidateSHA && c.FixedFrom == "" && !inChain
+		vOK := v.Outcome == "accepted" || (v.Outcome == "needs_review" && arbOK)
 		switch {
 		case c.Split != split:
 			return nil, bad(ident.CodeSplitMismatch, "candidate "+it.QID)
 		case c.ScopeSHA != string(scope.ScopeSHA):
 			return nil, bad(ident.CodeScopeMismatch, "candidate "+it.QID)
-		case c.CaseID != it.CaseID || v.CaseID != it.CaseID || v.CandidateSHA != it.CandidateSHA || v.Outcome != "accepted",
+		case c.CaseID != it.CaseID || v.CaseID != it.CaseID || v.CandidateSHA != it.CandidateSHA || !vOK,
 			c.PrimaryCategory != it.PrimaryCategory || c.Answerability != it.Answerability || c.Language != it.Language:
 			return nil, bad(ident.CodeHashMismatch, "join "+it.QID)
 		case strings.TrimSpace(c.Query) == "" || !utf8.ValidString(c.Query):
 			return nil, bad(ident.CodeStrictJSON, "query "+it.QID)
 		case len(c.Query) > question.MaxQueryBytes:
 			return nil, bad(ident.CodeOversize, "query "+it.QID)
+		}
+		if arbOK {
+			matched++
 		}
 		if ch, fixed := chain[it.CaseID]; fixed {
 			if ch.Disposition != "fixed" || ch.Fixed != it.CandidateSHA || ch.Reverify != it.VerdictSHA || ch.Original != c.FixedFrom || c.FixedFrom == "" {
@@ -230,11 +258,15 @@ func OpenWith(ctx context.Context, root, split string, freezeSHA ident.SHA256, l
 			return nil, bad(ident.CodeHashMismatch, "chain entry without suite item")
 		}
 	}
+	if matched != pinned {
+		return nil, bad(ident.CodeHashMismatch, "arbiter accepts")
+	}
 	chainSHA, err := chainIdentity(sp.Chain)
 	if err != nil {
 		return nil, err
 	}
 	l.Pin = question.SuitePin{Split: split, DataFreezeSHA: freezeSHA, SuiteSHA: ident.SHA256(sp.FinalC.SuiteSHA), ChainSHA: chainSHA, ScopeSHA: scope.ScopeSHA, Denominator: len(items)}
+	l.arbiter = matched
 	return l.assign(items, cands, vs)
 }
 
