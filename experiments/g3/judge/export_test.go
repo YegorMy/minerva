@@ -183,3 +183,13 @@ func ForgeFailedAttemptsForTest(runDir string, b runner.Backend, o RunOptions, n
 	}
 	return ident.Fail(ident.CodeUsage, "no such synthetic case")
 }
+
+// WithV1PolicyForTest runs fn with the v1 instructions and rubric bytes embedded, so that the real
+// BuildPlan/Register/Run write a scope exactly as the v1 binary did (its JudgeID, its requests,
+// its packets). The policy variables are restored afterwards. Not safe for parallel tests.
+func WithV1PolicyForTest(instr, rubric []byte, fn func()) {
+	oi, or := instructions, rubricBytes
+	instructions, rubricBytes = string(instr), rubric
+	defer func() { instructions, rubricBytes = oi, or }()
+	fn()
+}

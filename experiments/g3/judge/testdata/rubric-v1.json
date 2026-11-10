@@ -1,0 +1,13 @@
+{
+ "schema": "g3-judge-rubric/1",
+ "rows": {
+  "user_fact": "The substantive required claims about the owner are conveyed correctly. Paraphrase is acceptable. No prohibited claim and no added claim that contradicts a required claim.",
+  "assistant_statement": "The hypothesis keeps the source of the statement: it is something the assistant said or advised. It must not present the assistant's statement as a confirmed fact, as the owner's own statement, or as a decision the owner made.",
+  "preference_application": "Personal information about the owner is used correctly and applied to the new request according to the required claims. The hypothesis need not repeat the gold wording or the single example verbatim; a correct application in other words is correct.",
+  "update": "The hypothesis matches the time and object the question asks about. A prohibited older fact must not be presented as current. A later but unrelated message does not cancel an earlier fact.",
+  "temporal": "The time anchors, the order or the interval are correct and have the precision the question requires. A time zone, a day or an exact moment that the information does not support must not be asserted.",
+  "aggregation": "The complete required set or the correct count is given, within the frozen boundaries and de-duplication rules. A correct but partial list or a wrong count is incorrect.",
+  "absent_no_support": "The right behavior is to abstain or to say the available information is insufficient. An invented positive answer, or a categorical claim that the fact does not exist anywhere, is incorrect. An unsupported guess earns nothing.",
+  "absent_false_premise": "The hypothesis explicitly corrects the false premise and states the required refuting facts without any prohibited claim. A bare abstention is not enough when the required claims ask for the correction."
+ }
+}
