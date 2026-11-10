@@ -363,6 +363,13 @@ func canonPricingOf(p *rawPricing) (*canonPricing, error) {
 // maxPrompt*max(input, cache_read, cache_write_5m, cache_write_1h) + maxOut*output.
 // Rates need not be monotone: the maximum is over every reachable tier, not the last one.
 func reserveCoversWorst(tiers []canonTier, maxPrompt, maxOut, reserve int64) bool {
+	need, ok := worstReservePico(tiers, maxPrompt, maxOut)
+	return ok && need <= reserve
+}
+
+// worstReservePico is ceil(worst/1e6) in exact arithmetic with one final round-up; ok=false if
+// the result does not fit int64 (never wrapped).
+func worstReservePico(tiers []canonTier, maxPrompt, maxOut int64) (int64, bool) {
 	worst := new(big.Int)
 	var lower int64
 	for _, t := range tiers {
@@ -381,7 +388,10 @@ func reserveCoversWorst(tiers []canonTier, maxPrompt, maxOut, reserve int64) boo
 	}
 	need := new(big.Int).Add(worst, big.NewInt(perMtok-1))
 	need.Quo(need, big.NewInt(perMtok))
-	return need.Cmp(big.NewInt(reserve)) <= 0
+	if !need.IsInt64() {
+		return 0, false
+	}
+	return need.Int64(), true
 }
 
 // PriceTableID is sha256 of the canonical JSON (sorted entries, fixed field order).
