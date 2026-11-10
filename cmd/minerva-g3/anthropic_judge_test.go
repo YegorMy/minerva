@@ -95,13 +95,14 @@ var blindRE = regexp.MustCompile(`\\?"blind_id\\?"\s*:\s*\\?"(b-[0-9a-f]+)`)
 // fakeMessagesAPI stands in for POST /v1/messages. onPost sees the 1-based number of the request
 // and may cancel a context; refuse(blind) says which blind ids get an early free refusal.
 type fakeMessagesAPI struct {
-	srv    *httptest.Server
-	posts  atomic.Int64
-	mu     sync.Mutex
-	bodies [][]byte
-	onPost func(n int64)
-	refuse func(blind string) bool
-	badKey atomic.Int64
+	srv     *httptest.Server
+	posts   atomic.Int64
+	mu      sync.Mutex
+	bodies  [][]byte
+	onPost  func(n int64)
+	refuse  func(blind string) bool
+	verdict func(blind string) string // optional: the verdict to answer with
+	badKey  atomic.Int64
 }
 
 func newFakeMessagesAPI(t *testing.T) *fakeMessagesAPI {
@@ -135,6 +136,9 @@ func newFakeMessagesAPI(t *testing.T) *fakeMessagesAPI {
 			v := "yes"
 			if blind != "" && blind[len(blind)-1] >= '8' {
 				v = "no"
+			}
+			if f.verdict != nil {
+				v = f.verdict(blind)
 			}
 			reply["stop_reason"] = "end_turn"
 			reply["content"] = []any{map[string]any{"type": "text", "text": `{"explanation":"synthetic","verdict":"` + v + `"}`}}

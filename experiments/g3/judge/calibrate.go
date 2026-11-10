@@ -36,6 +36,11 @@ type SyntheticResult struct {
 	Passed        int      `json:"passed"`
 	Failures      []string `json:"failures,omitempty"`
 	SemanticClaim bool     `json:"semantic_claim"`
+	// Binding of a result produced on a real judge: the judge it was produced by and the case
+	// set it ran. Calibrate refuses a result bound to another judge or case set, and an API
+	// judge's calibration accepts no unbound result.
+	JudgeID  ident.SHA256 `json:"judge_id,omitempty"`
+	CasesSHA ident.SHA256 `json:"cases_sha256,omitempty"`
 }
 
 // RubricDefect is the disposition of one repeatable rubric error: closed or open.
