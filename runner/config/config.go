@@ -17,9 +17,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"aluna/minerva/runner"
+	"aluna/minerva/runner/anthropic"
 	"aluna/minerva/runner/cli/claude"
 	"aluna/minerva/runner/cli/codex"
 	"aluna/minerva/runner/cli/opencode"
@@ -29,6 +31,7 @@ import (
 
 const (
 	ProviderOpenAICompatible = "openai-compatible"
+	ProviderAnthropic        = "anthropic"
 	ProviderClaudeCLI        = "claude-cli"
 	ProviderCodexCLI         = "codex-cli"
 	ProviderOpenCodeCLI      = "opencode-cli"
@@ -40,6 +43,8 @@ const (
 var ErrHosted = runner.ErrHosted
 
 var effortRE = regexp.MustCompile(`^[a-z]{1,16}$`)
+
+var apiVersionRE = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -56,6 +61,7 @@ type Settings struct {
 	TokenLimitParam string   `json:"token_limit_param"` // max_tokens (default) or max_completion_tokens
 	ReasoningEffort string   `json:"reasoning_effort"`  // optional, sent verbatim
 	APIKeyEnv       string   `json:"api_key_env"`
+	APIVersion      string   `json:"api_version"` // anthropic only; "" selects the adapter default
 	// CLI providers only: absolute path of the pinned client and an optional process timeout
 	// such as "90s" (1s..30m) on top of the call deadline.
 	BinaryPath string `json:"binary_path"`
@@ -98,6 +104,43 @@ func (s Settings) validateCLI() error {
 	case runner.SchemaModePrompt:
 	default:
 		return invalid("schema_mode must be native or prompt for CLI providers")
+	}
+	return nil
+}
+
+// validateAnthropic is pure: no environment, no network.
+func (s Settings) validateAnthropic() error {
+	if s.BaseURL != "" {
+		u, ok := parseBaseURL(s.BaseURL)
+		if !ok || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return invalid("base_url must be an http(s) URL without credentials, query or fragment")
+		}
+	}
+	if s.APIKeyEnv == "" {
+		return invalid("api_key_env is required for anthropic")
+	}
+	if s.Temperature != nil || s.TokenLimitParam != "" || s.BinaryPath != "" {
+		return invalid("temperature, token_limit_param and binary_path do not apply to anthropic")
+	}
+	if s.Model == "" {
+		return invalid("model is required")
+	}
+	if s.SchemaMode != "" && s.SchemaMode != runner.SchemaModeNative {
+		return invalid("anthropic supports schema_mode native only")
+	}
+	switch s.ReasoningEffort {
+	case "low", "medium", "high", "max":
+	default:
+		return invalid("reasoning_effort must be low, medium, high or max for anthropic")
+	}
+	if s.MaxOutputTokens <= 0 || s.MaxOutputTokens > runner.MaxOutputTokensCap {
+		return invalid("max_output_tokens must be positive and within the cap")
+	}
+	if s.APIVersion != "" && !apiVersionRE.MatchString(s.APIVersion) {
+		return invalid("api_version must look like 2026-10-21")
+	}
+	if _, ok := s.cliTimeout(); !ok {
+		return invalid("timeout must be a duration between 1s and 30m")
 	}
 	return nil
 }
@@ -161,7 +204,12 @@ func (s Settings) Validate() error {
 	if s.APIKeyEnv != "" && !envName.MatchString(s.APIKeyEnv) {
 		return invalid("api_key_env must be an environment variable NAME")
 	}
+	if s.APIVersion != "" && s.Provider != ProviderAnthropic {
+		return invalid("api_version applies to the anthropic provider only")
+	}
 	switch s.Provider {
+	case ProviderAnthropic:
+		return s.validateAnthropic()
 	case ProviderOpenAICompatible:
 		u, ok := parseBaseURL(s.BaseURL)
 		if !ok || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -188,7 +236,7 @@ func (s Settings) Validate() error {
 	case ProviderClaudeCLI, ProviderCodexCLI, ProviderOpenCodeCLI:
 		return s.validateCLI()
 	default:
-		return invalid("provider must be openai-compatible, claude-cli, codex-cli or opencode-cli")
+		return invalid("provider must be openai-compatible, anthropic, claude-cli, codex-cli or opencode-cli")
 	}
 	return nil
 }
@@ -232,6 +280,9 @@ func New(s Settings, o Options) (runner.Backend, error) {
 	if isCLI(s.Provider) {
 		return newCLI(s)
 	}
+	if s.Provider == ProviderAnthropic {
+		return newAnthropic(s, o)
+	}
 	b, err := openaicompat.New(openaicompat.Config{
 		BaseURL: s.BaseURL, Model: s.Model, ModelRevision: s.ModelRevision, Temperature: s.Temperature,
 		TokenLimitParam: s.TokenLimitParam, ReasoningEffort: s.ReasoningEffort,
@@ -241,6 +292,44 @@ func New(s Settings, o Options) (runner.Backend, error) {
 	if err != nil {
 		if errors.Is(err, runner.ErrInvalid) {
 			return nil, invalid("adapter rejected the settings or the API key environment variable is unset")
+		}
+		return nil, err
+	}
+	return b, nil
+}
+
+// newAnthropic reads the key from the variable the settings name (the only environment access)
+// and builds the native Anthropic backend. It sends nothing. The hosted guard has already passed.
+func newAnthropic(s Settings, o Options) (runner.Backend, error) {
+	lookup := o.LookupEnv
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	key, ok := lookup(s.APIKeyEnv)
+	if key = strings.TrimSpace(key); !ok || key == "" {
+		return nil, invalid("the API key environment variable is unset or empty")
+	}
+	base := strings.TrimRight(s.BaseURL, "/")
+	if base == "" {
+		base = anthropic.DefaultBaseURL
+	}
+	ver := s.APIVersion
+	if ver == "" {
+		ver = anthropic.DefaultAPIVersion
+	}
+	timeout, _ := s.cliTimeout()
+	b, err := anthropic.New(anthropic.Options{
+		Profile: runner.Profile{
+			Kind: anthropic.Kind, BaseURL: base, Model: s.Model, ModelRevision: s.ModelRevision,
+			MaxOutputTokens: s.MaxOutputTokens, JSONSchemaMode: runner.SchemaModeNative,
+			ReasoningEffort: s.ReasoningEffort, AdapterVersion: anthropic.AdapterVersion,
+			APIVersion: ver, Thinking: anthropic.ThinkingAdaptiveOmitted,
+		},
+		APIKey: key, HTTPClient: o.HTTPClient, ClientTimeout: timeout,
+	})
+	if err != nil {
+		if errors.Is(err, runner.ErrInvalid) || errors.Is(err, runner.ErrUnsupported) {
+			return nil, invalid("adapter rejected the settings")
 		}
 		return nil, err
 	}

@@ -1,5 +1,18 @@
-// Package pricetable parses and validates price-table/1 and implements the pinned price seam
-// of the Executor (morpheus.PriceSeam) over it. It reads no file and no service.
+// Package pricetable parses and validates price-table/1 and /2 and implements the pinned price
+// seam of the Executor (morpheus.PriceSeam) over them. It reads no file and no service.
+//
+// price-table/2 is a strict superset of /1: every /1 document is also a valid /2 document
+// (with its version string) and keeps its own PriceTableID because the canonical form carries
+// the original version. /2 adds mode "rates_tiered": prompt-size tiers chosen by the WHOLE
+// prompt (InputTokens, cache included) whose rates apply to the entire request, with separate
+// 5m and 1h cache-write rates. Parse checks the declared worst-case arithmetic only: the
+// reserve must cover max_prompt_tokens at the dearest rate of every reachable tier plus
+// max_output_tokens at that tier's output rate. A tiered entry has no byte-limit reserve:
+// Reserve refuses it until a verified token bound exists (metered admission, a later slice).
+//
+// Billing: runner.Usage.Billing, when set, gates every mode. Uncertain or invalid is unknown
+// (the reserve stays held); free_proven settles zero, but only on tiered (metered) entries;
+// a nil basis is legacy and prices as before.
 //
 // A table prices a small explicit set of runner profiles (at most 16). Per profile the mode is
 //
@@ -37,6 +50,12 @@ import (
 // Version is the document version.
 const Version = "price-table/1"
 
+// Version2 is price-table/2, a strict superset of /1 (adds rates_tiered).
+const Version2 = "price-table/2"
+
+// ModeRatesTiered prices by prompt-size tiers and 5m/1h cache writes; /2 only.
+const ModeRatesTiered = "rates_tiered"
+
 // Modes.
 const (
 	ModeReportedUSD = "reported_usd"
@@ -59,6 +78,23 @@ type rawRates struct {
 type rawApplies struct {
 	MaxInputBytes   *int64 `json:"max_input_bytes"`
 	MaxOutputTokens *int64 `json:"max_output_tokens"`
+	MaxPromptTokens *int64 `json:"max_prompt_tokens"` // rates_tiered only
+}
+
+type rawTier struct {
+	UpToPromptTokens *int64 `json:"up_to_prompt_tokens"` // inclusive; null only on the last tier
+	Input            *int64 `json:"input"`
+	Output           *int64 `json:"output"`
+	CacheRead        *int64 `json:"cache_read"`
+	CacheWrite5m     *int64 `json:"cache_write_5m"`
+	CacheWrite1h     *int64 `json:"cache_write_1h"`
+}
+
+type rawPricing struct {
+	Source *string `json:"source"`
+	AsOf   *string `json:"as_of"`
+	Region *string `json:"region"`
+	Mode   *string `json:"mode"`
 }
 
 type rawReserve struct {
@@ -70,6 +106,8 @@ type rawEntry struct {
 	RunnerProfileID string      `json:"runner_profile_id"`
 	Mode            string      `json:"mode"`
 	Rates           *rawRates   `json:"rates"`
+	Tiers           []rawTier   `json:"tiers"`
+	Pricing         *rawPricing `json:"pricing"`
 	Reserve         *rawReserve `json:"reserve"`
 }
 
@@ -89,6 +127,23 @@ type canonRates struct {
 type canonApplies struct {
 	MaxInputBytes   int64 `json:"max_input_bytes"`
 	MaxOutputTokens int64 `json:"max_output_tokens"`
+	MaxPromptTokens int64 `json:"max_prompt_tokens,omitempty"`
+}
+
+type canonTier struct {
+	UpToPromptTokens *int64 `json:"up_to_prompt_tokens"`
+	Input            int64  `json:"input"`
+	Output           int64  `json:"output"`
+	CacheRead        int64  `json:"cache_read"`
+	CacheWrite5m     int64  `json:"cache_write_5m"`
+	CacheWrite1h     int64  `json:"cache_write_1h"`
+}
+
+type canonPricing struct {
+	Source string `json:"source"`
+	AsOf   string `json:"as_of"`
+	Region string `json:"region"`
+	Mode   string `json:"mode"`
 }
 
 type canonReserve struct {
@@ -97,10 +152,12 @@ type canonReserve struct {
 }
 
 type canonEntry struct {
-	RunnerProfileID string       `json:"runner_profile_id"`
-	Mode            string       `json:"mode"`
-	Rates           *canonRates  `json:"rates,omitempty"`
-	Reserve         canonReserve `json:"reserve"`
+	RunnerProfileID string        `json:"runner_profile_id"`
+	Mode            string        `json:"mode"`
+	Rates           *canonRates   `json:"rates,omitempty"`
+	Tiers           []canonTier   `json:"tiers,omitempty"`
+	Pricing         *canonPricing `json:"pricing,omitempty"`
+	Reserve         canonReserve  `json:"reserve"`
 }
 
 type canonDoc struct {
@@ -118,7 +175,7 @@ func invalid(format string, a ...any) error {
 	return fmt.Errorf("price table: "+format+": %w", append(a, model.ErrInvalid)...)
 }
 
-// Parse validates a price-table/1 document. Errors name the violated rule, never a value.
+// Parse validates a price-table/1 or price-table/2 document. Errors name the violated rule, never a value.
 func Parse(raw []byte) (*Table, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || raw[0] != '{' {
@@ -136,15 +193,15 @@ func Parse(raw []byte) (*Table, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, invalid("trailing data")
 	}
-	if d.Version != Version {
-		return nil, invalid("version must be %s", Version)
+	if d.Version != Version && d.Version != Version2 {
+		return nil, invalid("version must be %s or %s", Version, Version2)
 	}
 	if len(d.Entries) == 0 || len(d.Entries) > maxEntries {
 		return nil, invalid("entries must hold 1 to %d profiles", maxEntries)
 	}
 	t := &Table{entries: map[string]canonEntry{}}
 	for _, e := range d.Entries {
-		ce, err := canonOf(e)
+		ce, err := canonOf(e, d.Version == Version2)
 		if err != nil {
 			return nil, err
 		}
@@ -158,7 +215,7 @@ func Parse(raw []byte) (*Table, error) {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	c := canonDoc{Version: Version}
+	c := canonDoc{Version: d.Version}
 	for _, id := range ids {
 		c.Entries = append(c.Entries, t.entries[id])
 	}
@@ -180,15 +237,36 @@ func nonNeg(v *int64) (int64, bool) {
 	return *v, true
 }
 
-func canonOf(e rawEntry) (canonEntry, error) {
+func canonOf(e rawEntry, v2 bool) (canonEntry, error) {
 	if !hex64.MatchString(e.RunnerProfileID) {
 		return canonEntry{}, invalid("runner_profile_id must be a sha256")
 	}
 	out := canonEntry{RunnerProfileID: e.RunnerProfileID, Mode: e.Mode}
+	tiered := e.Mode == ModeRatesTiered
+	if (e.Tiers != nil || e.Pricing != nil) && !tiered {
+		return canonEntry{}, invalid("tiers and pricing belong to rates_tiered mode only")
+	}
+	if e.Reserve != nil && e.Reserve.AppliesWhen != nil && e.Reserve.AppliesWhen.MaxPromptTokens != nil && !tiered {
+		return canonEntry{}, invalid("max_prompt_tokens belongs to rates_tiered mode only")
+	}
 	switch e.Mode {
 	case ModeReportedUSD:
 		if e.Rates != nil {
 			return canonEntry{}, invalid("rates are not allowed in reported_usd mode")
+		}
+	case ModeRatesTiered:
+		if !v2 {
+			return canonEntry{}, invalid("rates_tiered needs price-table/2")
+		}
+		if e.Rates != nil {
+			return canonEntry{}, invalid("rates are not allowed in rates_tiered mode")
+		}
+		var err error
+		if out.Tiers, err = canonTiers(e.Tiers); err != nil {
+			return canonEntry{}, err
+		}
+		if out.Pricing, err = canonPricingOf(e.Pricing); err != nil {
+			return canonEntry{}, err
 		}
 	case ModeRates:
 		if e.Rates == nil {
@@ -205,7 +283,7 @@ func canonOf(e rawEntry) (canonEntry, error) {
 		}
 		out.Rates = &r
 	default:
-		return canonEntry{}, invalid("mode must be reported_usd or rates")
+		return canonEntry{}, invalid("mode must be reported_usd, rates or rates_tiered")
 	}
 	if e.Reserve == nil || e.Reserve.AppliesWhen == nil {
 		return canonEntry{}, invalid("reserve with pico_per_call and applies_when is required")
@@ -217,7 +295,103 @@ func canonOf(e rawEntry) (canonEntry, error) {
 		return canonEntry{}, invalid("reserve values must be positive integers")
 	}
 	out.Reserve = canonReserve{PicoPerCall: pc, AppliesWhen: canonApplies{MaxInputBytes: ib, MaxOutputTokens: ot}}
+	if tiered {
+		mp, ok := nonNeg(e.Reserve.AppliesWhen.MaxPromptTokens)
+		if !ok || mp == 0 {
+			return canonEntry{}, invalid("rates_tiered needs a positive applies_when.max_prompt_tokens")
+		}
+		out.Reserve.AppliesWhen.MaxPromptTokens = mp
+		if !reserveCoversWorst(out.Tiers, mp, ot, pc) {
+			return canonEntry{}, invalid("reserve.pico_per_call is below the declared worst case")
+		}
+	}
 	return out, nil
+}
+
+const maxTiers = 8
+
+func canonTiers(in []rawTier) ([]canonTier, error) {
+	if len(in) == 0 || len(in) > maxTiers {
+		return nil, invalid("rates_tiered needs 1 to %d tiers", maxTiers)
+	}
+	out := make([]canonTier, len(in))
+	var prev int64
+	for i, t := range in {
+		last := i == len(in)-1
+		ct := canonTier{}
+		var ok [5]bool
+		ct.Input, ok[0] = nonNeg(t.Input)
+		ct.Output, ok[1] = nonNeg(t.Output)
+		ct.CacheRead, ok[2] = nonNeg(t.CacheRead)
+		ct.CacheWrite5m, ok[3] = nonNeg(t.CacheWrite5m)
+		ct.CacheWrite1h, ok[4] = nonNeg(t.CacheWrite1h)
+		if !(ok[0] && ok[1] && ok[2] && ok[3] && ok[4]) {
+			return nil, invalid("every tier needs input, output, cache_read, cache_write_5m and cache_write_1h as non-negative integers")
+		}
+		switch {
+		case last && t.UpToPromptTokens != nil:
+			return nil, invalid("the last tier must be open-ended (up_to_prompt_tokens null)")
+		case !last && t.UpToPromptTokens == nil:
+			return nil, invalid("only the last tier may be open-ended")
+		case !last:
+			if *t.UpToPromptTokens <= prev {
+				return nil, invalid("tier thresholds must be positive and strictly increasing")
+			}
+			prev = *t.UpToPromptTokens
+			v := prev
+			ct.UpToPromptTokens = &v
+		}
+		out[i] = ct
+	}
+	return out, nil
+}
+
+func canonPricingOf(p *rawPricing) (*canonPricing, error) {
+	if p == nil || p.Source == nil || p.AsOf == nil || p.Region == nil || p.Mode == nil {
+		return nil, invalid("rates_tiered needs pricing provenance (source, as_of, region, mode)")
+	}
+	for _, v := range []string{*p.Source, *p.AsOf, *p.Region, *p.Mode} {
+		if v == "" || len(v) > 64 {
+			return nil, invalid("pricing provenance values must be 1 to 64 bytes")
+		}
+	}
+	return &canonPricing{Source: *p.Source, AsOf: *p.AsOf, Region: *p.Region, Mode: *p.Mode}, nil
+}
+
+// reserveCoversWorst checks, in exact arithmetic, that pico_per_call >= ceil(worst/1e6) where
+// worst is the maximum over all tiers reachable at maxPrompt tokens of
+// maxPrompt*max(input, cache_read, cache_write_5m, cache_write_1h) + maxOut*output.
+// Rates need not be monotone: the maximum is over every reachable tier, not the last one.
+func reserveCoversWorst(tiers []canonTier, maxPrompt, maxOut, reserve int64) bool {
+	need, ok := worstReservePico(tiers, maxPrompt, maxOut)
+	return ok && need <= reserve
+}
+
+// worstReservePico is ceil(worst/1e6) in exact arithmetic with one final round-up; ok=false if
+// the result does not fit int64 (never wrapped).
+func worstReservePico(tiers []canonTier, maxPrompt, maxOut int64) (int64, bool) {
+	worst := new(big.Int)
+	var lower int64
+	for _, t := range tiers {
+		if lower >= maxPrompt {
+			break // this tier starts above the declared prompt bound
+		}
+		top := max(t.Input, t.CacheRead, t.CacheWrite5m, t.CacheWrite1h)
+		w := new(big.Int).Mul(big.NewInt(maxPrompt), big.NewInt(top))
+		w.Add(w, new(big.Int).Mul(big.NewInt(maxOut), big.NewInt(t.Output)))
+		if w.Cmp(worst) > 0 {
+			worst = w
+		}
+		if t.UpToPromptTokens != nil {
+			lower = *t.UpToPromptTokens
+		}
+	}
+	need := new(big.Int).Add(worst, big.NewInt(perMtok-1))
+	need.Quo(need, big.NewInt(perMtok))
+	if !need.IsInt64() {
+		return 0, false
+	}
+	return need.Int64(), true
 }
 
 // PriceTableID is sha256 of the canonical JSON (sorted entries, fixed field order).
@@ -234,6 +408,9 @@ func (t *Table) Reserve(p runner.Profile, req runner.Request) (int64, error) {
 	if !ok {
 		return 0, ErrNoReserve
 	}
+	if e.Mode == ModeRatesTiered {
+		return anthropicTieredReserve(p, req, e)
+	}
 	l, a := req.Limits, e.Reserve.AppliesWhen
 	if l.MaxInputBytes <= 0 || int64(l.MaxInputBytes) > a.MaxInputBytes || l.MaxOutputTokens <= 0 || int64(l.MaxOutputTokens) > a.MaxOutputTokens {
 		return 0, ErrNoReserve
@@ -246,6 +423,29 @@ func (t *Table) Cost(p runner.Profile, u runner.Usage) (int64, bool) {
 	e, ok := t.entries[model.RunnerProfileDigest(p)]
 	if !ok {
 		return 0, false
+	}
+	if b := u.Billing; b != nil {
+		if b.Validate() != nil {
+			return 0, false // an invalid basis is never read as legacy
+		}
+		switch b.Certainty {
+		case runner.BillingUncertain:
+			return 0, false
+		case runner.BillingFreeProven:
+			if e.Mode != ModeRatesTiered {
+				return 0, false // older entries make no new billing claims
+			}
+			if b.Evidence == runner.EvidenceNoRequest {
+				return 0, true // proven that nothing was sent: no counters needed
+			}
+			if _, ok := tieredCost(e.Tiers, u); !ok {
+				return 0, false
+			}
+			return 0, true
+		}
+	}
+	if e.Mode == ModeRatesTiered {
+		return tieredCost(e.Tiers, u)
 	}
 	if e.Mode == ModeReportedUSD {
 		if u.Cost.Source != runner.CostReported || u.Cost.Currency != "USD" || u.Cost.Amount == nil {
@@ -295,6 +495,61 @@ func ratesCost(r canonRates, u runner.Usage) (int64, bool) {
 	var total int64
 	var ok bool
 	for _, term := range [][2]int64{{fresh, r.Input}, {cr, r.CacheRead}, {cw, r.CacheWrite}, {out, r.Output}} {
+		if total, ok = mulAdd(total, term[0], term[1]); !ok {
+			return 0, false
+		}
+	}
+	pico := total / perMtok
+	if total%perMtok != 0 {
+		pico++
+	}
+	return pico, true
+}
+
+// tieredCost prices u at the tier chosen by the whole prompt (InputTokens, cache included);
+// that tier's rates apply to every token of the request.
+func tieredCost(tiers []canonTier, u runner.Usage) (int64, bool) {
+	if u.InputTokens == nil || u.OutputTokens == nil {
+		return 0, false
+	}
+	in, out := *u.InputTokens, *u.OutputTokens
+	if in < 0 || out < 0 {
+		return 0, false
+	}
+	var r canonTier
+	for _, t := range tiers {
+		if t.UpToPromptTokens == nil || in <= *t.UpToPromptTokens {
+			r = t
+			break
+		}
+	}
+	var cr, cw, w1h int64
+	if u.CacheReadTokens != nil {
+		cr = *u.CacheReadTokens
+	} else if r.CacheRead != r.Input {
+		return 0, false
+	}
+	if u.CacheWriteTokens != nil {
+		cw = *u.CacheWriteTokens
+	} else if r.CacheWrite5m != r.Input || r.CacheWrite1h != r.Input {
+		return 0, false
+	}
+	if cr < 0 || cw < 0 || cr > in || cw > in-cr {
+		return 0, false
+	}
+	switch {
+	case u.CacheWrite1hTokens != nil:
+		w1h = *u.CacheWrite1hTokens
+		if w1h < 0 || w1h > cw {
+			return 0, false
+		}
+	case cw > 0 && r.CacheWrite5m != r.CacheWrite1h:
+		return 0, false // never flatten the TTL
+	}
+	fresh := in - cr - cw
+	var total int64
+	var ok bool
+	for _, term := range [][2]int64{{fresh, r.Input}, {cr, r.CacheRead}, {cw - w1h, r.CacheWrite5m}, {w1h, r.CacheWrite1h}, {out, r.Output}} {
 		if total, ok = mulAdd(total, term[0], term[1]); !ok {
 			return 0, false
 		}

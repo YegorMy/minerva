@@ -765,7 +765,14 @@ func unacceptedRefusal(disp model.ReasonCode) (RunResult, error) {
 // failed result with a known zero count of provider requests, whether the Backend was entered
 // (AdapterAttempts=1, cancelled before sending) or not (AdapterAttempts=0). A cancelled context
 // alone, an unknown status or an absent counter is not such evidence.
+//
+// A typed billing basis is stricter: a counter of zero is read as a no-call only when the basis
+// itself says so (valid free_proven/no_request). An uncertain, invalid or contradicting basis
+// is never overridden by the counter; the price seam decides and the reserve stays held.
 func provenNoCall(status string, u runner.Usage) bool {
+	if b := u.Billing; b != nil && (b.Validate() != nil || b.Certainty != runner.BillingFreeProven || b.Evidence != runner.EvidenceNoRequest) {
+		return false
+	}
 	return (status == "cancelled" || status == "failed") && u.ProviderRequests != nil && *u.ProviderRequests == 0
 }
 
