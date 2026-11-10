@@ -338,3 +338,28 @@ func TestG10StaleAnswerForeignTaskAndPacketsAreRefusedBeforeAnyCall(t *testing.T
 		t.Fatal("registered without an aggregate ledger")
 	}
 }
+
+func TestR4IdentityMustMatchTheExecutedImplementation(t *testing.T) {
+	for name, mut := range map[string]func(*judge.JudgeIdentity){
+		"prompt":   func(i *judge.JudgeIdentity) { i.PromptSetSHA = h("old prompt") },
+		"template": func(i *judge.JudgeIdentity) { i.InputTemplateSHA = h("old template") },
+		"schema":   func(i *judge.JudgeIdentity) { i.SchemaSHA = h("old schema") },
+		"parser":   func(i *judge.JudgeIdentity) { i.ParserSHA = h("old parser") },
+		"retry":    func(i *judge.JudgeIdentity) { i.RetryPolicySHA = h("old retry") },
+		"rubric":   func(i *judge.JudgeIdentity) { i.RubricSetSHA = h("old rubric") },
+		"version":  func(i *judge.JudgeIdentity) { i.Version = "g3-judge/0" },
+	} {
+		w := newWorld(t, 1)
+		mut(&w.id)
+		b := newFakeJudge()
+		o := opts(t)
+		p, ps := w.build(t)
+		dir := t.TempDir()
+		if err := judge.Register(dir, b, p, ps, w.sel, o); ident.CodeOf(err) != ident.CodeIdentityDrift {
+			t.Fatalf("%s: registered under an old identity: %v", name, err)
+		}
+		if _, err := judge.Run(context.Background(), dir, b, p, ps, w.sel, o); err == nil || b.callCount() != 0 {
+			t.Fatalf("%s: ran (%d calls) err=%v", name, b.callCount(), err)
+		}
+	}
+}
