@@ -267,3 +267,6 @@ func exactNumbers(v any) any {
 	}
 	return v
 }
+
+// WireSchema derives the schema sent to the provider from the semantic schema. STUB.
+func WireSchema(schema []byte) ([]byte, error) { return schema, nil }
