@@ -224,6 +224,10 @@ func compare(p ComparisonPolicy, snap ExecutionSnapshot, jp *judge.JudgePlan, ou
 
 	rep := Report{PolicyID: p.ID(), JudgeID: jid, PlanID: ap.PlanID, TotalTasks: len(ap.Tasks), Guardrails: append([]GuardrailDisposition{}, snap.Guardrails...),
 		Scopes: append([]ScopeAccount{}, snap.Scopes...), Pairs: []PairRow{}}
+	var aerr error
+	if rep.Attribution, aerr = attributionOf(snap.Scopes); aerr != nil {
+		return Report{}, aerr
+	}
 	for _, c := range cells {
 		rep.Cells = append(rep.Cells, *c)
 	}

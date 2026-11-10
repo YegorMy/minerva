@@ -263,6 +263,17 @@ func drift(where string) error { return ident.Fail(ident.CodeIdentityDrift, wher
 // mismatch between question, gold, selected answer and answer plan is an error; accepted
 // answers only are packaged, the other tasks stay in the answer plan.
 func BuildPlan(g GoldLookup, qs []question.Question, sel map[string]answer.SelectedAnswer, ap answer.AnswerPlan, id JudgeIdentity, key HMACKey) (JudgePlan, []BlindPacket, error) {
+	return buildPlan(BudgetScope, g, qs, sel, ap, id, key)
+}
+
+// BuildReferencePlan is BuildPlan for a reference judge (the Sonnet secondary reference): the
+// same blind packets, its own judge identity, scope, stage, calls cap and results. A reference
+// is never a fallback for the primary judge and never an owner label.
+func BuildReferencePlan(g GoldLookup, qs []question.Question, sel map[string]answer.SelectedAnswer, ap answer.AnswerPlan, id JudgeIdentity, key HMACKey) (JudgePlan, []BlindPacket, error) {
+	return buildPlan(ReferenceScope, g, qs, sel, ap, id, key)
+}
+
+func buildPlan(scope string, g GoldLookup, qs []question.Question, sel map[string]answer.SelectedAnswer, ap answer.AnswerPlan, id JudgeIdentity, key HMACKey) (JudgePlan, []BlindPacket, error) {
 	if len(key) < 32 {
 		return JudgePlan{}, nil, ident.Fail(ident.CodeUsage, "blind key too short")
 	}
@@ -283,7 +294,7 @@ func BuildPlan(g GoldLookup, qs []question.Question, sel map[string]answer.Selec
 	}
 	sort.Strings(ids)
 	jid := id.ID()
-	plan := JudgePlan{AnswerPlanID: ap.PlanID, Judge: id, BudgetScope: BudgetScope, SeedCommitment: key.Commitment()}
+	plan := JudgePlan{AnswerPlanID: ap.PlanID, Judge: id, BudgetScope: scope, SeedCommitment: key.Commitment()}
 	type item struct {
 		link   PacketLink
 		packet BlindPacket
@@ -440,7 +451,7 @@ func BuildO2(p JudgePlan, g GoldLookup, packets []BlindPacket) ([]O2Packet, erro
 	return out, nil
 }
 
-// ---- slice C scaffolding (red phase) ----
+// ---- API judge ----
 
 // RetryWhitelist is the frozen list of error codes a judge call may be retried on.
 func RetryWhitelist() []string { return append([]string(nil), retryCodes...) }
@@ -450,14 +461,4 @@ func (p JudgePlan) WithPricing(b JudgePricingBinding) JudgePlan {
 	p.Pricing = &b
 	p.JudgePlanID = planID(p)
 	return p
-}
-
-// BindPricing is a red-phase stub.
-func BindPricing(prof runner.Profile, priceTable []byte) (JudgePricingBinding, error) {
-	return JudgePricingBinding{}, ident.Fail(ident.CodeUsage, "not implemented")
-}
-
-// BuildReferencePlan is a red-phase stub.
-func BuildReferencePlan(g GoldLookup, qs []question.Question, sel map[string]answer.SelectedAnswer, ap answer.AnswerPlan, id JudgeIdentity, key HMACKey) (JudgePlan, []BlindPacket, error) {
-	return BuildPlan(g, qs, sel, ap, id, key)
 }

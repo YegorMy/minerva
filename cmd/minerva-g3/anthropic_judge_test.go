@@ -221,7 +221,13 @@ func TestAnthropicJudgeFakeEndToEndAdmissionSettleRestartReport(t *testing.T) {
 	if _, _, err := exec(append(append([]string{"judge", "export-blind"}, w.suiteArgs...), "--run", w.runDir, "--judge-profile", jprof, "--key-file", keyFile, "--create-key", "--out", filepath.Join(w.dir, "no-pt"))...); err == nil {
 		t.Fatal("export-blind of an API judge without --price-table")
 	}
-	if out, stderr, err := exec(append(append([]string{"o2", "export"}, w.suiteArgs...), "--run", w.runDir, "--judge-profile", jprof, "--price-table", ptFile, "--key-file", keyFile, "--create-key",
+	if _, err := os.Stat(keyFile); err == nil {
+		t.Fatal("a refused export created the blind key")
+	}
+	if _, _, err := exec(append(append([]string{"judge", "export-blind"}, w.suiteArgs...), "--run", w.runDir, "--judge-profile", jprof, "--price-table", ptFile, "--key-file", keyFile, "--create-key", "--out", filepath.Join(w.dir, "blind-out"))...); err != nil {
+		t.Fatal(err)
+	}
+	if out, stderr, err := exec(append(append([]string{"o2", "export"}, w.suiteArgs...), "--run", w.runDir, "--judge-profile", jprof, "--price-table", ptFile, "--key-file", keyFile,
 		"--store", w.rawSrc.Dir, "--space", g3fx.Space, "--n", "6", "--out", o2Out)...); err != nil {
 		t.Fatalf("o2 export: %v %s %s", err, out, stderr)
 	}
@@ -423,7 +429,10 @@ func TestAnthropicJudgeRefusalIsNotAVerdictEndToEnd(t *testing.T) {
 	ptFile := filepath.Join(w.dir, "price-table.json")
 	os.WriteFile(ptFile, []byte(`{"version":"price-table/2","entries":[`+string(entry)+`]}`), 0o600)
 	keyFile, o2Out := filepath.Join(w.dir, "blind.key"), filepath.Join(w.dir, "o2-out")
-	if _, _, err := exec(append(append([]string{"o2", "export"}, w.suiteArgs...), "--run", w.runDir, "--judge-profile", jprof, "--price-table", ptFile, "--key-file", keyFile, "--create-key",
+	if _, _, err := exec(append(append([]string{"judge", "export-blind"}, w.suiteArgs...), "--run", w.runDir, "--judge-profile", jprof, "--price-table", ptFile, "--key-file", keyFile, "--create-key", "--out", filepath.Join(w.dir, "blind-out"))...); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := exec(append(append([]string{"o2", "export"}, w.suiteArgs...), "--run", w.runDir, "--judge-profile", jprof, "--price-table", ptFile, "--key-file", keyFile,
 		"--store", w.rawSrc.Dir, "--space", g3fx.Space, "--n", "6", "--out", o2Out)...); err != nil {
 		t.Fatal(err)
 	}

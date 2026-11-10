@@ -13,6 +13,8 @@ import (
 	"aluna/minerva/experiments/g3/answer"
 	"aluna/minerva/experiments/g3/ident"
 	"aluna/minerva/experiments/g3/rundb"
+	"aluna/minerva/model"
+	"aluna/minerva/pricetable"
 	"aluna/minerva/runner"
 )
 
@@ -94,16 +96,6 @@ func (o RunOptions) now() time.Time {
 	return time.Now()
 }
 
-func (o RunOptions) callsCap() (int, error) {
-	if o.CallsCap < 0 || o.CallsCap > CallsCap {
-		return 0, ident.Fail(ident.CodeUsage, "calls cap")
-	}
-	if o.CallsCap == 0 {
-		return CallsCap, nil
-	}
-	return o.CallsCap, nil
-}
-
 // RunReport counts the judge tasks of one plan and the shared scope.
 type RunReport struct {
 	Total           int    `json:"total"`
@@ -122,16 +114,158 @@ type RunReport struct {
 	Exposure *rundb.Exposure `json:"exposure,omitempty"`
 }
 
-func scopeSpec(parent ident.SHA256, callsCap int) rundb.RunSpec {
-	alloc := rundb.Allocation{Scope: BudgetScope, Stage: Stage, CallsCap: callsCap, Binding: rundb.ExecBinding{ParentPlanID: parent}}
-	extra, _ := json.Marshal(map[string]any{"timeout_s": int(CallTimeout / time.Second), "concurrency": Concurrency, "retry_policy": ident.HashBytes([]byte(retryPolicy))})
-	return rundb.RunSpec{Scope: BudgetScope, Kind: "judge", PlanSHA: parent, AllocationID: alloc.ID(), StageCapPico: 0, CallsCap: callsCap,
-		Billing: rundb.BillingSubscription, MaxAttempts: MaxAttempts, Retry: append([]string(nil), retryCodes...), Extra: string(extra)}
+// stage is the resolved budget of one judge scope: legacy (subscription, no dollars, the G3
+// ledger of the caller) or funded (metered, a hard reserve per call, the Anthropic ledger).
+type stage struct {
+	scope, name string
+	callsCap    int
+	funded      bool
+	funding     rundb.Funding // funded only
+	resolved    rundb.ResolvedFunding
+	capPico     int64
+	reserve     int64
+	tbl         *pricetable.Table
+	prof        runner.Profile
 }
 
-func allocationFor(parent ident.SHA256, callsCap int, root, instance string) rundb.Allocation {
-	return rundb.Allocation{Scope: BudgetScope, Stage: Stage, CallsCap: callsCap,
+// productionRequest is the largest request the judge may send for the profile.
+func productionRequest(prof runner.Profile) runner.Request {
+	return runner.Request{TaskID: "production-limits", AttemptID: "production-limits", Instructions: instructions, Input: "x", Schema: SchemaBytes(),
+		Limits: runner.Limits{MaxInputBytes: MaxInputBytes, MaxOutputBytes: MaxOutputBytes, MaxOutputTokens: prof.MaxOutputTokens}}
+}
+
+// BindPricing checks that the price table prices the effective runner profile (a hard reserve for
+// the production limits) and returns the binding a plan stores beside the judge identity. The
+// profile is the one the backend reports (the semantic profile), not the settings bytes.
+func BindPricing(prof runner.Profile, priceTable []byte) (JudgePricingBinding, error) {
+	tbl, err := pricetable.Parse(priceTable)
+	if err != nil {
+		return JudgePricingBinding{}, ident.Fail(ident.CodeLedgerSchema, "judge price table")
+	}
+	if r, err := tbl.Reserve(prof, productionRequest(prof)); err != nil || r <= 0 {
+		return JudgePricingBinding{}, ident.Fail(ident.CodeBudget, "the price table has no reserve for the judge profile")
+	}
+	return JudgePricingBinding{SemanticProfileDigest: model.RunnerProfileDigest(prof), PriceTableID: tbl.PriceTableID()}, nil
+}
+
+// scopeNames maps a plan scope to its allocation stage and default (and maximum) calls cap.
+func scopeNames(plan JudgePlan) (stageName string, maxCalls int, err error) {
+	switch plan.BudgetScope {
+	case BudgetScope:
+		return Stage, CallsCap, nil
+	case ReferenceScope:
+		return ReferenceStage, ReferenceCallsCap, nil
+	}
+	return "", 0, drift("judge plan")
+}
+
+func (o RunOptions) callsCapFor(maxCalls int) (int, error) {
+	if o.CallsCap < 0 || o.CallsCap > maxCalls {
+		return 0, ident.Fail(ident.CodeUsage, "calls cap")
+	}
+	if o.CallsCap == 0 {
+		return maxCalls, nil
+	}
+	return o.CallsCap, nil
+}
+
+// resolveStage validates the funding of a plan before anything is written or sent. A plan with a
+// pricing binding is an API judge: metered, Anthropic-funded, every call reserved. A plan
+// without one is the subscription judge and takes no funding options.
+func resolveStage(plan JudgePlan, b runner.Backend, o RunOptions) (stage, error) {
+	name, maxCalls, err := scopeNames(plan)
+	if err != nil {
+		return stage{}, err
+	}
+	callsCap, err := o.callsCapFor(maxCalls)
+	if err != nil {
+		return stage{}, err
+	}
+	st := stage{scope: plan.BudgetScope, name: name, callsCap: callsCap}
+	if plan.Pricing == nil {
+		if o.Funding != (rundb.Funding{}) || o.StageCapPico != 0 || len(o.PriceTable) != 0 {
+			return stage{}, ident.Fail(ident.CodeUsage, "funding options need a priced (API) judge plan")
+		}
+		if o.LedgerPath == "" {
+			return stage{}, ident.Fail(ident.CodeBudget, "a judge run needs the aggregate ledger for its allocation")
+		}
+		return st, nil
+	}
+	if o.Funding.Source != rundb.FundingAnthropic {
+		return stage{}, ident.Fail(ident.CodeBudget, "an API judge is funded from the anthropic ledger")
+	}
+	if o.LedgerPath != "" || o.TotalCapPico != 0 {
+		return stage{}, ident.Fail(ident.CodeUsage, "one ledger only: the legacy ledger options cannot be combined with the anthropic funding")
+	}
+	rf, err := o.Funding.Resolve()
+	if err != nil {
+		return stage{}, ident.Fail(ident.CodeUsage, "anthropic funding")
+	}
+	if o.StageCapPico <= 0 || o.StageCapPico > rf.TotalCapPico {
+		return stage{}, ident.Fail(ident.CodeBudget, "the stage cap must be positive and within the credit")
+	}
+	if len(o.PriceTable) == 0 {
+		return stage{}, ident.Fail(ident.CodeBudget, "an API judge needs its price table")
+	}
+	tbl, err := pricetable.Parse(o.PriceTable)
+	if err != nil {
+		return stage{}, ident.Fail(ident.CodeLedgerSchema, "judge price table")
+	}
+	prof := b.Profile()
+	if tbl.PriceTableID() != plan.Pricing.PriceTableID {
+		return stage{}, drift("price table")
+	}
+	if model.RunnerProfileDigest(prof) != plan.Pricing.SemanticProfileDigest {
+		return stage{}, drift("judge backend profile")
+	}
+	reserve, err := tbl.Reserve(prof, productionRequest(prof))
+	if err != nil || reserve <= 0 {
+		return stage{}, ident.Fail(ident.CodeBudget, "the price table has no reserve for the judge profile")
+	}
+	if o.StageCapPico < reserve {
+		return stage{}, ident.Fail(ident.CodeBudget, "the stage cap is below the reserve of one call")
+	}
+	st.funded, st.funding, st.resolved, st.capPico, st.reserve, st.tbl, st.prof = true, o.Funding, rf, o.StageCapPico, reserve, tbl, prof
+	return st, nil
+}
+
+func (st stage) allocation(parent ident.SHA256, root, instance string) rundb.Allocation {
+	a := rundb.Allocation{Scope: st.scope, Stage: st.name, CapPico: st.capPico, CallsCap: st.callsCap,
 		Binding: rundb.ExecBinding{CanonicalRoot: root, RunDBID: "judge-" + string(parent)[:16], InstanceID: instance, ParentPlanID: parent}}
+	if st.funded {
+		a.Funding = st.funding
+	}
+	return a
+}
+
+func (st stage) spec(plan JudgePlan) rundb.RunSpec {
+	parent := plan.AnswerPlanID
+	alloc := st.allocation(parent, "", "")
+	x := map[string]any{"timeout_s": int(CallTimeout / time.Second), "concurrency": Concurrency, "retry_policy": ident.HashBytes([]byte(retryPolicy))}
+	billing := rundb.BillingSubscription
+	if st.funded {
+		billing = rundb.BillingMetered
+		x["price_table"], x["semantic_profile"], x["reserve_pico"] = plan.Pricing.PriceTableID, plan.Pricing.SemanticProfileDigest, st.reserve
+	}
+	extra, _ := json.Marshal(x)
+	spec := rundb.RunSpec{Scope: st.scope, Kind: "judge", PlanSHA: parent, AllocationID: alloc.ID(), StageCapPico: st.capPico, CallsCap: st.callsCap,
+		Billing: billing, MaxAttempts: MaxAttempts, Retry: append([]string(nil), retryCodes...), Extra: string(extra)}
+	if st.funded {
+		spec.Funding = st.funding
+	}
+	return spec
+}
+
+// ledger is the one aggregate ledger of the stage and its total.
+func (st stage) ledger(o RunOptions) rundb.Funding {
+	if st.funded {
+		return st.funding
+	}
+	total := o.TotalCapPico
+	if total == 0 {
+		total = defaultTotalCap
+	}
+	return rundb.Funding{LedgerPath: o.LedgerPath, TotalCapPico: total}
 }
 
 // work is one verified dispatchable task.
@@ -145,7 +279,7 @@ type work struct {
 // verified checks the plan against the packets, the selected answers and the profile bytes
 // before anything is written or sent.
 func verified(plan JudgePlan, ps []BlindPacket, sel map[string]answer.SelectedAnswer, o RunOptions) ([]work, error) {
-	if plan.BudgetScope != BudgetScope || plan.JudgePlanID == "" || planID(plan) != plan.JudgePlanID {
+	if (plan.BudgetScope != BudgetScope && plan.BudgetScope != ReferenceScope) || plan.JudgePlanID == "" || planID(plan) != plan.JudgePlanID {
 		return nil, drift("judge plan")
 	}
 	if ident.HashBytes(o.ProfileBytes) != plan.Judge.RunnerProfileSHA {
@@ -207,12 +341,9 @@ func canonRoot(runDir string) (string, error) {
 // plan, records the judge version (at most MaxVersions per scope) and acknowledges the
 // allocation in the aggregate ledger. It sends nothing.
 func Register(runDir string, b runner.Backend, plan JudgePlan, ps []BlindPacket, sel map[string]answer.SelectedAnswer, o RunOptions) error {
-	callsCap, err := o.callsCap()
+	st, err := resolveStage(plan, b, o)
 	if err != nil {
 		return err
-	}
-	if o.LedgerPath == "" {
-		return ident.Fail(ident.CodeBudget, "a judge run needs the aggregate ledger for its allocation")
 	}
 	ws, err := verified(plan, ps, sel, o)
 	if err != nil {
@@ -232,12 +363,11 @@ func Register(runDir string, b runner.Backend, plan JudgePlan, ps []BlindPacket,
 		return err
 	}
 	defer d.Close()
-	spec := scopeSpec(plan.AnswerPlanID, callsCap)
-	row, err := d.EnsureRun(spec)
+	row, err := d.EnsureRun(st.spec(plan))
 	if err != nil {
 		return err
 	}
-	existing, err := d.Tasks(BudgetScope)
+	existing, err := d.Tasks(st.scope)
 	if err != nil {
 		return err
 	}
@@ -253,20 +383,16 @@ func Register(runDir string, b runner.Backend, plan JudgePlan, ps []BlindPacket,
 	if !known && versions >= MaxVersions {
 		return ident.Fail(ident.CodeUsage, "judge amendment limit reached")
 	}
-	specs := []rundb.TaskSpec{{TaskID: marker, Kind: versionKind, Scope: BudgetScope, QID: "-", RequestSHA: jid, State: rundb.StateUnrun}}
+	specs := []rundb.TaskSpec{{TaskID: marker, Kind: versionKind, Scope: st.scope, QID: "-", RequestSHA: jid, State: rundb.StateUnrun}}
 	for _, w := range ws {
-		specs = append(specs, rundb.TaskSpec{TaskID: w.key, Kind: "judge", Scope: BudgetScope, Cell: w.link.Cell, QID: qidOf(w.link.TaskID),
+		specs = append(specs, rundb.TaskSpec{TaskID: w.key, Kind: "judge", Scope: st.scope, Cell: w.link.Cell, QID: qidOf(w.link.TaskID),
 			RequestSHA: ident.SHA256(w.fp), State: rundb.StateUnrun})
 	}
 	if err := d.AddTasks(specs); err != nil {
 		return err
 	}
-	total := o.TotalCapPico
-	if total == 0 {
-		total = defaultTotalCap
-	}
-	a := allocationFor(plan.AnswerPlanID, callsCap, root, row.InstanceID)
-	a.Funding = rundb.Funding{LedgerPath: o.LedgerPath, TotalCapPico: total}
+	a := st.allocation(plan.AnswerPlanID, root, row.InstanceID)
+	a.Funding = st.ledger(o)
 	_, err = rundb.SealAllocation(a, o.now())
 	return err
 }
@@ -307,7 +433,7 @@ func dispatchable(s rundb.State) bool {
 // Run dispatches every dispatchable task of the plan through admission; resume is the same
 // call. The first parsed verdict is final; an unknown outcome is never re-sent.
 func Run(ctx context.Context, runDir string, b runner.Backend, plan JudgePlan, ps []BlindPacket, sel map[string]answer.SelectedAnswer, o RunOptions) (RunReport, error) {
-	callsCap, err := o.callsCap()
+	st, err := resolveStage(plan, b, o)
 	if err != nil {
 		return RunReport{}, err
 	}
@@ -320,32 +446,32 @@ func Run(ctx context.Context, runDir string, b runner.Backend, plan JudgePlan, p
 		return RunReport{}, err
 	}
 	defer d.Close()
-	row, err := d.Run(BudgetScope)
+	row, err := d.Run(st.scope)
 	if err != nil {
 		return RunReport{}, ident.Fail(ident.CodeUsage, "the judge plan is not registered")
 	}
-	if _, err := d.EnsureRun(scopeSpec(plan.AnswerPlanID, callsCap)); err != nil {
+	if _, err := d.EnsureRun(st.spec(plan)); err != nil {
 		return RunReport{}, err
 	}
 	root, err := canonRoot(runDir)
 	if err != nil {
 		return RunReport{}, err
 	}
-	if err := rundb.VerifyAllocation(o.LedgerPath, allocationFor(plan.AnswerPlanID, callsCap, root, row.InstanceID)); err != nil {
+	if err := rundb.VerifyAllocation(st.ledger(o).LedgerPath, st.allocation(plan.AnswerPlanID, root, row.InstanceID)); err != nil {
 		return RunReport{}, err
 	}
 	owner := o.Owner
 	if owner == "" {
 		owner = "g3-judge"
 	}
-	if err := d.Lease(BudgetScope, owner, 2*CallTimeout+time.Minute, o.now()); err != nil {
+	if err := d.Lease(st.scope, owner, 2*CallTimeout+time.Minute, o.now()); err != nil {
 		return RunReport{}, err
 	}
-	defer d.Unlease(BudgetScope, owner)
+	defer d.Unlease(st.scope, owner)
 	if _, err := d.RecoverRunning(o.now()); err != nil {
 		return RunReport{}, err
 	}
-	rows, err := d.Tasks(BudgetScope)
+	rows, err := d.Tasks(st.scope)
 	if err != nil {
 		return RunReport{}, err
 	}
@@ -370,7 +496,7 @@ func Run(ctx context.Context, runDir string, b runner.Backend, plan JudgePlan, p
 	if o.Concurrency > 0 && o.Concurrency < conc {
 		conc = o.Concurrency
 	}
-	ex := &executor{d: d, cap: &capture{Backend: b}, o: o}
+	ex := &executor{d: d, cap: &capture{Backend: b}, o: o, st: st}
 	ch := make(chan work)
 	var wg sync.WaitGroup
 	for i := 0; i < conc; i++ {
@@ -408,6 +534,7 @@ feed:
 type executor struct {
 	d    *rundb.DB
 	cap  *capture
+	st   stage
 	o    RunOptions
 	mu   sync.Mutex
 	fail error
@@ -438,7 +565,7 @@ func (e *executor) task(ctx context.Context, w work) {
 		if ctx.Err() != nil || e.err() != nil {
 			return
 		}
-		adm, err := e.d.Admit(rundb.AdmitIn{TaskID: w.key, RunnerFP: w.fp, Now: e.o.now()})
+		adm, err := e.d.Admit(rundb.AdmitIn{TaskID: w.key, RunnerFP: w.fp, ReservePico: e.st.reserve, Now: e.o.now()})
 		switch {
 		case errors.Is(err, rundb.ErrNotDispatchable), ident.CodeOf(err) == ident.CodeBudget:
 			return
@@ -477,7 +604,18 @@ func (e *executor) task(ctx context.Context, w work) {
 }
 
 func (e *executor) outcome(adm rundb.Admission, res runner.Result, rerr error) rundb.FinishIn {
-	in := rundb.FinishIn{AttemptID: adm.AttemptID, ClaimSeq: adm.ClaimSeq, Usage: res.Usage, CostKnown: true, Now: e.o.now()}
+	in := rundb.FinishIn{AttemptID: adm.AttemptID, ClaimSeq: adm.ClaimSeq, Usage: res.Usage, Now: e.o.now()}
+	// cost books the money of an attempt that may have reached the provider: the subscription
+	// judge has none; a metered attempt is priced by the table from its typed billing basis
+	// (chargeable: the tariff, free_proven: zero, uncertain or unpriceable: unknown, the
+	// reserve stays held).
+	cost := func() {
+		if e.st.funded {
+			in.CostPico, in.CostKnown = e.st.tbl.Cost(e.st.prof, res.Usage)
+		} else {
+			in.CostKnown = true
+		}
+	}
 	rawOut := e.cap.take(adm.AttemptID)
 	accept := func(b []byte) {
 		in.OutputSHA, in.OutputJSON = ident.HashBytes(b), string(b)
@@ -489,13 +627,15 @@ func (e *executor) outcome(adm rundb.Admission, res runner.Result, rerr error) r
 	}
 	switch {
 	case rerr != nil:
-		in.Status, in.ErrorCode = string(rundb.StateFailed), string(res.ErrorCode)
+		in.Status, in.ErrorCode, in.CostKnown = string(rundb.StateFailed), string(res.ErrorCode), true // rejected before dispatch
 		if in.ErrorCode == "" {
 			in.ErrorCode = string(runner.CodeInvalidRequest)
 		}
 	case res.Status == runner.StatusOK:
+		cost()
 		accept(res.Payload)
 	case res.Status == runner.StatusFailed:
+		cost()
 		in.Status, in.ErrorCode = string(rundb.StateFailed), string(res.ErrorCode)
 		if (res.ErrorCode == runner.CodeSchemaViolation || res.ErrorCode == runner.CodeMalformedJSON) && len(rawOut) > 0 {
 			if _, perr := ParseFull(rawOut); perr == nil {
@@ -507,8 +647,9 @@ func (e *executor) outcome(adm rundb.Admission, res runner.Result, rerr error) r
 		}
 	case res.Status == runner.StatusCancelled:
 		if res.Usage.ProviderRequests != nil && *res.Usage.ProviderRequests == 0 {
-			in.Status, in.ErrorCode = rundb.StatusCancelled, string(runner.CodeCancelled)
+			in.Status, in.ErrorCode, in.CostKnown = rundb.StatusCancelled, string(runner.CodeCancelled), true // never dispatched
 		} else {
+			cost()
 			in.Status, in.ErrorCode = string(rundb.StateFailed), string(runner.CodeCancelled)
 		}
 	default:
@@ -551,7 +692,7 @@ func stateOf(t rundb.TaskRow, atts []rundb.AttemptRow) (OutcomeState, rundb.Atte
 
 func reportOf(d *rundb.DB, plan JudgePlan) (RunReport, error) {
 	var r RunReport
-	rows, err := d.Tasks(BudgetScope)
+	rows, err := d.Tasks(plan.BudgetScope)
 	if err != nil {
 		return r, err
 	}
@@ -588,11 +729,15 @@ func reportOf(d *rundb.DB, plan JudgePlan) (RunReport, error) {
 			r.Unrun++
 		}
 	}
-	if r.Calls, err = d.Calls(BudgetScope); err != nil {
+	if r.Calls, err = d.Calls(plan.BudgetScope); err != nil {
 		return r, err
 	}
-	run, err := d.Run(BudgetScope)
+	run, err := d.Run(plan.BudgetScope)
 	r.CallsCap, r.AllocationState = run.CallsCap, run.AllocationState
+	if err == nil && run.Funding.Source == rundb.FundingAnthropic {
+		ex, xerr := d.Exposure(plan.BudgetScope)
+		r.Funding, r.Exposure, err = rundb.FundingAnthropic, &ex, xerr
+	}
 	return r, err
 }
 
@@ -625,7 +770,7 @@ func Outcomes(runDir string, plan JudgePlan) ([]Outcome, error) {
 		return nil, err
 	}
 	defer d.Close()
-	rows, err := d.Tasks(BudgetScope)
+	rows, err := d.Tasks(plan.BudgetScope)
 	if err != nil {
 		return nil, err
 	}
@@ -670,4 +815,12 @@ func (p JudgePlan) Verify() error {
 		return drift("judge plan")
 	}
 	return nil
+}
+
+// Validate runs every local funding and pricing check of Register and Run (stage cap, price
+// table, binding, reserve) for a plan and the backend that will run it, without opening a
+// database, writing a ledger or sending anything. The CLI calls it before the key is looked up.
+func Validate(plan JudgePlan, b runner.Backend, o RunOptions) error {
+	_, err := resolveStage(plan, b, o)
+	return err
 }

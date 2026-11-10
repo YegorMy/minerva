@@ -51,6 +51,13 @@ var profileFromSettings = func(settings []byte) (runner.Profile, error) {
 			return runner.Profile{}, err
 		}
 		return b.Profile(), nil
+	case rconfig.ProviderAnthropic:
+		// the effective profile only: a dummy value satisfies the key lookup, nothing is sent
+		b, err := rconfig.New(s, rconfig.Options{AllowHosted: true, LookupEnv: func(string) (string, bool) { return "unused", true }})
+		if err != nil {
+			return runner.Profile{}, err
+		}
+		return b.Profile(), nil
 	case rconfig.ProviderClaudeCLI:
 		return rconfig.ClaudeCLIProfile(s)
 	}
@@ -405,6 +412,29 @@ func buildJudge(ctx context.Context, f *fset, create bool) (*judgeInputs, error)
 	if err != nil {
 		return nil, err
 	}
+	// an API judge is planned with its price table: the pricing binding is part of the plan
+	var pricing *judge.JudgePricingBinding
+	switch {
+	case isAnthropicJudge(jp):
+		if f.s("price-table") == "" {
+			return nil, fmt.Errorf("%s: --price-table is required for an anthropic judge profile (try --help)", f.name)
+		}
+		pt, err := readLimited(f.s("price-table"), maxReserveBytes, "price table")
+		if err != nil {
+			return nil, err
+		}
+		prof, err := profileFromSettings(jp)
+		if err != nil {
+			return nil, fmt.Errorf("judge profile: %w", err)
+		}
+		b, err := judge.BindPricing(prof, pt)
+		if err != nil {
+			return nil, err
+		}
+		pricing = &b
+	case f.s("price-table") != "":
+		return nil, fmt.Errorf("%s: --price-table belongs to an anthropic judge profile (try --help)", f.name)
+	}
 	ap, err := answer.LoadPlan(f.s("run"))
 	if err != nil {
 		return nil, err
@@ -424,6 +454,9 @@ func buildJudge(ctx context.Context, f *fset, create bool) (*judgeInputs, error)
 	plan, packets, err := judge.BuildPlan(lk, l.Questions(), sel, ap, judge.DefaultIdentity(jp), key)
 	if err != nil {
 		return nil, err
+	}
+	if pricing != nil {
+		plan = plan.WithPricing(*pricing)
 	}
 	return &judgeInputs{plan, packets, lk, sel, ap, key}, nil
 }
@@ -492,7 +525,7 @@ func cmdJudge(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	case "status":
 		return judgeStatus(rest, stdout)
 	}
-	f := newFset("judge export-blind", []string{"root", "split", "freeze-sha", "run", "judge-profile", "key-file", "out"}, nil, []string{"create-key", "quiet"})
+	f := newFset("judge export-blind", []string{"root", "split", "freeze-sha", "run", "judge-profile", "key-file", "out", "price-table"}, nil, []string{"create-key", "quiet"})
 	if err := f.parse(rest, "root", "split", "freeze-sha", "run", "judge-profile", "key-file", "out"); err != nil {
 		return err
 	}
@@ -555,7 +588,7 @@ func cmdO2(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	f := newFset("o2 export", []string{"root", "split", "freeze-sha", "run", "judge-profile", "key-file", "store", "space", "out"}, map[string]int{"n": 30}, []string{"quiet"})
+	f := newFset("o2 export", []string{"root", "split", "freeze-sha", "run", "judge-profile", "key-file", "store", "space", "out", "price-table"}, map[string]int{"n": 30}, []string{"quiet"})
 	if err := f.parse(rest, "root", "split", "freeze-sha", "run", "judge-profile", "key-file", "store", "space", "out"); err != nil {
 		return err
 	}

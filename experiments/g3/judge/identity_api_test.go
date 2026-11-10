@@ -682,3 +682,10 @@ func hasWord(s, w string) bool {
 	}
 	return false
 }
+
+func TestRunSyntheticRefusesAnUnmeteredAPIBackend(t *testing.T) {
+	b := newAPIJudge(haikuProfile())
+	if _, err := judge.RunSynthetic(context.Background(), b); ident.CodeOf(err) != ident.CodeBudget || b.callCount() != 0 {
+		t.Fatalf("an API backend ran outside admission: %v (%d calls)", err, b.callCount())
+	}
+}

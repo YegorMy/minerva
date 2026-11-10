@@ -296,6 +296,10 @@ func boolStr(b bool) string {
 // generator and the real parser. It proves the plumbing, not the semantic validity of the
 // rubric: that is what calibration against the owner is for.
 func RunSynthetic(ctx context.Context, b runner.Backend) (SyntheticResult, error) {
+	if b.Profile().Kind == "anthropic" {
+		// this path has no admission: an API call must reserve its hard reserve first
+		return SyntheticResult{}, ident.Fail(ident.CodeBudget, "synthetic cases on an API judge need metered admission")
+	}
 	cases, err := SyntheticCases()
 	if err != nil {
 		return SyntheticResult{}, err

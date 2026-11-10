@@ -15,6 +15,15 @@ import (
 // It is idempotent. After it, Run refuses new calls; late results can still be reconciled and
 // unknown reserves stay held. A run in progress holds the lease: Settle then refuses.
 func Settle(runDir, ledgerPath string, now time.Time, body func() ([]byte, error)) ([]rundb.SettleResult, error) {
+	return SettleFunded(runDir, ledgerPath, "", now, body)
+}
+
+// SettleFunded is Settle for a run whose judge is funded from the Anthropic ledger. Each
+// allocation is settled in the one ledger recorded in its scope: the G3 ledger for the answer
+// scope, the recorded Anthropic ledger for an Anthropic-funded scope. anthropicLedger, when
+// given, must equal the recorded path (else rundb.ErrFundingMismatch, nothing written);
+// it never selects a ledger.
+func SettleFunded(runDir, ledgerPath, anthropicLedger string, now time.Time, body func() ([]byte, error)) ([]rundb.SettleResult, error) {
 	if ledgerPath == "" {
 		return nil, ident.Fail(ident.CodeBudget, "settlement needs the aggregate ledger")
 	}
@@ -28,8 +37,17 @@ func Settle(runDir, ledgerPath string, now time.Time, body func() ([]byte, error
 	}
 	defer d.Close()
 	scopes := []string{plan.Budget.Scope}
-	if _, err := d.Run(judge.BudgetScope); err == nil {
-		scopes = append(scopes, judge.BudgetScope)
+	for _, js := range []string{judge.BudgetScope, judge.ReferenceScope} {
+		if _, err := d.Run(js); err == nil {
+			scopes = append(scopes, js)
+		}
+	}
+	if anthropicLedger != "" { // a wrong ledger is refused before anything is closed
+		for _, sc := range scopes {
+			if row, err := d.Run(sc); err == nil && row.Funding.Source == rundb.FundingAnthropic && row.Funding.LedgerPath != anthropicLedger {
+				return nil, rundb.ErrFundingMismatch
+			}
+		}
 	}
 	const owner = "g3-settle"
 	if err := d.Lease(scopes[0], owner, 5*time.Minute, now); err != nil {
@@ -49,8 +67,19 @@ func Settle(runDir, ledgerPath string, now time.Time, body func() ([]byte, error
 		return nil, err
 	}
 	sha := string(ident.HashBytes(b))
-	for _, r := range results {
-		if err := rundb.SettleAllocation(r, rundb.ResolvedFunding{Source: rundb.FundingG3OpenAI, LedgerPath: ledgerPath}, sha, now); err != nil {
+	// every funding is checked before the first line is written
+	fundings := make([]rundb.ResolvedFunding, len(results))
+	for i, r := range results {
+		fundings[i] = rundb.ResolvedFunding{Source: rundb.FundingG3OpenAI, LedgerPath: ledgerPath}
+		if r.Funding.IsAnthropic() {
+			fundings[i] = r.Funding
+			if anthropicLedger != "" && anthropicLedger != r.Funding.LedgerPath {
+				return nil, rundb.ErrFundingMismatch
+			}
+		}
+	}
+	for i, r := range results {
+		if err := rundb.SettleAllocation(r, fundings[i], sha, now); err != nil {
 			return nil, err
 		}
 	}

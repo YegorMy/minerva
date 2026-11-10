@@ -184,9 +184,11 @@ const judgeHelp = `minerva-g3 judge - judge inputs and the judge stage.
 
 Usage:
   minerva-g3 judge export-blind --root DIR --split S --freeze-sha SHA --run DIR --judge-profile FILE
-                                --key-file FILE [--create-key] --out DIR [--quiet]
+                                --key-file FILE [--create-key] [--price-table FILE] --out DIR [--quiet]
   minerva-g3 judge run          --root DIR --split S --freeze-sha SHA --run DIR --judge-profile FILE
                                 --key-file FILE --ledger FILE [--concurrency N] [--allow-hosted] [--quiet]
+  minerva-g3 judge run          ... --judge-profile API.json --price-table FILE --funding anthropic
+                                --anthropic-ledger FILE --max-usd USD [--concurrency N] --allow-hosted
   minerva-g3 judge resume       (same flags as run; registers nothing new)
   minerva-g3 judge status       --run DIR --judge-plan FILE
 
@@ -199,6 +201,17 @@ Flags:
                        every call verifies it; a settled allocation refuses new calls
   --judge-plan FILE    private JUDGE-PLAN.json written by export-blind or o2 export
   --out DIR            new output directory (never overwritten, written atomically)
+  --funding SOURCE     anthropic: an API judge (provider anthropic) paid from the separate Anthropic
+                       credit; required for such a profile and not accepted for any other. Without it the
+                       legacy behaviour is unchanged: the subscription judge, allocation in --ledger
+  --anthropic-ledger FILE  the one Anthropic ledger (absolute path, e.g. .hive-workspace/anthropic-budget/
+                       ledger.jsonl). The allocation and its settlement go there and nowhere else; the G3
+                       $40 ledger gets no line of the API judge, and --ledger may not be combined with it.
+                       The path is part of the run identity: a copied run.db with another ledger is refused
+  --max-usd USD        this batch's own sub-cap (plain decimal, above 0, at most 100). Open sub-caps +
+                       settled + unknown reserves of every consumer of the ledger stay within $100
+  --price-table FILE   price-table/2 pricing the judge profile (hard reserve per call); export-blind and
+                       o2 export bind it into the plan, run and resume must give the same table
 
 export-blind writes <out>/blind-packets.jsonl (0444) and <out>/private/JUDGE-PLAN.json (0400). A
 blind packet holds exactly: blind_id, query, required_claims, prohibited_claims, answerability,
@@ -212,10 +225,24 @@ first parsed verdict is final; an explanation defect never costs another call; a
 yes|no is unparsed; failed, unknown, unrun and budget_blocked stay distinct and are never a
 semantic no. All judge versions share one scope and 705 calls in total; at most one amendment
 of the judge is allowed. resume is the same call: finished tasks replay without a request.
+
+An API judge (provider anthropic, e.g. claude-haiku-5-5, effort medium, native schema) is metered:
+before every call the hard reserve of the price table (the 1M-token context cap as the prompt bound
+plus max_output_tokens, at the dearest tier) is reserved atomically inside --max-usd, the calls cap
+and the $100 of the ledger; a refusal sends nothing. After the response the real cost is booked from
+the typed billing basis: chargeable books the tariff, free_proven books 0, uncertain keeps the reserve
+as unknown until reconciled. A capped retry never creates new budget and a restart keeps unknown
+reserves. A refusal is a failed task (never a verdict, never retried, no fallback); unknown_outcome is
+never re-sent. The key is read from MINERVA_ANTHROPIC_API_KEY (never ANTHROPIC_API_KEY) only by the
+backend, after all local checks, and is never printed, logged or stored. The judge profile is the exact
+bytes; an API profile is a new judge identity, and the CLI judge's calibration is not transferred.
 Output (stdout, JSON): counts of yes, no, unparsed, failed, unknown, unrun, budget_blocked, calls.
 Example:
   minerva-g3 judge run --root ./g3 --split cal --freeze-sha "$SHA" --run ./run \
     --judge-profile haiku-cli.json --key-file ./private/blind.key --ledger ./g3-budget/ledger.jsonl
+  minerva-g3 judge run --root ./g3 --split cal --freeze-sha "$SHA" --run ./run \
+    --judge-profile haiku-api.json --price-table ./price-table.json --key-file ./private/blind.key \
+    --allow-hosted --funding anthropic --anthropic-ledger "$PWD/.hive-workspace/anthropic-budget/ledger.jsonl" --max-usd 5
 Privacy: the blind export carries gold claims for the judge; keep the private directory private.
 `
 
@@ -274,7 +301,7 @@ const reportHelp = `minerva-g3 report - the run report; --settle closes the allo
 
 Usage:
   minerva-g3 report --run DIR [--judge-plan FILE] [same flags as compare] [--quiet]
-  minerva-g3 report --run DIR ... --settle --ledger FILE
+  minerva-g3 report --run DIR ... --settle --ledger FILE [--anthropic-ledger FILE]
 
 Without --judge-plan the report is answer-side only. Read-only unless --settle is given.
 --settle closes the allocation of the answer scope and of the judge scope under the run lease
@@ -282,7 +309,14 @@ Without --judge-plan the report is answer-side only. Read-only unless --settle i
 ledger, bound to the sha of the final report. It is idempotent: a second call writes nothing.
 After it, answer resume and judge resume refuse new calls; late results can still be reconciled
 and unknown reserves stay held.
-Output (stdout, JSON): the report, including each scope's allocation state, calls and exposure.
+Each allocation is settled in the one ledger recorded in its scope: the answer scope in --ledger, an
+API judge scope in its Anthropic ledger. --anthropic-ledger only checks that recorded path (a
+different one is refused before anything is closed); it never selects a ledger.
+Output (stdout, JSON): the report, including each scope's allocation state, calls and exposure. When
+a stage is funded from the Anthropic ledger it also carries an attribution: total_attributed_pico is
+the sum of all metered stages, charged_to_g3_budget_pico only the g3-openai part, and the anthropic
+part is its own line in by_funding (attributed to this run, paid from the Anthropic credit). A
+subscription stage stays unpriced: its USD is unknown, never zero and never API dollars.
 Example:
   minerva-g3 report --run ./run --judge-plan ./out/o2/private/JUDGE-PLAN.json --settle --ledger ./g3-budget/ledger.jsonl
 Privacy: no questions, gold, answers or conversation text are printed.
@@ -292,7 +326,7 @@ const o2Help = `minerva-g3 o2 - the human reference sample (O2).
 
 Usage:
   minerva-g3 o2 export --root DIR --split S --freeze-sha SHA --run DIR --judge-profile FILE --key-file FILE
-                       --store DIR --space ID [--n 30] --out DIR [--quiet]
+                       --store DIR --space ID [--n 30] [--price-table FILE] --out DIR [--quiet]
 
 Flags:
   --n N       packets to select (default 30); fewer available answers are recorded, never padded

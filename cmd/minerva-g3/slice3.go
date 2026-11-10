@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"aluna/minerva/experiments/g3/answer"
@@ -15,16 +16,103 @@ import (
 	"aluna/minerva/experiments/g3/judge"
 	"aluna/minerva/experiments/g3/question"
 	"aluna/minerva/experiments/g3/report"
+	"aluna/minerva/experiments/g3/rundb"
 	"aluna/minerva/experiments/g3/suite"
+	"aluna/minerva/pricetable"
 	"aluna/minerva/runner"
+	rconfig "aluna/minerva/runner/config"
 )
 
 const maxSideFile = 16 << 20
 
+// anthropicKeyEnv is the only variable an Anthropic judge may read its key from. It is never
+// ANTHROPIC_API_KEY, which Claude Code itself would pick up.
+const anthropicKeyEnv = "MINERVA_ANTHROPIC_API_KEY"
+
+// isAnthropicJudge says whether the judge settings select the Anthropic Messages API. The bytes
+// are only classified here; strict parsing and validation happen where they are used.
+func isAnthropicJudge(settings []byte) bool {
+	var p struct {
+		Provider string `json:"provider"`
+	}
+	return json.Unmarshal(settings, &p) == nil && p.Provider == rconfig.ProviderAnthropic
+}
+
 // newJudgeBackend builds the live judge generator for judge run/resume. Tests replace it with
-// a fake; the judge runner profile is the exact settings bytes of --judge-profile.
+// a fake; the judge runner profile is the exact settings bytes of --judge-profile. An Anthropic
+// profile is built directly here (the key is read from its named variable as the very last
+// step, by the backend, after every local check); everything else goes the answerer's way.
 var newJudgeBackend = func(settings []byte, allowHosted bool) (runner.Backend, error) {
-	return newAnswerBackend(settings, allowHosted)
+	if !isAnthropicJudge(settings) {
+		return newAnswerBackend(settings, allowHosted)
+	}
+	s, err := rconfig.Parse(settings)
+	if err != nil {
+		return nil, err
+	}
+	if s.APIKeyEnv != anthropicKeyEnv {
+		return nil, errors.New("an anthropic judge reads its key from " + anthropicKeyEnv + " only")
+	}
+	return rconfig.New(s, rconfig.Options{AllowHosted: allowHosted})
+}
+
+// profileShim lets the funding checks see the effective profile without a key and without a
+// backend: it can never generate.
+type profileShim struct{ p runner.Profile }
+
+func (s profileShim) Profile() runner.Profile { return s.p }
+func (s profileShim) Generate(context.Context, runner.Request) runner.Completion {
+	return runner.Completion{Status: runner.StatusFailed, ErrorCode: runner.CodeInvalidRequest}
+}
+
+// maxCreditUSD bounds --max-usd: the whole Anthropic credit.
+const maxCreditUSD = 100
+
+// judgeFunding validates the funding flags of judge run/resume against the profile kind and
+// returns the run options for them. Nothing is read from the environment and nothing is written.
+func judgeFunding(name string, f *fset, anthropic bool) (judge.RunOptions, error) {
+	o := judge.RunOptions{ProfileBytes: nil, LedgerPath: f.s("ledger")}
+	if !anthropic {
+		for _, n := range []string{"anthropic-ledger", "max-usd", "price-table"} {
+			if f.s(n) != "" {
+				return o, fmt.Errorf("%s: --%s belongs to an anthropic judge profile (try --help)", name, n)
+			}
+		}
+		if fs := f.s("funding"); fs != "" && fs != rundb.FundingG3OpenAI {
+			return o, fmt.Errorf("%s: --funding %s needs an anthropic judge profile (try --help)", name, fs)
+		}
+		if o.LedgerPath == "" {
+			return o, fmt.Errorf("%s: --ledger is required (try --help)", name)
+		}
+		return o, nil
+	}
+	if f.s("funding") != rundb.FundingAnthropic {
+		return o, fmt.Errorf("%s: an anthropic judge needs --funding anthropic (try --help)", name)
+	}
+	if f.s("ledger") != "" {
+		return o, fmt.Errorf("%s: --ledger is the G3 budget; an anthropic judge uses --anthropic-ledger only (try --help)", name)
+	}
+	led := f.s("anthropic-ledger")
+	if led == "" || !filepath.IsAbs(led) || filepath.Clean(led) != led {
+		return o, fmt.Errorf("%s: --anthropic-ledger must be an absolute clean path (try --help)", name)
+	}
+	if f.s("max-usd") == "" {
+		return o, fmt.Errorf("%s: --max-usd is required for an anthropic judge (try --help)", name)
+	}
+	capPico, err := pricetable.DecimalUSDToPico(f.s("max-usd"), true)
+	if err != nil || capPico <= 0 || capPico > maxCreditUSD*1_000_000_000_000 {
+		return o, fmt.Errorf("%s: --max-usd must be a plain decimal amount above 0 and at most %d (try --help)", name, maxCreditUSD)
+	}
+	if f.s("price-table") == "" {
+		return o, fmt.Errorf("%s: --price-table is required for an anthropic judge (try --help)", name)
+	}
+	pt, err := readLimited(f.s("price-table"), maxReserveBytes, "price table")
+	if err != nil {
+		return o, err
+	}
+	o.LedgerPath = ""
+	o.Funding, o.StageCapPico, o.PriceTable = rundb.Funding{Source: rundb.FundingAnthropic, LedgerPath: led}, capPico, pt
+	return o, nil
 }
 
 func loadJudgePlan(path string) (judge.JudgePlan, error) {
@@ -76,24 +164,48 @@ func judgeRun(ctx context.Context, resume bool, args []string, stdout, stderr io
 	if resume {
 		name = "judge resume"
 	}
-	f := newFset(name, []string{"root", "split", "freeze-sha", "run", "judge-profile", "key-file", "ledger"}, map[string]int{"concurrency": 0}, []string{"allow-hosted", "quiet"})
-	if err := f.parse(args, "root", "split", "freeze-sha", "run", "judge-profile", "key-file", "ledger"); err != nil {
-		return err
-	}
-	ji, err := buildJudge(ctx, f, false)
-	if err != nil {
+	f := newFset(name, []string{"root", "split", "freeze-sha", "run", "judge-profile", "key-file", "ledger", "funding", "anthropic-ledger", "max-usd", "price-table"},
+		map[string]int{"concurrency": 0}, []string{"allow-hosted", "quiet"})
+	if err := f.parse(args, "root", "split", "freeze-sha", "run", "judge-profile", "key-file"); err != nil {
 		return err
 	}
 	jp, err := readLimited(f.s("judge-profile"), maxSettingsBytes, "judge profile")
 	if err != nil {
 		return err
 	}
+	anthropic := isAnthropicJudge(jp)
+	o, err := judgeFunding(name, f, anthropic)
+	if err != nil {
+		return err
+	}
+	o.ProfileBytes = jp
+	host, _ := os.Hostname()
+	o.Owner, o.Concurrency = fmt.Sprintf("%s:%d", host, os.Getpid()), f.i("concurrency")
+	ji, err := buildJudge(ctx, f, false)
+	if err != nil {
+		return err
+	}
+	if anthropic {
+		// every local check, with the effective profile and without a key, before the key is looked up
+		s, perr := rconfig.Parse(jp)
+		if perr != nil {
+			return fmt.Errorf("judge profile: %w", perr)
+		}
+		if s.APIKeyEnv != anthropicKeyEnv {
+			return errors.New("an anthropic judge reads its key from " + anthropicKeyEnv + " only")
+		}
+		prof, perr := profileFromSettings(jp)
+		if perr != nil {
+			return fmt.Errorf("judge profile: %w", perr)
+		}
+		if verr := judge.Validate(ji.plan, profileShim{prof}, o); verr != nil {
+			return verr
+		}
+	}
 	b, err := newJudgeBackend(jp, f.b("allow-hosted"))
 	if err != nil {
 		return fmt.Errorf("judge backend: %w", err)
 	}
-	host, _ := os.Hostname()
-	o := judge.RunOptions{ProfileBytes: jp, LedgerPath: f.s("ledger"), Owner: fmt.Sprintf("%s:%d", host, os.Getpid()), Concurrency: f.i("concurrency")}
 	if !resume {
 		if err := judge.Register(f.s("run"), b, ji.plan, ji.packets, ji.sel, o); err != nil {
 			return err
@@ -329,13 +441,16 @@ func cmdCompare(ctx context.Context, args []string, stdout, stderr io.Writer) er
 }
 
 func cmdReport(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	f := reportFlags("report", "ledger")
+	f := reportFlags("report", "ledger", "anthropic-ledger")
 	f.bools["settle"] = f.fs.Bool("settle", false, "")
 	if err := f.parse(args, "run"); err != nil {
 		return err
 	}
 	if f.b("settle") != (f.s("ledger") != "") {
 		return errors.New("report: --settle and --ledger go together (try --help)")
+	}
+	if f.s("anthropic-ledger") != "" && !f.b("settle") {
+		return errors.New("report: --anthropic-ledger only checks a settlement; it needs --settle (try --help)")
 	}
 	build := func() (report.Report, error) {
 		in, err := loadReport(ctx, f)
@@ -348,7 +463,7 @@ func cmdReport(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		if !f.b("quiet") {
 			fmt.Fprintln(stderr, "report: closing the allocations (idempotent)")
 		}
-		_, err := report.Settle(f.s("run"), f.s("ledger"), time.Now(), func() ([]byte, error) {
+		_, err := report.SettleFunded(f.s("run"), f.s("ledger"), f.s("anthropic-ledger"), time.Now(), func() ([]byte, error) {
 			r, err := build()
 			if err != nil {
 				return nil, err

@@ -172,7 +172,7 @@ func TestAnthropicAllocationOnlyInOwnLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := anthFunding(t)
-	a := anthAlloc(f, "g3-cal-judge", "judge", 8, "answer-plan")
+	a := anthAlloc(f, "g3-cal-judge", "judge", 8, "plan")
 	id, err := rundb.SealAllocation(a, t0)
 	if err != nil || id != a.ID() {
 		t.Fatalf("seal %q %v", id, err)

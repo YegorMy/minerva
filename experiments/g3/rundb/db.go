@@ -150,16 +150,32 @@ type specDoc struct {
 	MaxAttempts  int
 	Retry        []string
 	Extra        string
+	// Funding is stored only for the Anthropic ledger, so that the identity of every legacy
+	// scope stays byte for byte what it was.
+	Funding *ResolvedFunding `json:",omitempty"`
 }
 
-func docOf(s RunSpec) specDoc {
+func docOf(s RunSpec) (specDoc, error) {
 	r := append([]string{}, s.Retry...)
-	return specDoc{s.Scope, s.Kind, s.PlanSHA, s.AllocationID, s.StageCapPico, s.CallsCap, s.Billing, s.MaxAttempts, r, s.Extra}
+	d := specDoc{Scope: s.Scope, Kind: s.Kind, PlanSHA: s.PlanSHA, AllocationID: s.AllocationID, StageCapPico: s.StageCapPico, CallsCap: s.CallsCap,
+		Billing: s.Billing, MaxAttempts: s.MaxAttempts, Retry: r, Extra: s.Extra}
+	rf, err := s.Funding.Resolve()
+	if err != nil {
+		return d, ident.Fail(ident.CodeUsage, "run funding")
+	}
+	if rf.IsAnthropic() {
+		d.Funding = &rf
+	}
+	return d, nil
 }
 
 func specOf(d specDoc) RunSpec {
-	return RunSpec{Scope: d.Scope, Kind: d.Kind, PlanSHA: d.PlanSHA, AllocationID: d.AllocationID, StageCapPico: d.StageCapPico, CallsCap: d.CallsCap,
+	s := RunSpec{Scope: d.Scope, Kind: d.Kind, PlanSHA: d.PlanSHA, AllocationID: d.AllocationID, StageCapPico: d.StageCapPico, CallsCap: d.CallsCap,
 		Billing: d.Billing, MaxAttempts: d.MaxAttempts, Retry: d.Retry, Extra: d.Extra}
+	if d.Funding != nil {
+		s.Funding = Funding(*d.Funding)
+	}
+	return s
 }
 
 func randHex() string {
@@ -173,7 +189,11 @@ func (d *DB) EnsureRun(s RunSpec) (RunRow, error) {
 	if s.Scope == "" || s.MaxAttempts < 1 || s.CallsCap < 1 || s.StageCapPico < 0 || (s.Billing != BillingMetered && s.Billing != BillingSubscription && s.Billing != BillingLocal) {
 		return RunRow{}, ident.Fail(ident.CodeUsage, "run spec")
 	}
-	b, err := json.Marshal(docOf(s))
+	doc, err := docOf(s)
+	if err != nil {
+		return RunRow{}, err
+	}
+	b, err := json.Marshal(doc)
 	if err != nil {
 		return RunRow{}, err
 	}
@@ -327,8 +347,42 @@ func (d *DB) Calls(scope string) (int, error) {
 	return n, err
 }
 
-// Admit grants one dispatch in a single immediate transaction.
+// funding reads the Anthropic funding recorded in the scope of a task (nil for legacy scopes).
+func (d *DB) funding(taskID string) *ResolvedFunding {
+	var idj string
+	if d.db.QueryRow(`SELECT r.identity_json FROM task t JOIN run r ON r.id=t.budget_scope WHERE t.task_id=?`, taskID).Scan(&idj) != nil {
+		return nil
+	}
+	var sd specDoc
+	if json.Unmarshal([]byte(idj), &sd) != nil {
+		return nil
+	}
+	return sd.Funding
+}
+
+// Admit grants one dispatch in a single immediate transaction. For an Anthropic-funded scope the
+// whole admission also runs under the ledger lock and first checks the $100 ceiling against
+// everything in that ledger, whoever wrote it.
 func (d *DB) Admit(in AdmitIn) (Admission, error) {
+	f := d.funding(in.TaskID)
+	if f == nil {
+		return d.admit(in, nil)
+	}
+	var adm Admission
+	err := withLedgerLock(f.LedgerPath, func() error {
+		var e error
+		adm, e = d.admit(in, func() error { return ledgerCeiling(*f) })
+		return e
+	})
+	if err != nil {
+		return Admission{}, err
+	}
+	return adm, nil
+}
+
+// admit is Admit; pre, when set, runs inside the transaction after the allocation check and
+// refuses with a budget error (the task becomes budget_blocked) or fails closed with its own.
+func (d *DB) admit(in AdmitIn, pre func() error) (Admission, error) {
 	var adm Admission
 	var blocked error
 	err := d.tx(func(tx *sql.Tx) error {
@@ -379,6 +433,13 @@ func (d *DB) Admit(in AdmitIn) (Admission, error) {
 		}
 		if alloc != AllocOpen {
 			return block("allocation closed")
+		}
+		if pre != nil {
+			if perr := pre(); ident.CodeOf(perr) == ident.CodeBudget {
+				return block("ledger ceiling")
+			} else if perr != nil {
+				return perr
+			}
 		}
 		var calls int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM attempt a JOIN task t ON t.task_id=a.task_id WHERE t.budget_scope=? AND a.status!=?`, scope, StatusCancelled).Scan(&calls); err != nil {
@@ -597,6 +658,9 @@ func (d *DB) Settle(scope string, now time.Time) (SettleResult, error) {
 			return err
 		}
 		res.AllocationID, res.Exposure = alloc, ex
+		if sd.Funding != nil {
+			res.Funding = *sd.Funding
+		}
 		if sd.Billing == BillingMetered {
 			res.ReleasedPico = sd.StageCapPico - ex.Total()
 			if res.ReleasedPico < 0 {

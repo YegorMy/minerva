@@ -18,9 +18,22 @@ import (
 
 const maxLedgerBytes = 8 << 20
 
-// ID is the content id of an allocation: hash(scope, stage, cap, calls cap, parent plan).
+// ID is the content id of an allocation. Legacy G3 funding: hash(scope, stage, cap, calls cap,
+// parent plan), byte for byte what it always was (the G3 ledger path is not part of it).
+// Anthropic funding: "g3-allocation/2" with the resolved funding in the hash, so the same stage
+// funded from another ledger is another allocation. An unresolvable funding has no id.
 func (a Allocation) ID() string {
-	h, err := ident.HashArray("g3-allocation/1", a.Scope, a.Stage, strconv.FormatInt(a.CapPico, 10), strconv.Itoa(a.CallsCap), string(a.Binding.ParentPlanID))
+	rf, err := a.Funding.Resolve()
+	if err != nil {
+		return ""
+	}
+	var h ident.SHA256
+	if rf.IsAnthropic() {
+		h, err = ident.HashArray("g3-allocation/2", a.Scope, a.Stage, strconv.FormatInt(a.CapPico, 10), strconv.Itoa(a.CallsCap), string(a.Binding.ParentPlanID),
+			rf.Source, rf.LedgerPath, strconv.FormatInt(rf.TotalCapPico, 10))
+	} else {
+		h, err = ident.HashArray("g3-allocation/1", a.Scope, a.Stage, strconv.FormatInt(a.CapPico, 10), strconv.Itoa(a.CallsCap), string(a.Binding.ParentPlanID))
+	}
 	if err != nil {
 		return ""
 	}
@@ -47,7 +60,8 @@ type ledgerLine struct {
 	capPico       int64
 	root, db, ins string
 	parent        string
-	spent         int64 // legacy stage lines and settlements: usd + unknown + open
+	funding       string // optional funding_source of an allocation line ("" = legacy G3)
+	spent         int64  // legacy stage lines and settlements: usd + unknown + open
 }
 
 func addPico(a, b int64) (int64, bool) {
@@ -148,6 +162,12 @@ func parseLedger(path string) ([]ledgerLine, error) {
 			for _, o := range ok2 {
 				ok = ok && o
 			}
+			if fs, has := m["funding_source"]; has {
+				var isStr bool
+				if l.funding, isStr = fs.(string); !isStr || l.funding != FundingAnthropic {
+					return nil, bad("allocation funding")
+				}
+			}
 			if !ok || !okc || calls < 1 || allocs[l.allocID] {
 				return nil, bad("allocation line")
 			}
@@ -173,11 +193,68 @@ func parseLedger(path string) ([]ledgerLine, error) {
 	return out, nil
 }
 
+// ledgerSpent is what the ledger has committed: every legacy stage line, every settlement and
+// the cap of every allocation that is not settled yet (whoever the consumer is).
+func ledgerSpent(ls []ledgerLine, skipAlloc string) (int64, error) {
+	settled := map[string]int64{}
+	for _, l := range ls {
+		if l.kind == "settlement" {
+			settled[l.allocID] = l.spent
+		}
+	}
+	var total int64
+	for _, l := range ls {
+		add := int64(0)
+		switch l.kind {
+		case "":
+			add = l.spent
+		case "allocation":
+			if l.allocID == skipAlloc {
+				continue
+			}
+			add = l.capPico
+			if s, ok := settled[l.allocID]; ok {
+				add = s
+			}
+		}
+		var ok bool
+		if total, ok = addPico(total, add); !ok {
+			return 0, bad("ledger total")
+		}
+	}
+	return total, nil
+}
+
+// ledgerCeiling refuses (budget_blocked) when the ledger already holds more than the funding
+// total. It runs under the ledger lock on every admission of an Anthropic-funded stage, so a
+// line another consumer appended after this stage was sealed cannot be overspent. A ledger that
+// cannot be read or parsed refuses closed with its own error.
+func ledgerCeiling(f ResolvedFunding) error {
+	ls, err := parseLedger(f.LedgerPath)
+	if err != nil {
+		return err
+	}
+	total, err := ledgerSpent(ls, "")
+	if err != nil {
+		return err
+	}
+	if total > f.TotalCapPico {
+		return ident.Fail(ident.CodeBudget, "ledger ceiling")
+	}
+	return nil
+}
+
 // VerifyAllocation checks that the aggregate ledger holds exactly this allocation, bound to
 // the same root, run.db id and instance, and not settled. Execution needs it before admission.
+// An Anthropic-funded allocation must be verified in its own ledger, never in another one.
 func VerifyAllocation(ledgerPath string, a Allocation) error {
 	if ledgerPath == "" {
 		return ident.Fail(ident.CodeBudget, "no aggregate ledger")
+	}
+	if rf, err := a.Funding.Resolve(); err != nil {
+		return ident.Fail(ident.CodeUsage, "allocation funding")
+	} else if rf.IsAnthropic() && rf.LedgerPath != ledgerPath {
+		return ErrFundingMismatch
 	}
 	return withLedgerLock(ledgerPath, func() error {
 		ls, err := parseLedger(ledgerPath)
@@ -254,43 +331,28 @@ func SealAllocation(a Allocation, now time.Time) (string, error) {
 		if err != nil {
 			return err
 		}
-		settled := map[string]int64{}
 		for _, l := range ls {
-			if l.kind == "settlement" {
-				settled[l.allocID] = l.spent
+			if l.kind == "allocation" && l.scope == a.Scope && l.stage == a.Stage {
+				if l.allocID == id && l.root == a.Binding.CanonicalRoot && l.db == a.Binding.RunDBID && l.ins == a.Binding.InstanceID {
+					return errAlreadySealed
+				}
+				return ident.Fail(ident.CodeIdentityDrift, "allocation "+a.Scope)
 			}
 		}
-		var total int64
-		for _, l := range ls {
-			switch l.kind {
-			case "":
-				var ok bool
-				if total, ok = addPico(total, l.spent); !ok {
-					return bad("ledger total")
-				}
-			case "allocation":
-				if l.scope == a.Scope && l.stage == a.Stage {
-					if l.allocID == id && l.root == a.Binding.CanonicalRoot && l.db == a.Binding.RunDBID && l.ins == a.Binding.InstanceID {
-						return errAlreadySealed
-					}
-					return ident.Fail(ident.CodeIdentityDrift, "allocation "+a.Scope)
-				}
-				add := l.capPico
-				if s, ok := settled[l.allocID]; ok {
-					add = s
-				}
-				var ok bool
-				if total, ok = addPico(total, add); !ok {
-					return bad("ledger total")
-				}
-			}
+		total, err := ledgerSpent(ls, "")
+		if err != nil {
+			return err
 		}
 		if t, ok := addPico(total, a.CapPico); !ok || t > totalCapPico {
 			return ident.Fail(ident.CodeBudget, "total cap")
 		}
-		return appendLine(ledgerPath, map[string]any{"ts": now.UTC().Format(time.RFC3339), "kind": "allocation", "stage": a.Stage, "budget_scope": a.Scope,
+		line := map[string]any{"ts": now.UTC().Format(time.RFC3339), "kind": "allocation", "stage": a.Stage, "budget_scope": a.Scope,
 			"allocation_id": id, "cap_usd": USD(a.CapPico), "calls_cap": a.CallsCap, "parent_plan_id": string(a.Binding.ParentPlanID),
-			"canonical_root": a.Binding.CanonicalRoot, "run_db_id": a.Binding.RunDBID, "instance_id": a.Binding.InstanceID})
+			"canonical_root": a.Binding.CanonicalRoot, "run_db_id": a.Binding.RunDBID, "instance_id": a.Binding.InstanceID}
+		if rf.IsAnthropic() {
+			line["funding_source"] = rf.Source
+		}
+		return appendLine(ledgerPath, line)
 	})
 	if err == errAlreadySealed {
 		return id, nil
@@ -304,7 +366,14 @@ func SealAllocation(a Allocation, now time.Time) (string, error) {
 var errAlreadySealed = ident.Fail(ident.CodeExists, "allocation")
 
 // SettleAllocation appends the settlement line once.
+//
+// The ledger and total come only from f. When either side is the Anthropic funding, f must equal
+// the funding recorded in the scope (SettleResult.Funding) exactly, or nothing is written
+// (ErrFundingMismatch): one allocation lives in exactly one ledger.
 func SettleAllocation(s SettleResult, f ResolvedFunding, reportSHA string, now time.Time) error {
+	if (s.Funding.IsAnthropic() || f.IsAnthropic()) && s.Funding != f {
+		return ErrFundingMismatch
+	}
 	ledgerPath := f.LedgerPath
 	if ledgerPath == "" {
 		return ident.Fail(ident.CodeBudget, "no aggregate ledger")

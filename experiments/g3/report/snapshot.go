@@ -31,8 +31,32 @@ func scopeAccount(d *rundb.DB, scope string) (ScopeAccount, error) {
 	if err != nil {
 		return ScopeAccount{}, err
 	}
-	return ScopeAccount{Scope: scope, AllocationState: run.AllocationState, Calls: calls, CallsCap: run.CallsCap,
-		SettledPico: ex.SettledPico, UnknownReservePico: ex.UnknownReservePico, OpenReservePico: ex.OpenReservePico}, nil
+	sa := ScopeAccount{Scope: scope, AllocationState: run.AllocationState, Calls: calls, CallsCap: run.CallsCap,
+		SettledPico: ex.SettledPico, UnknownReservePico: ex.UnknownReservePico, OpenReservePico: ex.OpenReservePico, billing: run.Billing}
+	if rf, err := run.Funding.Resolve(); err == nil {
+		sa.funding = rf
+		if rf.IsAnthropic() {
+			sa.FundingSource = rf.Source
+		}
+	}
+	return sa, nil
+}
+
+// attributionOf attributes the metered scopes by funding source; nil when nothing is funded from
+// the Anthropic ledger (a legacy report stays byte for byte what it was).
+func attributionOf(scopes []ScopeAccount) (*rundb.Attribution, error) {
+	var stages []rundb.StageExposure
+	any := false
+	for _, s := range scopes {
+		any = any || s.funding.IsAnthropic()
+		stages = append(stages, rundb.StageExposure{Scope: s.Scope, Billing: s.billing, Funding: s.funding,
+			Exposure: rundb.Exposure{SettledPico: s.SettledPico, UnknownReservePico: s.UnknownReservePico, OpenReservePico: s.OpenReservePico}})
+	}
+	if !any {
+		return nil, nil
+	}
+	at, err := rundb.Attribute(stages)
+	return &at, err
 }
 
 // LoadSnapshot reads the sealed answer plan and the run.db read-only: every planned task with
@@ -104,12 +128,14 @@ func LoadSnapshot(runDir string, extra StageInputs) (ExecutionSnapshot, error) {
 		return ExecutionSnapshot{}, err
 	}
 	snap.Scopes = append(snap.Scopes, sc)
-	if _, err := d.Run(judge.BudgetScope); err == nil {
-		jc, err := scopeAccount(d, judge.BudgetScope)
-		if err != nil {
-			return ExecutionSnapshot{}, err
+	for _, js := range []string{judge.BudgetScope, judge.ReferenceScope} {
+		if _, err := d.Run(js); err == nil {
+			jc, err := scopeAccount(d, js)
+			if err != nil {
+				return ExecutionSnapshot{}, err
+			}
+			snap.Scopes = append(snap.Scopes, jc)
 		}
-		snap.Scopes = append(snap.Scopes, jc)
 	}
 	return snap, nil
 }

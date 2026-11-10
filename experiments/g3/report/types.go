@@ -9,6 +9,7 @@ import (
 	"aluna/minerva/experiments/g3/answer"
 	"aluna/minerva/experiments/g3/ident"
 	"aluna/minerva/experiments/g3/judge"
+	"aluna/minerva/experiments/g3/rundb"
 	"aluna/minerva/experiments/g3/store"
 )
 
@@ -125,6 +126,11 @@ type ScopeAccount struct {
 	SettledPico        int64  `json:"settled_pico"`
 	UnknownReservePico int64  `json:"unknown_reserve_pico"`
 	OpenReservePico    int64  `json:"open_reserve_pico"`
+	// FundingSource is set only for an Anthropic-funded scope; legacy scopes keep their JSON.
+	FundingSource string `json:"funding_source,omitempty"`
+
+	billing rundb.Billing
+	funding rundb.ResolvedFunding
 }
 
 // ExecutionSnapshot is read-only: built from durable artifacts, no models, keys or globals.
@@ -231,4 +237,7 @@ type Report struct {
 	Guardrails  []GuardrailDisposition `json:"guardrails"`
 	Calibration CalibrationSummary     `json:"calibration"`
 	Scopes      []ScopeAccount         `json:"scopes"`
+	// Attribution appears when a stage is funded from the Anthropic ledger: total_attributed is
+	// the sum of all metered stages, charged_to_g3_budget only the g3-openai part.
+	Attribution *rundb.Attribution `json:"attribution,omitempty"`
 }
