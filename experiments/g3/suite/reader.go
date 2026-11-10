@@ -36,6 +36,7 @@ type freezeDoc struct {
 			ScopeFileSHA string `json:"scope_file_sha256"`
 			Packs        map[string]struct {
 				AliasMapSHA string `json:"alias_map_sha256"`
+				SourceSHA   string `json:"source_md_sha256"`
 			} `json:"packs"`
 		} `json:"splits"`
 	} `json:"inputs"`
@@ -66,6 +67,7 @@ type scopeDoc struct {
 	Packs  []struct {
 		PackID      string `json:"pack_id"`
 		AliasMapSHA string `json:"alias_map_sha256"`
+		SourceSHA   string `json:"source_md_sha256"`
 	} `json:"packs"`
 }
 
@@ -144,7 +146,7 @@ func OpenWith(ctx context.Context, root, split string, freezeSHA ident.SHA256, l
 	if !idRE.MatchString(sp.FinalC.AttemptID) {
 		return nil, bad(ident.CodePathEscape, "final_c.attempt_id")
 	}
-	suiteRel := "private/attempts/" + sp.FinalC.AttemptID + "/suite.jsonl"
+	suiteRel := lay.AttemptsDir + "/" + sp.FinalC.AttemptID + "/suite.jsonl"
 	sb, err := ident.ReadBounded(root, suiteRel, maxSuite)
 	if err != nil {
 		return nil, err
@@ -175,7 +177,7 @@ func OpenWith(ctx context.Context, root, split string, freezeSHA ident.SHA256, l
 		}
 		qids[it.QID], cases[it.CaseID] = true, true
 	}
-	candPool, verdPool, err := readPools(root)
+	candPool, verdPool, err := readPools(root, lay)
 	if err != nil {
 		return nil, err
 	}
@@ -290,6 +292,7 @@ func chainIdentity(ch []chainEntry) (ident.SHA256, error) {
 
 func readScope(root, split, wantSHA string, packs map[string]struct {
 	AliasMapSHA string `json:"alias_map_sha256"`
+	SourceSHA   string `json:"source_md_sha256"`
 }, lay Layout) (question.ScopeBinding, error) {
 	sb, err := ident.ReadBounded(root, lay.ScopeFile, maxScope)
 	if err != nil {
@@ -311,7 +314,7 @@ func readScope(root, split, wantSHA string, packs map[string]struct {
 		if !idRE.MatchString(p.PackID) {
 			return out, bad(ident.CodePathEscape, "pack id")
 		}
-		if fp, ok := packs[p.PackID]; !ok || fp.AliasMapSHA != p.AliasMapSHA {
+		if fp, ok := packs[p.PackID]; !ok || fp.AliasMapSHA != p.AliasMapSHA || fp.SourceSHA != p.SourceSHA {
 			return out, bad(ident.CodeScopeMismatch, "pack "+p.PackID)
 		}
 		rel := lay.PacksDir + "/" + p.PackID + "/alias-map.json"
@@ -321,6 +324,14 @@ func readScope(root, split, wantSHA string, packs map[string]struct {
 		}
 		if string(ident.HashBytes(ab)) != p.AliasMapSHA {
 			return out, bad(ident.CodeScopeMismatch, rel)
+		}
+		srel := lay.PacksDir + "/" + p.PackID + "/source.md"
+		sb2, err := ident.ReadBounded(root, srel, maxPool)
+		if err != nil {
+			return out, err
+		}
+		if string(ident.HashBytes(sb2)) != p.SourceSHA {
+			return out, bad(ident.CodeScopeMismatch, srel)
 		}
 		var am struct {
 			PackID        string            `json:"pack_id"`
@@ -344,10 +355,10 @@ func readScope(root, split, wantSHA string, packs map[string]struct {
 	return out, nil
 }
 
-// readPools indexes every candidate and verdict line under private/attempts by its exact-byte sha.
-func readPools(root string) (cands, verds map[string][]byte, err error) {
+// readPools indexes every candidate and verdict line under the attempts directory (plus the A-fixed candidate file) by its exact-byte sha.
+func readPools(root string, lay Layout) (cands, verds map[string][]byte, err error) {
 	cands, verds = map[string][]byte{}, map[string][]byte{}
-	atts, err := ident.ListDir(root, "private/attempts")
+	atts, err := ident.ListDir(root, lay.AttemptsDir)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -355,7 +366,7 @@ func readPools(root string) (cands, verds map[string][]byte, err error) {
 		if !idRE.MatchString(a) {
 			continue
 		}
-		names, err := ident.ListDir(root, "private/attempts/"+a)
+		names, err := ident.ListDir(root, lay.AttemptsDir+"/"+a)
 		if err != nil {
 			continue
 		}
@@ -369,7 +380,7 @@ func readPools(root string) (cands, verds map[string][]byte, err error) {
 			default:
 				continue
 			}
-			rel := "private/attempts/" + a + "/" + n
+			rel := lay.AttemptsDir + "/" + a + "/" + n
 			b, err := ident.ReadBounded(root, rel, maxPool)
 			if err != nil {
 				return nil, nil, err
@@ -381,6 +392,19 @@ func readPools(root string) (cands, verds map[string][]byte, err error) {
 			for _, l := range ls {
 				pool[string(ident.HashBytes(l))] = l
 			}
+		}
+	}
+	if lay.FixedCandidates != "" {
+		b, err := ident.ReadBounded(root, lay.FixedCandidates, maxPool)
+		if err != nil {
+			return nil, nil, err
+		}
+		ls, err := splitLines(b, lay.FixedCandidates)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, l := range ls {
+			cands[string(ident.HashBytes(l))] = l
 		}
 	}
 	return cands, verds, nil

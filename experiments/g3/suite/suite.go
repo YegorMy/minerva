@@ -5,10 +5,13 @@
 // On-disk layout consumed (relative to the G3 root; override with Layout):
 //
 //	DATA-FREEZE.json                         g3-data-freeze/1, sha pinned by the caller
-//	private/attempts/<attempt>/candidates.jsonl, verdicts.jsonl   line pools (originals, A-fixed, re-V)
+//	private/attempts/<attempt>/candidates.jsonl, verdicts.jsonl   line pools (originals, re-V verdicts)
+//	private/vars/V-<split>-rever-candidates.jsonl   A-fixed candidate lines (pooled by exact-byte sha;
+//	                                         the chain pins each fixed line sha in DATA-FREEZE.json)
 //	private/attempts/<final C>/suite.jsonl   g3-suite-item/1 lines
-//	private/scope/<split>.json               g3-scope/2, sha == inputs.splits.<split>.scope_file_sha256
-//	private/packs/<pack>/alias-map.json      sha pinned by the scope file; conversations {cNN: id}
+//	private/packs-v2/<split>-scope.json      g3-scope/2, sha == inputs.splits.<split>.scope_file_sha256
+//	private/packs-v2/<pack>/{alias-map.json,source.md}   shas pinned by the scope file and the freeze;
+//	                                         alias map conversations {cNN: id}
 package suite
 
 import (
@@ -48,12 +51,14 @@ type PrivateMapping struct {
 	OpaqueOf map[string]question.OpaqueID
 }
 
-// Layout locates the scope file and packs directory (relative to the root).
-type Layout struct{ ScopeFile, PacksDir string }
+// Layout locates the scope file, packs directory, attempts directory and the optional vars
+// directory holding A-fixed candidate lines (all relative to the root).
+type Layout struct{ ScopeFile, PacksDir, AttemptsDir, FixedCandidates string }
 
 // DefaultLayout derives the conventional paths for a split.
 func DefaultLayout(split string) Layout {
-	return Layout{ScopeFile: "private/scope/" + split + ".json", PacksDir: "private/packs"}
+	return Layout{ScopeFile: "private/packs-v2/" + split + "-scope.json", PacksDir: "private/packs-v2",
+		AttemptsDir: "private/attempts", FixedCandidates: "private/vars/V-" + split + "-rever-candidates.jsonl"}
 }
 
 // Loaded is a verified suite of one split.

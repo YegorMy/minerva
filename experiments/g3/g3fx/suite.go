@@ -110,10 +110,11 @@ func WriteSuite(t testing.TB, o SuiteOpts) Suite {
 		conv[fmt.Sprintf("c%02d", i+1)] = id
 	}
 	am := line(map[string]any{"pack_id": "p1", "conversations": conv})
-	write(t, root, "private/packs/p1/alias-map.json", am)
+	write(t, root, "private/packs-v2/p1/alias-map.json", am)
+	write(t, root, "private/packs-v2/p1/source.md", []byte("source"))
 	scope := line(map[string]any{"schema": "g3-scope/2", "split": o.Split, "packs": []any{
 		map[string]any{"pack_id": "p1", "source_md_sha256": sha([]byte("source")), "alias_map_sha256": sha(am)}}})
-	write(t, root, "private/scope/"+o.Split+".json", scope)
+	write(t, root, "private/packs-v2/"+o.Split+"-scope.json", scope)
 	scopeSHA := sha(scope)
 
 	var origCands, verds, fixCands, reVerds [][]byte
@@ -176,8 +177,8 @@ func WriteSuite(t testing.TB, o SuiteOpts) Suite {
 	write(t, root, "private/attempts/G-1/candidates.jsonl", jsonl(origCands))
 	write(t, root, "private/attempts/V-1/verdicts.jsonl", jsonl(verds))
 	if len(fixCands) > 0 {
-		write(t, root, "private/attempts/R-1/candidates.jsonl", jsonl(fixCands))
-		write(t, root, "private/attempts/R-1/verdicts.jsonl", jsonl(reVerds))
+		write(t, root, "private/vars/V-"+o.Split+"-rever-candidates.jsonl", jsonl(fixCands))
+		write(t, root, "private/attempts/V-2/verdicts.jsonl", jsonl(reVerds))
 	}
 	write(t, root, "private/attempts/C-fin/suite.jsonl", suite)
 

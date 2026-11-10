@@ -79,6 +79,7 @@ func rewriteLine(i int, f func(map[string]any)) func([][]byte) [][]byte {
 
 func TestG01RefusesEveryMismatchBeforeUse(t *testing.T) {
 	flip := func(b []byte) []byte { return bytes.Replace(b, []byte("Какой"), []byte("Каков"), 1) }
+	flip2 := func(b []byte) []byte { return bytes.Replace(b, []byte("Какой"), []byte("Каков"), 1) }
 	cases := []struct {
 		name string
 		o    g3fx.SuiteOpts
@@ -114,8 +115,10 @@ func TestG01RefusesEveryMismatchBeforeUse(t *testing.T) {
 		{"denominator", g3fx.SuiteOpts{EditFreeze: func(m map[string]any) {
 			m["splits"].(map[string]any)["cal"].(map[string]any)["kept"].(map[string]any)["total"] = 7
 		}}, nil, "cal", ident.CodeDenominator},
-		{"scope file changed", g3fx.SuiteOpts{Tamper: map[string]func([]byte) []byte{"private/scope/cal.json": func(b []byte) []byte { return append(b, ' ') }}}, nil, "cal", ident.CodeScopeMismatch},
-		{"alias map changed", g3fx.SuiteOpts{Tamper: map[string]func([]byte) []byte{"private/packs/p1/alias-map.json": func(b []byte) []byte { return append(b, ' ') }}}, nil, "cal", ident.CodeScopeMismatch},
+		{"scope file changed", g3fx.SuiteOpts{Tamper: map[string]func([]byte) []byte{"private/packs-v2/cal-scope.json": func(b []byte) []byte { return append(b, ' ') }}}, nil, "cal", ident.CodeScopeMismatch},
+		{"source md changed", g3fx.SuiteOpts{Tamper: map[string]func([]byte) []byte{"private/packs-v2/p1/source.md": func(b []byte) []byte { return append(b, ' ') }}}, nil, "cal", ident.CodeScopeMismatch},
+		{"fixed candidate line changed", g3fx.SuiteOpts{Tamper: map[string]func([]byte) []byte{"private/vars/V-cal-rever-candidates.jsonl": flip2}}, nil, "cal", ident.CodeHashMismatch},
+		{"alias map changed", g3fx.SuiteOpts{Tamper: map[string]func([]byte) []byte{"private/packs-v2/p1/alias-map.json": func(b []byte) []byte { return append(b, ' ') }}}, nil, "cal", ident.CodeScopeMismatch},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
