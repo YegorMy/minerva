@@ -502,11 +502,52 @@ func cmdCompare(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	return emit(stdout, rep)
 }
 
+// reportSynthetic is report for a standalone synthetic run (no answer plan): the budget state of the
+// synthetic scope and, with --settle, its explicit settlement in the recorded Anthropic ledger.
+// --ledger is accepted for symmetry and never read or written.
+func reportSynthetic(f *fset, stdout, stderr io.Writer) error {
+	for _, n := range []string{"judge-plan", "calibration", "stages", "guardrails", "root", "split", "freeze-sha"} {
+		if f.s(n) != "" {
+			return fmt.Errorf("report: --%s does not apply to a standalone synthetic run (try --help)", n)
+		}
+	}
+	if f.s("anthropic-ledger") != "" && !f.b("settle") {
+		return errors.New("report: --anthropic-ledger only checks a settlement; it needs --settle (try --help)")
+	}
+	build := func() ([]byte, error) {
+		r, err := report.LoadSyntheticReport(f.s("run"))
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(r)
+	}
+	if f.b("settle") {
+		if !f.b("quiet") {
+			fmt.Fprintln(stderr, "report: closing the synthetic allocation (idempotent)")
+		}
+		if _, err := report.SettleSynthetic(f.s("run"), f.s("anthropic-ledger"), time.Now(), build); err != nil {
+			return err
+		}
+	}
+	r, err := report.LoadSyntheticReport(f.s("run"))
+	if err != nil {
+		return err
+	}
+	if f.b("settle") {
+		b, _ := json.Marshal(r)
+		fmt.Fprintf(stderr, "report: settled, report_sha256 %s\n", ident.HashBytes(b))
+	}
+	return emit(stdout, r)
+}
+
 func cmdReport(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	f := reportFlags("report", "ledger", "anthropic-ledger")
 	f.bools["settle"] = f.fs.Bool("settle", false, "")
 	if err := f.parse(args, "run"); err != nil {
 		return err
+	}
+	if report.IsStandaloneSynthetic(f.s("run")) {
+		return reportSynthetic(f, stdout, stderr)
 	}
 	if f.b("settle") != (f.s("ledger") != "") {
 		return errors.New("report: --settle and --ledger go together (try --help)")

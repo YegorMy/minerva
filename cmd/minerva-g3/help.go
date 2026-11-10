@@ -327,6 +327,10 @@ and unknown reserves stay held.
 Each allocation is settled in the one ledger recorded in its scope: the answer scope in --ledger, an
 API judge scope in its Anthropic ledger. --anthropic-ledger only checks that recorded path (a
 different one is refused before anything is closed); it never selects a ledger.
+A standalone synthetic run (a --run directory made by judge synthetic, with no answer plan) is reported
+and settled the same way: report --run DIR shows the synthetic scope; report --run DIR --settle
+[--anthropic-ledger FILE] closes it explicitly (never automatic: an amendment may still need it)
+in its recorded Anthropic ledger. --ledger is accepted there but never read or written.
 Output (stdout, JSON): the report, including each scope's allocation state, calls and exposure. When
 a stage is funded from the Anthropic ledger it also carries an attribution: total_attributed_pico is
 the sum of all metered stages, charged_to_g3_budget_pico only the g3-openai part, and the anthropic
