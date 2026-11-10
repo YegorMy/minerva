@@ -29,6 +29,7 @@ import (
 
 const (
 	ProviderOpenAICompatible = "openai-compatible"
+	ProviderAnthropic        = "anthropic"
 	ProviderClaudeCLI        = "claude-cli"
 	ProviderCodexCLI         = "codex-cli"
 	ProviderOpenCodeCLI      = "opencode-cli"
@@ -56,6 +57,7 @@ type Settings struct {
 	TokenLimitParam string   `json:"token_limit_param"` // max_tokens (default) or max_completion_tokens
 	ReasoningEffort string   `json:"reasoning_effort"`  // optional, sent verbatim
 	APIKeyEnv       string   `json:"api_key_env"`
+	APIVersion      string   `json:"api_version"` // anthropic only; "" selects the adapter default
 	// CLI providers only: absolute path of the pinned client and an optional process timeout
 	// such as "90s" (1s..30m) on top of the call deadline.
 	BinaryPath string `json:"binary_path"`

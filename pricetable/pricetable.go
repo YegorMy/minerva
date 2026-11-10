@@ -37,6 +37,12 @@ import (
 // Version is the document version.
 const Version = "price-table/1"
 
+// Version2 is price-table/2, a strict superset of /1 (adds rates_tiered).
+const Version2 = "price-table/2"
+
+// ModeRatesTiered prices by prompt-size tiers and 5m/1h cache writes; /2 only.
+const ModeRatesTiered = "rates_tiered"
+
 // Modes.
 const (
 	ModeReportedUSD = "reported_usd"

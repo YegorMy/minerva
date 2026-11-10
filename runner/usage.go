@@ -35,6 +35,11 @@ type Usage struct {
 	CacheWriteTokens *int64 `json:"cache_write_tokens"`
 	ReasoningTokens  *int64 `json:"reasoning_tokens"`
 	Cost             Cost   `json:"cost"`
+	// CacheWrite1hTokens is the 1h-TTL subset of CacheWriteTokens (the 5m part is the rest).
+	// Nil means the provider gave no TTL split.
+	CacheWrite1hTokens *int64 `json:"cache_write_1h_tokens,omitempty"`
+	// Billing is the billing certainty of this attempt. Nil is legacy: counters are priced as before.
+	Billing *BillingBasis `json:"billing,omitempty"`
 }
 
 // ErrUsage is wrapped by Aggregate.Add for negative values, malformed cost or overflow.
@@ -60,6 +65,8 @@ type Aggregate struct {
 	ReasoningTokens  Subtotal `json:"reasoning_tokens"`
 	// UnknownCostAttempts counts attempts whose cost was not reported.
 	UnknownCostAttempts int64 `json:"unknown_cost_attempts"`
+	// BillingByCertainty counts attempts per billing certainty (attempts with a Billing basis only).
+	BillingByCertainty map[BillingCertainty]int64 `json:"billing_by_certainty,omitempty"`
 
 	costs map[string]*costSum
 }
