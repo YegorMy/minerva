@@ -383,6 +383,16 @@ func Register(runDir string, b runner.Backend, plan JudgePlan, ps []BlindPacket,
 	if err != nil {
 		return err
 	}
+	// the run lease serializes the version count, the check and the marker insert: a losing
+	// registration writes nothing
+	owner := o.Owner
+	if owner == "" {
+		owner = "g3-judge"
+	}
+	if err := d.Lease(st.scope, owner, 2*CallTimeout+time.Minute, o.now()); err != nil {
+		return err
+	}
+	defer d.Unlease(st.scope, owner)
 	existing, err := d.Tasks(st.scope)
 	if err != nil {
 		return err
@@ -409,6 +419,9 @@ func Register(runDir string, b runner.Backend, plan JudgePlan, ps []BlindPacket,
 	}
 	a := st.allocation(plan.AnswerPlanID, root, row.InstanceID)
 	a.Funding = st.ledger(o)
+	if err := d.BindAllocation(a); err != nil { // the scope records its own allocation terms before the ledger line exists
+		return err
+	}
 	_, err = rundb.SealAllocation(a, o.now())
 	return err
 }

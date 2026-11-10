@@ -60,6 +60,7 @@ type ledgerLine struct {
 	capPico       int64
 	root, db, ins string
 	parent        string
+	calls         int
 	funding       string // optional funding_source of an allocation line ("" = legacy G3)
 	spent         int64  // legacy stage lines and settlements: usd + unknown + open
 }
@@ -171,7 +172,7 @@ func parseLedger(path string) ([]ledgerLine, error) {
 			if !ok || !okc || calls < 1 || allocs[l.allocID] {
 				return nil, bad("allocation line")
 			}
-			l.capPico = c
+			l.capPico, l.calls = c, int(calls)
 			allocs[l.allocID] = true
 		case l.kind == "settlement":
 			var ok bool
@@ -227,9 +228,14 @@ func ledgerSpent(ls []ledgerLine, skipAlloc string) (int64, error) {
 
 // ledgerGuard is the per-admission check of an Anthropic-funded stage, run under the ledger
 // lock: the global ceiling, and that this stage's own allocation line is still in the ledger,
-// bound to the same scope, instance and run directory, and not settled. A lost, truncated,
-// replaced or closed ledger refuses (budget_blocked) instead of counting as zero spend.
-func ledgerGuard(f ResolvedFunding, allocID, scope, instance, root string) error {
+// open, and equal in every term (scope, stage, cap, calls cap, parent, run db, instance, root,
+// funding) to the binding this stage recorded when it was sealed. A lost, truncated, replaced,
+// altered or closed ledger refuses (budget_blocked) instead of counting as zero spend or as a
+// larger allowance.
+func ledgerGuard(f ResolvedFunding, b *allocBinding, root string) error {
+	if b == nil {
+		return ident.Fail(ident.CodeBudget, "allocation binding not recorded")
+	}
 	ls, err := parseLedger(f.LedgerPath)
 	if err != nil {
 		return err
@@ -243,11 +249,12 @@ func ledgerGuard(f ResolvedFunding, allocID, scope, instance, root string) error
 	}
 	found := false
 	for _, l := range ls {
-		if l.kind == "settlement" && l.allocID == allocID {
+		if l.kind == "settlement" && l.allocID == b.id {
 			return ident.Fail(ident.CodeBudget, "allocation settled")
 		}
-		if l.kind == "allocation" && l.allocID == allocID {
-			if l.scope != scope || l.ins != instance || l.root != root || l.funding != FundingAnthropic {
+		if l.kind == "allocation" && l.allocID == b.id {
+			if l.scope != b.scope || l.stage != b.stage || l.capPico != b.capPico || l.calls != b.callsCap || l.parent != b.parent || l.db != b.dbID ||
+				l.ins != b.instance || l.root != b.root || b.root != root || l.funding != FundingAnthropic {
 				return ident.Fail(ident.CodeBudget, "allocation changed")
 			}
 			found = true

@@ -40,6 +40,9 @@ CREATE TABLE IF NOT EXISTS attempt(
 CREATE TABLE IF NOT EXISTS ledger(
   seq INTEGER PRIMARY KEY AUTOINCREMENT, stage TEXT NOT NULL, attempt_id TEXT NOT NULL, kind TEXT NOT NULL,
   billing TEXT NOT NULL, delta_pico INTEGER, input_tokens INTEGER, output_tokens INTEGER, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS alloc_binding(
+  scope TEXT PRIMARY KEY REFERENCES run(id), allocation_id TEXT NOT NULL, stage TEXT NOT NULL, cap_pico INTEGER NOT NULL,
+  calls_cap INTEGER NOT NULL, parent TEXT NOT NULL, run_db_id TEXT NOT NULL, root TEXT NOT NULL, instance TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS attempt_task ON attempt(task_id);
 CREATE INDEX IF NOT EXISTS ledger_attempt ON ledger(attempt_id);
 `
@@ -347,26 +350,79 @@ func (d *DB) Calls(scope string) (int, error) {
 	return n, err
 }
 
-// funding reads the Anthropic funding recorded in the scope of a task (nil for legacy scopes).
-func (d *DB) funding(taskID string) *ResolvedFunding {
-	var idj string
-	if d.db.QueryRow(`SELECT r.identity_json FROM task t JOIN run r ON r.id=t.budget_scope WHERE t.task_id=?`, taskID).Scan(&idj) != nil {
+// allocBinding is what an Anthropic-funded scope recorded about its own allocation when it was
+// sealed; the per-admission ledger guard compares the current ledger line with it.
+type allocBinding struct {
+	id, scope, stage, parent, dbID, root, instance string
+	capPico                                        int64
+	callsCap                                       int
+}
+
+// BindAllocation records the allocation of an Anthropic-funded scope (idempotent; any different
+// binding for the scope is identity_drift). It is a no-op for legacy G3 funding. Call it before
+// SealAllocation: admission refuses a scope that has no recorded binding.
+func (d *DB) BindAllocation(a Allocation) error {
+	rf, err := a.Funding.Resolve()
+	if err != nil || a.ID() == "" {
+		return ident.Fail(ident.CodeUsage, "allocation funding")
+	}
+	if !rf.IsAnthropic() {
 		return nil
+	}
+	want := allocBinding{id: a.ID(), scope: a.Scope, stage: a.Stage, parent: string(a.Binding.ParentPlanID), dbID: a.Binding.RunDBID, root: a.Binding.CanonicalRoot,
+		instance: a.Binding.InstanceID, capPico: a.CapPico, callsCap: a.CallsCap}
+	return d.tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO alloc_binding(scope,allocation_id,stage,cap_pico,calls_cap,parent,run_db_id,root,instance) VALUES(?,?,?,?,?,?,?,?,?)`,
+			want.scope, want.id, want.stage, want.capPico, want.callsCap, want.parent, want.dbID, want.root, want.instance); err != nil {
+			return ident.Fail(ident.CodeUsage, "allocation scope")
+		}
+		got, err := loadBinding(tx, want.scope)
+		if err != nil || got == nil || *got != want {
+			return ident.Fail(ident.CodeIdentityDrift, "allocation binding "+want.scope)
+		}
+		return nil
+	})
+}
+
+func loadBinding(q interface {
+	QueryRow(string, ...any) *sql.Row
+}, scope string) (*allocBinding, error) {
+	var b allocBinding
+	err := q.QueryRow(`SELECT allocation_id,scope,stage,cap_pico,calls_cap,parent,run_db_id,root,instance FROM alloc_binding WHERE scope=?`, scope).
+		Scan(&b.id, &b.scope, &b.stage, &b.capPico, &b.callsCap, &b.parent, &b.dbID, &b.root, &b.instance)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &b, nil
+}
+
+// funding reads the Anthropic funding recorded in the scope of a task (nil for legacy scopes).
+func (d *DB) funding(taskID string) (*ResolvedFunding, string) {
+	var idj, scope string
+	if d.db.QueryRow(`SELECT r.identity_json, r.id FROM task t JOIN run r ON r.id=t.budget_scope WHERE t.task_id=?`, taskID).Scan(&idj, &scope) != nil {
+		return nil, ""
 	}
 	var sd specDoc
 	if json.Unmarshal([]byte(idj), &sd) != nil {
-		return nil
+		return nil, ""
 	}
-	return sd.Funding
+	return sd.Funding, scope
 }
 
 // Admit grants one dispatch in a single immediate transaction. For an Anthropic-funded scope the
 // whole admission also runs under the ledger lock and first checks the $100 ceiling against
 // everything in that ledger, whoever wrote it.
 func (d *DB) Admit(in AdmitIn) (Admission, error) {
-	f := d.funding(in.TaskID)
+	f, fscope := d.funding(in.TaskID)
 	if f == nil {
 		return d.admit(in, nil)
+	}
+	binding, berr := loadBinding(d.db, fscope) // read before the transaction: one connection per handle
+	if berr != nil {
+		return Admission{}, berr
 	}
 	var adm Admission
 	root, rerr := filepath.Abs(d.dir)
@@ -378,9 +434,7 @@ func (d *DB) Admit(in AdmitIn) (Admission, error) {
 	}
 	err := withLedgerLock(f.LedgerPath, func() error {
 		var e error
-		adm, e = d.admit(in, func(allocID, scope, instance string) error {
-			return ledgerGuard(*f, allocID, scope, instance, root)
-		})
+		adm, e = d.admit(in, func(string) error { return ledgerGuard(*f, binding, root) })
 		return e
 	})
 	if err != nil {
@@ -391,7 +445,7 @@ func (d *DB) Admit(in AdmitIn) (Admission, error) {
 
 // admit is Admit; pre, when set, runs inside the transaction after the allocation check and
 // refuses with a budget error (the task becomes budget_blocked) or fails closed with its own.
-func (d *DB) admit(in AdmitIn, pre func(allocID, scope, instance string) error) (Admission, error) {
+func (d *DB) admit(in AdmitIn, pre func(scope string) error) (Admission, error) {
 	var adm Admission
 	var blocked error
 	err := d.tx(func(tx *sql.Tx) error {
@@ -400,8 +454,8 @@ func (d *DB) admit(in AdmitIn, pre func(allocID, scope, instance string) error) 
 		if err := tx.QueryRow(`SELECT budget_scope,state,claim_seq FROM task WHERE task_id=?`, in.TaskID).Scan(&scope, &st, &claim); err != nil {
 			return ident.Fail(ident.CodeUsage, "task "+in.TaskID)
 		}
-		var idj, alloc, instance string
-		if err := tx.QueryRow(`SELECT identity_json, allocation_state, instance_id FROM run WHERE id=?`, scope).Scan(&idj, &alloc, &instance); err != nil {
+		var idj, alloc string
+		if err := tx.QueryRow(`SELECT identity_json, allocation_state FROM run WHERE id=?`, scope).Scan(&idj, &alloc); err != nil {
 			return ident.Fail(ident.CodeUsage, "run "+scope)
 		}
 		var sd specDoc
@@ -444,7 +498,7 @@ func (d *DB) admit(in AdmitIn, pre func(allocID, scope, instance string) error) 
 			return block("allocation closed")
 		}
 		if pre != nil {
-			if perr := pre(sd.AllocationID, scope, instance); ident.CodeOf(perr) == ident.CodeBudget {
+			if perr := pre(scope); ident.CodeOf(perr) == ident.CodeBudget {
 				return block("ledger")
 			} else if perr != nil {
 				return perr

@@ -300,6 +300,9 @@ func openJob(t *testing.T, dir string, s rundb.RunSpec, tasks int) (*rundb.DB, *
 		t.Fatal(err)
 	}
 	alloc.Binding.CanonicalRoot, alloc.Binding.InstanceID = root, row.InstanceID
+	if err := d1.BindAllocation(alloc); err != nil {
+		t.Fatalf("bind %s: %v", s.Scope, err)
+	}
 	if _, err := rundb.SealAllocation(alloc, t0); err != nil {
 		t.Fatalf("seal %s: %v", s.Scope, err)
 	}
@@ -620,5 +623,55 @@ func TestAdmissionGuardsItsOwnAllocation(t *testing.T) {
 				t.Fatalf("%s: a refused admission created an attempt", mode)
 			}
 		})
+	}
+}
+
+func TestBindAllocationIsIdempotentAndRequiredForAdmission(t *testing.T) {
+	f := anthFunding(t)
+	dir := t.TempDir()
+	d, err := rundb.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	s := anthSpec("jobA", 5, 705, f)
+	alloc := rundb.Allocation{Scope: "jobA", Stage: "judge", CapPico: s.StageCapPico, CallsCap: s.CallsCap, Funding: f,
+		Binding: rundb.ExecBinding{RunDBID: "db", ParentPlanID: h("plan")}}
+	s.AllocationID = alloc.ID()
+	row, err := d.EnsureRun(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, _ := filepath.EvalSymlinks(dir)
+	alloc.Binding.CanonicalRoot, alloc.Binding.InstanceID = root, row.InstanceID
+	if err := d.AddTasks([]rundb.TaskSpec{{TaskID: "t1", Kind: "judge", Scope: "jobA", QID: "q", RequestSHA: h("t1"), State: rundb.StateUnrun}}); err != nil {
+		t.Fatal(err)
+	}
+	// sealed but never bound: admission refuses and creates nothing
+	if _, err := rundb.SealAllocation(alloc, t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Admit(rundb.AdmitIn{TaskID: "t1", RunnerFP: "fp", ReservePico: usd1, Now: t0}); ident.CodeOf(err) != ident.CodeBudget {
+		t.Fatalf("unbound scope admitted: %v", err)
+	}
+	if err := d.BindAllocation(alloc); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.BindAllocation(alloc); err != nil {
+		t.Fatalf("bind twice: %v", err)
+	}
+	other := alloc
+	other.Binding.RunDBID = "another"
+	if err := d.BindAllocation(other); ident.CodeOf(err) != ident.CodeIdentityDrift {
+		t.Fatalf("a different binding: %v", err)
+	}
+	if _, err := d.Admit(rundb.AdmitIn{TaskID: "t1", RunnerFP: "fp", ReservePico: usd1, Now: t0}); err != nil {
+		t.Fatalf("bound scope: %v", err)
+	}
+	// legacy funding records nothing
+	legacy := alloc
+	legacy.Funding = rundb.Funding{}
+	if err := d.BindAllocation(legacy); err != nil {
+		t.Fatal(err)
 	}
 }

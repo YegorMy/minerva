@@ -86,6 +86,17 @@ func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o
 	if err != nil {
 		return SyntheticResult{}, err
 	}
+	// The lease serializes everything below: the version count, the check and the marker insert
+	// happen under it, so a losing registration (a third version, or a second process) writes
+	// nothing. Replay of a known version is unchanged.
+	owner := o.Owner
+	if owner == "" {
+		owner = "g3-judge-synth"
+	}
+	if err := d.Lease(SyntheticScope, owner, 2*CallTimeout+60e9, o.now()); err != nil {
+		return SyntheticResult{}, err
+	}
+	defer d.Unlease(SyntheticScope, owner)
 	// at most the original judge and one amendment, like the judge scope; a third id is refused
 	// before the allocation, any task or any request
 	existing, err := d.Tasks(SyntheticScope)
@@ -103,6 +114,17 @@ func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o
 	if !known && versions >= MaxVersions {
 		return SyntheticResult{}, ident.Fail(ident.CodeUsage, "judge amendment limit reached")
 	}
+	a := st.allocation(plan.AnswerPlanID, root, row.InstanceID)
+	a.Funding = st.ledger(o)
+	if err := d.BindAllocation(a); err != nil {
+		return SyntheticResult{}, err
+	}
+	if _, err := rundb.SealAllocation(a, o.now()); err != nil {
+		return SyntheticResult{}, err
+	}
+	if err := rundb.VerifyAllocation(st.ledger(o).LedgerPath, a); err != nil {
+		return SyntheticResult{}, err
+	}
 	specs := []rundb.TaskSpec{{TaskID: marker, Kind: versionKind, Scope: SyntheticScope, QID: "-", RequestSHA: jid, State: rundb.StateUnrun}}
 	for i, w := range ws {
 		specs = append(specs, rundb.TaskSpec{TaskID: w.key, Kind: syntheticKind, Scope: SyntheticScope, Cell: "synthetic", QID: cases[i].Name,
@@ -111,22 +133,6 @@ func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o
 	if err := d.AddTasks(specs); err != nil {
 		return SyntheticResult{}, err
 	}
-	a := st.allocation(plan.AnswerPlanID, root, row.InstanceID)
-	a.Funding = st.ledger(o)
-	if _, err := rundb.SealAllocation(a, o.now()); err != nil {
-		return SyntheticResult{}, err
-	}
-	if err := rundb.VerifyAllocation(st.ledger(o).LedgerPath, a); err != nil {
-		return SyntheticResult{}, err
-	}
-	owner := o.Owner
-	if owner == "" {
-		owner = "g3-judge-synth"
-	}
-	if err := d.Lease(SyntheticScope, owner, 2*CallTimeout+60e9, o.now()); err != nil {
-		return SyntheticResult{}, err
-	}
-	defer d.Unlease(SyntheticScope, owner)
 	if _, err := d.RecoverRunning(o.now()); err != nil {
 		return SyntheticResult{}, err
 	}

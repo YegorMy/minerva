@@ -2,12 +2,14 @@ package judge_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 
 	"aluna/minerva/experiments/g3/ident"
 	"aluna/minerva/experiments/g3/judge"
+	"aluna/minerva/experiments/g3/rundb"
 	"aluna/minerva/runner"
 )
 
@@ -248,4 +250,46 @@ func TestSyntheticMeteredThirdJudgeVersionIsRefused(t *testing.T) {
 	if _, err := judge.RunSyntheticMetered(context.Background(), dir, synthBackend(t, nil), apiOpts(t, haikuSettings, f, 20*usd, table)); err != nil {
 		t.Fatalf("known version: %v", err)
 	}
+}
+
+// D3: registration happens under the run lease; a loser writes no marker, task or allocation.
+func TestSyntheticMeteredLosingRegistrationWritesNothing(t *testing.T) {
+	p := haikuProfile()
+	table := priceTable(t, p)
+	f := anthropicFunding(t)
+	dir := t.TempDir()
+	if _, err := judge.RunSyntheticMetered(context.Background(), dir, synthBackend(t, nil), apiOpts(t, haikuSettings, f, 20*usd, table)); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := rundb.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	if err := holder.Lease(judge.SyntheticScope, "other-process", 10*60e9, t0); err != nil {
+		t.Fatal(err)
+	}
+	count := func() int {
+		d, _ := rundb.OpenReadOnly(dir)
+		defer d.Close()
+		rows, _ := d.Tasks(judge.SyntheticScope)
+		return len(rows)
+	}
+	before, ledgerBefore := count(), mustRead(t, f.LedgerPath)
+	b := synthBackend(t, nil)
+	if _, err := judge.RunSyntheticMetered(context.Background(), dir, b, apiOpts(t, haikuSettingsReformatted, f, 20*usd, table)); !errors.Is(err, rundb.ErrLeaseHeld) {
+		t.Fatalf("lease held elsewhere: %v", err)
+	}
+	if b.callCount() != 0 || count() != before || mustRead(t, f.LedgerPath) != ledgerBefore {
+		t.Fatalf("a losing registration wrote: %d tasks (was %d), %d calls", count(), before, b.callCount())
+	}
+}
+
+func mustRead(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
