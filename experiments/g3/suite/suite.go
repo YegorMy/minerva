@@ -76,6 +76,21 @@ func (l *Loaded) Gold(id question.OpaqueID) (Gold, bool) {
 	g, ok := l.gold[id]
 	return g, ok
 }
+
+// Category is the primary category of an item; it feeds the judge rubric and O2 strata only.
+func (l *Loaded) Category(id question.OpaqueID) (string, bool) {
+	qid, ok := l.m.QIDOf[id]
+	if !ok {
+		return "", false
+	}
+	for _, it := range l.items {
+		if it.QID == qid {
+			return it.PrimaryCategory, true
+		}
+	}
+	return "", false
+}
+
 func (l *Loaded) Items() []ItemRef                   { return append([]ItemRef(nil), l.items...) }
 func (l *Loaded) Mapping() PrivateMapping            { return l.m }
 func (l *Loaded) SourceScope() question.ScopeBinding { return l.scope }

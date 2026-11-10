@@ -5,7 +5,6 @@
 package judge
 
 import (
-	"aluna/minerva/experiments/g3/answer"
 	"aluna/minerva/experiments/g3/ident"
 	"aluna/minerva/experiments/g3/question"
 	"aluna/minerva/experiments/g3/suite"
@@ -121,6 +120,3 @@ type SyntheticCase struct {
 	Packet   BlindPacket `json:"packet"`
 	Expected string      `json:"expected"`
 }
-
-// Compile-time use of answer in this package's API.
-var _ = answer.Schema

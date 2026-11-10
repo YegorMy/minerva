@@ -1,0 +1,438 @@
+package judge
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"aluna/minerva/experiments/g3/answer"
+	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/g3/question"
+	"aluna/minerva/experiments/g3/suite"
+	"aluna/minerva/runner"
+)
+
+//go:embed instructions.txt
+var instructions string
+
+//go:embed schema.json
+var schemaBytes []byte
+
+//go:embed rubric.json
+var rubricBytes []byte
+
+//go:embed input-template.txt
+var templateBytes []byte
+
+//go:embed synthetic.json
+var syntheticBytes []byte
+
+func Instructions() string       { return instructions }
+func SchemaBytes() []byte        { return append([]byte(nil), schemaBytes...) }
+func RubricSetBytes() []byte     { return append([]byte(nil), rubricBytes...) }
+func InputTemplateBytes() []byte { return append([]byte(nil), templateBytes...) }
+
+const (
+	parserVersion = "g3-judge-parser/1: one object {explanation, verdict}; verdict is ASCII-trimmed, ASCII-lowercased yes|no; strict JSON; no free-text extraction"
+	retryPolicy   = `{"max_attempts":3,"timeout_seconds":300,"concurrency":2,"retry":["transport","http_status","malformed_response","malformed_json","schema_violation"],"unparsed_verdict_retry":false,"voting":false}`
+)
+
+// DefaultIdentity is the g3-judge/1 identity over the copied files and the exact judge
+// runner profile bytes.
+func DefaultIdentity(profileBytes []byte) JudgeIdentity {
+	return JudgeIdentity{Version: Version,
+		PromptSetSHA: ident.HashBytes([]byte(instructions)), InputTemplateSHA: ident.HashBytes(templateBytes), SchemaSHA: ident.HashBytes(schemaBytes),
+		ParserSHA: ident.HashBytes([]byte(parserVersion)), RetryPolicySHA: ident.HashBytes([]byte(retryPolicy)), RubricSetSHA: ident.HashBytes(rubricBytes),
+		RunnerProfileSHA: ident.HashBytes(profileBytes)}
+}
+
+// ID is the content identity of the whole judge.
+func (j JudgeIdentity) ID() ident.SHA256 {
+	h, err := ident.HashArray("g3-judge-id/1", j.Version, string(j.PromptSetSHA), string(j.InputTemplateSHA), string(j.SchemaSHA), string(j.ParserSHA),
+		string(j.RetryPolicySHA), string(j.RubricSetSHA), string(j.RunnerProfileSHA))
+	if err != nil {
+		return ""
+	}
+	return h
+}
+
+// Commitment is the public pin of the private blind key.
+func (k HMACKey) Commitment() ident.SHA256 {
+	h, _ := ident.HashArray("g3-blind-seed/1", string(k))
+	return h
+}
+
+// ---- rubric ----
+
+type rubricDoc struct {
+	Schema string            `json:"schema"`
+	Rows   map[string]string `json:"rows"`
+}
+
+func rubricRows() (map[string]string, error) {
+	var d rubricDoc
+	if err := ident.DecodeJSON(rubricBytes, &d); err != nil || d.Schema != "g3-judge-rubric/1" {
+		return nil, ident.Fail(ident.CodeStrictJSON, "rubric")
+	}
+	return d.Rows, nil
+}
+
+// RubricFor returns the g3-judge/1 rubric row: an absent_* answerability uses its own row,
+// every answerable item uses its category row.
+func RubricFor(category, answerability string) (string, error) {
+	rows, err := rubricRows()
+	if err != nil {
+		return "", err
+	}
+	key := category
+	switch {
+	case strings.HasPrefix(answerability, "absent_"):
+		key = answerability
+	case answerability != "answerable":
+		return "", ident.Fail(ident.CodeUsage, "answerability")
+	case strings.HasPrefix(category, "absent"):
+		return "", ident.Fail(ident.CodeUsage, "answerable absent category")
+	}
+	txt, ok := rows[key]
+	if !ok || txt == "" {
+		return "", ident.Fail(ident.CodeUsage, "no rubric row for the category")
+	}
+	return txt, nil
+}
+
+// SyntheticCases are the pre-written critical counterexamples for the calibration gate.
+func SyntheticCases() ([]SyntheticCase, error) {
+	var cs []SyntheticCase
+	if err := ident.DecodeJSON(syntheticBytes, &cs); err != nil {
+		return nil, err
+	}
+	return cs, nil
+}
+
+// ---- input ----
+
+type hypothesis struct {
+	Answer    string `json:"answer"`
+	Abstained bool   `json:"abstained"`
+}
+
+// RenderInput is the one JSON object a judge receives. Everything in it is data. Gold is never
+// truncated: an input over the cap is refused.
+func RenderInput(p BlindPacket) (string, error) {
+	nz := func(s []string) []string {
+		if s == nil {
+			return []string{}
+		}
+		return s
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(struct {
+		BlindID    string     `json:"blind_id"`
+		Query      string     `json:"query"`
+		Required   []string   `json:"required_claims"`
+		Prohibited []string   `json:"prohibited_claims"`
+		Answerab   string     `json:"answerability"`
+		Rubric     string     `json:"rubric"`
+		Hyp        hypothesis `json:"hypothesis"`
+	}{p.BlindID, p.Query, nz(p.Required), nz(p.Prohibited), p.Answerability, p.Rubric, hypothesis{p.Answer, p.Abstained}}); err != nil {
+		return "", err
+	}
+	s := strings.TrimSuffix(buf.String(), "\n")
+	if len(s)+len(instructions)+len(schemaBytes) > MaxInputBytes {
+		return "", ident.Fail(ident.CodeOversize, "judge input")
+	}
+	return s, nil
+}
+
+// ---- parser ----
+
+func asciiSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\r' || r == '\n' }
+
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 32
+		}
+	}
+	return string(b)
+}
+
+// ParseFull decodes a judge output strictly. A defective explanation never unparses a
+// verdict that is valid; everything else is unparsed and no text is ever extracted.
+func ParseFull(raw []byte) (Parsed, *ParseError) {
+	bad := func(r string) (Parsed, *ParseError) { return Parsed{}, &ParseError{Reason: r} }
+	if len(raw) == 0 || len(raw) > MaxOutputBytes {
+		return bad("output size")
+	}
+	if runner.ValidateStrictJSON(raw, 8) != nil {
+		return bad("not strict json")
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil || obj == nil {
+		return bad("not an object")
+	}
+	for k := range obj {
+		if k != "verdict" && k != "explanation" {
+			return bad("unexpected field")
+		}
+	}
+	vraw, ok := obj["verdict"]
+	var verdict string
+	if !ok || json.Unmarshal(vraw, &verdict) != nil {
+		return bad("verdict is not a string")
+	}
+	v := asciiLower(strings.TrimFunc(verdict, asciiSpace))
+	if v != "yes" && v != "no" {
+		return bad("off-protocol verdict")
+	}
+	p := Parsed{Verdict: v}
+	eraw, ok := obj["explanation"]
+	switch {
+	case !ok:
+		p.ExplanationDefect = "missing"
+	case json.Unmarshal(eraw, &p.Explanation) != nil:
+		p.Explanation, p.ExplanationDefect = "", "not_string"
+	case utf8.RuneCountInString(p.Explanation) > MaxExplanationRune:
+		p.Explanation, p.ExplanationDefect = string([]rune(p.Explanation)[:MaxExplanationRune]), "too_long"
+	}
+	return p, nil
+}
+
+// Parse returns the verdict and explanation, or the reason the output is unparsed.
+func Parse(raw []byte) (verdict, explanation string, err *ParseError) {
+	p, e := ParseFull(raw)
+	if e != nil {
+		return "", "", e
+	}
+	return p.Verdict, p.Explanation, nil
+}
+
+// ---- plan ----
+
+// JudgeTaskKey = HashArray("g3-judge-task/1", AnswerPlanID, AnswerTaskID, JudgeID, AnswerSHA).
+func JudgeTaskKey(answerPlanID ident.SHA256, answerTaskID string, j ident.SHA256, answerSHA ident.SHA256) string {
+	h, _ := ident.HashArray("g3-judge-task/1", string(answerPlanID), answerTaskID, string(j), string(answerSHA))
+	return string(h)
+}
+
+func mac(key HMACKey, parts ...string) string {
+	m := hmac.New(sha256.New, key)
+	for _, p := range parts {
+		m.Write([]byte(strconv.Itoa(len(p)) + ":" + p))
+	}
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+func blindID(key HMACKey, planID ident.SHA256, taskID string) string {
+	return "b-" + mac(key, "g3-blind/1", string(planID), taskID)[:24]
+}
+
+func planID(p JudgePlan) ident.SHA256 {
+	p.JudgePlanID = ""
+	b, _ := json.Marshal(p)
+	return ident.HashBytes(append([]byte("g3-judge-plan/1\n"), b...))
+}
+
+func goldSHA(g suite.Gold) ident.SHA256 {
+	b, _ := json.Marshal(g)
+	return ident.HashBytes(b)
+}
+
+func packetSHA(p BlindPacket) ident.SHA256 {
+	b, _ := json.Marshal(p)
+	return ident.HashBytes(b)
+}
+
+func nonNil(s []string) []string {
+	return append([]string{}, s...)
+}
+
+func drift(where string) error { return ident.Fail(ident.CodeIdentityDrift, where) }
+
+// BuildPlan builds the judge plan and the blind packets, ordered by the keyed blind id. A
+// mismatch between question, gold, selected answer and answer plan is an error; accepted
+// answers only are packaged, the other tasks stay in the answer plan.
+func BuildPlan(g GoldLookup, qs []question.Question, sel map[string]answer.SelectedAnswer, ap answer.AnswerPlan, id JudgeIdentity, key HMACKey) (JudgePlan, []BlindPacket, error) {
+	if len(key) < 32 {
+		return JudgePlan{}, nil, ident.Fail(ident.CodeUsage, "blind key too short")
+	}
+	query := map[question.OpaqueID]string{}
+	for _, q := range qs {
+		query[q.ID] = q.Query
+	}
+	tasks := map[string]answer.PlanTask{}
+	for _, t := range ap.Tasks {
+		tasks[t.TaskID] = t
+	}
+	ids := make([]string, 0, len(sel))
+	for k := range sel {
+		ids = append(ids, k)
+	}
+	sort.Strings(ids)
+	jid := id.ID()
+	plan := JudgePlan{AnswerPlanID: ap.PlanID, Judge: id, BudgetScope: BudgetScope, SeedCommitment: key.Commitment()}
+	type item struct {
+		link   PacketLink
+		packet BlindPacket
+	}
+	var items []item
+	seenKey := map[string]bool{}
+	for _, tid := range ids {
+		s := sel[tid]
+		t, ok := tasks[tid]
+		if !ok || s.TaskID != tid || s.Output.AnswerSHA() != s.AnswerSHA {
+			return JudgePlan{}, nil, drift("selected answer " + tid)
+		}
+		q, ok := query[t.Question]
+		if !ok {
+			return JudgePlan{}, nil, drift("question of " + tid)
+		}
+		gold, ok := g.Gold(t.Question)
+		if !ok || gold.ID != t.Question {
+			return JudgePlan{}, nil, drift("gold of " + tid)
+		}
+		cat, ok := g.Category(t.Question)
+		if !ok {
+			return JudgePlan{}, nil, drift("category of " + tid)
+		}
+		rubric, err := RubricFor(cat, gold.Answerability)
+		if err != nil {
+			return JudgePlan{}, nil, err
+		}
+		pk := BlindPacket{BlindID: blindID(key, ap.PlanID, tid), Query: q, Required: nonNil(gold.Required), Prohibited: nonNil(gold.Prohibited),
+			Answerability: gold.Answerability, Rubric: rubric, Answer: s.Output.Answer, Abstained: s.Output.Abstained}
+		att, err := ident.HashArray("g3-attempt/1", tid, s.AttemptID, string(s.OutputSHA))
+		if err != nil {
+			return JudgePlan{}, nil, err
+		}
+		jk := JudgeTaskKey(ap.PlanID, tid, jid, s.AnswerSHA)
+		if seenKey[jk] {
+			return JudgePlan{}, nil, ident.Fail(ident.CodeDuplicateID, "judge task")
+		}
+		seenKey[jk] = true
+		items = append(items, item{PacketLink{BlindID: pk.BlindID, TaskID: tid, Cell: answer.CellName(t.Cell), AnswerPlanID: ap.PlanID, AnswerSHA: s.AnswerSHA,
+			AttemptSHA: att, GoldSHA: goldSHA(gold), PacketSHA: packetSHA(pk)}, pk})
+		plan.JudgeTaskIDs = append(plan.JudgeTaskIDs, jk)
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].packet.BlindID < items[j].packet.BlindID })
+	sort.Strings(plan.JudgeTaskIDs)
+	var packets []BlindPacket
+	for _, it := range items {
+		plan.Links = append(plan.Links, it.link)
+		packets = append(packets, it.packet)
+	}
+	plan.JudgePlanID = planID(plan)
+	return plan, packets, nil
+}
+
+// ---- O2 ----
+
+type counter map[string]int
+
+func sampleID(m O2SampleManifest) ident.SHA256 {
+	m.SampleID = ""
+	b, _ := json.Marshal(m)
+	return ident.HashBytes(append([]byte("g3-o2-sample/1\n"), b...))
+}
+
+// SelectO2 seals the O2 sample into the plan, once. The choice is metadata-only (cell,
+// category, answerability, abstained), greedy toward the least represented values, with the
+// keyed blind id as the tie order. No verdict, winner or cost takes part. Fewer packets than
+// requested are recorded as Available, never padded.
+func SelectO2(p JudgePlan, meta map[string]StratumMeta, pol O2Policy, key HMACKey) (JudgePlan, error) {
+	if pol.N < 1 || p.O2.SampleID != "" || len(p.O2.Selected) > 0 {
+		return JudgePlan{}, ident.Fail(ident.CodeUsage, "o2 policy or sealed sample")
+	}
+	if key.Commitment() != p.SeedCommitment {
+		return JudgePlan{}, drift("blind key")
+	}
+	type cand struct {
+		link  PacketLink
+		m     StratumMeta
+		score string
+	}
+	var cs []cand
+	for _, l := range p.Links {
+		m, ok := meta[l.BlindID]
+		if !ok {
+			return JudgePlan{}, drift("o2 metadata of " + l.BlindID)
+		}
+		cs = append(cs, cand{l, m, mac(key, "g3-o2/1", l.BlindID)})
+	}
+	dims := func(m StratumMeta) [4]string {
+		return [4]string{"cell:" + m.Cell, "cat:" + m.Category, "ans:" + m.Answerability, "abs:" + strconv.FormatBool(m.Abstained)}
+	}
+	count := counter{}
+	var picked []SampleEntry
+	for len(picked) < pol.N && len(cs) > 0 {
+		best, bestCost := -1, 0
+		for i, c := range cs {
+			cost := 0
+			for _, d := range dims(c.m) {
+				cost += count[d]
+			}
+			if best < 0 || cost < bestCost || (cost == bestCost && c.score < cs[best].score) {
+				best, bestCost = i, cost
+			}
+		}
+		c := cs[best]
+		for _, d := range dims(c.m) {
+			count[d]++
+		}
+		picked = append(picked, SampleEntry{BlindID: c.link.BlindID, AnswerTaskID: c.link.TaskID, AnswerSHA: c.link.AnswerSHA})
+		cs = append(cs[:best], cs[best+1:]...)
+	}
+	sort.Slice(picked, func(i, j int) bool { return picked[i].BlindID < picked[j].BlindID })
+	pol256, _ := ident.HashArray("g3-o2-policy/1", "greedy-least-represented", strconv.Itoa(pol.N))
+	m := O2SampleManifest{AnswerPlanID: p.AnswerPlanID, PolicySHA: pol256, SeedCommitment: p.SeedCommitment, Requested: pol.N, Available: len(p.Links), Selected: picked}
+	m.SampleID = sampleID(m)
+	p.O2 = m
+	p.JudgePlanID = planID(p)
+	return p, nil
+}
+
+// BuildO2 expands the sealed sample into O2 packets with the fixed gold support of the
+// question. Every entry is re-checked against its link, packet and gold; support never comes
+// from citations.
+func BuildO2(p JudgePlan, g GoldLookup, packets []BlindPacket) ([]O2Packet, error) {
+	if p.O2.SampleID == "" || sampleID(p.O2) != p.O2.SampleID || p.O2.AnswerPlanID != p.AnswerPlanID {
+		return nil, drift("o2 sample")
+	}
+	links := map[string]PacketLink{}
+	for _, l := range p.Links {
+		links[l.BlindID] = l
+	}
+	byBlind := map[string]BlindPacket{}
+	for _, pk := range packets {
+		byBlind[pk.BlindID] = pk
+	}
+	var out []O2Packet
+	for _, e := range p.O2.Selected {
+		l, ok := links[e.BlindID]
+		pk, ok2 := byBlind[e.BlindID]
+		if !ok || !ok2 || l.TaskID != e.AnswerTaskID || l.AnswerSHA != e.AnswerSHA || packetSHA(pk) != l.PacketSHA {
+			return nil, drift("o2 entry " + e.BlindID)
+		}
+		qid := question.OpaqueID(l.TaskID[strings.LastIndex(l.TaskID, "/")+1:])
+		gold, ok := g.Gold(qid)
+		if !ok || goldSHA(gold) != l.GoldSHA {
+			return nil, drift("o2 gold " + e.BlindID)
+		}
+		sup, err := g.SupportText(qid)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, O2Packet{BlindPacket: pk, SupportText: nonNil(sup)})
+	}
+	return out, nil
+}
