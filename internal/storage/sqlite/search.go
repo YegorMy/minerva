@@ -22,7 +22,7 @@ func searchable(e model.Event) string {
 	return b.String()
 }
 
-func indexEvent(ctx context.Context, tx *sql.Tx, space string, e model.Event) error {
+func indexEvent(ctx context.Context, tx execer, space string, e model.Event) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM event_fts WHERE event_id=?", e.ID); err != nil {
 		return err
 	}
@@ -185,4 +185,9 @@ func (s *Store) Rebuild(ctx context.Context, auth model.Auth) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// execer is the write surface shared by *sql.Tx and the pinned connection of Store.txn.
+type execer interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
