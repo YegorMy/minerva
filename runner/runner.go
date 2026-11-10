@@ -142,6 +142,11 @@ type Profile struct {
 	// SchemaFraming is SchemaFramingVersion when JSONSchemaMode is SchemaModePrompt, else "".
 	SchemaFraming  string `json:"schema_framing"`
 	AdapterVersion string `json:"adapter_version"`
+	// APIVersion pins a provider wire version (Anthropic: the anthropic-version header value)
+	// and Thinking pins the provider thinking mode ("adaptive-omitted"). Both are empty for
+	// older backends and omitted from the encoding, so their fingerprints do not change.
+	APIVersion string `json:"api_version,omitempty"`
+	Thinking   string `json:"thinking,omitempty"`
 }
 
 // JSON-schema modes.
