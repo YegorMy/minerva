@@ -155,6 +155,7 @@ type ConfigBinding struct {
 	Task         TaskKey `json:"task"`
 	StorePin     string  `json:"store_pin"`
 	CaseSHA256   string  `json:"case_sha256"`
+	ProfileID    string  `json:"profile_id"`
 	StateVersion int     `json:"state_version"` // version of the state returned by Begin
 }
 

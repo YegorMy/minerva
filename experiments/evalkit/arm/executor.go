@@ -17,7 +17,8 @@ type ExecConfig struct {
 	Admission Admission
 	Model     ModelCaller
 	Tools     ToolDispatcher
-	// ProfileID is the pinned backend/profile identity folded into the request
+	// ProfileID (required, non-empty) is the pinned backend/profile identity, bound in
+	// the immutable ConfigBinding and folded into the request
 	// fingerprint.
 	ProfileID string
 	// SpecDigest is the evalkit-base digest of the full canonical ArmSpec.
@@ -61,7 +62,7 @@ type run struct {
 // Run implements Executor.
 func (e *Exec) Run(ctx context.Context, a Arm, task TaskKey, in CaseInput) (Outcome, error) {
 	c := e.cfg
-	if c.Journal == nil || c.Admission == nil || c.Model == nil || c.Tools == nil || c.SpecDigest == "" {
+	if c.Journal == nil || c.Admission == nil || c.Model == nil || c.Tools == nil || c.SpecDigest == "" || c.ProfileID == "" {
 		return Outcome{}, errors.New("arm: executor config incomplete")
 	}
 	spec := a.Spec()
@@ -85,7 +86,7 @@ func (e *Exec) Run(ctx context.Context, a Arm, task TaskKey, in CaseInput) (Outc
 	}
 	r := &run{e: e, ctx: ctx, a: a, spec: spec, task: task, in: in, recs: js.Steps, binding: js.Binding,
 		table: NewMemHandleTable(task)}
-	want := ConfigBinding{SpecDigest: c.SpecDigest, Task: task, StorePin: in.StorePin, StateVersion: state.Version,
+	want := ConfigBinding{SpecDigest: c.SpecDigest, Task: task, StorePin: in.StorePin, StateVersion: state.Version, ProfileID: c.ProfileID,
 		CaseSHA256: frameHash("arm/case/1", in.CaseID, in.StorePin, in.Question, in.QueryNow)}
 	// 1. The immutable config binding is checked (or durably written) before anything
 	// else. A mismatch is drift and mutates nothing.
