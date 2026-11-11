@@ -9,7 +9,6 @@ import (
 	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/longmemeval/pilot"
-	"aluna/minerva/experiments/longmemeval/pilotrun"
 	"aluna/minerva/experiments/longmemeval/static"
 	"aluna/minerva/runner"
 )
@@ -18,7 +17,6 @@ func (p *Plan) runJudges(ctx context.Context, db *rundb.DB, s stage, b runner.Ba
 	if err := db.Lease(s.scope, "lme-dev", time.Hour, time.Now()); err != nil {
 		return err
 	}
-	capture := &attempt.CaptureBackend{Backend: b, MaxOutputBytes: pilotrun.JudgeV2MaxOutputBytes}
 	for i, row := range rows {
 		if row.Request == nil {
 			continue
@@ -42,10 +40,9 @@ func (p *Plan) runJudges(ctx context.Context, db *rundb.DB, s stage, b runner.Ba
 		if err != nil {
 			return err
 		}
-		err = attempt.RunTask(ctx, db, capture, attempt.Task{TaskID: req.TaskID, RunnerFP: fp, ReservePico: reserve, Request: req}, attempt.Options{Timeout: 300 * time.Second,
+		err = attempt.RunTask(ctx, db, b, attempt.Task{TaskID: req.TaskID, RunnerFP: fp, ReservePico: reserve, Request: req}, attempt.Options{Timeout: 300 * time.Second,
 			Classify: func(adm rundb.Admission, res runner.Result, runErr error) rundb.FinishIn {
 				in := rundb.FinishIn{Status: string(rundb.StateUnknown), ErrorCode: string(res.ErrorCode)}
-				raw := capture.Take(adm.AttemptID)
 				switch {
 				case runErr != nil:
 					in.Status, in.CostKnown = string(rundb.StateFailed), true
@@ -57,9 +54,6 @@ func (p *Plan) runJudges(ctx context.Context, db *rundb.DB, s stage, b runner.Ba
 					in.CostPico, in.CostKnown = p.judgePrice.Cost(b.Profile(), res.Usage)
 					in.Status = string(rundb.StateFailed)
 					payload := res.Payload
-					if len(payload) == 0 && pilot.JudgeV2ProtocolFailure(string(res.ErrorCode)) {
-						payload = raw
-					}
 					if env, ok := pilot.ParseJudgeEnvelope(payload); ok && pilot.ParseVerdict(env.Verdict) != pilot.VerdictUnparsed {
 						in.Status, in.ErrorCode = string(rundb.StateAccepted), ""
 						in.OutputJSON, in.OutputSHA = string(payload), ident.HashBytes(payload)

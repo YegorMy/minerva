@@ -97,6 +97,7 @@ type fakeModel struct {
 	profile            runner.Profile
 	calls, p2, answers int
 	unknown            bool
+	duplicateJudgeOnce bool
 }
 
 func (b *fakeModel) Profile() runner.Profile { return b.profile }
@@ -121,6 +122,10 @@ func (b *fakeModel) Generate(_ context.Context, r runner.Request) runner.Complet
 			b.t.Fatal("judge received cell identity")
 		}
 		payload = []byte(`{"verdict":"yes","explanation":"synthetic"}`)
+		if b.duplicateJudgeOnce {
+			payload = []byte(`{"verdict":"no","verdict":"yes"}`)
+			b.duplicateJudgeOnce = false
+		}
 	} else {
 		b.answers++
 		if b.unknown {
@@ -251,6 +256,24 @@ func TestUnknownAnswerKeepsReserveAndFullDenominator(t *testing.T) {
 	spent, err := rundb.CommittedPico(p.Config.LMELedger)
 	if err != nil || spent < cr.Money.Total() {
 		t.Fatalf("unknown released: %d %v", spent, err)
+	}
+}
+
+func TestJudgeDoesNotAcceptDuplicateVerdictFields(t *testing.T) {
+	p, _ := fixture(t)
+	a, _, j := adapters(t, p)
+	j.duplicateJudgeOnce = true
+	r, err := p.Run(context.Background(), a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.calls != 5 {
+		t.Fatalf("malformed verdict was accepted instead of retried: calls=%d", j.calls)
+	}
+	for _, cr := range r.Cells {
+		if cr.Correct != 2 || cr.Denominator != 2 {
+			t.Fatalf("judge result %+v", cr)
+		}
 	}
 }
 
