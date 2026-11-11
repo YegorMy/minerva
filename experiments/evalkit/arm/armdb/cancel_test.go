@@ -41,7 +41,7 @@ func TestCancelAfterDispatchKeepsMoney(t *testing.T) {
 			cctx, cancel := context.WithCancel(ctx)
 			defer cancel()
 			br, err := armdb.NewBridge(armdb.Config{DB: e.db, Scope: e.scope, Backend: cancelBackend{e.backend, cancel},
-				Timeout: time.Second, ProfileID: "profile-1", Price: e.price, ReserveBound: e.rsv.bound})
+				Timeout: time.Second, ProfileID: "profile-1", Price: e.price, Limits: testLimits, ReserveBound: e.rsv.bound})
 			if err != nil {
 				t.Fatal(err)
 			}
