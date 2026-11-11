@@ -3,9 +3,7 @@
 package armadapter
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
 
 	"aluna/minerva/experiments/evalkit/arm"
 	"aluna/minerva/experiments/g3/answer"
@@ -15,18 +13,13 @@ import (
 // Limits are the runner limits of a G3 answer request (armdb.Config.Limits).
 var Limits = answer.RequestFor("", "").Limits
 
-// payload recovers the packed G3 payload from the executor's delivery of the pack tool: one
-// item rendered as "[h1] <payload>\n". No delivery (a no_hit pack) is G3's empty context.
+// payload is the packed G3 payload; a no_hit pack (nil) is G3's empty context.
 func payload(packed []byte) ([]byte, error) {
-	if len(packed) == 0 {
-		pc, err := retrieve.Pack(retrieve.DefaultH1(), retrieve.Candidates{})
-		return pc.Payload, err
+	if packed != nil {
+		return packed, nil
 	}
-	p, ok := bytes.CutPrefix(packed, []byte("[h1] "))
-	if !ok || !bytes.HasSuffix(p, []byte("\n")) {
-		return nil, errors.New("armadapter: unexpected pack delivery")
-	}
-	return bytes.TrimSuffix(p, []byte("\n")), nil
+	pc, err := retrieve.Pack(retrieve.DefaultH1(), retrieve.Candidates{})
+	return pc.Payload, err
 }
 
 // Render builds the G3 answer request from the question and the pack tool result.
