@@ -332,6 +332,9 @@ launch:
 	if err = p.runJudges(ctx, db, judgeStage, a.Judge, judgeRows, &rep); err != nil {
 		return rep, err
 	}
+	if err = ctx.Err(); err != nil {
+		return rep, err
+	}
 	for cell, cr := range rep.Cells {
 		if cr.Correct > 0 && cr.UnknownTokenAttempts == 0 {
 			v := float64(cr.InputTokens+cr.OutputTokens) / float64(cr.Correct)

@@ -126,6 +126,10 @@ func (b *fakeModel) Generate(_ context.Context, r runner.Request) runner.Complet
 			b.t.Fatal("judge received cell identity")
 		}
 		payload = []byte(`{"verdict":"yes","explanation":"synthetic"}`)
+		if b.cancel != nil {
+			b.cancel()
+			b.cancel = nil
+		}
 	} else {
 		b.answers++
 		if b.unknown {
@@ -204,6 +208,34 @@ func TestInterruptedP2ResumesWithoutPayingForTheAcceptedWindowAgain(t *testing.T
 	}
 	if l.p2 != 2 || l.answers != 4 || j.calls != 4 {
 		t.Fatalf("resume repeated calls p2=%d answers=%d judge=%d", l.p2, l.answers, j.calls)
+	}
+}
+
+func TestInterruptedJudgeResumesTheUnjudgedRemainder(t *testing.T) {
+	p, _ := fixture(t)
+	a, l, j := adapters(t, p)
+	ctx, cancel := context.WithCancel(context.Background())
+	j.cancel = cancel
+	if _, err := p.Run(ctx, a, nil); err == nil {
+		t.Fatal("cancelled judge succeeded")
+	}
+	if j.calls != 1 {
+		t.Fatalf("judged calls=%d", j.calls)
+	}
+	if _, err := os.Stat(filepath.Join(p.Config.RunDir, "REPORT.json")); !os.IsNotExist(err) {
+		t.Fatal("cancelled judge published a completed report")
+	}
+	r, err := p.Run(context.Background(), a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.calls != 4 || l.p2 != 2 || l.answers != 4 {
+		t.Fatalf("resume repeated calls p2=%d answers=%d judge=%d", l.p2, l.answers, j.calls)
+	}
+	for _, cr := range r.Cells {
+		if cr.Correct != 2 || cr.Denominator != 2 {
+			t.Fatalf("incomplete judgment %+v", cr)
+		}
 	}
 }
 
