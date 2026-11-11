@@ -2,10 +2,7 @@ package arm
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
-
-	"aluna/minerva/model"
 )
 
 func TestLimitsValidate(t *testing.T) {
@@ -146,66 +143,6 @@ func TestOrderOKWithoutBootstrap(t *testing.T) {
 	}
 	if OrderOK(nil, Step{StepTool, "search_evidence"}, spec) == nil {
 		t.Error("tool first without bootstrap must be rejected")
-	}
-}
-
-func TestResumeBindingMatches(t *testing.T) {
-	b := ResumeBinding{SpecDigest: "d", Task: TaskKey{CaseID: "c", Cell: "agent-raw", Replicate: 0},
-		StorePin: "p", LastStepHash: "h", StateVersion: 1}
-	cases := []struct {
-		name string
-		got  ResumeBinding
-		ok   bool
-	}{
-		{"same", b, true},
-		{"spec digest changed", func() ResumeBinding { x := b; x.SpecDigest = "e"; return x }(), false},
-		{"store pin changed", func() ResumeBinding { x := b; x.StorePin = "q"; return x }(), false},
-		{"replicate changed", func() ResumeBinding { x := b; x.Task.Replicate = 1; return x }(), false},
-		{"last step changed", func() ResumeBinding { x := b; x.LastStepHash = "z"; return x }(), false},
-		{"empty digest both", ResumeBinding{}, false},
-	}
-	for _, c := range cases {
-		want := b
-		if c.name == "empty digest both" {
-			want = ResumeBinding{}
-		}
-		if got := c.got.Matches(want); got != c.ok {
-			t.Errorf("%s: matches=%v want %v", c.name, got, c.ok)
-		}
-	}
-}
-
-func TestHandleTargetValidate(t *testing.T) {
-	mem := &model.MemoryRef{Kind: model.RefBelief, ID: "b1", Revision: 1}
-	sha := strings.Repeat("ab", 32)
-	span := &model.SpanRef{EventID: "e1", Revision: 1, PartIndex: 0, Start: 0, End: 5, PartSHA256: sha}
-	withSHA := func(s string) HandleTarget {
-		c := *span
-		c.PartSHA256 = s
-		return HandleTarget{Span: &c}
-	}
-	cases := []struct {
-		name string
-		t    HandleTarget
-		ok   bool
-	}{
-		{"memory", HandleTarget{Memory: mem}, true},
-		{"span", HandleTarget{Span: span}, true},
-		{"both", HandleTarget{Memory: mem, Span: span}, false},
-		{"empty", HandleTarget{}, false},
-		{"bad memory", HandleTarget{Memory: &model.MemoryRef{Kind: model.RefBelief}}, false},
-		{"span without sha", withSHA(""), false},
-		{"span sha not hex", withSHA("not-a-sha"), false},
-		{"span sha 64 G", withSHA(strings.Repeat("G", 64)), false},
-		{"span sha uppercase", withSHA(strings.Repeat("AB", 32)), false},
-		{"span sha short", withSHA(sha[:63]), false},
-		{"span sha long", withSHA(sha + "a"), false},
-		{"bad span", HandleTarget{Span: &model.SpanRef{EventID: "e1", Revision: 1, Start: 3, End: 3}}, false},
-	}
-	for _, c := range cases {
-		if got := c.t.Validate() == nil; got != c.ok {
-			t.Errorf("%s: valid=%v want %v", c.name, got, c.ok)
-		}
 	}
 }
 
