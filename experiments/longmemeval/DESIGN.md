@@ -110,3 +110,23 @@ This commit: synthetic 2-question fixture (`testdata/synthetic.json`, typed nume
 - Failure before the marker (including a sync failure after a step's effect): every placed entry is removed in reverse; retry works.
 - Failure at the manifest step: the marker is removed first. If its removal is confirmed durable, the data is rolled back too. If the removal cannot be confirmed durable, the data is kept (marker absent, data present: recoverable with `--recover`) and the error wraps `ErrCommitUncertain`. If the marker cannot be removed at all, the committed tree stays complete and consistent and the error also wraps `ErrCommitUncertain`; data behind a visible marker is never deleted.
 - Consumers treat a tree without `public/manifest.json` as not imported.
+
+## Persistent product stores (M4b)
+
+`ImportProductStore(ctx, sources, dataDir)` imports the model-visible `SourceNamespace` from
+an existing validated benchmark into a fresh directory, preserving the importer's event and
+conversation IDs. All arms of a case use that one store; different cases use different stores.
+Existing destinations are refused. A failed import leaves its directory for inspection.
+
+P2 uses the existing `morpheus.Driver` (or `minerva extract`), with the Luna high profile,
+`FramingText` in the pinned prompt, this namespace and `QuestionRow.ContextIDs` as scope.
+Save the created job ID before running; reopen that store/job on resume. Build evidence and
+belief indexes through the existing Service APIs after extraction, with BGE/reranker settings.
+A per-case ledger is not a whole-experiment cap: live orchestration must allocate a total cap
+before any paid batch. This slice adds no live launcher or new accounting.
+
+Judge composition stays `pilot.JudgePromptID` → `pilot.FormatGold` →
+`pilotrun.JudgeCallRequestV2`. It retains LME's temporal-unit tolerance, update and preference
+rubrics, and abstention only for unanswerable cases. Keep gold/types on the evaluator side;
+report as Haiku-judged rather than an official LME score. The new store/P2/index integration
+is exercised with synthetic sources, SQLite and fake model/embedding implementations only.
