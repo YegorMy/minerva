@@ -5,9 +5,6 @@
 //
 // One operator, one process per run (the rundb process lock already guarantees it): there
 // is no fencing, owner token or takeover logic here.
-//
-// Status: red checkpoint. Signatures are declared so the tests compile; every
-// constructor returns an error until the implementation lands.
 package armdb
 
 import (
@@ -19,8 +16,7 @@ import (
 
 // RunDB is the part of *rundb.DB the bridge uses: the existing task/attempt lifecycle
 // plus WithTx, the one new method (a transaction on the same handle, valid only while
-// the process lock is held; a read snapshot on OpenReadOnly). Until WithTx lands in
-// rundb, tests supply a stand-in.
+// the process lock is held; a read snapshot on OpenReadOnly).
 type RunDB interface {
 	WithTx(fn func(*sql.Tx) error) error
 

@@ -28,18 +28,18 @@ func baseScript() []runner.Completion {
 // Init and leaves every legacy table untouched.
 func TestW01_G3OpenCreatesNoArmTables(t *testing.T) {
 	e := newEnv(t, opts{script: baseScript()})
-	ro, err := rundb.OpenReadOnly(e.db.dir)
+	ro, err := rundb.OpenReadOnly(e.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ro.Close()
-	for n := range tableNames(t, e.db.aux) {
+	for n := range tableNames(t, e.db) {
 		if strings.HasPrefix(n, "arm_") {
 			t.Fatalf("G3 open/read created %s", n)
 		}
 	}
 	e.open()
-	names := tableNames(t, e.db.aux)
+	names := tableNames(t, e.db)
 	for _, n := range []string{"arm_parent", "arm_obs", "arm_handle", "arm_final"} {
 		if !names[n] {
 			t.Errorf("Init did not create %s", n)

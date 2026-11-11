@@ -148,7 +148,8 @@ type opts struct {
 type env struct {
 	t       *testing.T
 	scope   string
-	db      *testDB
+	db      *rundb.DB
+	dir     string
 	backend *fakeBackend
 	tools   *armtest.FakeTools
 	crash   *armtest.Crasher
@@ -177,15 +178,19 @@ func newEnv(t *testing.T, o opts) *env {
 	if o.crashPoint != "" {
 		e.crash = &armtest.Crasher{Point: o.crashPoint, After: o.crashAfter}
 	}
-	db, err := openTestDB(t.TempDir())
+	e.dir = t.TempDir()
+	db, err := rundb.Open(e.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.db = db
-	t.Cleanup(db.close)
+	t.Cleanup(func() { db.Close() })
 	if _, err := db.EnsureRun(rundb.RunSpec{Scope: e.scope, Kind: "answer", PlanSHA: ident.HashBytes([]byte("plan")),
 		AllocationID: "alloc-1", StageCapPico: o.stageCap, CallsCap: o.callsCap, Billing: rundb.BillingMetered,
 		MaxAttempts: 1 + o.maxTech, Retry: []string{"transport"}, Extra: "profile-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Lease(e.scope, "test", time.Hour, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	e.spec = arm.ArmSpec{ID: "agent-x", Version: "1", Kind: arm.KindAgent, PolicyConfig: []byte("p"),
@@ -254,7 +259,8 @@ func isCrash(err error) bool { return errors.Is(err, armtest.ErrCrash) }
 func (e *env) count(q string, args ...any) int {
 	e.t.Helper()
 	var n int
-	if err := e.db.aux.QueryRow(q, args...).Scan(&n); err != nil {
+	err := e.db.WithTx(func(tx *sql.Tx) error { return tx.QueryRow(q, args...).Scan(&n) })
+	if err != nil {
 		e.t.Fatalf("%s: %v", q, err)
 	}
 	return n
@@ -262,7 +268,8 @@ func (e *env) count(q string, args ...any) int {
 
 func (e *env) exec1(q string, args ...any) {
 	e.t.Helper()
-	if _, err := e.db.aux.Exec(q, args...); err != nil {
+	err := e.db.WithTx(func(tx *sql.Tx) error { _, err := tx.Exec(q, args...); return err })
+	if err != nil {
 		e.t.Fatalf("%s: %v", q, err)
 	}
 }
@@ -351,46 +358,59 @@ func (e *env) unknownReserve() int64 {
 func (e *env) snapshot() string {
 	e.t.Helper()
 	var b strings.Builder
-	for _, tbl := range []string{"task", "attempt", "ledger", "arm_parent", "arm_obs", "arm_handle", "arm_final"} {
-		rows, err := e.db.aux.Query(`SELECT * FROM ` + tbl + ` ORDER BY rowid`)
-		if err != nil {
-			e.t.Fatalf("snapshot %s: %v", tbl, err)
+	err := e.db.WithTx(func(tx *sql.Tx) error {
+		for _, tbl := range []string{"task", "attempt", "ledger", "arm_parent", "arm_obs", "arm_handle", "arm_final"} {
+			rows, err := tx.Query(`SELECT * FROM ` + tbl + ` ORDER BY rowid`)
+			if err != nil {
+				return err
+			}
+			cols, _ := rows.Columns()
+			b.WriteString("## " + tbl + "\n")
+			for rows.Next() {
+				vals := make([]any, len(cols))
+				ptrs := make([]any, len(cols))
+				for i := range vals {
+					ptrs[i] = &vals[i]
+				}
+				if err := rows.Scan(ptrs...); err != nil {
+					rows.Close()
+					return err
+				}
+				for i, v := range vals {
+					fmt.Fprintf(&b, "%s=%v;", cols[i], v)
+				}
+				b.WriteString("\n")
+			}
+			rows.Close()
 		}
-		cols, _ := rows.Columns()
-		b.WriteString("## " + tbl + "\n")
-		for rows.Next() {
-			vals := make([]any, len(cols))
-			ptrs := make([]any, len(cols))
-			for i := range vals {
-				ptrs[i] = &vals[i]
-			}
-			if err := rows.Scan(ptrs...); err != nil {
-				e.t.Fatal(err)
-			}
-			for i, v := range vals {
-				fmt.Fprintf(&b, "%s=%v;", cols[i], v)
-			}
-			b.WriteString("\n")
-		}
-		rows.Close()
+		return nil
+	})
+	if err != nil {
+		e.t.Fatalf("snapshot: %v", err)
 	}
 	return b.String()
 }
 
-func tableNames(t *testing.T, db *sql.DB) map[string]bool {
+func tableNames(t *testing.T, db *rundb.DB) map[string]bool {
 	t.Helper()
-	rows, err := db.Query(`SELECT name FROM sqlite_master WHERE type='table'`)
+	out := map[string]bool{}
+	err := db.WithTx(func(tx *sql.Tx) error {
+		rows, err := tx.Query(`SELECT name FROM sqlite_master WHERE type='table'`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var n string
+			if err := rows.Scan(&n); err != nil {
+				return err
+			}
+			out[n] = true
+		}
+		return rows.Err()
+	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	defer rows.Close()
-	out := map[string]bool{}
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		out[n] = true
 	}
 	return out
 }
