@@ -19,6 +19,7 @@ import (
 	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/model"
+	"aluna/minerva/pricetable"
 	"aluna/minerva/runner"
 )
 
@@ -157,6 +158,7 @@ type env struct {
 	spec    arm.ArmSpec
 	task    arm.TaskKey
 	br      *armdb.Bridge
+	price   *pricetable.Table
 }
 
 func newEnv(t *testing.T, o opts) *env {
@@ -175,6 +177,16 @@ func newEnv(t *testing.T, o opts) *env {
 	}
 	e := &env{t: t, scope: "arm-answer-agent-x", rsv: &reserveLog{}, backend: &fakeBackend{script: o.script},
 		task: arm.TaskKey{CaseID: "c1", Cell: "agent-x"}}
+	// Synthetic prices: one input and one output token (see usage()) cost 3+7 = 10 pico.
+	doc := fmt.Sprintf(`{"version":"price-table/1","entries":[{"runner_profile_id":%q,"mode":"rates",`+
+		`"rates":{"input":3000000,"output":7000000,"cache_read":3000000,"cache_write":3000000},`+
+		`"reserve":{"pico_per_call":1,"applies_when":{"max_input_bytes":1,"max_output_tokens":1}}}]}`,
+		model.RunnerProfileDigest(e.backend.Profile()))
+	price, err := pricetable.Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.price = price
 	if o.crashPoint != "" {
 		e.crash = &armtest.Crasher{Point: o.crashPoint, After: o.crashAfter}
 	}
@@ -216,7 +228,7 @@ func (e *env) open() *armdb.Bridge {
 		hook = e.crash.Hit
 	}
 	br, err := armdb.NewBridge(armdb.Config{DB: e.db, Scope: e.scope, Backend: e.backend, Timeout: 5 * time.Second,
-		Now: time.Now, ProfileID: "profile-1", ReserveBound: e.rsv.bound, Hook: hook})
+		Now: time.Now, ProfileID: "profile-1", Price: e.price, ReserveBound: e.rsv.bound, Hook: hook})
 	if err != nil {
 		e.t.Fatalf("NewBridge: %v", err)
 	}

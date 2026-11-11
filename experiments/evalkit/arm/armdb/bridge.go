@@ -14,6 +14,7 @@ import (
 	"aluna/minerva/experiments/evalkit/attempt"
 	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/evalkit/rundb"
+	"aluna/minerva/pricetable"
 	"aluna/minerva/runner"
 )
 
@@ -32,6 +33,8 @@ type Config struct {
 	Now     func() time.Time
 	// ProfileID is passed to ReserveBound.
 	ProfileID string
+	// Price books the real cost of every dispatched attempt (required).
+	Price *pricetable.Table
 	// ReserveBound returns a conservative per-attempt reserve in pico-USD from the
 	// profile, the actual input size in bytes (as passed to Admission.Admit) and the
 	// profile's max output. It never sees a request. The input-size limit itself is
@@ -81,7 +84,7 @@ type pending struct {
 
 // NewBridge validates cfg and returns a bridge.
 func NewBridge(cfg Config) (*Bridge, error) {
-	if cfg.DB == nil || cfg.Scope == "" || cfg.Backend == nil || cfg.Timeout <= 0 || cfg.ProfileID == "" || cfg.ReserveBound == nil {
+	if cfg.DB == nil || cfg.Scope == "" || cfg.Backend == nil || cfg.Timeout <= 0 || cfg.ProfileID == "" || cfg.ReserveBound == nil || cfg.Price == nil {
 		return nil, errors.New("armdb: incomplete config")
 	}
 	if cfg.Now == nil {
@@ -225,28 +228,38 @@ func (b *Bridge) run(ctx context.Context, id string, p pending, req arm.ModelReq
 			if err := b.hook("bridge.before_finish"); err != nil {
 				panic(hookFailure{err})
 			}
-			return classify(res, runErr, p.reserve)
+			return b.classify(res, runErr)
 		},
 		AfterFinish: func(rundb.Admission, rundb.FinishIn) error { return b.hook("bridge.after_finish") },
 	})
 }
 
-// classify maps a runner result to the rundb outcome. Cost is booked as the reserve: the
-// real price is not known here, so the stage cap is never under-counted.
-func classify(res runner.Result, runErr error, reserve int64) rundb.FinishIn {
-	in := rundb.FinishIn{ErrorCode: string(res.ErrorCode), CostKnown: true, CostPico: reserve}
+// classify maps a runner result to the rundb outcome. A dispatched attempt is booked at
+// its priced cost (unpriced: unknown, the reserve stays held); an attempt that was never
+// sent costs nothing; an unknown outcome keeps its reserve.
+func (b *Bridge) classify(res runner.Result, runErr error) rundb.FinishIn {
+	in := rundb.FinishIn{ErrorCode: string(res.ErrorCode)}
+	priced := func() { in.CostPico, in.CostKnown = b.cfg.Price.Cost(b.cfg.Backend.Profile(), res.Usage) }
 	switch {
 	case runErr != nil:
-		in.Status = string(rundb.StateFailed)
+		in.Status, in.CostKnown = string(rundb.StateFailed), true
 	case res.Status == runner.StatusOK:
+		priced()
 		in.Status, in.OutputJSON, in.OutputSHA = string(rundb.StateAccepted), string(res.Payload), ident.HashBytes(res.Payload)
 	case res.Status == runner.StatusUnknown:
 		in.Status = string(rundb.StateUnknown)
 	case res.Status == runner.StatusCancelled:
 		in.Status = rundb.StatusCancelled
+		if res.Usage.ProviderRequests != nil && *res.Usage.ProviderRequests == 0 {
+			in.CostKnown = true // never dispatched
+		} else {
+			priced()
+		}
 	case isProtocolError(res.ErrorCode):
+		priced()
 		in.Status = string(rundb.StateProtocolError)
 	default:
+		priced()
 		in.Status = string(rundb.StateFailed)
 	}
 	return in

@@ -276,6 +276,15 @@ func TestW07_ReserveAndRefusals(t *testing.T) {
 			t.Errorf("calls=%d backend=%d: only child attempts may reach the ledger", n, e.backend.Calls())
 		}
 	})
+	t.Run("settled spend is the priced cost, not the reserve", func(t *testing.T) {
+		e := newEnv(t, opts{script: baseScript()})
+		e.mustRun(e.open())
+		want, _ := e.price.Cost(e.backend.Profile(), usage())
+		ex, _ := e.db.Exposure(e.scope)
+		if want != 10 || ex.SettledPico != 2*want || ex.OpenReservePico != 0 {
+			t.Errorf("settled %d (open reserve %d), want %d for two attempts", ex.SettledPico, ex.OpenReservePico, 2*want)
+		}
+	})
 	t.Run("oversize input refused before admission", func(t *testing.T) {
 		e := newEnv(t, opts{script: baseScript(), maxInput: 5})
 		out, err := e.run(e.open())
