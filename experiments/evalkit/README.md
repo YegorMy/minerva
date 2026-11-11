@@ -29,6 +29,11 @@ compatibility policies, not defaults for a new benchmark. A new funding policy o
 parent/child task schema requires its own reviewed change. Calls caps are supplied
 by callers, not calculated from a G3-specific task formula here.
 
+Extensions use `rundb.DB.WithTx` for opt-in table creation and atomic writes under
+the existing process lease. One operator owns the run; there are no extra writer
+tokens or takeover protocol. Exports use `OpenReadOnly` with `WithTx` for a snapshot.
+Callbacks do not call DB methods or perform model/tool I/O inside the transaction.
+
 Synthetic compatibility fixtures were frozen on `8d5fdeb`, before the source move:
 
 - `g3/answer/testdata/evalkit-plan.json`: exact plan bytes and identity.
