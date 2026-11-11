@@ -73,9 +73,10 @@ Tool results and handles
   is insufficient for crash replay. Replay reuses stored bytes; it never re-calls a tool.
 - Crash before the tool result commit may repeat the same call only against the same
   immutable snapshot/policy; a changed source is drift, not a different transcript.
-- Model-facing references are opaque per-case `Handle`s for an already issued
-  MemoryRef with exact revision. Evidence is reachable only through a handle of the same
-  case; a cursor is bound to its handle and snapshot. Foreign, stale or guessed handles
+- Model-facing references are opaque per-logical-task `Handle`s (sequential, in
+  committed delivery order) for an already delivered exact target: a `MemoryRef` with
+  exact revision or a `SpanRef` with a mandatory lowercase 64-hex part SHA-256. Evidence
+  is reachable only through a handle of the same task's table; a cursor is bound to its handle and snapshot. Foreign, stale or guessed handles
   are refused (typed `refused`, not a crash). `can_drill_down` does not promise support:
   empty, unavailable and truncated are distinct.
 - No-hit is a typed result (`no_hit`). A route failure is `route_failed`, never no-hit.

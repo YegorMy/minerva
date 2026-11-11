@@ -170,7 +170,11 @@ type Step struct {
 // ToolRequest, then the next ModelRequest. Tool-to-tool chains are impossible, the
 // bootstrap tool is allowed only as step 0 and the model catalog excludes it, and the
 // number of ModelRequests never exceeds MaxDecisions. The executor, not the arm,
-// decides step_limit; OrderOK returns a plain error and no outcome.
+// decides step_limit; OrderOK returns a plain error and no outcome. If the spec has a
+// Bootstrap, the first step must be that bootstrap tool; model-first is allowed only
+// without one. history is an already validated, committed sequence: OrderOK does not
+// validate arbitrary history and knows nothing of final/tool ops inside model payloads;
+// op checks and the ban on effects after final stay with the executor.
 func OrderOK(history []Step, next Step, spec ArmSpec) error {
 	var last Step
 	models := 0
@@ -182,6 +186,9 @@ func OrderOK(history []Step, next Step, spec ArmSpec) error {
 	}
 	switch next.Kind {
 	case StepModel:
+		if len(history) == 0 && spec.Bootstrap != nil {
+			return errors.New("arm: spec has a bootstrap tool; it must be the first step")
+		}
 		if models >= spec.Limits.MaxDecisions {
 			return errors.New("arm: model decision beyond MaxDecisions")
 		}

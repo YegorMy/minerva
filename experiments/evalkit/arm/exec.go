@@ -30,9 +30,31 @@ func (t HandleTarget) Validate() error {
 	case t.Memory != nil:
 		return t.Memory.Validate()
 	case t.Span != nil:
-		return t.Span.ValidateShape()
+		if err := t.Span.ValidateShape(); err != nil {
+			return err
+		}
+		if !isLowerHexSHA256(t.Span.PartSHA256) {
+			return errors.New("arm: span target needs lowercase 64-hex PartSHA256")
+		}
+		return nil
 	}
 	return errors.New("arm: handle target is empty")
+}
+
+// isLowerHexSHA256 reports whether s is exactly 64 lowercase hex characters. The model
+// type keeps the digest optional; an exact issued target requires it. Matching it to
+// the stored content stays with the dispatcher/store.
+func isLowerHexSHA256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // HandleTable maps handles to product targets. One table belongs to one logical task

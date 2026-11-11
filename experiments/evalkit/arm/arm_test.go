@@ -2,6 +2,7 @@ package arm
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"aluna/minerva/model"
@@ -116,7 +117,7 @@ func TestOrderOK(t *testing.T) {
 		ok   bool
 	}{
 		{"bootstrap first", nil, boot, true},
-		{"model first", nil, m, true},
+		{"model first with bootstrap spec rejected", nil, m, false},
 		{"model tool first rejected", nil, tool, false},
 		{"model after bootstrap", []Step{boot}, m, true},
 		{"tool after bootstrap (tool->tool)", []Step{boot}, tool, false},
@@ -133,6 +134,18 @@ func TestOrderOK(t *testing.T) {
 		if got := OrderOK(c.hist, c.next, spec) == nil; got != c.ok {
 			t.Errorf("%s: ok=%v want %v", c.name, got, c.ok)
 		}
+	}
+}
+
+func TestOrderOKWithoutBootstrap(t *testing.T) {
+	spec := agentSpec()
+	spec.Bootstrap = nil
+	spec.Limits.MaxBootstrapBytes = 0
+	if err := OrderOK(nil, Step{Kind: StepModel}, spec); err != nil {
+		t.Errorf("model first without bootstrap must be allowed: %v", err)
+	}
+	if OrderOK(nil, Step{StepTool, "search_evidence"}, spec) == nil {
+		t.Error("tool first without bootstrap must be rejected")
 	}
 }
 
@@ -164,7 +177,13 @@ func TestResumeBindingMatches(t *testing.T) {
 
 func TestHandleTargetValidate(t *testing.T) {
 	mem := &model.MemoryRef{Kind: model.RefBelief, ID: "b1", Revision: 1}
-	span := &model.SpanRef{EventID: "e1", Revision: 1, PartIndex: 0, Start: 0, End: 5}
+	sha := strings.Repeat("ab", 32)
+	span := &model.SpanRef{EventID: "e1", Revision: 1, PartIndex: 0, Start: 0, End: 5, PartSHA256: sha}
+	withSHA := func(s string) HandleTarget {
+		c := *span
+		c.PartSHA256 = s
+		return HandleTarget{Span: &c}
+	}
 	cases := []struct {
 		name string
 		t    HandleTarget
@@ -175,6 +194,12 @@ func TestHandleTargetValidate(t *testing.T) {
 		{"both", HandleTarget{Memory: mem, Span: span}, false},
 		{"empty", HandleTarget{}, false},
 		{"bad memory", HandleTarget{Memory: &model.MemoryRef{Kind: model.RefBelief}}, false},
+		{"span without sha", withSHA(""), false},
+		{"span sha not hex", withSHA("not-a-sha"), false},
+		{"span sha 64 G", withSHA(strings.Repeat("G", 64)), false},
+		{"span sha uppercase", withSHA(strings.Repeat("AB", 32)), false},
+		{"span sha short", withSHA(sha[:63]), false},
+		{"span sha long", withSHA(sha + "a"), false},
 		{"bad span", HandleTarget{Span: &model.SpanRef{EventID: "e1", Revision: 1, Start: 3, End: 3}}, false},
 	}
 	for _, c := range cases {
