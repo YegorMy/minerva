@@ -1,0 +1,188 @@
+package armdb_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"aluna/minerva/experiments/evalkit/arm/armdb"
+	"aluna/minerva/experiments/evalkit/rundb"
+
+	_ "modernc.org/sqlite"
+)
+
+// fakeStore implements armdb.FencedStore over a REAL rundb.DB (legacy methods) plus a
+// second SQLite connection for the arm tables, with an in-test fence emulation: owner
+// token, expiry and takeover. It stands in for Sol's rundb writer seam until it merges;
+// the tests then switch to the real methods. The lease mutex is held for the whole
+// fenced call, which emulates "fence check and commit in one transaction".
+type fakeStore struct {
+	db  *rundb.DB
+	aux *sql.DB
+
+	mu     sync.Mutex
+	leases map[string]lease
+	next   int
+}
+
+type lease struct {
+	owner string
+	exp   time.Time
+}
+
+var errLeaseHeld = errors.New("fake: lease held")
+
+func newFakeStore(dir string) (*fakeStore, error) {
+	db, err := rundb.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	aux, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "run.db")+
+		"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)")
+	if err != nil {
+		return nil, err
+	}
+	aux.SetMaxOpenConns(1)
+	return &fakeStore{db: db, aux: aux, leases: map[string]lease{}}, nil
+}
+
+func (s *fakeStore) close() { s.aux.Close(); s.db.Close() }
+
+// acquire takes (or takes over, after expiry) the scope and returns a fresh opaque token.
+func (s *fakeStore) acquire(scope string, ttl time.Duration, now time.Time) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l, ok := s.leases[scope]; ok && l.exp.After(now) {
+		return "", errLeaseHeld
+	}
+	s.next++
+	tok := fmt.Sprintf("tok-%d", s.next)
+	s.leases[scope] = lease{owner: tok, exp: now.Add(ttl)}
+	return tok, nil
+}
+
+// release simulates a clean process exit.
+func (s *fakeStore) release(scope, tok string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.leases[scope].owner == tok {
+		delete(s.leases, scope)
+	}
+}
+
+// check is the fence: current owner token, unexpired, matching scope.
+func (s *fakeStore) check(f armdb.WriterFence, now time.Time) error {
+	l, ok := s.leases[f.Scope]
+	if f.Scope == "" || f.Owner == "" || !ok || l.owner != f.Owner || !l.exp.After(now) {
+		return armdb.ErrLeaseLost
+	}
+	return nil
+}
+
+func (s *fakeStore) WriterTx(f armdb.WriterFence, now time.Time, fn func(*sql.Tx) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.check(f, now); err != nil {
+		return err
+	}
+	tx, err := s.aux.BeginTx(context.Background(), nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *fakeStore) InitExtension(f armdb.WriterFence, now time.Time, name string, version int, ddl string) error {
+	return s.WriterTx(f, now, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS ext_registry(name TEXT PRIMARY KEY, version INTEGER NOT NULL, ddl TEXT NOT NULL)`); err != nil {
+			return err
+		}
+		var v int
+		var d string
+		switch err := tx.QueryRow(`SELECT version, ddl FROM ext_registry WHERE name=?`, name).Scan(&v, &d); {
+		case err == sql.ErrNoRows:
+			if _, err := tx.Exec(ddl); err != nil {
+				return err
+			}
+			_, err = tx.Exec(`INSERT INTO ext_registry(name,version,ddl) VALUES(?,?,?)`, name, version, ddl)
+			return err
+		case err != nil:
+			return err
+		case v != version || d != ddl:
+			return armdb.ErrExtensionMismatch
+		}
+		return nil
+	})
+}
+
+func (s *fakeStore) ReadTx(fn func(*sql.Tx) error) error {
+	tx, err := s.aux.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	return fn(tx)
+}
+
+func (s *fakeStore) AddTasksFenced(f armdb.WriterFence, now time.Time, tasks []rundb.TaskSpec) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.check(f, now); err != nil {
+		return err
+	}
+	for _, t := range tasks {
+		if t.Scope != f.Scope {
+			return fmt.Errorf("fake: task scope %q != fence scope %q", t.Scope, f.Scope)
+		}
+	}
+	return s.db.AddTasks(tasks)
+}
+
+func (s *fakeStore) AdmitFenced(f armdb.WriterFence, in rundb.AdmitIn, expectedN int) (rundb.Admission, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.check(f, in.Now); err != nil {
+		return rundb.Admission{}, err
+	}
+	as, err := s.db.Attempts(in.TaskID)
+	if err != nil {
+		return rundb.Admission{}, err
+	}
+	if expectedN != len(as)+1 {
+		return rundb.Admission{}, armdb.ErrOrdinalConflict
+	}
+	return s.db.Admit(in)
+}
+
+func (s *fakeStore) FinishFenced(f armdb.WriterFence, in rundb.FinishIn) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.check(f, in.Now); err != nil {
+		return false, err
+	}
+	return s.db.Finish(in)
+}
+
+func (s *fakeStore) RecoverRunningFenced(f armdb.WriterFence, now time.Time) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.check(f, now); err != nil {
+		return 0, err
+	}
+	return s.db.RecoverRunning(now)
+}
+
+func (s *fakeStore) Tasks(scope string) ([]rundb.TaskRow, error)    { return s.db.Tasks(scope) }
+func (s *fakeStore) Attempts(id string) ([]rundb.AttemptRow, error) { return s.db.Attempts(id) }
+func (s *fakeStore) Exposure(scope string) (rundb.Exposure, error)  { return s.db.Exposure(scope) }
+func (s *fakeStore) Calls(scope string) (int, error)                { return s.db.Calls(scope) }
+
+var _ armdb.FencedStore = (*fakeStore)(nil)
