@@ -25,6 +25,9 @@ import (
 
 var ctx = context.Background()
 
+// testLimits: MaxOutputTokens equals the fake backend profile's.
+var testLimits = runner.Limits{MaxInputBytes: runner.MaxInputBytesCap, MaxOutputBytes: 1 << 16, MaxOutputTokens: 64}
+
 const store = "store-1"
 
 // reserveLog is the recording ReserveBound fake: the bound grows with the input size.
@@ -228,7 +231,7 @@ func (e *env) open() *armdb.Bridge {
 		hook = e.crash.Hit
 	}
 	br, err := armdb.NewBridge(armdb.Config{DB: e.db, Scope: e.scope, Backend: e.backend, Timeout: 5 * time.Second,
-		Now: time.Now, ProfileID: "profile-1", Price: e.price, ReserveBound: e.rsv.bound, Hook: hook})
+		Now: time.Now, ProfileID: "profile-1", Price: e.price, Limits: testLimits, ReserveBound: e.rsv.bound, Hook: hook})
 	if err != nil {
 		e.t.Fatalf("NewBridge: %v", err)
 	}

@@ -374,7 +374,7 @@ func newStatic() (*arm.StaticArm, arm.ArmSpec) {
 		Render: func(packed []byte, in arm.CaseInput) (arm.ModelRequest, error) {
 			return arm.ModelRequest{Instructions: "static", Input: "Q:" + in.Question + "\n" + string(packed), Schema: []byte(`{}`)}, nil
 		},
-		Parse: func(p []byte) (arm.Final, error) {
+		Parse: func(p, _ []byte) (arm.Final, error) {
 			var d struct {
 				Answer string `json:"answer"`
 			}

@@ -110,8 +110,8 @@ func planID(p AnswerPlan) (ident.SHA256, error) {
 	return ident.HashBytes(append([]byte("g3-answer-plan/1\n"), b...)), nil
 }
 
-// requestFor builds the logical request of a task. The attempt id is set at dispatch.
-func requestFor(taskID, input string) runner.Request {
+// RequestFor builds the logical request of a task. The attempt id is set at dispatch.
+func RequestFor(taskID, input string) runner.Request {
 	return runner.Request{TaskID: taskID, AttemptID: "plan", Instructions: instructions, Input: input, Schema: SchemaBytes(),
 		Limits: runner.Limits{MaxInputBytes: MaxInputBytes, MaxOutputBytes: MaxOutputBytes, MaxOutputTokens: MaxOutputTokens}}
 }
@@ -202,7 +202,7 @@ func Prepare(runDir string, in PlanInput) (AnswerPlan, Preflight, error) {
 					pf.Oversize++
 					break
 				}
-				fp, err := runner.Fingerprint(requestFor(id, input), in.Profile)
+				fp, err := runner.Fingerprint(RequestFor(id, input), in.Profile)
 				if err != nil {
 					return AnswerPlan{}, pf, ident.Fail(ident.CodeUsage, "request "+id)
 				}

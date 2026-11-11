@@ -161,7 +161,7 @@ func Run(ctx context.Context, runDir string, b runner.Backend, o RunOptions) (Ru
 		if err != nil {
 			return RunReport{}, ident.Fail(ident.CodeIdentityDrift, "input "+t.TaskID)
 		}
-		req := requestFor(t.TaskID, input)
+		req := RequestFor(t.TaskID, input)
 		fp, err := runner.Fingerprint(req, prof)
 		if err != nil || fp != t.RunnerFP || ident.SHA256(fp) != t.RequestSHA {
 			return RunReport{}, ident.Fail(ident.CodeIdentityDrift, "request "+t.TaskID)
