@@ -391,16 +391,47 @@ func TestStaticArm(t *testing.T) {
 		code    arm.TerminalOutcome
 	}{{`{"answer":"a"}`, arm.OutcomeFinal}, {`{"nope":1}`, arm.OutcomeProtocolError}} {
 		a, _ := newStatic()
-		w := newWorld(map[int][]arm.CallResult{1: {pl(c.payload)}}, -1, nil)
+		onePack := func(arm.ToolCall) arm.ToolResult { return okRes(item(1, "aaaa")) } // a static pack is one item
+		w := armtest.NewWorld(map[int][]arm.CallResult{1: {pl(c.payload)}}, -1, store, onePack, nil)
 		out, err := w.Executor("d").Run(ctx, a, arm.TaskKey{CaseID: "c1", Cell: "static-x"}, input())
 		if err != nil || out.Code != c.code {
 			t.Fatalf("%s: %v %v", c.payload, out.Code, err)
 		}
 		if c.code == arm.OutcomeFinal {
 			req := w.Model.Requests[arm.AttemptRef{Task: arm.TaskKey{CaseID: "c1", Cell: "static-x"}, Step: 1}.ID()]
-			if out.Decisions != 1 || out.ToolCalls != 1 || !strings.Contains(req.Input, "Q:what?") || !strings.Contains(req.Input, "[h1] aaaa") {
+			if out.Decisions != 1 || out.ToolCalls != 1 || !strings.Contains(req.Input, "Q:what?") || !strings.Contains(req.Input, "\naaaa") {
 				t.Errorf("static happy path: %+v request %q", out, req.Input)
 			}
+		}
+	}
+}
+
+func TestStaticArmPackText(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		obs    arm.ToolObservation
+		packed string // what Render must receive; "" with stop for protocol_error
+		stop   bool
+	}{
+		{"one item", arm.ToolObservation{Code: arm.ToolOK, Result: []byte("[h1] {\"a\":1}\n")}, `{"a":1}`, false},
+		{"no hit", arm.ToolObservation{Code: arm.ToolNoHit}, "", false},
+		{"two items", arm.ToolObservation{Code: arm.ToolOK, Result: []byte("[h1] a\n[h2] b\n")}, "", true},
+		{"truncated", arm.ToolObservation{Code: arm.ToolTruncated, Result: []byte("[h1] a\n")}, "", true},
+	} {
+		a, _ := newStatic()
+		var got []byte
+		a.Render = func(packed []byte, _ arm.CaseInput) (arm.ModelRequest, error) {
+			got = packed
+			return arm.ModelRequest{Input: "x", Schema: []byte(`{}`)}, nil
+		}
+		st, _, err := a.Begin(input())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, d, err := a.Advance(st, c.obs)
+		_, stopped := d.(arm.Stop)
+		if err != nil || stopped != c.stop || string(got) != c.packed || (c.name == "no hit" && got != nil) {
+			t.Errorf("%s: decision %T err %v packed %q", c.name, d, err, got)
 		}
 	}
 }
