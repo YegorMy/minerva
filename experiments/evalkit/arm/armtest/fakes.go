@@ -48,6 +48,7 @@ type jtask struct {
 	recs     []arm.StepRecord
 	terminal arm.TerminalOutcome
 	binding  *arm.ResumeBinding
+	config   *arm.ConfigBinding
 }
 
 // NewMemJournal returns an empty journal.
@@ -62,7 +63,9 @@ func (j *MemJournal) task(k arm.TaskKey) *jtask {
 	return t
 }
 
-// Records returns a copy of the stored step records.
+// Records returns the stored step records. The slice is a copy but the nested pointers
+// (Model, Tool, Targets) are the live ones on purpose: tests use them to corrupt the
+// journal and prove that replay rejects it.
 func (j *MemJournal) Records(k arm.TaskKey) []arm.StepRecord {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -79,7 +82,26 @@ func (j *MemJournal) Load(_ context.Context, k arm.TaskKey) (arm.JournalState, e
 		b := *t.binding
 		st.Binding = &b
 	}
+	if t.config != nil {
+		c := *t.config
+		st.Config = &c
+	}
 	return st, nil
+}
+
+// BindConfig implements arm.StepJournal.
+func (j *MemJournal) BindConfig(_ context.Context, k arm.TaskKey, b arm.ConfigBinding) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	t := j.task(k)
+	if t.config == nil {
+		t.config = &b
+		return nil
+	}
+	if *t.config != b {
+		return arm.ErrDrift
+	}
+	return nil
 }
 
 // Register implements arm.StepJournal.

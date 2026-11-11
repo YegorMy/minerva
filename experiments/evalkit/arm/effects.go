@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"strconv"
 )
 
 // Narrow effect interfaces the executor depends on. They are implemented later by the
@@ -25,9 +25,11 @@ type AttemptRef struct {
 	Ordinal int
 }
 
-// ID is the stable attempt id. Model callers must treat it as an idempotency key.
+// ID is the stable, unambiguous attempt id (a length-framed hash of the whole tuple).
+// Model callers must treat it as an idempotency key.
 func (a AttemptRef) ID() string {
-	return fmt.Sprintf("%s/%s/%d/s%d/a%d", a.Task.CaseID, a.Task.Cell, a.Task.Replicate, a.Step, a.Ordinal)
+	return "att-" + frameHash("arm/attempt/1", a.Task.CaseID, a.Task.Cell,
+		strconv.Itoa(a.Task.Replicate), strconv.Itoa(a.Step), strconv.Itoa(a.Ordinal))
 }
 
 // CallStatus is the classified result of one model attempt.
@@ -146,16 +148,30 @@ type StepCommit struct {
 	Binding ResumeBinding
 }
 
+// ConfigBinding is the immutable task configuration, stored durably BEFORE the first
+// effect of a task and checked first on every run and resume.
+type ConfigBinding struct {
+	SpecDigest   string  `json:"spec_digest"`
+	Task         TaskKey `json:"task"`
+	StorePin     string  `json:"store_pin"`
+	CaseSHA256   string  `json:"case_sha256"`
+	StateVersion int     `json:"state_version"` // version of the state returned by Begin
+}
+
 // JournalState is the durable state of one logical task.
 type JournalState struct {
+	Config   *ConfigBinding // nil until the first run binds it
 	Steps    []StepRecord
 	Terminal TerminalOutcome // empty until a non-final terminal is saved
-	Binding  *ResumeBinding
+	Binding  *ResumeBinding  // chain binding of the last committed step
 }
 
 // StepJournal is the durable step log of one logical task.
 type StepJournal interface {
 	Load(ctx context.Context, task TaskKey) (JournalState, error)
+	// BindConfig stores the config binding if none exists; an equal stored binding is a
+	// no-op and a different one returns ErrDrift. It never overwrites.
+	BindConfig(ctx context.Context, task TaskKey, b ConfigBinding) error
 	// Register records the step identity before dispatch. Re-registering the same
 	// identity returns the stored record; a different identity returns ErrDrift.
 	Register(ctx context.Context, task TaskKey, id StepIdentity) (StepRecord, error)

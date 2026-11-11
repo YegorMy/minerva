@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 )
 
 // ExecConfig wires the executor's effects. All fields except ParseCitations and
@@ -74,22 +75,93 @@ func (e *Exec) Run(ctx context.Context, a Arm, task TaskKey, in CaseInput) (Outc
 	if err != nil {
 		return Outcome{}, err
 	}
-	r := &run{e: e, ctx: ctx, a: a, spec: spec, task: task, in: in, recs: js.Steps, binding: js.Binding,
-		table: NewMemHandleTable(task)}
-	for r.committed < len(r.recs) && r.recs[r.committed].Committed {
-		r.committed++
-	}
-	if js.Terminal != "" {
-		for _, rec := range r.recs[:r.committed] {
-			r.chain = chainNext(r.chain, rec)
-		}
-		return r.outcome(js.Terminal), nil
-	}
+	// Begin is pure: it yields the initial state version for the config binding.
 	state, dec, err := a.Begin(in)
 	if err != nil {
 		return Outcome{}, err
 	}
+	if state.Version <= 0 {
+		return Outcome{}, errors.New("arm: state version must be > 0")
+	}
+	r := &run{e: e, ctx: ctx, a: a, spec: spec, task: task, in: in, recs: js.Steps, binding: js.Binding,
+		table: NewMemHandleTable(task)}
+	want := ConfigBinding{SpecDigest: c.SpecDigest, Task: task, StorePin: in.StorePin, StateVersion: state.Version,
+		CaseSHA256: frameHash("arm/case/1", in.CaseID, in.StorePin, in.Question, in.QueryNow)}
+	// 1. The immutable config binding is checked (or durably written) before anything
+	// else. A mismatch is drift and mutates nothing.
+	switch {
+	case js.Config == nil && (len(js.Steps) > 0 || js.Terminal != ""):
+		return r.drift(), nil
+	case js.Config == nil:
+		if err := c.Journal.BindConfig(ctx, task, want); err != nil {
+			if errors.Is(err, ErrDrift) {
+				return r.drift(), nil
+			}
+			return Outcome{}, err
+		}
+	case *js.Config != want:
+		return r.drift(), nil
+	}
+	// 2. The committed prefix must be well-formed, byte-consistent and match the chain
+	// binding before any arm code sees it.
+	for r.committed < len(r.recs) && r.recs[r.committed].Committed {
+		r.committed++
+	}
+	chain := ""
+	for i, rec := range r.recs[:r.committed] {
+		if verifyRecord(i, rec) != nil {
+			return r.drift(), nil
+		}
+		chain = chainNext(chain, rec)
+	}
+	for _, rec := range r.recs[r.committed:] {
+		if rec.Committed {
+			return r.drift(), nil
+		}
+	}
+	if r.committed > 0 {
+		if js.Binding == nil || !js.Binding.Matches(ResumeBinding{SpecDigest: c.SpecDigest, Task: task,
+			StorePin: in.StorePin, LastStepHash: chain, StateVersion: js.Binding.StateVersion}) {
+			return r.drift(), nil
+		}
+	}
+	if js.Terminal != "" {
+		r.chain = chain
+		return r.outcome(js.Terminal), nil
+	}
 	return r.loop(state, dec)
+}
+
+// verifyRecord checks the shape of one committed record and that the stored digests
+// match the bytes that will actually reach the arm.
+func verifyRecord(i int, rec StepRecord) error {
+	id := rec.Identity
+	if !rec.Committed || id.Index != i {
+		return errors.New("arm: record out of place")
+	}
+	switch {
+	case rec.Model != nil && rec.Tool == nil && id.Kind == StepModel:
+		if !json.Valid(rec.Model.Payload) || rec.Model.SHA256 != hexSHA(rec.Model.Payload) ||
+			len(rec.Targets) > 0 || rec.Cursor != nil {
+			return errors.New("arm: model record corrupt")
+		}
+	case rec.Tool != nil && rec.Model == nil && id.Kind == StepTool:
+		t := rec.Tool
+		if !t.Code.Valid() || t.SHA256 != hexSHA(t.Result) || t.DeliveredBytes != len(t.Result) {
+			return errors.New("arm: tool record corrupt")
+		}
+		for _, tg := range rec.Targets {
+			if err := tg.Validate(); err != nil {
+				return err
+			}
+		}
+		if rec.Cursor != nil && rec.Cursor.Handle == "" {
+			return errors.New("arm: cursor grant corrupt")
+		}
+	default:
+		return errors.New("arm: record shape")
+	}
+	return nil
 }
 
 func (r *run) loop(state State, dec Decision) (Outcome, error) {
@@ -109,14 +181,14 @@ func (r *run) loop(state State, dec Decision) (Outcome, error) {
 			}
 		}
 		if err := ValidateDecision(dec, r.spec); err != nil {
-			return r.end(OutcomeProtocolError)
+			return r.endDecision(OutcomeProtocolError)
 		}
 		var obs Observation
 		var out *Outcome
 		var err error
 		switch d := dec.(type) {
 		case Stop:
-			return r.end(OutcomeProtocolError)
+			return r.endDecision(OutcomeProtocolError)
 		case Final:
 			return r.final(d)
 		case ModelRequest:
@@ -178,6 +250,20 @@ func (r *run) end(code TerminalOutcome) (Outcome, error) {
 	return r.outcome(code), nil
 }
 
+// endDecision ends the task because of an ARM decision. Inside the committed prefix a
+// decision that contradicts the journal is replay drift and nothing is persisted.
+func (r *run) endDecision(code TerminalOutcome) (Outcome, error) {
+	if r.idx < r.committed {
+		return r.drift(), nil
+	}
+	return r.end(code)
+}
+
+func (r *run) endpDecision(code TerminalOutcome) (Observation, *Outcome, error) {
+	o, err := r.endDecision(code)
+	return nil, &o, err
+}
+
 func (r *run) endp(code TerminalOutcome) (Observation, *Outcome, error) {
 	o, err := r.end(code)
 	return nil, &o, err
@@ -192,6 +278,9 @@ func (r *run) driftp() (Observation, *Outcome, error) {
 }
 
 func (r *run) final(d Final) (Outcome, error) {
+	if r.idx < r.committed {
+		return r.drift(), nil
+	}
 	if r.models < 1 {
 		return r.end(OutcomeProtocolError)
 	}
@@ -207,8 +296,7 @@ func (r *run) final(d Final) (Outcome, error) {
 		return r.end(OutcomeProtocolError)
 	}
 	o := r.outcome(OutcomeFinal)
-	sum := sha256.Sum256([]byte(r.chain + "|final|" + string(d.Answer)))
-	o.TranscriptSHA256 = hex.EncodeToString(sum[:])
+	o.TranscriptSHA256 = frameHash("arm/final/1", r.chain, string(d.Answer))
 	o.Final = &d
 	return o, nil
 }
@@ -218,16 +306,30 @@ func hexSHA(b []byte) string {
 	return hex.EncodeToString(s[:])
 }
 
+// chainNext folds every replay-significant field of a committed record into the
+// transcript chain: identity, decision payload digest, tool name/args digest, result
+// digest, code, coverage, delivered bytes, store/index identity, the exact ordered
+// issued targets (Span target and PartSHA256 included) and the cursor grant.
 func chainNext(prev string, rec StepRecord) string {
-	h := sha256.New()
-	fmt.Fprintf(h, "%s|%s|%s|", prev, rec.Identity.Kind, rec.Identity.RequestSHA256)
-	switch {
-	case rec.Model != nil:
-		h.Write([]byte(rec.Model.SHA256))
-	case rec.Tool != nil:
-		fmt.Fprintf(h, "%s|%s", rec.Tool.Code, rec.Tool.SHA256)
+	id := rec.Identity
+	parts := []string{prev, strconv.Itoa(id.Index), string(id.Kind), id.Tool, id.RequestSHA256, id.Snapshot}
+	if m := rec.Model; m != nil {
+		parts = append(parts, "model", m.SHA256)
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	if t := rec.Tool; t != nil {
+		parts = append(parts, "tool", string(t.Code), t.SHA256, strconv.FormatBool(t.Covered),
+			strconv.FormatBool(t.Truncated), strconv.Itoa(t.DeliveredBytes), t.StoreIdentity, t.IndexIdentity,
+			strconv.Itoa(len(rec.Targets)))
+		for _, tg := range rec.Targets {
+			parts = append(parts, targetKey(tg))
+		}
+		if c := rec.Cursor; c != nil {
+			parts = append(parts, "cursor", string(c.Handle), c.Raw, string(CursorToken(c.Handle, id.Snapshot, c.Raw)))
+		} else {
+			parts = append(parts, "no-cursor")
+		}
+	}
+	return frameHash("arm/chain/1", parts...)
 }
 
 // register records the step identity; ErrDrift becomes the drift outcome.
@@ -273,7 +375,7 @@ func (r *run) applyCommitted(rec StepRecord) error {
 
 func (r *run) modelStep(d ModelRequest) (Observation, *Outcome, error) {
 	if OrderOK(r.history, Step{Kind: StepModel}, r.spec) != nil {
-		return r.endp(OutcomeProtocolError)
+		return r.endpDecision(OutcomeProtocolError)
 	}
 	b, _ := json.Marshal(struct{ P, I, In, S string }{r.e.cfg.ProfileID, d.Instructions, d.Input, string(d.Schema)})
 	sha := hexSHA(b)
@@ -354,21 +456,21 @@ func (r *run) modelStep(d ModelRequest) (Observation, *Outcome, error) {
 func (r *run) toolStep(d ToolRequest) (Observation, *Outcome, error) {
 	if r.models >= r.spec.Limits.MaxDecisions {
 		// Tool chosen on decision N: executor-only step_limit, nothing executed.
-		return r.endp(OutcomeStepLimit)
+		return r.endpDecision(OutcomeStepLimit)
 	}
 	if OrderOK(r.history, Step{Kind: StepTool, Tool: d.Name}, r.spec) != nil {
-		return r.endp(OutcomeProtocolError)
+		return r.endpDecision(OutcomeProtocolError)
 	}
 	args := d.EffectiveArgs()
 	if f := r.e.cfg.ValidateArgs; f != nil && f(d.Name, args) != nil {
-		return r.endp(OutcomeProtocolError)
+		return r.endpDecision(OutcomeProtocolError)
 	}
 	var fields struct {
 		Handle *string `json:"handle"`
 		Cursor *string `json:"cursor"`
 	}
 	if json.Unmarshal(args, &fields) != nil {
-		return r.endp(OutcomeProtocolError)
+		return r.endpDecision(OutcomeProtocolError)
 	}
 	sha := hexSHA(append([]byte(d.Name+"\x00"), args...))
 	rec, out, err := r.register(StepIdentity{Index: r.idx, Kind: StepTool, Tool: d.Name, RequestSHA256: sha, Snapshot: r.in.StorePin})

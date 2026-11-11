@@ -1,8 +1,6 @@
 package arm
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -33,8 +31,7 @@ func NewMemHandleTable(task TaskKey) *MemHandleTable {
 // CursorToken derives the deterministic opaque cursor for (handle, snapshot, raw), so
 // that it can be re-issued identically after a resume.
 func CursorToken(h Handle, snapshot, raw string) Cursor {
-	sum := sha256.Sum256([]byte(string(h) + "\x00" + snapshot + "\x00" + raw))
-	return Cursor("c-" + hex.EncodeToString(sum[:8]))
+	return Cursor("c-" + frameHash("arm/cursor/1", string(h), snapshot, raw)[:16])
 }
 
 func targetKey(t HandleTarget) string {

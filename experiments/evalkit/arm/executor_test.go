@@ -596,7 +596,7 @@ func TestStaticHappyPath(t *testing.T) {
 	if out.Code != arm.OutcomeFinal || out.Decisions != 1 || out.ToolCalls != 1 || w.Model.Paid != 1 {
 		t.Fatalf("%+v paid=%d", out, w.Model.Paid)
 	}
-	req := w.Model.Requests["c1/static-x/0/s1/a0"]
+	req := w.Model.Requests[arm.AttemptRef{Task: arm.TaskKey{CaseID: "c1", Cell: "static-x"}, Step: 1}.ID()]
 	if !strings.Contains(req.Input, "Q:what?") || !strings.Contains(req.Input, "[h1] aaaa") {
 		t.Errorf("rendered request %q", req.Input)
 	}
@@ -673,5 +673,134 @@ func TestMemHandleTable(t *testing.T) {
 		if fn() {
 			t.Errorf("cursor accepted: %s", name)
 		}
+	}
+}
+
+func TestAttemptIDUnambiguous(t *testing.T) {
+	base := arm.AttemptRef{Task: arm.TaskKey{CaseID: "a", Cell: "b", Replicate: 1}, Step: 2, Ordinal: 3}
+	if base.ID() != base.ID() {
+		t.Fatal("not deterministic")
+	}
+	vary := []arm.AttemptRef{
+		{Task: arm.TaskKey{CaseID: "a/b", Cell: "c"}},
+		{Task: arm.TaskKey{CaseID: "a", Cell: "b/c"}},
+		{Task: arm.TaskKey{CaseID: "a", Cell: "b", Replicate: 2}, Step: 2, Ordinal: 3},
+		{Task: base.Task, Step: 3, Ordinal: 3},
+		{Task: base.Task, Step: 2, Ordinal: 4},
+		{Task: arm.TaskKey{CaseID: "a", Cell: "b", Replicate: 1}, Step: 23},
+		{Task: arm.TaskKey{CaseID: "a", Cell: "b", Replicate: 12}, Step: 3},
+		base,
+	}
+	seen := map[string]int{}
+	for i, v := range vary {
+		if j, dup := seen[v.ID()]; dup {
+			t.Errorf("attempt %d collides with %d", i, j)
+		}
+		seen[v.ID()] = i
+	}
+}
+
+// A wrong-config run never mutates the journal: no terminal is persisted and the
+// original configuration still completes.
+func TestDriftDoesNotMutate(t *testing.T) {
+	s := spec(6, 1, 100, 1000, 100, true)
+	w := newWorld(baseScript(), -1, nil)
+	want := run(t, w, s)
+	before := w.Journal.Records(taskFor(s))
+	for name, a := range map[string]arm.Arm{
+		"stop mid prefix":     &solStopAfterBootstrap{&armtest.ScriptedAgent{ArmSpec: s}},
+		"final in prefix":     &badArm{spec: s, decs: []arm.Decision{arm.ToolRequest{Name: "pack"}, arm.Final{Answer: []byte("x")}}},
+		"invalid in prefix":   &badArm{spec: s, decs: []arm.Decision{arm.ToolRequest{Name: "pack"}, arm.ToolRequest{Name: "shell"}}},
+		"order break in step": &badArm{spec: s, decs: []arm.Decision{arm.ToolRequest{Name: "pack"}, arm.ToolRequest{Name: "search"}}},
+	} {
+		// Same digest: only the replay contradiction can reveal the wrong arm.
+		out, err := w.Executor("digest-1").Run(ctx, a, taskFor(s), input())
+		if err != nil || out.Code != arm.OutcomeDrift {
+			t.Errorf("%s: %v %v", name, out.Code, err)
+		}
+	}
+	js, _ := w.Journal.Load(ctx, taskFor(s))
+	if js.Terminal != "" || len(js.Steps) != len(before) {
+		t.Errorf("journal mutated: terminal=%q", js.Terminal)
+	}
+	if again := run(t, w, s); again.Code != arm.OutcomeFinal || again.TranscriptSHA256 != want.TranscriptSHA256 {
+		t.Errorf("original rerun damaged: %+v", again)
+	}
+}
+
+func TestReplayRejectsTamperedRecords(t *testing.T) {
+	s := spec(6, 1, 100, 1000, 100, true)
+	raw := func(call arm.ToolCall) arm.ToolResult {
+		r := defaultTools(call)
+		if call.Name == "pack" {
+			r.NextCursor = "raw1"
+		}
+		return r
+	}
+	cases := map[string]func(recs []arm.StepRecord){
+		"tool result bytes": func(r []arm.StepRecord) { r[0].Tool.Result[0] = 'X' },
+		"tool code":         func(r []arm.StepRecord) { r[0].Tool.Code = arm.ToolTruncated },
+		"covered flag":      func(r []arm.StepRecord) { r[0].Tool.Covered = !r[0].Tool.Covered },
+		"store identity":    func(r []arm.StepRecord) { r[0].Tool.IndexIdentity = "other" },
+		"part sha":          func(r []arm.StepRecord) { r[0].Targets[0].Span.PartSHA256 = strings.Repeat("cd", 32) },
+		"cursor raw":        func(r []arm.StepRecord) { r[0].Cursor.Raw = "raw2" },
+		"model payload and sha": func(r []arm.StepRecord) {
+			r[1].Model.Payload = []byte(`{"op":"final","answer":"z"}`)
+			r[1].Model.SHA256 = "x"
+		},
+	}
+	for name, mutate := range cases {
+		w := armtest.NewWorld(baseScript(), -1, store, raw, nil)
+		if out := run(t, w, s); out.Code != arm.OutcomeFinal {
+			t.Fatalf("%s: setup %s", name, out.Code)
+		}
+		mutate(w.Journal.Records(taskFor(s)))
+		if out := run(t, w, s); out.Code != arm.OutcomeDrift {
+			t.Errorf("%s: tampered journal accepted: %s", name, out.Code)
+		}
+	}
+}
+
+// Pinned policy: a truncated result never carries a cursor (no paging contract yet).
+func TestNextCursorDroppedWhenTruncated(t *testing.T) {
+	cases := map[string]func(arm.ToolCall) arm.ToolResult{
+		"cut by cap": func(arm.ToolCall) arm.ToolResult {
+			r := okRes(item(1, "aaaa"), item(2, "aaaa"), item(3, "aaaa"))
+			r.NextCursor = "raw"
+			return r
+		},
+		"dispatcher reports truncated": func(arm.ToolCall) arm.ToolResult {
+			r := okRes(item(1, "aaaa"))
+			r.Code, r.NextCursor = arm.ToolTruncated, "raw"
+			return r
+		},
+	}
+	for name, h := range cases {
+		s := spec(6, 0, 25, 1000, 25, true)
+		w := armtest.NewWorld(map[int][]arm.CallResult{1: {finalP()}}, -1, store, h, nil)
+		run(t, w, s)
+		rec := w.Journal.Records(taskFor(s))[0]
+		if rec.Cursor != nil || strings.Contains(string(rec.Tool.Result), "next_cursor") || rec.Tool.Code != arm.ToolTruncated {
+			t.Errorf("%s: cursor must not be issued on truncation: %+v", name, rec.Tool)
+		}
+	}
+}
+
+func TestMissingConfigBindingWithStateIsDrift(t *testing.T) {
+	s := spec(6, 1, 100, 1000, 100, true)
+	w := newWorld(baseScript(), -1, nil)
+	run(t, w, s)
+	other := spec(6, 1, 100, 1000, 100, true)
+	other.ID = "agent-y"
+	in := input()
+	// A task with steps but no config binding cannot be adopted: simulate by a fresh
+	// journal key that was registered without BindConfig.
+	k := arm.TaskKey{CaseID: "c1", Cell: "agent-y"}
+	if _, err := w.Journal.Register(ctx, k, arm.StepIdentity{Index: 0, Kind: arm.StepTool, Tool: "pack", RequestSHA256: "x", Snapshot: store}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := w.Executor("digest-1").Run(ctx, &armtest.ScriptedAgent{ArmSpec: other}, k, in)
+	if err != nil || out.Code != arm.OutcomeDrift {
+		t.Errorf("unbound task with steps: %v %v", out.Code, err)
 	}
 }

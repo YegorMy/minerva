@@ -1,7 +1,9 @@
-# evalkit/arm: Arm seam (types-only checkpoint)
+# evalkit/arm: Arm seam, executor and static arm (fakes only)
 
-Status: design checkpoint for review by Sol. Types and cheap validators only. No executor,
-no I/O, no model or tool calls, no storage schema. Nothing outside this directory changes.
+Status: the seam types, validators, an executor over narrow effect interfaces, a generic
+static arm and an in-memory handle table, tested with fakes (`armtest`). No rundb/attempt
+wiring, no real model or tool calls, no storage schema, no real agent prompts. Nothing
+outside this directory changes.
 
 ## Purpose
 
@@ -106,14 +108,16 @@ FULL canonical `ArmSpec` (id, version, kind, tools with schemas, bootstrap, ever
 |---|---|
 | `arm.go` | `ArmID`, `Kind`, `ToolSpec`, `Limits`, `ArmSpec`, `CaseInput`, `State`, `Decision` sum, `OrderOK`, `TaskKey`, `ResumeBinding`, `Observation` sum, `Arm` |
 | `outcome.go` | `TerminalOutcome`, `ToolCode` and validity checks |
-| `exec.go` | `Handle`, `Cursor`, `HandleTarget`, `HandleTable`, `Outcome`, `Executor` signatures (no implementation) |
+| `exec.go` | `Handle`, `Cursor`, `HandleTarget`, `HandleTable`, `Outcome`, `Executor` |
 
-## Left out of this checkpoint
+## Left out
 
-Storage tables and migrations; fake static+agent loop; final-envelope adapter and
-citation map; tool dispatcher; admission/reserve types (belong to the evalkit base);
-retry whitelist as code; truncation algorithm; prompt/schema texts; concrete arms;
-`ModelObservation`/`ToolObservation` hash verification (SHA fields are carried, not checked).
+rundb/attempt/SQL adapters for `StepJournal`, `Admission`, `ModelCaller`; the real G3 pack
+tool and LME dispatcher; real agent prompts and schemas; concrete paging; compiling
+`ArgsSchema` with `runner.CompileSchema` (mandatory in the real seal; the executor only
+takes a `ValidateArgs` hook, nil is allowed in the fake harness); `MaxModelInputBytes`
+checked before admission and full `runner.Usage` settlement (both required in the next
+wiring checkpoint).
 
 ## Sol review c4f3ba4 resolutions
 
@@ -135,3 +139,19 @@ retry whitelist as code; truncation algorithm; prompt/schema texts; concrete arm
 
 Not resolved here: compiling `ArgsSchema` with `runner.CompileSchema` at seal needs the
 `runner` import, so it is left to the executor/seal code (this package stays free of it).
+
+## Executor slice (e02c639) and Sol review e02c639 resolutions
+
+Files added: `effects.go` (narrow effect interfaces), `executor.go`, `static.go`,
+`handles.go` (`MemHandleTable`), `citation.go`, `ids.go`, `armtest/` (fakes, scripted agent).
+
+| Item | Change |
+|---|---|
+| R1 | A durable `ConfigBinding` (spec digest, task key, store pin, case SHA, initial state version) is bound via `StepJournal.BindConfig` BEFORE any registration, admission or call, and is checked first on every run, resume and terminal fast path. Any mismatch, or a task with steps/terminal but no binding, returns `drift` with no journal mutation (no `SaveTerminal`). The committed prefix is then verified and its chain matched against the stored `ResumeBinding` before any arm code sees it. A decision that contradicts a committed step (Stop, Final, invalid decision, order/limit break inside the prefix) is replay drift, never a persisted terminal (`endDecision`). Tests: `TestSolChangedSpecCannotPoisonCommittedTask`, `TestSolChangedSpecBeforeFirstCommit`, `TestDriftDoesNotMutate`, `TestMissingConfigBindingWithStateIsDrift`. |
+| R2 | `verifyRecord` checks shape and bytes against digests (model payload, tool result, delivered bytes, targets, cursor grant) before `Advance` or handle/cursor issuance. `chainNext` binds identity, payload digest, tool name/args digest, result digest, code, covered/truncated, delivered bytes, store/index identity, exact ordered targets (Span target and `PartSHA256` included) and the cursor grant. Tests: `TestSolReplayChecksPayloadDigest`, `TestSolReplayBindsExactTargets`, `TestReplayRejectsTamperedRecords`. |
+| R3 | `AttemptRef.ID`, cursor tokens, the chain and the case digest use `frameHash`, a length-framed, domain-separated tuple hash. Tests: `TestSolAttemptIDsSeparateTasks`, `TestAttemptIDUnambiguous`. |
+| D1 | Accepted: bootstrap `route_failed` ends `failed`, `refused` ends `tool_refused`. |
+| D2 | Accepted after R1: `budget_blocked` is terminal for the sealed run; changing budget or spec is drift, not permission to continue. |
+| D3 | The `[hN] text\n` rendering is a versioned rendering policy; the cap includes headers, newlines and the cursor line. `handle` and `cursor` are reserved top-level tool argument fields. Schema validation (`CompileSchema` and `ValidateArgs`) is mandatory in the real seal. |
+| NextCursor | Pinned: on any truncation (cut by caps, or dispatcher code `truncated`) no cursor is issued and none is rendered; paging is out of scope until a paging contract exists. Test: `TestNextCursorDroppedWhenTruncated`. |
+| Fakes | `MemJournal.Records` returns live nested pointers on purpose so tests can corrupt the journal; it is documented as such. |
