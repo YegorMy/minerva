@@ -249,11 +249,15 @@ func (b *Bridge) classify(res runner.Result, runErr error) rundb.FinishIn {
 	case res.Status == runner.StatusUnknown:
 		in.Status = string(rundb.StateUnknown)
 	case res.Status == runner.StatusCancelled:
-		in.Status = rundb.StatusCancelled
 		if res.Usage.ProviderRequests != nil && *res.Usage.ProviderRequests == 0 {
-			in.CostKnown = true // never dispatched
-		} else {
-			priced()
+			in.Status, in.CostKnown = rundb.StatusCancelled, true // never dispatched: the reserve is released
+			break
+		}
+		// Cancelled after dispatch (rundb's cancelled status ignores cost): priced failure, else unknown.
+		priced()
+		in.Status = string(rundb.StateFailed)
+		if !in.CostKnown {
+			in.Status = string(rundb.StateUnknown)
 		}
 	case isProtocolError(res.ErrorCode):
 		priced()
@@ -285,8 +289,8 @@ func resultOf(a rundb.AttemptRow) (arm.CallResult, error) {
 		r.Status = arm.CallUnknown
 	case string(rundb.StateProtocolError):
 		r.Status = arm.CallSchemaInvalid
-	case string(rundb.StateFailed):
-		r.Status = arm.CallRefused // failed, not retried
+	case string(rundb.StateFailed), rundb.StatusCancelled:
+		r.Status = arm.CallRefused // failed or cancelled, not retried
 		if a.ErrorCode == string(runner.CodeTransport) {
 			r.Status = arm.CallFailedTransport
 		}
