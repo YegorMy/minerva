@@ -6,6 +6,7 @@ import (
 	"os"
 	"sync"
 
+	"aluna/minerva/experiments/evalkit/attempt"
 	"aluna/minerva/experiments/g3/ident"
 	"aluna/minerva/experiments/g3/rundb"
 	"aluna/minerva/runner"
@@ -297,7 +298,7 @@ func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o
 	if o.Concurrency > 0 && o.Concurrency < conc {
 		conc = o.Concurrency
 	}
-	ex := &executor{d: d, cap: &capture{Backend: b}, o: o, st: st}
+	ex := &executor{d: d, cap: &attempt.CaptureBackend{Backend: b, MaxOutputBytes: MaxOutputBytes}, o: o, st: st}
 	ch := make(chan work)
 	var wg sync.WaitGroup
 	for i := 0; i < conc; i++ {

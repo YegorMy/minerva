@@ -1,4 +1,4 @@
-// Package rundb is the durable execution store of one G3 run: a separate SQLite run.db with
+// Package rundb is the durable execution store of one experimental run: a separate SQLite run.db with
 // run, task, attempt and ledger tables. It carries the claim_seq fence, attempt policy,
 // admission against a stage cap and a calls cap, unknown-outcome reserves and the allocation
 // lifecycle (open -> closed). It never contacts a model and never imports retrieval, answer
@@ -10,7 +10,7 @@ import (
 	"errors"
 	"time"
 
-	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/runner"
 )
 
@@ -182,3 +182,6 @@ type Allocation struct {
 	Binding      ExecBinding
 	Funding      Funding
 }
+
+// Funding defaults and g3-allocation domains are retained legacy compatibility policy.
+// New benchmark funding policies require their own sealed contract.

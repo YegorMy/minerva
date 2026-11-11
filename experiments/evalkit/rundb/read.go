@@ -3,7 +3,7 @@ package rundb
 import (
 	"database/sql"
 
-	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/evalkit/ident"
 )
 
 // AttemptCost is what the ledger knows about the money of one attempt.
