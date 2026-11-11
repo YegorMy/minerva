@@ -152,7 +152,7 @@ func (t packTool) Dispatch(ctx context.Context, call arm.ToolCall) (arm.ToolResu
 	defer svc.Close()
 	candidates, err := retrieve.Retrieve(ctx, svc, t.policy, t.c.Binding, t.c.Index, t.key, question.Question{ID: question.OpaqueID(t.c.Question.CaseID), Query: t.c.Question.Question})
 	if err != nil {
-		return res, nil
+		return res, err
 	}
 	pc, err := retrieve.Pack(t.policy, candidates)
 	if err != nil {

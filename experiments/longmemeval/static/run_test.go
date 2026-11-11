@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"aluna/minerva/embed"
 	"aluna/minerva/experiments/evalkit/arm"
 	"aluna/minerva/experiments/evalkit/arm/armdb"
 	"aluna/minerva/experiments/evalkit/ident"
@@ -287,5 +288,42 @@ func TestOversizeRefusesBeforeReserveAndEmptyPackHasNoInventedCitation(t *testin
 				}
 			}
 		})
+	}
+}
+
+// A busy local embedding service is retryable infrastructure, not a permanent score.
+type onceUnavailable struct {
+	embed.Embedder
+	failed bool
+}
+
+func (e *onceUnavailable) Embed(ctx context.Context, kind string, texts []string) ([][]float32, model.Usage, error) {
+	if kind == embed.KindQuery && !e.failed {
+		e.failed = true
+		return nil, model.Usage{}, errors.New("synthetic busy embedder")
+	}
+	return e.Embedder.Embed(ctx, kind, texts)
+}
+func TestRetrievalFailureResumesWithoutLosingTheCase(t *testing.T) {
+	cases := fixtureCases(t, 1)[Raw]
+	cases[0].Binding.Embedder = &onceUnavailable{Embedder: cases[0].Binding.Embedder}
+	db := openRun(t, t.TempDir())
+	be := &fakeAnswer{t: t}
+	cfg := bridgeConfig(t, db, Raw, be, 1000)
+	parents, err := RunCell(testCtx, cfg, Raw, 16384, cases)
+	if err == nil || len(parents) != 1 || len(be.requests) != 0 {
+		t.Fatalf("retrieval failure became terminal: err=%v parents=%d calls=%d", err, len(parents), len(be.requests))
+	}
+	rows, err := armdb.Export(db, Raw)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("failed retrieval finalized: %+v %v", rows, err)
+	}
+	if _, err = RunCell(testCtx, cfg, Raw, 16384, cases); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = armdb.Export(db, Raw)
+	calls, cerr := db.Calls(Raw)
+	if err != nil || cerr != nil || len(rows) != 1 || rows[0].Outcome != arm.OutcomeFinal || len(be.requests) != 1 || calls != 1 {
+		t.Fatalf("recovery: %+v calls=%d backend=%d err=%v", rows, calls, len(be.requests), err)
 	}
 }
