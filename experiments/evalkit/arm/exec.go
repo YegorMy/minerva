@@ -1,25 +1,60 @@
 package arm
 
-import "context"
+import (
+	"context"
+	"errors"
 
-// Handle is an opaque per-case token standing for one issued MemoryRef at an exact
-// revision. It is meaningful only within the case that issued it.
+	"aluna/minerva/model"
+)
+
+// Handle is an opaque token ("h1", "h2", ...) for one HandleTarget, issued in committed
+// delivery order within one logical task. Equal strings in different tables are unrelated.
 type Handle string
 
 // Cursor is an opaque paging token bound to one Handle and snapshot.
 type Cursor string
 
-// HandleTable maps handles to product references. It is owned by the executor side and
-// scoped to one case; arms never see the underlying references.
+// HandleTarget is the executor-side meaning of a Handle: exactly one of a memory
+// reference (kind, id, exact revision) or a source span (event, revision, part, start,
+// end, part SHA). It reuses the model types; arms and models never see it.
+type HandleTarget struct {
+	Memory *model.MemoryRef `json:"memory,omitempty"`
+	Span   *model.SpanRef   `json:"span,omitempty"`
+}
+
+// Validate requires exactly one well-formed target.
+func (t HandleTarget) Validate() error {
+	switch {
+	case t.Memory != nil && t.Span != nil:
+		return errors.New("arm: handle target has both memory and span")
+	case t.Memory != nil:
+		return t.Memory.Validate()
+	case t.Span != nil:
+		return t.Span.ValidateShape()
+	}
+	return errors.New("arm: handle target is empty")
+}
+
+// HandleTable maps handles to product targets. One table belongs to one logical task
+// (TaskKey) and its pinned store/index snapshot; a case-wide table is not allowed.
+//
+// Issue is called only for material in a COMMITTED delivered tool result, in the same
+// commit as the result. A candidate dropped by packing gets no handle and therefore no
+// drill-down or citation right. One exact target reuses its handle. Issuance order and
+// content survive resume.
 type HandleTable interface {
-	// Issue returns the handle for ref at revision, creating it on first delivery.
-	Issue(ref, revision string) Handle
-	// Resolve returns the reference and revision, or ok=false for a foreign, stale or
-	// unknown handle (which the executor reports as ToolRefused).
-	Resolve(h Handle) (ref, revision string, ok bool)
-	// BindCursor ties a paging cursor to a handle and snapshot; CheckCursor verifies it.
-	BindCursor(h Handle, snapshot, raw string) Cursor
-	CheckCursor(h Handle, snapshot string, c Cursor) bool
+	// Issue returns the handle for target, creating the next sequential one on first
+	// committed delivery.
+	Issue(target HandleTarget) (Handle, error)
+	// Resolve returns the target, or ok=false for a foreign, stale, undelivered or
+	// unknown handle (the executor reports it as ToolRefused).
+	Resolve(h Handle) (target HandleTarget, ok bool)
+	// IssueCursor wraps a product cursor from the dispatcher into an opaque Cursor
+	// bound to handle and snapshot.
+	IssueCursor(h Handle, snapshot, raw string) Cursor
+	// ResolveCursor verifies the binding and returns the raw product cursor for the
+	// dispatcher; ok=false on any mismatch.
+	ResolveCursor(h Handle, snapshot string, c Cursor) (raw string, ok bool)
 }
 
 // Outcome is the executor's result for one parent logical task.
@@ -34,8 +69,10 @@ type Outcome struct {
 }
 
 // Executor drives an Arm over one case. Implementations own model and tool effects,
-// admission before every paid attempt, retries, unknown handling, fencing, journal
-// and limit enforcement. This checkpoint defines the signature only.
+// admission before every paid attempt, retries, unknown handling, fencing, journal,
+// order and limit enforcement (including step_limit), and the request fingerprint
+// (computed only by the executor from the actual assembled request and pinned profile).
+// This checkpoint defines the signature only.
 type Executor interface {
 	Run(ctx context.Context, a Arm, in CaseInput) (Outcome, error)
 }

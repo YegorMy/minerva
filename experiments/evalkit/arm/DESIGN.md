@@ -56,8 +56,9 @@ Budget and admission
   fingerprint and the grown input/history size. Technical retry is an attempt.
 - The per-cell loop reserve is an allocation ceiling only; the same spend is never
   counted both as loop reserve and as the sum of charged attempts.
-- N (`Limits.MaxDecisions`) counts model decisions including the final. If the model
-  picks a tool on turn N the outcome is `step_limit`; that tool is not executed and no
+- N (`Limits.MaxDecisions`) counts logical ModelRequests, including the one that returns
+  final; a local `Final` costs no extra turn; a retry is a new attempt of the same turn.
+  If the model picks a tool on turn N the executor (only) ends with `step_limit`; that tool is not executed and no
   free extra final call is made. A "N tools + final" variant would be a different pin.
 - Technical retries per decision have a separate ceiling (`MaxTechnicalRetriesPerDecision`).
 - Byte caps cover ALL delivered retrieval material: bootstrap, recall, evidence, raw
@@ -94,16 +95,17 @@ Blindness
 
 Frozen G3 identities are not touched: `CellKey`, `CalCells`, `AnswerPlan`,
 `AttemptPolicy`, `BudgetPin`, rundb `specDoc` and judge CellName strings. New arms get new
-names, a new sealed registry and a new manifest version. `ArmSpec.Identity` is the
-canonical bytes the cell identity hashes; this package never hashes it.
+names, a new sealed registry and a new manifest version. The evalkit base hashes the
+FULL canonical `ArmSpec` (id, version, kind, tools with schemas, bootstrap, every limit,
+`PolicyConfig`); `PolicyConfig` is only part of that. This package never hashes.
 
 ## Contents
 
 | File | Content |
 |---|---|
-| `arm.go` | `ArmID`, `Kind`, `ToolSpec`, `Limits`, `ArmSpec`, `CaseInput`, `State`, `Usage`, `Decision` sum, `Observation` sum, `Arm` |
+| `arm.go` | `ArmID`, `Kind`, `ToolSpec`, `Limits`, `ArmSpec`, `CaseInput`, `State`, `Decision` sum, `OrderOK`, `TaskKey`, `ResumeBinding`, `Observation` sum, `Arm` |
 | `outcome.go` | `TerminalOutcome`, `ToolCode` and validity checks |
-| `exec.go` | `Handle`, `HandleTable`, `Outcome`, `Executor` signatures (no implementation) |
+| `exec.go` | `Handle`, `Cursor`, `HandleTarget`, `HandleTable`, `Outcome`, `Executor` signatures (no implementation) |
 
 ## Left out of this checkpoint
 
@@ -112,27 +114,23 @@ citation map; tool dispatcher; admission/reserve types (belong to the evalkit ba
 retry whitelist as code; truncation algorithm; prompt/schema texts; concrete arms;
 `ModelObservation`/`ToolObservation` hash verification (SHA fields are carried, not checked).
 
-## Open questions for Sol
+## Sol review c4f3ba4 resolutions
 
-1. `ModelRequest` and `Usage` are minimal mirrors, not `runner.Request`/`runner.Usage`
-   (the package stays import-free). Import `runner` instead, or keep the mirror and map
-   in the executor? The mirror omits `AttemptID`, `TaskID`, `Labels` and `Limits`
-   (executor-owned).
-2. Request fingerprint: computed by the executor from `ModelRequest` + pinned profile
-   (assumed), not visible to the arm. Agreed?
-3. `MaxDeliveredBytes` is per case and includes bootstrap. Should bootstrap have its own
-   sub-cap so the agent arms' remaining budget is equal by construction?
-4. Handle derivation: per-case table with sequential `h1,h2,...` in delivery order, or
-   HMAC of (case pin, MemoryRef, revision)? Sequential is replay-friendly but order-
-   dependent; the choice changes transcript bytes and hence cell identity.
-5. `Stop` from an arm: draft allows only `step_limit` and `protocol_error`; executor-only
-   outcomes (`budget_blocked`, `failed`, `unknown`, `tool_refused`, `drift`) are rejected
-   by `ValidateDecision`. Is `step_limit` arm- or executor-detected (the executor knows N;
-   the arm may not count)? Draft leans executor, with arm-emitted as a fallback.
-6. Should `State.Version` be an arm-schema version only, or also bind `ArmSpec` identity so
-   a resumed run with a changed arm refuses to `Advance`?
-7. `Final.Cited` are handles; validation that each was actually delivered, and disclosure
-   to the evaluator via `HandleTable`, is executor-side. Agreed?
-8. `ToolSpec.ArgsSchema` uses the Runner JSON Schema subset. Acceptable?
-9. `Cursor` is a distinct opaque type from `Handle`; `HandleTable` binds it to handle +
-   snapshot. Should the table own cursor issuance (as drafted) or the dispatcher?
+| Item | Change |
+|---|---|
+| R1 | `HandleTarget` is exactly one of `model.MemoryRef` or `model.SpanRef` (existing types, no copy). `HandleTable` is scoped to the logical task (`TaskKey`: case, cell, replicate) and its snapshot; `Issue` only for material in a committed delivered result (a candidate dropped by packing gets no right, and issuance commits with the result). `IssueCursor`/`ResolveCursor` return the raw product cursor to the dispatcher with an ok flag. `CheckCursor` removed. |
+| R2 | `step_limit` is executor-only: `ArmEmittable` is now `protocol_error` only. `Limits.MaxBootstrapBytes` (>= 0, 0 is not unlimited, <= per-result and total caps, counted in the total). `ArmSpec.Bootstrap` is a separate, non-model-visible tool; a bootstrap cap requires a bootstrap tool and vice versa. Order pinned: at most one bootstrap tool, then model, then [one tool, model]...; `OrderOK(history, next, spec)` rejects tool->tool, a late bootstrap, an unknown tool and a ModelRequest beyond N, before effects. The tool on turn N passes `OrderOK` and the executor turns it into `step_limit` without executing it. |
+| R3 | `ArmSpec.Identity` renamed `PolicyConfig` and documented as part of the spec, not a trusted identity. `State.Version` is the state schema version only. `ResumeBinding{SpecDigest, Task, StorePin, LastStepHash, StateVersion}.Matches` is the pure equality check; the digest over the full canonical spec is computed in the evalkit base. |
+| R4 | `ToolUnavailable` ("unavailable") added: valid handle with unavailable support, distinct from `no_hit`, `refused`, `route_failed`. |
+| Q1 | Narrow `ModelRequest` kept; executor maps it to `runner.Request`. Lossy `Usage` removed from `ModelObservation`; executor stores full `runner.Usage`. No `runner` import. |
+| Q2 | Executor alone computes the fingerprint (documented on `Executor`). |
+| Q3 | Bootstrap sub-cap, same upper B0 for the two agent arms; no refund or padding to equalise remainders. |
+| Q4 | Sequential `h1, h2, ...` by first committed delivery per task; same target reuses its handle; survives resume; policy is part of cell identity (documented on `Handle`/`HandleTable`). |
+| Q5 | Executor-only, see R2. |
+| Q6 | See R3. |
+| Q7 | Source of truth is the parsed `Answer`; `Cited` is an optional cache that must match it; the shared final adapter checks delivered handles (documented on `Final`). |
+| Q8 | Existing Runner JSON Schema subset; `ValidateDecision` documented as structural only; `ToolRequest.EffectiveArgs()` makes empty args `{}` so schema validation is never bypassed; invalid command is a protocol/refusal outcome, not a technical retry. `ArmSpec.Validate` requires valid JSON `ArgsSchema`. |
+| Q9 | Table owns opaque cursor issuance/unwrap; dispatcher owns product cursor contents (`ResolveCursor`). |
+
+Not resolved here: compiling `ArgsSchema` with `runner.CompileSchema` at seal needs the
+`runner` import, so it is left to the executor/seal code (this package stays free of it).

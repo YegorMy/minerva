@@ -26,11 +26,11 @@ func (o TerminalOutcome) Valid() bool {
 	return false
 }
 
-// ArmEmittable reports whether an arm may return o in a Stop. Effects-derived outcomes
-// (budget, failure, unknown, drift, refusal) are executor-only; OutcomeFinal is
-// produced by Final, not Stop.
+// ArmEmittable reports whether an arm may return o in a Stop: only protocol_error.
+// step_limit, budget, failure, unknown, drift and refusal are executor-only decisions;
+// OutcomeFinal is produced by Final, not Stop.
 func (o TerminalOutcome) ArmEmittable() bool {
-	return o == OutcomeStepLimit || o == OutcomeProtocolError
+	return o == OutcomeProtocolError
 }
 
 // ToolCode is the typed status of a tool result.
@@ -43,12 +43,16 @@ const (
 	ToolTruncated   ToolCode = "truncated"
 	ToolRefused     ToolCode = "refused"
 	ToolRouteFailed ToolCode = "route_failed"
+	// ToolUnavailable: a correctly issued handle whose support is unavailable. Distinct
+	// from no_hit (search found nothing), refused (forbidden or unknown handle) and
+	// route_failed (the route itself failed).
+	ToolUnavailable ToolCode = "unavailable"
 )
 
 // Valid reports whether c is a known code.
 func (c ToolCode) Valid() bool {
 	switch c {
-	case ToolOK, ToolNoHit, ToolTruncated, ToolRefused, ToolRouteFailed:
+	case ToolOK, ToolNoHit, ToolTruncated, ToolRefused, ToolRouteFailed, ToolUnavailable:
 		return true
 	}
 	return false

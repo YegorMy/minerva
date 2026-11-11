@@ -43,9 +43,13 @@ type Limits struct {
 	MaxTechnicalRetriesPerDecision int `json:"max_technical_retries_per_decision"`
 	// MaxToolResultBytes bounds one delivered tool result.
 	MaxToolResultBytes int `json:"max_tool_result_bytes"`
-	// MaxDeliveredBytes bounds all delivered retrieval material per case, bootstrap and
-	// repeated or paged portions included.
+	// MaxDeliveredBytes bounds all delivered retrieval material per logical task,
+	// bootstrap and repeated or paged portions included.
 	MaxDeliveredBytes int `json:"max_delivered_bytes"`
+	// MaxBootstrapBytes is the sub-cap for the single bootstrap result. It counts toward
+	// MaxDeliveredBytes. Zero means no bootstrap bytes may be delivered, not unlimited.
+	// Agent arms of one comparison share the same value; delivered bytes may differ.
+	MaxBootstrapBytes int `json:"max_bootstrap_bytes"`
 }
 
 // Validate checks internal consistency of the limits.
@@ -55,10 +59,14 @@ func (l Limits) Validate() error {
 		return errors.New("arm: MaxDecisions must be >= 1")
 	case l.MaxTechnicalRetriesPerDecision < 0:
 		return errors.New("arm: MaxTechnicalRetriesPerDecision must be >= 0")
-	case l.MaxToolResultBytes < 0 || l.MaxDeliveredBytes < 0:
+	case l.MaxToolResultBytes < 0 || l.MaxDeliveredBytes < 0 || l.MaxBootstrapBytes < 0:
 		return errors.New("arm: byte limits must be >= 0")
 	case l.MaxToolResultBytes > l.MaxDeliveredBytes:
 		return errors.New("arm: MaxToolResultBytes exceeds MaxDeliveredBytes")
+	case l.MaxBootstrapBytes > l.MaxDeliveredBytes:
+		return errors.New("arm: MaxBootstrapBytes exceeds MaxDeliveredBytes")
+	case l.MaxBootstrapBytes > l.MaxToolResultBytes:
+		return errors.New("arm: MaxBootstrapBytes exceeds MaxToolResultBytes")
 	}
 	return nil
 }
@@ -68,12 +76,18 @@ type ArmSpec struct {
 	ID      ArmID  `json:"id"`
 	Version string `json:"version"`
 	Kind    Kind   `json:"kind"`
-	// Tools is the closed tool catalog.
-	Tools  []ToolSpec `json:"tools"`
-	Limits Limits     `json:"limits"`
-	// Identity is the canonical bytes cell identity hashes (prompt, schema, rendering,
-	// retrieval and step policies). This package never hashes it.
-	Identity []byte `json:"identity"`
+	// Tools is the closed catalog of tools the MODEL may choose. It never contains the
+	// bootstrap tool.
+	Tools []ToolSpec `json:"tools"`
+	// Bootstrap is the optional single executor-scheduled first ToolRequest (static
+	// composite retrieve+pack is allowed). It is not offered to the model.
+	Bootstrap *ToolSpec `json:"bootstrap,omitempty"`
+	Limits    Limits    `json:"limits"`
+	// PolicyConfig is canonical bytes for prompt, schema, rendering, retrieval and step
+	// policy. It is only PART of the spec semantics, not a trusted identity: the evalkit
+	// base hashes the whole canonical spec (ID, Version, Kind, Tools with ArgsSchema,
+	// Bootstrap, every limit, PolicyConfig). This package never hashes anything.
+	PolicyConfig []byte `json:"policy_config"`
 }
 
 // Validate checks structural invariants of the spec.
@@ -90,15 +104,34 @@ func (s ArmSpec) Validate() error {
 	if s.Kind == KindStatic && s.Limits.MaxDecisions != 1 {
 		return errors.New("arm: static arm must have MaxDecisions == 1")
 	}
-	if len(s.Identity) == 0 {
-		return errors.New("arm: spec needs Identity bytes")
+	if len(s.PolicyConfig) == 0 {
+		return errors.New("arm: spec needs PolicyConfig bytes")
 	}
 	seen := map[string]bool{}
-	for _, t := range s.Tools {
+	check := func(t ToolSpec) error {
 		if t.Name == "" || seen[t.Name] {
 			return fmt.Errorf("arm: empty or duplicate tool name %q", t.Name)
 		}
+		if !json.Valid(t.ArgsSchema) {
+			return fmt.Errorf("arm: tool %q needs a valid JSON ArgsSchema", t.Name)
+		}
 		seen[t.Name] = true
+		return nil
+	}
+	for _, t := range s.Tools {
+		if err := check(t); err != nil {
+			return err
+		}
+	}
+	if s.Bootstrap != nil {
+		if err := check(*s.Bootstrap); err != nil {
+			return err
+		}
+		if s.Limits.MaxBootstrapBytes == 0 {
+			return errors.New("arm: bootstrap tool needs MaxBootstrapBytes > 0")
+		}
+	} else if s.Limits.MaxBootstrapBytes != 0 {
+		return errors.New("arm: MaxBootstrapBytes set without a bootstrap tool")
 	}
 	return nil
 }
@@ -113,6 +146,98 @@ func (s ArmSpec) HasTool(name string) bool {
 	return false
 }
 
+func (s ArmSpec) isBootstrap(name string) bool {
+	return s.Bootstrap != nil && s.Bootstrap.Name == name
+}
+
+// StepKind is a kind of executed step in a task history.
+type StepKind string
+
+// Step kinds.
+const (
+	StepModel StepKind = "model"
+	StepTool  StepKind = "tool"
+)
+
+// Step is one executed or proposed step; Tool is set for StepTool.
+type Step struct {
+	Kind StepKind
+	Tool string
+}
+
+// OrderOK checks the allowed order BEFORE any effect: at most one bootstrap ToolRequest
+// first, then ModelRequest; after each accepted model tool-decision at most one
+// ToolRequest, then the next ModelRequest. Tool-to-tool chains are impossible, the
+// bootstrap tool is allowed only as step 0 and the model catalog excludes it, and the
+// number of ModelRequests never exceeds MaxDecisions. The executor, not the arm,
+// decides step_limit; OrderOK returns a plain error and no outcome.
+func OrderOK(history []Step, next Step, spec ArmSpec) error {
+	var last Step
+	models := 0
+	for _, h := range history {
+		if h.Kind == StepModel {
+			models++
+		}
+		last = h
+	}
+	switch next.Kind {
+	case StepModel:
+		if models >= spec.Limits.MaxDecisions {
+			return errors.New("arm: model decision beyond MaxDecisions")
+		}
+	case StepTool:
+		if len(history) == 0 {
+			if !spec.isBootstrap(next.Tool) {
+				return errors.New("arm: first step must be the bootstrap tool or a model request")
+			}
+			return nil
+		}
+		if last.Kind == StepTool {
+			return errors.New("arm: tool after tool is not allowed")
+		}
+		if spec.isBootstrap(next.Tool) {
+			return errors.New("arm: bootstrap tool only as the first step")
+		}
+		if !spec.HasTool(next.Tool) {
+			return fmt.Errorf("arm: tool %q not in catalog", next.Tool)
+		}
+		if models == 0 {
+			return errors.New("arm: tool before first model request must be bootstrap")
+		}
+	default:
+		return fmt.Errorf("arm: unknown step kind %q", next.Kind)
+	}
+	return nil
+}
+
+// TaskKey is the logical task `(case, cell, replicate)`; handle tables and resume are
+// scoped to it, never case-wide.
+type TaskKey struct {
+	CaseID    string `json:"case_id"`
+	Cell      string `json:"cell"`
+	Replicate int    `json:"replicate"`
+}
+
+// Valid reports whether all parts are set.
+func (k TaskKey) Valid() bool { return k.CaseID != "" && k.Cell != "" && k.Replicate >= 0 }
+
+// ResumeBinding is what an external checkpoint must match before Advance or any effect
+// is allowed on resume. SpecDigest is computed by the evalkit base over the full
+// canonical ArmSpec, never by this package. State.Version alone is never sufficient.
+type ResumeBinding struct {
+	SpecDigest   string  `json:"spec_digest"`
+	Task         TaskKey `json:"task"`
+	StorePin     string  `json:"store_pin"`
+	LastStepHash string  `json:"last_step_hash"`
+	StateVersion int     `json:"state_version"`
+}
+
+// Matches reports whether b equals want and is fully populated.
+func (b ResumeBinding) Matches(want ResumeBinding) bool {
+	return b == want && b.SpecDigest != "" && b.Task.Valid() && b.StorePin != "" &&
+		b.LastStepHash != "" && b.StateVersion > 0
+}
+
 // CaseInput is everything an arm may know about a case. It deliberately has no gold,
 // label, question type or evaluator metadata.
 type CaseInput struct {
@@ -125,16 +250,11 @@ type CaseInput struct {
 	QueryNow string `json:"query_now"`
 }
 
-// State is opaque, versioned arm state. The executor persists it byte-for-byte.
+// State is opaque arm state. The executor persists it byte-for-byte. Version is the
+// state SCHEMA version only; resume compatibility is ResumeBinding, never Version alone.
 type State struct {
 	Version int    `json:"version"`
 	Data    []byte `json:"data"`
-}
-
-// Usage mirrors the accounting subset of runner.Usage that an arm may see.
-type Usage struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
 }
 
 // Decision is a closed sum: ModelRequest, ToolRequest, Final or Stop.
@@ -144,8 +264,9 @@ type Decision interface {
 	Kind() string
 }
 
-// ModelRequest asks the executor for one paid model decision. It is a minimal mirror of
-// runner.Request; attempt ids, limits and fingerprints are executor-owned.
+// ModelRequest asks the executor for one paid model decision. The executor maps it to
+// runner.Request; task/attempt ids, profile, limits, labels and the request fingerprint
+// are executor-owned and never assigned by the strategy.
 type ModelRequest struct {
 	Instructions string `json:"instructions"`
 	Input        string `json:"input"`
@@ -159,7 +280,10 @@ type ToolRequest struct {
 	Args json.RawMessage `json:"args"`
 }
 
-// Final is the only success path: the answer envelope plus the handles it cites.
+// Final is the only success path. Answer is the source of truth; the shared final adapter
+// parses citations from it and checks that each handle was DELIVERED in this task. Cited
+// is an optional cache that must match the parsed Answer exactly; it is never validated
+// instead of Answer. Final does not consume an extra model turn.
 type Final struct {
 	Answer []byte   `json:"answer"`
 	Cited  []Handle `json:"cited"`
@@ -187,7 +311,20 @@ func (Final) Kind() string { return "final" }
 // Kind implements Decision.
 func (Stop) Kind() string { return "stop" }
 
-// ValidateDecision checks a decision against the arm's spec. A nil decision is invalid.
+// EffectiveArgs returns Args, or "{}" when empty. A tool with no arguments is validated
+// as {} against its ArgsSchema; empty never bypasses schema validation.
+func (t ToolRequest) EffectiveArgs() json.RawMessage {
+	if len(t.Args) == 0 {
+		return json.RawMessage("{}")
+	}
+	return t.Args
+}
+
+// ValidateDecision is a STRUCTURAL check against the arm's spec; it does not validate
+// Args against ArgsSchema (the executor compiles the schema with the Runner's
+// CompileSchema at seal and validates Args before any tool effect; an invalid model
+// command is a protocol/refusal outcome per pinned policy, not a technical retry).
+// A nil decision is invalid. Order is checked separately by OrderOK.
 func ValidateDecision(d Decision, spec ArmSpec) error {
 	switch v := d.(type) {
 	case ModelRequest:
@@ -195,7 +332,7 @@ func ValidateDecision(d Decision, spec ArmSpec) error {
 			return errors.New("arm: ModelRequest needs Input and Schema")
 		}
 	case ToolRequest:
-		if !spec.HasTool(v.Name) {
+		if !spec.HasTool(v.Name) && !spec.isBootstrap(v.Name) {
 			return fmt.Errorf("arm: tool %q not in catalog", v.Name)
 		}
 		if len(v.Args) > 0 && !json.Valid(v.Args) {
@@ -225,9 +362,9 @@ type Observation interface {
 type ModelObservation struct {
 	// Payload is the normalised JSON payload of the accepted decision.
 	Payload []byte `json:"payload"`
-	// SHA256 is the hex digest of Payload.
+	// SHA256 is the hex digest of Payload. Usage is deliberately absent: the executor
+	// stores the full runner.Usage; the strategy does not need it.
 	SHA256 string `json:"sha256"`
-	Usage  Usage  `json:"usage"`
 }
 
 // ToolObservation is a committed tool result.
