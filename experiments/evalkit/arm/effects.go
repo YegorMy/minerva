@@ -16,6 +16,10 @@ var (
 	ErrDrift = errors.New("arm: step identity drift")
 	// ErrNotAdmitted is returned by Admission.Admit when an attempt is refused.
 	ErrNotAdmitted = errors.New("arm: attempt not admitted")
+	// ErrInputTooLarge is returned by Admission.Admit when the model input exceeds
+	// Limits.MaxModelInputBytes. The executor maps it to a terminal protocol_error (no
+	// retry) before child registration and reserve.
+	ErrInputTooLarge = errors.New("arm: model input exceeds MaxModelInputBytes")
 )
 
 // AttemptRef names one paid attempt: a logical task, a step index and an ordinal.

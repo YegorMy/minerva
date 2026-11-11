@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"aluna/minerva/experiments/evalkit/arm/armdb"
+	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/evalkit/rundb"
 
 	_ "modernc.org/sqlite"
@@ -102,17 +103,17 @@ func (s *fakeStore) WriterTx(f armdb.WriterFence, now time.Time, fn func(*sql.Tx
 
 func (s *fakeStore) InitExtension(f armdb.WriterFence, now time.Time, name string, version int, ddl string) error {
 	return s.WriterTx(f, now, func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS ext_registry(name TEXT PRIMARY KEY, version INTEGER NOT NULL, ddl TEXT NOT NULL)`); err != nil {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS evalkit_extension(name TEXT PRIMARY KEY, version INTEGER NOT NULL, ddl TEXT NOT NULL)`); err != nil {
 			return err
 		}
 		var v int
 		var d string
-		switch err := tx.QueryRow(`SELECT version, ddl FROM ext_registry WHERE name=?`, name).Scan(&v, &d); {
+		switch err := tx.QueryRow(`SELECT version, ddl FROM evalkit_extension WHERE name=?`, name).Scan(&v, &d); {
 		case err == sql.ErrNoRows:
 			if _, err := tx.Exec(ddl); err != nil {
 				return err
 			}
-			_, err = tx.Exec(`INSERT INTO ext_registry(name,version,ddl) VALUES(?,?,?)`, name, version, ddl)
+			_, err = tx.Exec(`INSERT INTO evalkit_extension(name,version,ddl) VALUES(?,?,?)`, name, version, ddl)
 			return err
 		case err != nil:
 			return err
@@ -146,18 +147,35 @@ func (s *fakeStore) AddTasksFenced(f armdb.WriterFence, now time.Time, tasks []r
 	return s.db.AddTasks(tasks)
 }
 
+// inScope reports whether the task belongs to the fence scope.
+func (s *fakeStore) inScope(scope, taskID string) bool {
+	ts, err := s.db.Tasks(scope)
+	if err != nil {
+		return false
+	}
+	for _, t := range ts {
+		if t.TaskID == taskID {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *fakeStore) AdmitFenced(f armdb.WriterFence, in rundb.AdmitIn, expectedN int) (rundb.Admission, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.check(f, in.Now); err != nil {
 		return rundb.Admission{}, err
 	}
+	if !s.inScope(f.Scope, in.TaskID) {
+		return rundb.Admission{}, ident.Fail(ident.CodeUsage, "task outside the fence scope")
+	}
 	as, err := s.db.Attempts(in.TaskID)
 	if err != nil {
 		return rundb.Admission{}, err
 	}
 	if expectedN != len(as)+1 {
-		return rundb.Admission{}, armdb.ErrOrdinalConflict
+		return rundb.Admission{}, ident.Fail(ident.CodeIdentityDrift, "attempt ordinal")
 	}
 	return s.db.Admit(in)
 }
@@ -168,6 +186,17 @@ func (s *fakeStore) FinishFenced(f armdb.WriterFence, in rundb.FinishIn) (bool, 
 	if err := s.check(f, in.Now); err != nil {
 		return false, err
 	}
+	found := false
+	ts, _ := s.db.Tasks(f.Scope)
+	for _, t := range ts {
+		as, _ := s.db.Attempts(t.TaskID)
+		for _, a := range as {
+			found = found || a.ID == in.AttemptID
+		}
+	}
+	if !found {
+		return false, ident.Fail(ident.CodeUsage, "attempt outside the fence scope")
+	}
 	return s.db.Finish(in)
 }
 
@@ -177,7 +206,30 @@ func (s *fakeStore) RecoverRunningFenced(f armdb.WriterFence, now time.Time) (in
 	if err := s.check(f, now); err != nil {
 		return 0, err
 	}
-	return s.db.RecoverRunning(now)
+	// Scope-isolated recovery: only running attempts of fence.Scope become unknown (the
+	// legacy RecoverRunning touches every scope, so it is not used here).
+	n := 0
+	ts, err := s.db.Tasks(f.Scope)
+	if err != nil {
+		return 0, err
+	}
+	for _, t := range ts {
+		as, err := s.db.Attempts(t.TaskID)
+		if err != nil {
+			return n, err
+		}
+		for _, a := range as {
+			if a.Status != string(rundb.StateRunning) {
+				continue
+			}
+			if _, err := s.db.Finish(rundb.FinishIn{AttemptID: a.ID, ClaimSeq: a.ClaimSeq, Status: string(rundb.StateUnknown),
+				ErrorCode: "unknown_outcome", Now: now}); err != nil {
+				return n, err
+			}
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (s *fakeStore) Tasks(scope string) ([]rundb.TaskRow, error)    { return s.db.Tasks(scope) }

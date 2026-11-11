@@ -37,7 +37,7 @@ func TestFixtureSchemaCompiles(t *testing.T) {
 func TestW01_G3OpenCreatesNoArmTables(t *testing.T) {
 	e := newEnv(t, opts{script: baseScript()})
 	legacy := func() string {
-		rows, err := e.store.aux.Query(`SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'arm_%' AND name!='ext_registry' AND sql IS NOT NULL ORDER BY name`)
+		rows, err := e.store.aux.Query(`SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'arm_%' AND name!='evalkit_extension' AND sql IS NOT NULL ORDER BY name`)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -59,14 +59,14 @@ func TestW01_G3OpenCreatesNoArmTables(t *testing.T) {
 	}
 	ro.Close()
 	for n := range tableNames(t, e.store.aux) {
-		if strings.HasPrefix(n, "arm_") || n == "ext_registry" {
+		if strings.HasPrefix(n, "arm_") || n == "evalkit_extension" {
 			t.Fatalf("G3 open/read created %s", n)
 		}
 	}
 
 	e.open()
 	names := tableNames(t, e.store.aux)
-	for _, n := range []string{"arm_parent", "arm_obs", "arm_handle", "arm_final", "ext_registry"} {
+	for _, n := range []string{"arm_parent", "arm_obs", "arm_handle", "arm_final", "evalkit_extension"} {
 		if !names[n] {
 			t.Errorf("opt-in Init did not create %s", n)
 		}
@@ -74,7 +74,7 @@ func TestW01_G3OpenCreatesNoArmTables(t *testing.T) {
 	if legacy() != beforeLegacy {
 		t.Error("legacy table DDL changed")
 	}
-	if e.count(`SELECT COUNT(*) FROM ext_registry WHERE name=? AND version=?`, armdb.ExtName, armdb.ExtVersion) != 1 {
+	if e.count(`SELECT COUNT(*) FROM evalkit_extension WHERE name=? AND version=?`, armdb.ExtName, armdb.ExtVersion) != 1 {
 		t.Error("extension not registered once")
 	}
 	if err := e.br.Init(); err != nil { // identical tuple is a no-op
@@ -185,8 +185,8 @@ func TestW03_CrashPointsOneEffectPerAttempt(t *testing.T) {
 			}
 			e.oneEffectPerAttempt()
 			ex, _ := e.store.Exposure(e.scope)
-			if c.unknownReserved && ex.UnknownReservePico != reserv {
-				t.Errorf("unknown reserve %d, want %d held", ex.UnknownReservePico, reserv)
+			if want := e.unknownReserve(); c.unknownReserved && (want == 0 || ex.UnknownReservePico != want) {
+				t.Errorf("unknown reserve %d, want %d held", ex.UnknownReservePico, want)
 			}
 			if !c.unknownReserved && ex.UnknownReservePico != 0 {
 				t.Errorf("unexpected unknown reserve %d", ex.UnknownReservePico)
@@ -361,14 +361,29 @@ func TestW05_LateResultOfOldOwnerIsNotCommitted(t *testing.T) {
 	})
 }
 
-// W06: the final parent output is separate from the selected child decision; export sees
-// finalized parents only; finalize is idempotent and a conflicting finalize is drift.
+// transformArm makes the Final envelope a TRANSFORMATION of the last decision payload, so
+// the export must return the final envelope bytes, not the child output.
+type transformArm struct{ schemaArm }
+
+func (a transformArm) Advance(st arm.State, o arm.Observation) (arm.State, arm.Decision, error) {
+	ns, d, err := a.schemaArm.Advance(st, o)
+	if f, ok := d.(arm.Final); ok {
+		f.Answer = append(append([]byte(`{"op":"envelope","cited":["h1"],"wrapped":`), f.Answer...), '}')
+		f.Cited = nil
+		d = f
+	}
+	return ns, d, err
+}
+
+// W06: the final parent output is separate from the selected child decision (own arm_final
+// row, no parent task or attempt); export sees finalized parents only; finalize is
+// idempotent and a conflicting finalize is drift.
 func TestW06_FinalParentSeparateAndExport(t *testing.T) {
 	e := newEnv(t, opts{script: baseScript()})
 	br := e.open()
-	out := e.mustRun(br)
-	if out.Code != arm.OutcomeFinal {
-		t.Fatal(out.Code)
+	out, err := e.runArm(br, transformArm{schemaArm{&armtest.ScriptedAgent{ArmSpec: e.spec}}})
+	if err != nil || out.Code != arm.OutcomeFinal {
+		t.Fatalf("%v %v", out.Code, err)
 	}
 	if recs, err := armdb.Export(e.store, e.scope); err != nil || len(recs) != 0 {
 		t.Fatalf("export before finalize: %v %v (intermediate decisions are not answers)", recs, err)
@@ -388,10 +403,32 @@ func TestW06_FinalParentSeparateAndExport(t *testing.T) {
 		r.EnvelopeSHA != string(ident.HashBytes(out.Final.Answer)) || r.TranscriptSHA != out.TranscriptSHA256 || r.SourceChildTask == "" || r.SourceAttempt == "" {
 		t.Errorf("record %+v", r)
 	}
-	// The parent's envelope is not any child's selected output.
-	for _, tk := range e.children() {
-		if tk.SelectedOutputSHA == ident.HashBytes(out.Final.Answer) {
-			t.Error("final envelope aliased a child decision")
+	// The envelope is the transformation, not the child's decision payload.
+	last := e.attempts()[len(e.attempts())-1]
+	if bytes.Equal(r.Envelope, []byte(last.OutputJSON)) || !bytes.Contains(r.Envelope, []byte(last.OutputJSON)) {
+		t.Errorf("export returned the child output instead of the final envelope: %s", r.Envelope)
+	}
+	// Separate storage: exactly one arm_final row with its own bytes, SHA and provenance;
+	// no parent attempt or task in rundb.
+	if e.count(`SELECT COUNT(*) FROM arm_final`) != 1 {
+		t.Fatal("want exactly one arm_final row")
+	}
+	var env []byte
+	var sha, srcTask, srcAttempt string
+	if err := e.store.aux.QueryRow(`SELECT envelope, envelope_sha, source_child_task, source_attempt FROM arm_final`).Scan(&env, &sha, &srcTask, &srcAttempt); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(env, out.Final.Answer) || sha != string(ident.HashBytes(out.Final.Answer)) || srcTask != r.SourceChildTask || srcAttempt != last.ID {
+		t.Errorf("arm_final row: %s %s %s %s", env, sha, srcTask, srcAttempt)
+	}
+	for _, tk := range mustTasks(t, e) {
+		if tk.Kind != armdb.ChildKind {
+			t.Errorf("parent task in rundb: %+v", tk)
+		}
+	}
+	for _, a := range e.attempts() {
+		if a.TaskID == "" || a.TaskID == e.task.CaseID {
+			t.Errorf("attempt without a child task: %+v", a)
 		}
 	}
 	// Conflicting repeats.
@@ -410,6 +447,15 @@ func TestW06_FinalParentSeparateAndExport(t *testing.T) {
 	if recs, _ := armdb.Export(e.store, e.scope); len(recs) != 1 || !bytes.Equal(recs[0].Envelope, out.Final.Answer) {
 		t.Error("a conflicting finalize changed the export")
 	}
+}
+
+func mustTasks(t *testing.T, e *env) []rundb.TaskRow {
+	t.Helper()
+	ts, err := e.store.Tasks(e.scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ts
 }
 
 // W07: the parent creates no ledger/call row; overflow and oversize are refused before
@@ -442,9 +488,12 @@ func TestW07_ParentHasNoLedgerRowAndRefusalsBeforeAdmission(t *testing.T) {
 		if e.backend.Calls() != 0 || len(e.attempts()) != 0 || len(e.children()) != 0 || e.count(`SELECT COUNT(*) FROM ledger`) != 0 {
 			t.Error("oversize input registered, reserved or called")
 		}
+		if n := len(e.rsv.snapshot()); n != 0 {
+			t.Errorf("ReserveBound consulted %d times for an oversize input (must be refused first)", n)
+		}
 	})
-	t.Run("stage overflow refused before admission", func(t *testing.T) {
-		e := newEnv(t, opts{script: baseScript(), stageCap: reserv - 1})
+	t.Run("stage cap refusal before admission", func(t *testing.T) {
+		e := newEnv(t, opts{script: baseScript(), stageCap: 1})
 		out := e.mustRun(e.open())
 		if out.Code != arm.OutcomeBudgetBlocked || e.backend.Calls() != 0 || len(e.attempts()) != 0 {
 			t.Errorf("code=%s calls=%d attempts=%d", out.Code, e.backend.Calls(), len(e.attempts()))
@@ -473,7 +522,7 @@ func TestW07_ParentHasNoLedgerRowAndRefusalsBeforeAdmission(t *testing.T) {
 		br := e.open()
 		out := e.mustRun(br)
 		ex, _ := e.store.Exposure(e.scope)
-		if out.Code != arm.OutcomeUnknown || ex.UnknownReservePico != reserv || e.backend.Calls() != 1 || len(e.tools.Dispatched) != 0 {
+		if out.Code != arm.OutcomeUnknown || ex.UnknownReservePico == 0 || ex.UnknownReservePico != e.unknownReserve() || e.backend.Calls() != 1 || len(e.tools.Dispatched) != 0 {
 			t.Errorf("code=%s unknownReserve=%d calls=%d tools=%d", out.Code, ex.UnknownReservePico, e.backend.Calls(), len(e.tools.Dispatched))
 		}
 		snap := e.snapshot()
@@ -519,7 +568,7 @@ func TestW08_TakeoverAndStaleClaim(t *testing.T) {
 		Status: string(rundb.StateAccepted), OutputJSON: "{}", OutputSHA: ident.HashBytes([]byte("{}")), Now: now}); !errors.Is(err, armdb.ErrLeaseLost) {
 		t.Errorf("FinishFenced by old owner: %v", err)
 	}
-	if _, err := e.store.AdmitFenced(stale, rundb.AdmitIn{TaskID: staleAttempt.TaskID, RunnerFP: "fp", ReservePico: reserv, Now: now}, 2); !errors.Is(err, armdb.ErrLeaseLost) {
+	if _, err := e.store.AdmitFenced(stale, rundb.AdmitIn{TaskID: staleAttempt.TaskID, RunnerFP: "fp", ReservePico: 1000, Now: now}, 2); !errors.Is(err, armdb.ErrLeaseLost) {
 		t.Errorf("AdmitFenced by old owner: %v", err)
 	}
 	if _, err := e.store.RecoverRunningFenced(stale, now); !errors.Is(err, armdb.ErrLeaseLost) {
@@ -603,5 +652,132 @@ func TestW09_DependencyDirection(t *testing.T) {
 	}
 	if len(imports(".")) == 0 {
 		t.Error("armdb has no production files")
+	}
+}
+
+// ReserveBound is the honest seam: the bound is computed from the profile, the actual
+// input size and max output; it grows with the request and is never consulted for an
+// input the spec pin refuses.
+func TestW07_ReserveBoundGrowsWithInput(t *testing.T) {
+	e := newEnv(t, opts{script: baseScript()})
+	out := e.mustRun(e.open())
+	if out.Code != arm.OutcomeFinal {
+		t.Fatal(out.Code)
+	}
+	calls := e.rsv.snapshot()
+	as := e.attempts()
+	if len(calls) != 2 || len(as) != 2 {
+		t.Fatalf("reserve calls=%d attempts=%d", len(calls), len(as))
+	}
+	if calls[1].input <= calls[0].input || calls[1].pico <= calls[0].pico {
+		t.Errorf("bound must grow with the history: %+v", calls)
+	}
+	for i, c := range calls {
+		if c.profile != "profile-1" || c.maxOut != 64 || as[i].ReservePico != c.pico {
+			t.Errorf("call %d: %+v attempt reserve %d", i, c, as[i].ReservePico)
+		}
+	}
+}
+
+// The input-size pin is part of the spec: changing it across a resume is drift, and an
+// oversize input never reaches ReserveBound.
+func TestW07_InputPinIsImmutableAcrossResume(t *testing.T) {
+	e := newEnv(t, opts{script: baseScript(), crashPoint: "bridge.after_admit"})
+	if _, err := e.run(e.open()); !isCrash(err) {
+		t.Fatal(err)
+	}
+	br := e.restart()
+	before := e.snapshot()
+	s := e.spec
+	s.Limits.MaxModelInputBytes = 1 << 30
+	out, err := e.runArm(br, schemaArm{&armtest.ScriptedAgent{ArmSpec: s}}) // same digest string: pin drift must still be caught
+	if err != nil || out.Code != arm.OutcomeDrift || e.snapshot() != before || e.backend.Calls() != 0 {
+		t.Errorf("code=%s err=%v", out.Code, err)
+	}
+}
+
+// Fault INSIDE the WriterTx callback after part of the writes: everything rolls back.
+func TestW03_FaultInsideArmCommitRollsBackFully(t *testing.T) {
+	t.Run("tool commit: observation written, handles fail", func(t *testing.T) {
+		e := newEnv(t, opts{script: baseScript()})
+		br := e.open()
+		e.exec1(`CREATE TRIGGER fault_handle BEFORE INSERT ON arm_handle BEGIN SELECT RAISE(ABORT, 'injected fault'); END`)
+		before := e.snapshot()
+		_, err := e.run(br)
+		if err == nil || !strings.Contains(err.Error(), "injected fault") {
+			t.Fatalf("want the injected fault, got %v", err)
+		}
+		if e.count(`SELECT COUNT(*) FROM arm_obs`) != 0 || e.count(`SELECT COUNT(*) FROM arm_handle`) != 0 {
+			t.Error("partial tool commit survived")
+		}
+		_ = before
+		e.exec1(`DROP TRIGGER fault_handle`)
+		out := e.mustRun(e.restart())
+		if out.Code != arm.OutcomeFinal || e.count(`SELECT COUNT(*) FROM arm_obs`) != 1 {
+			t.Errorf("recovery: code=%s obs=%d", out.Code, e.count(`SELECT COUNT(*) FROM arm_obs`))
+		}
+		e.oneEffectPerAttempt()
+	})
+	t.Run("finalize: final row fails, parent terminal not written", func(t *testing.T) {
+		e := newEnv(t, opts{script: baseScript()})
+		br := e.open()
+		out := e.mustRun(br)
+		e.exec1(`CREATE TRIGGER fault_final BEFORE INSERT ON arm_final BEGIN SELECT RAISE(ABORT, 'injected fault'); END`)
+		before := e.snapshot()
+		if err := br.FinalizeParent(e.task, out); err == nil || !strings.Contains(err.Error(), "injected fault") {
+			t.Fatalf("want the injected fault, got %v", err)
+		}
+		if e.snapshot() != before {
+			t.Error("a failed finalize left a partial write (parent terminal or provenance)")
+		}
+		e.exec1(`DROP TRIGGER fault_final`)
+		if err := br.FinalizeParent(e.task, out); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// Fake fidelity: the pieces of the future seam the fake must already behave like.
+func TestFake_SeamFidelity(t *testing.T) {
+	e := newEnv(t, opts{script: baseScript()})
+	tok, _ := e.store.acquire(e.scope, time.Minute, e.clk.Now())
+	f := armdb.WriterFence{Scope: e.scope, Owner: tok}
+	task := rundb.TaskSpec{TaskID: "t1", Kind: armdb.ChildKind, Scope: e.scope, QID: "q", RequestSHA: ident.HashBytes([]byte("r")), State: rundb.StateUnrun}
+	if err := e.store.AddTasksFenced(f, e.clk.Now(), []rundb.TaskSpec{task}); err != nil {
+		t.Fatal(err)
+	}
+	in := rundb.AdmitIn{TaskID: "t1", RunnerFP: "fp", ReservePico: 10, Now: e.clk.Now()}
+	if _, err := e.store.AdmitFenced(f, in, 2); ident.CodeOf(err) != ident.CodeIdentityDrift { // wrong ordinal
+		t.Errorf("expectedN mismatch: %v", err)
+	}
+	if e.count(`SELECT COUNT(*) FROM attempt`) != 0 || e.count(`SELECT COUNT(*) FROM ledger`) != 0 {
+		t.Error("expectedN mismatch wrote an attempt or reserve")
+	}
+	if _, err := e.store.AdmitFenced(f, in, 1); err != nil {
+		t.Fatal(err)
+	}
+	// A second scope: tasks and recovery are isolated by fence scope.
+	other := "arm-answer-other"
+	if _, err := e.store.db.EnsureRun(rundb.RunSpec{Scope: other, Kind: "answer", PlanSHA: ident.HashBytes([]byte("plan")),
+		AllocationID: "alloc-2", StageCapPico: 1_000_000, CallsCap: 10, Billing: rundb.BillingMetered, MaxAttempts: 1}); err != nil {
+		t.Fatal(err)
+	}
+	tokO, _ := e.store.acquire(other, time.Minute, e.clk.Now())
+	fo := armdb.WriterFence{Scope: other, Owner: tokO}
+	if err := e.store.AddTasksFenced(fo, e.clk.Now(), []rundb.TaskSpec{task}); err == nil {
+		t.Error("task of another scope accepted under a foreign fence")
+	}
+	if _, err := e.store.AdmitFenced(fo, rundb.AdmitIn{TaskID: "t1", RunnerFP: "fp", Now: e.clk.Now()}, 2); err == nil {
+		t.Error("admit of a task outside the fence scope")
+	}
+	if n, err := e.store.RecoverRunningFenced(fo, e.clk.Now()); err != nil || n != 0 {
+		t.Errorf("recovery crossed scopes: n=%d err=%v", n, err)
+	}
+	as, _ := e.store.Attempts("t1")
+	if len(as) != 1 || as[0].Status != string(rundb.StateRunning) {
+		t.Errorf("foreign recovery touched the attempt: %+v", as)
+	}
+	if n, err := e.store.RecoverRunningFenced(f, e.clk.Now()); err != nil || n != 1 {
+		t.Errorf("own-scope recovery: n=%d err=%v", n, err)
 	}
 }

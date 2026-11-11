@@ -20,10 +20,6 @@ const ChildKind = "arm-model-step"
 
 var errNotImplemented = errors.New("armdb: not implemented")
 
-// ErrInputTooLarge is returned by Admission.Admit when the model input exceeds
-// Config.MaxModelInputBytes; nothing is registered, reserved or called.
-var ErrInputTooLarge = errors.New("armdb: model input exceeds MaxModelInputBytes")
-
 // Config wires one bridge for one writer acquisition.
 type Config struct {
 	Store FencedStore
@@ -33,11 +29,14 @@ type Config struct {
 	Backend runner.Backend
 	Timeout time.Duration
 	Now     func() time.Time
-	// MaxModelInputBytes is checked before registration and admission.
-	MaxModelInputBytes int
-	// Reserve returns the hard per-attempt reserve in pico-USD for the actual request,
-	// computed before Admit (request bytes + bounded overhead + max output, dearest tier).
-	Reserve func(req runner.Request) (int64, error)
+	// ProfileID is passed to ReserveBound.
+	ProfileID string
+	// ReserveBound returns a conservative per-attempt reserve in pico-USD bound from the
+	// profile, the actual input size in bytes (as passed to Admission.Admit) and the
+	// profile's max output. It is called inside Admit, after the input-size pin
+	// (arm.Limits.MaxModelInputBytes) was enforced and before AdmitFenced; it never sees
+	// a request. The input-size pin is NOT a Config field: it lives in the spec.
+	ReserveBound func(profileID string, inputBytes, maxOutput int) (int64, error)
 	// Hook is the crash-injection seam. Points: "bridge.after_admit" (rundb attempt
 	// running, backend not yet called), "bridge.before_finish" (backend returned, nothing
 	// finished), "bridge.after_finish" (FinishFenced done), and around every arm commit

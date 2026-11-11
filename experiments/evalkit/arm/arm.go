@@ -50,6 +50,13 @@ type Limits struct {
 	// MaxDeliveredBytes. Zero means no bootstrap bytes may be delivered, not unlimited.
 	// Agent arms of one comparison share the same value; delivered bytes may differ.
 	MaxBootstrapBytes int `json:"max_bootstrap_bytes"`
+	// MaxModelInputBytes bounds the actual size of every model input (instructions +
+	// input + schema, history included). It is part of the spec and therefore of the
+	// spec digest, so it cannot change across a resume without drift. Zero means the
+	// arm core does not enforce it (the real bridge requires > 0); an input above it
+	// ends the task with protocol_error (ErrInputTooLarge) before any registration,
+	// reserve or call.
+	MaxModelInputBytes int `json:"max_model_input_bytes"`
 }
 
 // Validate checks internal consistency of the limits.
@@ -59,7 +66,7 @@ func (l Limits) Validate() error {
 		return errors.New("arm: MaxDecisions must be >= 1")
 	case l.MaxTechnicalRetriesPerDecision < 0:
 		return errors.New("arm: MaxTechnicalRetriesPerDecision must be >= 0")
-	case l.MaxToolResultBytes < 0 || l.MaxDeliveredBytes < 0 || l.MaxBootstrapBytes < 0:
+	case l.MaxToolResultBytes < 0 || l.MaxDeliveredBytes < 0 || l.MaxBootstrapBytes < 0 || l.MaxModelInputBytes < 0:
 		return errors.New("arm: byte limits must be >= 0")
 	case l.MaxToolResultBytes > l.MaxDeliveredBytes:
 		return errors.New("arm: MaxToolResultBytes exceeds MaxDeliveredBytes")

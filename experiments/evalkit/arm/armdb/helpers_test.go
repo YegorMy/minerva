@@ -22,10 +22,34 @@ import (
 
 var ctx = context.Background()
 
-const (
-	store  = "store-1"
-	reserv = int64(1000)
-)
+const store = "store-1"
+
+// reserveLog is the recording, dynamic ReserveBound fake: the bound grows with the input
+// size and with the profile's max output, and every call is recorded.
+type reserveLog struct {
+	mu    sync.Mutex
+	calls []reserveCall
+}
+
+type reserveCall struct {
+	profile       string
+	input, maxOut int
+	pico          int64
+}
+
+func (r *reserveLog) bound(profile string, input, maxOut int) (int64, error) {
+	pico := int64(input)*10 + int64(maxOut)*100
+	r.mu.Lock()
+	r.calls = append(r.calls, reserveCall{profile, input, maxOut, pico})
+	r.mu.Unlock()
+	return pico, nil
+}
+
+func (r *reserveLog) snapshot() []reserveCall {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]reserveCall(nil), r.calls...)
+}
 
 // ---- clock ----
 
@@ -132,7 +156,7 @@ type opts struct {
 	maxTech, n, callsCap int
 	stageCap             int64
 	script               []runner.Completion
-	maxInput             int
+	maxInput             int // arm.Limits.MaxModelInputBytes (0: 1 MiB)
 	crashPoint           string
 	crashAfter           int
 }
@@ -148,7 +172,7 @@ type env struct {
 	crash   *armtest.Crasher
 	spec    arm.ArmSpec
 	task    arm.TaskKey
-	maxIn   int
+	rsv     *reserveLog
 	tok     string
 	br      *armdb.Bridge
 }
@@ -164,7 +188,7 @@ func newEnv(t *testing.T, o opts) *env {
 	if o.stageCap == 0 {
 		o.stageCap = 1_000_000
 	}
-	e := &env{t: t, dir: t.TempDir(), scope: "arm-answer-agent-x", maxIn: o.maxInput,
+	e := &env{t: t, dir: t.TempDir(), scope: "arm-answer-agent-x", rsv: &reserveLog{},
 		clk: &clock{t: time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)}, backend: &fakeBackend{script: o.script},
 		task: arm.TaskKey{CaseID: "c1", Cell: "agent-x"}}
 	if o.crashPoint != "" {
@@ -182,9 +206,12 @@ func newEnv(t *testing.T, o opts) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if o.maxInput == 0 {
+		o.maxInput = 1 << 20
+	}
 	e.spec = arm.ArmSpec{ID: "agent-x", Version: "1", Kind: arm.KindAgent, PolicyConfig: []byte("p"),
 		Tools:  []arm.ToolSpec{{Name: "search", ArgsSchema: json.RawMessage(`{}`)}, {Name: "evidence", ArgsSchema: json.RawMessage(`{}`)}},
-		Limits: arm.Limits{MaxDecisions: o.n, MaxTechnicalRetriesPerDecision: o.maxTech, MaxToolResultBytes: 100, MaxDeliveredBytes: 1000}}
+		Limits: arm.Limits{MaxDecisions: o.n, MaxTechnicalRetriesPerDecision: o.maxTech, MaxToolResultBytes: 100, MaxDeliveredBytes: 1000, MaxModelInputBytes: o.maxInput}}
 	e.tools = &armtest.FakeTools{Store: store, Crash: e.crash, Handler: func(call arm.ToolCall) arm.ToolResult {
 		return arm.ToolResult{Code: arm.ToolOK, Items: []arm.ToolItem{item(1, "aaaa")}}
 	}}
@@ -202,8 +229,8 @@ func (e *env) bridgeFor(tok string) (*armdb.Bridge, error) {
 		hook = e.crash.Hit
 	}
 	return armdb.NewBridge(armdb.Config{Store: e.store, Fence: armdb.WriterFence{Scope: e.scope, Owner: tok},
-		Backend: e.backend, Timeout: 5 * time.Second, Now: e.clk.Now, MaxModelInputBytes: e.maxIn,
-		Reserve: func(runner.Request) (int64, error) { return reserv, nil }, Hook: hook})
+		Backend: e.backend, Timeout: 5 * time.Second, Now: e.clk.Now, ProfileID: "profile-1",
+		ReserveBound: e.rsv.bound, Hook: hook})
 }
 
 // open acquires the scope, builds the bridge, runs Init and Seal.
@@ -240,7 +267,11 @@ func (e *env) exec(br *armdb.Bridge, digest, profile string) *arm.Exec {
 }
 
 func (e *env) run(br *armdb.Bridge) (arm.Outcome, error) {
-	return e.exec(br, "digest-1", "profile-1").Run(ctx, schemaArm{&armtest.ScriptedAgent{ArmSpec: e.spec}}, e.task, e.input())
+	return e.runArm(br, schemaArm{&armtest.ScriptedAgent{ArmSpec: e.spec}})
+}
+
+func (e *env) runArm(br *armdb.Bridge, a arm.Arm) (arm.Outcome, error) {
+	return e.exec(br, "digest-1", "profile-1").Run(ctx, a, e.task, e.input())
 }
 
 func (e *env) mustRun(br *armdb.Bridge) arm.Outcome {
@@ -299,13 +330,17 @@ func (e *env) attempts() []attemptInfo {
 	return out
 }
 
-// oneEffectPerAttempt: at most one reserve and one settlement per attempt, and no
-// attempt can have been paid without a reserve.
+// oneEffectPerAttempt: exactly one reserve per attempt; a finished attempt has exactly
+// one settlement-or-unknown row, a running one has none.
 func (e *env) oneEffectPerAttempt() {
 	e.t.Helper()
 	for _, a := range e.attempts() {
-		if a.Reserves != 1 || a.Settles > 1 {
-			e.t.Errorf("attempt %s: reserves=%d settlements=%d", a.ID, a.Reserves, a.Settles)
+		want := 1
+		if a.Status == string(rundb.StateRunning) {
+			want = 0
+		}
+		if a.Reserves != 1 || a.Settles != want {
+			e.t.Errorf("attempt %s (%s): reserves=%d settlements=%d, want 1/%d", a.ID, a.Status, a.Reserves, a.Settles, want)
 		}
 	}
 }
@@ -325,18 +360,36 @@ func (e *env) children() []rundb.TaskRow {
 	return out
 }
 
-// snapshot is a cheap fingerprint of everything a wrong-config or stale run must not change.
+// snapshot is the CONTENT of every row an invalid or stale actor must not change:
+// task, attempt, ledger and all arm tables (lease metadata lives in run and is excluded),
+// so an UPDATE of an existing binding, terminal or output is caught, not just row counts.
 func (e *env) snapshot() string {
 	e.t.Helper()
-	var parts []string
-	for _, q := range []string{
-		`SELECT COUNT(*) FROM task`, `SELECT COUNT(*) FROM attempt`, `SELECT COUNT(*) FROM ledger`,
-		`SELECT COUNT(*) FROM attempt WHERE status='running'`, `SELECT COUNT(*) FROM attempt WHERE late_result_sha!=''`,
-		`SELECT COUNT(*) FROM arm_parent`, `SELECT COUNT(*) FROM arm_obs`, `SELECT COUNT(*) FROM arm_handle`,
-		`SELECT COUNT(*) FROM arm_final`} {
-		parts = append(parts, fmt.Sprint(e.count(q)))
+	var b strings.Builder
+	for _, tbl := range []string{"task", "attempt", "ledger", "arm_parent", "arm_obs", "arm_handle", "arm_final"} {
+		rows, err := e.store.aux.Query(`SELECT * FROM ` + tbl + ` ORDER BY rowid`)
+		if err != nil {
+			e.t.Fatalf("snapshot %s: %v", tbl, err)
+		}
+		cols, _ := rows.Columns()
+		b.WriteString("## " + tbl + "\n")
+		for rows.Next() {
+			vals := make([]any, len(cols))
+			ptrs := make([]any, len(cols))
+			for i := range vals {
+				ptrs[i] = &vals[i]
+			}
+			if err := rows.Scan(ptrs...); err != nil {
+				e.t.Fatal(err)
+			}
+			for i, v := range vals {
+				fmt.Fprintf(&b, "%s=%v;", cols[i], v)
+			}
+			b.WriteString("\n")
+		}
+		rows.Close()
 	}
-	return strings.Join(parts, ",")
+	return b.String()
 }
 
 func tableNames(t *testing.T, db *sql.DB) map[string]bool {
@@ -355,4 +408,15 @@ func tableNames(t *testing.T, db *sql.DB) map[string]bool {
 		out[n] = true
 	}
 	return out
+}
+
+// unknownReserve sums the reserve held by attempts in the unknown state.
+func (e *env) unknownReserve() int64 {
+	var n int64
+	for _, a := range e.attempts() {
+		if a.Status == string(rundb.StateUnknown) {
+			n += a.ReservePico
+		}
+	}
+	return n
 }

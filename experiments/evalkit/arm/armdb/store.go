@@ -20,12 +20,12 @@ import (
 // merges into evalkit/rundb.
 type WriterFence struct{ Scope, Owner string }
 
-// Mirrors of the seam errors (rundb.ErrLeaseLost, rundb.ErrExtensionMismatch) and of the
-// typed ordinal conflict AdmitFenced returns for a wrong expectedN.
+// Mirrors of the seam errors (rundb.ErrLeaseLost, rundb.ErrExtensionMismatch). A wrong
+// expectedN in AdmitFenced is NOT mirrored: the seam returns ident.Fail(ident.CodeIdentityDrift),
+// matched by code (ident.CodeOf).
 var (
-	ErrLeaseLost         = errors.New("armdb: writer lease lost")
-	ErrExtensionMismatch = errors.New("armdb: extension version or DDL mismatch")
-	ErrOrdinalConflict   = errors.New("armdb: attempt ordinal conflict")
+	ErrLeaseLost         = errors.New("rundb: writer lease lost")
+	ErrExtensionMismatch = errors.New("rundb: extension identity mismatch")
 )
 
 // FencedStore is the surface of rundb.DB that the bridge may use. The write methods
