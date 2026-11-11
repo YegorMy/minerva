@@ -2,80 +2,78 @@ package arm
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"sync"
+
+	"aluna/minerva/model"
 )
 
-// MemHandleTable is the in-memory, task-scoped HandleTable: sequential handles h1, h2,
-// ... in committed delivery order, one handle per exact target. It is rebuilt on resume
-// by re-issuing the journaled targets in order.
-type MemHandleTable struct {
-	mu      sync.Mutex
-	task    TaskKey
-	byKey   map[string]Handle
+// Handle is the short name ("h1", "h2", ...) the model uses for one delivered source or
+// memory reference. Handles are issued in delivery order, per task.
+type Handle string
+
+// HandleTarget is what a Handle stands for: a memory reference or a source span. The
+// arm and the model only ever see the Handle.
+type HandleTarget struct {
+	Memory *model.MemoryRef `json:"memory,omitempty"`
+	Span   *model.SpanRef   `json:"span,omitempty"`
+}
+
+// Validate requires exactly one well-formed target.
+func (t HandleTarget) Validate() error {
+	switch {
+	case t.Memory != nil && t.Span != nil:
+		return errors.New("arm: handle target has both memory and span")
+	case t.Memory != nil:
+		return t.Memory.Validate()
+	case t.Span != nil:
+		return t.Span.ValidateShape()
+	}
+	return errors.New("arm: handle target is empty")
+}
+
+// HandleTable remembers which handles were issued in one task, so a handle the model
+// invented is refused. It lives in memory and is rebuilt on resume from the journal.
+type HandleTable struct {
 	targets []HandleTarget
-	cursors map[Cursor]cursorBinding
+	byKey   map[string]Handle
 }
 
-type cursorBinding struct {
-	handle   Handle
-	snapshot string
-	raw      string
-}
-
-// NewMemHandleTable returns an empty table for one logical task.
-func NewMemHandleTable(task TaskKey) *MemHandleTable {
-	return &MemHandleTable{task: task, byKey: map[string]Handle{}, cursors: map[Cursor]cursorBinding{}}
-}
-
-// CursorToken derives the deterministic opaque cursor for (handle, snapshot, raw), so
-// that it can be re-issued identically after a resume.
-func CursorToken(h Handle, snapshot, raw string) Cursor {
-	return Cursor("c-" + frameHash("arm/cursor/1", string(h), snapshot, raw)[:16])
-}
+// NewHandleTable returns an empty table.
+func NewHandleTable() *HandleTable { return &HandleTable{byKey: map[string]Handle{}} }
 
 func targetKey(t HandleTarget) string {
 	b, _ := json.Marshal(t)
 	return string(b)
 }
 
-// Len is the number of issued handles.
-func (t *MemHandleTable) Len() int {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return len(t.targets)
-}
-
-// Preview implements HandleTable.
-func (t *MemHandleTable) Preview(targets []HandleTarget) []Handle {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+// Preview returns the handles Issue would return for targets, without issuing. It lets
+// the executor size a result before deciding which items fit.
+func (t *HandleTable) Preview(targets []HandleTarget) []Handle {
 	next := len(t.targets)
-	seen := map[string]Handle{}
+	fresh := map[string]Handle{}
 	out := make([]Handle, len(targets))
 	for i, tg := range targets {
 		k := targetKey(tg)
 		switch {
 		case t.byKey[k] != "":
 			out[i] = t.byKey[k]
-		case seen[k] != "":
-			out[i] = seen[k]
+		case fresh[k] != "":
+			out[i] = fresh[k]
 		default:
 			next++
-			seen[k] = Handle(fmt.Sprintf("h%d", next))
-			out[i] = seen[k]
+			fresh[k] = Handle(fmt.Sprintf("h%d", next))
+			out[i] = fresh[k]
 		}
 	}
 	return out
 }
 
-// Issue implements HandleTable.
-func (t *MemHandleTable) Issue(target HandleTarget) (Handle, error) {
+// Issue returns the handle of target, creating the next one on first delivery.
+func (t *HandleTable) Issue(target HandleTarget) (Handle, error) {
 	if err := target.Validate(); err != nil {
 		return "", err
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	k := targetKey(target)
 	if h, ok := t.byKey[k]; ok {
 		return h, nil
@@ -86,10 +84,8 @@ func (t *MemHandleTable) Issue(target HandleTarget) (Handle, error) {
 	return h, nil
 }
 
-// Resolve implements HandleTable.
-func (t *MemHandleTable) Resolve(h Handle) (HandleTarget, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+// Resolve returns the target of an issued handle; ok is false for any other string.
+func (t *HandleTable) Resolve(h Handle) (HandleTarget, bool) {
 	var n int
 	if _, err := fmt.Sscanf(string(h), "h%d", &n); err != nil || n < 1 || n > len(t.targets) || string(h) != fmt.Sprintf("h%d", n) {
 		return HandleTarget{}, false
@@ -97,22 +93,29 @@ func (t *MemHandleTable) Resolve(h Handle) (HandleTarget, bool) {
 	return t.targets[n-1], true
 }
 
-// IssueCursor implements HandleTable.
-func (t *MemHandleTable) IssueCursor(h Handle, snapshot, raw string) Cursor {
-	c := CursorToken(h, snapshot, raw)
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.cursors[c] = cursorBinding{h, snapshot, raw}
-	return c
+// CitationCheck is the shared final check. parsed are the handles parsed from the answer
+// itself; cached is Final.Cited, which when non-nil must equal parsed. Every parsed
+// handle must have been issued in this task.
+func CitationCheck(parsed, cached []Handle, table *HandleTable) error {
+	if cached != nil && !sameHandles(parsed, cached) {
+		return errors.New("arm: cached citations differ from the answer")
+	}
+	for _, h := range parsed {
+		if _, ok := table.Resolve(h); !ok {
+			return fmt.Errorf("arm: cited handle %q was not delivered", h)
+		}
+	}
+	return nil
 }
 
-// ResolveCursor implements HandleTable.
-func (t *MemHandleTable) ResolveCursor(h Handle, snapshot string, c Cursor) (string, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	b, ok := t.cursors[c]
-	if !ok || b.handle != h || b.snapshot != snapshot {
-		return "", false
+func sameHandles(a, b []Handle) bool {
+	if len(a) != len(b) {
+		return false
 	}
-	return b.raw, true
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }

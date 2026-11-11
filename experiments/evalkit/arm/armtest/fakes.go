@@ -47,7 +47,6 @@ type MemJournal struct {
 type jtask struct {
 	recs     []arm.StepRecord
 	terminal arm.TerminalOutcome
-	binding  *arm.ResumeBinding
 	config   *arm.ConfigBinding
 }
 
@@ -78,10 +77,6 @@ func (j *MemJournal) Load(_ context.Context, k arm.TaskKey) (arm.JournalState, e
 	defer j.mu.Unlock()
 	t := j.task(k)
 	st := arm.JournalState{Steps: append([]arm.StepRecord(nil), t.recs...), Terminal: t.terminal}
-	if t.binding != nil {
-		b := *t.binding
-		st.Binding = &b
-	}
 	if t.config != nil {
 		c := *t.config
 		st.Config = &c
@@ -146,9 +141,7 @@ func (j *MemJournal) CommitStep(_ context.Context, k arm.TaskKey, c arm.StepComm
 	if r.Committed {
 		return fmt.Errorf("armtest: step %d committed twice", c.Index)
 	}
-	r.Committed, r.Model, r.Usage, r.Tool, r.Targets, r.Cursor = true, c.Model, c.Usage, c.Tool, c.Targets, c.Cursor
-	b := c.Binding
-	t.binding = &b
+	r.Committed, r.Model, r.Usage, r.Tool, r.Targets = true, c.Model, c.Usage, c.Tool, c.Targets
 	return j.Crash.Hit("journal.commit_" + kind + "_after")
 }
 

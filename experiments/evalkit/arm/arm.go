@@ -235,23 +235,6 @@ type TaskKey struct {
 // Valid reports whether all parts are set.
 func (k TaskKey) Valid() bool { return k.CaseID != "" && k.Cell != "" && k.Replicate >= 0 }
 
-// ResumeBinding is what an external checkpoint must match before Advance or any effect
-// is allowed on resume. SpecDigest is computed by the evalkit base over the full
-// canonical ArmSpec, never by this package. State.Version alone is never sufficient.
-type ResumeBinding struct {
-	SpecDigest   string  `json:"spec_digest"`
-	Task         TaskKey `json:"task"`
-	StorePin     string  `json:"store_pin"`
-	LastStepHash string  `json:"last_step_hash"`
-	StateVersion int     `json:"state_version"`
-}
-
-// Matches reports whether b equals want and is fully populated.
-func (b ResumeBinding) Matches(want ResumeBinding) bool {
-	return b == want && b.SpecDigest != "" && b.Task.Valid() && b.StorePin != "" &&
-		b.LastStepHash != "" && b.StateVersion > 0
-}
-
 // CaseInput is everything an arm may know about a case. It deliberately has no gold,
 // label, question type or evaluator metadata.
 type CaseInput struct {
@@ -264,8 +247,7 @@ type CaseInput struct {
 	QueryNow string `json:"query_now"`
 }
 
-// State is opaque arm state. The executor persists it byte-for-byte. Version is the
-// state SCHEMA version only; resume compatibility is ResumeBinding, never Version alone.
+// State is opaque arm state. Version is the state schema version only.
 type State struct {
 	Version int    `json:"version"`
 	Data    []byte `json:"data"`
@@ -376,17 +358,13 @@ type Observation interface {
 type ModelObservation struct {
 	// Payload is the normalised JSON payload of the accepted decision.
 	Payload []byte `json:"payload"`
-	// SHA256 is the hex digest of Payload. Usage is deliberately absent: the executor
-	// stores the full runner.Usage; the strategy does not need it.
-	SHA256 string `json:"sha256"`
 }
 
 // ToolObservation is a committed tool result.
 type ToolObservation struct {
 	Code ToolCode `json:"code"`
-	// Result is the delivered bytes (after any truncation); SHA256 is their hex digest.
+	// Result is the delivered bytes (after any truncation).
 	Result []byte `json:"result"`
-	SHA256 string `json:"sha256"`
 	// Covered is false when the result is known to be partial; Truncated when cut by a cap.
 	Covered   bool `json:"covered"`
 	Truncated bool `json:"truncated"`

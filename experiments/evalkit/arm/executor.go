@@ -7,59 +7,64 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 )
 
-// ExecConfig wires the executor's effects. All fields except ParseCitations and
-// ValidateArgs are required.
+// ExecConfig wires the executor's effects. ParseCitations may be nil (no citations).
 type ExecConfig struct {
 	Journal   StepJournal
 	Admission Admission
 	Model     ModelCaller
 	Tools     ToolDispatcher
-	// ProfileID (required, non-empty) is the pinned backend/profile identity, bound in
-	// the immutable ConfigBinding and folded into the request
-	// fingerprint.
+	// ProfileID is the pinned backend/profile identity (required). It is part of the
+	// ConfigBinding and of every request fingerprint.
 	ProfileID string
-	// SpecDigest is the evalkit-base digest of the full canonical ArmSpec.
+	// SpecDigest is the digest of the full canonical ArmSpec (required), computed by the
+	// caller; it is part of the ConfigBinding.
 	SpecDigest string
-	// ParseCitations extracts cited handles from a final Answer; nil means none.
+	// ParseCitations extracts the cited handles from a final Answer.
 	ParseCitations func(answer []byte) ([]Handle, error)
-	// ValidateArgs is the seal-compiled schema check; nil skips it. Failure is a
-	// protocol_error, never a technical retry.
-	ValidateArgs func(tool string, args json.RawMessage) error
 }
 
-// Exec is the Executor implementation. It holds no per-task state and is resumable:
-// every decision is recomputed by replaying the arm over the journal.
+// Outcome is the result of one task. Counters come from the journal, so a resumed run
+// reports the same numbers as an uninterrupted one.
+type Outcome struct {
+	Code  TerminalOutcome `json:"code"`
+	Final *Final          `json:"final,omitempty"` // set only when Code == OutcomeFinal
+	// Decisions counts committed model decisions, the one that returned final included.
+	Decisions int `json:"decisions"`
+	// ToolCalls counts committed tool steps, bootstrap included.
+	ToolCalls int `json:"tool_calls"`
+	// DeliveredBytes sums delivered retrieval bytes, repeats included.
+	DeliveredBytes int `json:"delivered_bytes"`
+	// Retries counts failed technical attempts.
+	Retries int `json:"retries"`
+}
+
+// Exec runs an Arm over one task. It owns every effect: admission before each paid
+// attempt, retries, unknown handling, limits and the journal. It is resumable: a rerun
+// replays committed steps from the journal without calling the model or a tool again.
 type Exec struct{ cfg ExecConfig }
 
 // NewExecutor returns an executor over cfg.
 func NewExecutor(cfg ExecConfig) *Exec { return &Exec{cfg: cfg} }
 
 type run struct {
-	e       *Exec
-	ctx     context.Context
-	a       Arm
-	spec    ArmSpec
-	task    TaskKey
-	in      CaseInput
-	recs    []StepRecord
-	binding *ResumeBinding
-
-	committed int // committed prefix length at load
-	table     *MemHandleTable
+	cfg       ExecConfig
+	ctx       context.Context
+	a         Arm
+	spec      ArmSpec
+	task      TaskKey
+	in        CaseInput
+	recs      []StepRecord // journaled steps, replayed and new
+	table     *HandleTable
 	history   []Step
-	idx       int
-	chain     string
-	models    int
-	delivered int
-	checked   bool
-	stateVer  int
-	lastVer   int
+	idx       int // next step index
+	models    int // committed model decisions
+	delivered int // committed delivered bytes
 }
 
-// Run implements Executor.
+// Run drives the arm to a terminal outcome. task.CaseID must equal in.CaseID and
+// task.Cell the arm's spec ID.
 func (e *Exec) Run(ctx context.Context, a Arm, task TaskKey, in CaseInput) (Outcome, error) {
 	c := e.cfg
 	if c.Journal == nil || c.Admission == nil || c.Model == nil || c.Tools == nil || c.SpecDigest == "" || c.ProfileID == "" {
@@ -69,6 +74,9 @@ func (e *Exec) Run(ctx context.Context, a Arm, task TaskKey, in CaseInput) (Outc
 	if err := spec.Validate(); err != nil {
 		return Outcome{}, err
 	}
+	if spec.Limits.MaxModelInputBytes <= 0 {
+		return Outcome{}, errors.New("arm: Limits.MaxModelInputBytes must be > 0")
+	}
 	if !task.Valid() || task.CaseID != in.CaseID || task.Cell != string(spec.ID) {
 		return Outcome{}, errors.New("arm: task key does not match case input and arm spec")
 	}
@@ -76,93 +84,33 @@ func (e *Exec) Run(ctx context.Context, a Arm, task TaskKey, in CaseInput) (Outc
 	if err != nil {
 		return Outcome{}, err
 	}
-	// Begin is pure: it yields the initial state version for the config binding.
-	state, dec, err := a.Begin(in)
-	if err != nil {
-		return Outcome{}, err
-	}
-	if state.Version <= 0 {
-		return Outcome{}, errors.New("arm: state version must be > 0")
-	}
-	r := &run{e: e, ctx: ctx, a: a, spec: spec, task: task, in: in, recs: js.Steps, binding: js.Binding,
-		table: NewMemHandleTable(task)}
-	want := ConfigBinding{SpecDigest: c.SpecDigest, Task: task, StorePin: in.StorePin, StateVersion: state.Version, ProfileID: c.ProfileID,
+	r := &run{cfg: c, ctx: ctx, a: a, spec: spec, task: task, in: in, recs: js.Steps, table: NewHandleTable()}
+
+	// The configuration is stored before the first effect and compared on every run.
+	want := ConfigBinding{SpecDigest: c.SpecDigest, ProfileID: c.ProfileID, Task: task, StorePin: in.StorePin,
 		CaseSHA256: frameHash("arm/case/1", in.CaseID, in.StorePin, in.Question, in.QueryNow)}
-	// 1. The immutable config binding is checked (or durably written) before anything
-	// else. A mismatch is drift and mutates nothing.
 	switch {
 	case js.Config == nil && (len(js.Steps) > 0 || js.Terminal != ""):
-		return r.drift(), nil
+		return r.outcome(OutcomeDrift), nil
 	case js.Config == nil:
 		if err := c.Journal.BindConfig(ctx, task, want); err != nil {
 			if errors.Is(err, ErrDrift) {
-				return r.drift(), nil
+				return r.outcome(OutcomeDrift), nil
 			}
 			return Outcome{}, err
 		}
 	case *js.Config != want:
-		return r.drift(), nil
-	}
-	// 2. The committed prefix must be well-formed, byte-consistent and match the chain
-	// binding before any arm code sees it.
-	for r.committed < len(r.recs) && r.recs[r.committed].Committed {
-		r.committed++
-	}
-	chain := ""
-	for i, rec := range r.recs[:r.committed] {
-		if verifyRecord(i, rec) != nil {
-			return r.drift(), nil
-		}
-		chain = chainNext(chain, rec)
-	}
-	for _, rec := range r.recs[r.committed:] {
-		if rec.Committed {
-			return r.drift(), nil
-		}
-	}
-	if r.committed > 0 {
-		if js.Binding == nil || !js.Binding.Matches(ResumeBinding{SpecDigest: c.SpecDigest, Task: task,
-			StorePin: in.StorePin, LastStepHash: chain, StateVersion: js.Binding.StateVersion}) {
-			return r.drift(), nil
-		}
+		return r.outcome(OutcomeDrift), nil
 	}
 	if js.Terminal != "" {
-		r.chain = chain
 		return r.outcome(js.Terminal), nil
 	}
-	return r.loop(state, dec)
-}
 
-// verifyRecord checks the shape of one committed record and that the stored digests
-// match the bytes that will actually reach the arm.
-func verifyRecord(i int, rec StepRecord) error {
-	id := rec.Identity
-	if !rec.Committed || id.Index != i {
-		return errors.New("arm: record out of place")
+	state, dec, err := a.Begin(in)
+	if err != nil {
+		return Outcome{}, err
 	}
-	switch {
-	case rec.Model != nil && rec.Tool == nil && id.Kind == StepModel:
-		if !json.Valid(rec.Model.Payload) || rec.Model.SHA256 != hexSHA(rec.Model.Payload) ||
-			len(rec.Targets) > 0 || rec.Cursor != nil {
-			return errors.New("arm: model record corrupt")
-		}
-	case rec.Tool != nil && rec.Model == nil && id.Kind == StepTool:
-		t := rec.Tool
-		if !t.Code.Valid() || t.SHA256 != hexSHA(t.Result) || t.DeliveredBytes != len(t.Result) {
-			return errors.New("arm: tool record corrupt")
-		}
-		for _, tg := range rec.Targets {
-			if err := tg.Validate(); err != nil {
-				return err
-			}
-		}
-		if rec.Cursor != nil && rec.Cursor.Handle == "" {
-			return errors.New("arm: cursor grant corrupt")
-		}
-	default:
-		return errors.New("arm: record shape")
-	}
-	return nil
+	return r.loop(state, dec)
 }
 
 func (r *run) loop(state State, dec Decision) (Outcome, error) {
@@ -170,40 +118,28 @@ func (r *run) loop(state State, dec Decision) (Outcome, error) {
 		if err := r.ctx.Err(); err != nil {
 			return Outcome{}, err
 		}
-		if state.Version <= 0 {
-			return Outcome{}, errors.New("arm: state version must be > 0")
-		}
-		r.stateVer = state.Version
-		if !r.checked && r.idx >= r.committed {
-			// Replay is finished and no effect has run: the checkpoint must match.
-			r.checked = true
-			if r.committed > 0 && !r.bindingOK() {
-				return r.drift(), nil
-			}
-		}
 		if err := ValidateDecision(dec, r.spec); err != nil {
-			return r.endDecision(OutcomeProtocolError)
+			return r.end(OutcomeProtocolError)
 		}
 		var obs Observation
-		var out *Outcome
+		var done *Outcome
 		var err error
 		switch d := dec.(type) {
 		case Stop:
-			return r.endDecision(OutcomeProtocolError)
+			return r.end(OutcomeProtocolError)
 		case Final:
 			return r.final(d)
 		case ModelRequest:
-			obs, out, err = r.modelStep(d)
+			obs, done, err = r.modelStep(d)
 		case ToolRequest:
-			obs, out, err = r.toolStep(d)
+			obs, done, err = r.toolStep(d)
 		}
 		if err != nil {
 			return Outcome{}, err
 		}
-		if out != nil {
-			return *out, nil
+		if done != nil {
+			return *done, nil
 		}
-		r.lastVer = state.Version
 		r.idx++
 		if state, dec, err = r.a.Advance(state, obs); err != nil {
 			return Outcome{}, err
@@ -211,22 +147,9 @@ func (r *run) loop(state State, dec Decision) (Outcome, error) {
 	}
 }
 
-func (r *run) bindingOK() bool {
-	if r.binding == nil {
-		return false
-	}
-	return r.binding.Matches(ResumeBinding{SpecDigest: r.e.cfg.SpecDigest, Task: r.task, StorePin: r.in.StorePin,
-		LastStepHash: r.chain, StateVersion: r.lastVer})
-}
-
-func (r *run) commitBinding(rec StepRecord) ResumeBinding {
-	return ResumeBinding{SpecDigest: r.e.cfg.SpecDigest, Task: r.task, StorePin: r.in.StorePin,
-		LastStepHash: chainNext(r.chain, rec), StateVersion: r.stateVer}
-}
-
-// outcome builds the Outcome from the journaled records (replayed and new alike).
+// outcome builds an Outcome with the counters of the journaled steps.
 func (r *run) outcome(code TerminalOutcome) Outcome {
-	o := Outcome{Code: code, TranscriptSHA256: r.chain}
+	o := Outcome{Code: code}
 	for _, rec := range r.recs {
 		o.Retries += rec.Failed
 		if !rec.Committed {
@@ -243,51 +166,33 @@ func (r *run) outcome(code TerminalOutcome) Outcome {
 	return o
 }
 
-// end persists a non-final terminal (so a rerun never retries it) and returns it.
+// end saves a terminal (so a rerun never retries it) and returns it. Drift is never
+// saved: a wrong configuration must not damage the task.
 func (r *run) end(code TerminalOutcome) (Outcome, error) {
-	if err := r.e.cfg.Journal.SaveTerminal(r.ctx, r.task, code); err != nil {
+	if err := r.cfg.Journal.SaveTerminal(r.ctx, r.task, code); err != nil {
 		return Outcome{}, err
 	}
 	return r.outcome(code), nil
 }
 
-// endDecision ends the task because of an ARM decision. Inside the committed prefix a
-// decision that contradicts the journal is replay drift and nothing is persisted.
-func (r *run) endDecision(code TerminalOutcome) (Outcome, error) {
-	if r.idx < r.committed {
-		return r.drift(), nil
-	}
-	return r.end(code)
-}
-
-func (r *run) endpDecision(code TerminalOutcome) (Observation, *Outcome, error) {
-	o, err := r.endDecision(code)
-	return nil, &o, err
-}
-
-func (r *run) endp(code TerminalOutcome) (Observation, *Outcome, error) {
+// stop is end for the step functions.
+func (r *run) stop(code TerminalOutcome) (Observation, *Outcome, error) {
 	o, err := r.end(code)
 	return nil, &o, err
 }
 
-// drift is not persisted: a wrong configuration must not poison the task.
-func (r *run) drift() Outcome { return r.outcome(OutcomeDrift) }
-
-func (r *run) driftp() (Observation, *Outcome, error) {
-	o := r.drift()
+func (r *run) drift() (Observation, *Outcome, error) {
+	o := r.outcome(OutcomeDrift)
 	return nil, &o, nil
 }
 
 func (r *run) final(d Final) (Outcome, error) {
-	if r.idx < r.committed {
-		return r.drift(), nil
-	}
 	if r.models < 1 {
 		return r.end(OutcomeProtocolError)
 	}
 	var parsed []Handle
-	if f := r.e.cfg.ParseCitations; f != nil {
-		p, err := f(d.Answer)
+	if r.cfg.ParseCitations != nil {
+		p, err := r.cfg.ParseCitations(d.Answer)
 		if err != nil {
 			return r.end(OutcomeProtocolError)
 		}
@@ -297,7 +202,6 @@ func (r *run) final(d Final) (Outcome, error) {
 		return r.end(OutcomeProtocolError)
 	}
 	o := r.outcome(OutcomeFinal)
-	o.TranscriptSHA256 = frameHash("arm/final/1", r.chain, string(d.Answer))
 	o.Final = &d
 	return o, nil
 }
@@ -307,54 +211,23 @@ func hexSHA(b []byte) string {
 	return hex.EncodeToString(s[:])
 }
 
-// chainNext folds every replay-significant field of a committed record into the
-// transcript chain: identity, decision payload digest, tool name/args digest, result
-// digest, code, coverage, delivered bytes, store/index identity, the exact ordered
-// issued targets (Span target and PartSHA256 included) and the cursor grant.
-func chainNext(prev string, rec StepRecord) string {
-	id := rec.Identity
-	parts := []string{prev, strconv.Itoa(id.Index), string(id.Kind), id.Tool, id.RequestSHA256, id.Snapshot}
-	if m := rec.Model; m != nil {
-		parts = append(parts, "model", m.SHA256)
-	}
-	if t := rec.Tool; t != nil {
-		parts = append(parts, "tool", string(t.Code), t.SHA256, strconv.FormatBool(t.Covered),
-			strconv.FormatBool(t.Truncated), strconv.Itoa(t.DeliveredBytes), t.StoreIdentity, t.IndexIdentity,
-			strconv.Itoa(len(rec.Targets)))
-		for _, tg := range rec.Targets {
-			parts = append(parts, targetKey(tg))
-		}
-		if c := rec.Cursor; c != nil {
-			parts = append(parts, "cursor", string(c.Handle), c.Raw, string(CursorToken(c.Handle, id.Snapshot, c.Raw)))
-		} else {
-			parts = append(parts, "no-cursor")
-		}
-	}
-	return frameHash("arm/chain/1", parts...)
-}
-
-// register records the step identity; ErrDrift becomes the drift outcome.
-func (r *run) register(id StepIdentity) (StepRecord, *Outcome, error) {
-	rec, err := r.e.cfg.Journal.Register(r.ctx, r.task, id)
-	if errors.Is(err, ErrDrift) {
-		o := r.drift()
-		return rec, &o, nil
-	}
+// register records the step identity before it runs. A committed record means replay.
+func (r *run) register(id StepIdentity) (StepRecord, error) {
+	rec, err := r.cfg.Journal.Register(r.ctx, r.task, id)
 	if err != nil {
-		return rec, nil, err
+		return rec, err
 	}
 	if id.Index < len(r.recs) {
 		r.recs[id.Index] = rec
 	} else {
 		r.recs = append(r.recs, rec)
 	}
-	return rec, nil, nil
+	return rec, nil
 }
 
-// applyCommitted folds a committed record into the run: chain, counters, history and
-// the handle table (targets re-issued in committed order, so resume rebuilds it).
-func (r *run) applyCommitted(rec StepRecord) error {
-	r.chain = chainNext(r.chain, rec)
+// committed folds a committed step into the run state: counters, history, and for a
+// tool the issued handles (re-issued in order, so a resume rebuilds the table).
+func (r *run) committed(rec StepRecord) error {
 	r.recs[rec.Identity.Index] = rec
 	if rec.Model != nil {
 		r.models++
@@ -366,9 +239,6 @@ func (r *run) applyCommitted(rec StepRecord) error {
 			return err
 		}
 	}
-	if rec.Cursor != nil {
-		r.table.IssueCursor(rec.Cursor.Handle, r.in.StorePin, rec.Cursor.Raw)
-	}
 	r.delivered += rec.Tool.DeliveredBytes
 	r.history = append(r.history, Step{Kind: StepTool, Tool: rec.Identity.Tool})
 	return nil
@@ -376,141 +246,125 @@ func (r *run) applyCommitted(rec StepRecord) error {
 
 func (r *run) modelStep(d ModelRequest) (Observation, *Outcome, error) {
 	if OrderOK(r.history, Step{Kind: StepModel}, r.spec) != nil {
-		return r.endpDecision(OutcomeProtocolError)
+		return r.stop(OutcomeProtocolError)
 	}
-	b, _ := json.Marshal(struct{ P, I, In, S string }{r.e.cfg.ProfileID, d.Instructions, d.Input, string(d.Schema)})
+	size := len(d.Instructions) + len(d.Input) + len(d.Schema)
+	if size > r.spec.Limits.MaxModelInputBytes {
+		return r.stop(OutcomeProtocolError) // before registration, reserve and call
+	}
+	b, _ := json.Marshal(struct{ P, I, In, S string }{r.cfg.ProfileID, d.Instructions, d.Input, string(d.Schema)})
 	sha := hexSHA(b)
-	rec, out, err := r.register(StepIdentity{Index: r.idx, Kind: StepModel, RequestSHA256: sha, Snapshot: r.in.StorePin})
-	if out != nil || err != nil {
-		return nil, out, err
+	rec, err := r.register(StepIdentity{Index: r.idx, Kind: StepModel, RequestSHA256: sha, Snapshot: r.in.StorePin})
+	if errors.Is(err, ErrDrift) {
+		return r.drift()
+	}
+	if err != nil {
+		return nil, nil, err
 	}
 	if rec.Committed {
-		return *rec.Model, nil, r.applyCommitted(rec)
+		return *rec.Model, nil, r.committed(rec)
 	}
-	cfg := r.e.cfg
-	maxRetries := r.spec.Limits.MaxTechnicalRetriesPerDecision
 	for {
-		if rec.Failed > maxRetries {
-			return r.endp(OutcomeFailed)
+		if rec.Failed > r.spec.Limits.MaxTechnicalRetriesPerDecision {
+			return r.stop(OutcomeFailed)
 		}
 		att := AttemptRef{Task: r.task, Step: r.idx, Ordinal: rec.Failed}
-		if err := cfg.Admission.Admit(r.ctx, att, sha, len(d.Instructions)+len(d.Input)+len(d.Schema)); err != nil {
+		if err := r.cfg.Admission.Admit(r.ctx, att, sha, size); err != nil {
 			if errors.Is(err, ErrNotAdmitted) {
-				return r.endp(OutcomeBudgetBlocked)
+				return r.stop(OutcomeBudgetBlocked)
 			}
 			return nil, nil, err
 		}
-		res, err := cfg.Model.Call(r.ctx, att, d)
+		res, err := r.cfg.Model.Call(r.ctx, att, d)
 		if err != nil {
 			return nil, nil, err
 		}
-		settle := func(s SettleStatus) error { return cfg.Admission.Settle(r.ctx, att, s) }
+		if res.Status == CallOK && !json.Valid(res.Payload) {
+			res.Status = CallSchemaInvalid
+		}
+		if err := r.cfg.Admission.Settle(r.ctx, att, settleOf(res.Status)); err != nil {
+			return nil, nil, err
+		}
 		switch res.Status {
 		case CallOK:
-			if !json.Valid(res.Payload) {
-				if err := settle(SettleFailed); err != nil {
-					return nil, nil, err
-				}
-				return r.endp(OutcomeProtocolError)
-			}
-			if err := settle(SettleCommitted); err != nil {
+			obs := ModelObservation{Payload: res.Payload}
+			if err := r.cfg.Journal.CommitStep(r.ctx, r.task, StepCommit{Index: r.idx, Model: &obs, Usage: res.Usage}); err != nil {
 				return nil, nil, err
 			}
-			obs := ModelObservation{Payload: res.Payload, SHA256: hexSHA(res.Payload)}
-			rec.Model, rec.Usage = &obs, res.Usage
-			if err := cfg.Journal.CommitStep(r.ctx, r.task, StepCommit{Index: r.idx, Model: &obs, Usage: res.Usage,
-				Binding: r.commitBinding(rec)}); err != nil {
-				return nil, nil, err
-			}
-			rec.Committed = true
-			return obs, nil, r.applyCommitted(rec)
-		case CallFailedTransport:
-			if err := settle(SettleFailed); err != nil {
-				return nil, nil, err
-			}
-			if err := cfg.Journal.RecordFailure(r.ctx, r.task, r.idx); err != nil {
+			rec.Model, rec.Usage, rec.Committed = &obs, res.Usage, true
+			return obs, nil, r.committed(rec)
+		case CallFailedTransport: // the only retried status
+			if err := r.cfg.Journal.RecordFailure(r.ctx, r.task, r.idx); err != nil {
 				return nil, nil, err
 			}
 			rec.Failed++
 			r.recs[r.idx] = rec
 		case CallUnknown:
-			if err := settle(SettleUnknown); err != nil {
-				return nil, nil, err
-			}
-			return r.endp(OutcomeUnknown)
+			return r.stop(OutcomeUnknown) // never resent; the reserve stays held
 		case CallRefused:
-			if err := settle(SettleFailed); err != nil {
-				return nil, nil, err
-			}
-			return r.endp(OutcomeFailed)
+			return r.stop(OutcomeFailed)
 		case CallSchemaInvalid:
-			if err := settle(SettleFailed); err != nil {
-				return nil, nil, err
-			}
-			return r.endp(OutcomeProtocolError)
+			return r.stop(OutcomeProtocolError)
 		default:
 			return nil, nil, fmt.Errorf("arm: unknown call status %q", res.Status)
 		}
 	}
 }
 
+func settleOf(s CallStatus) SettleStatus {
+	switch s {
+	case CallOK:
+		return SettleCommitted
+	case CallUnknown:
+		return SettleUnknown
+	}
+	return SettleFailed
+}
+
 func (r *run) toolStep(d ToolRequest) (Observation, *Outcome, error) {
 	if r.models >= r.spec.Limits.MaxDecisions {
-		// Tool chosen on decision N: executor-only step_limit, nothing executed.
-		return r.endpDecision(OutcomeStepLimit)
+		return r.stop(OutcomeStepLimit) // tool chosen on decision N: not executed
 	}
 	if OrderOK(r.history, Step{Kind: StepTool, Tool: d.Name}, r.spec) != nil {
-		return r.endpDecision(OutcomeProtocolError)
+		return r.stop(OutcomeProtocolError)
 	}
 	args := d.EffectiveArgs()
-	if f := r.e.cfg.ValidateArgs; f != nil && f(d.Name, args) != nil {
-		return r.endpDecision(OutcomeProtocolError)
-	}
 	var fields struct {
 		Handle *string `json:"handle"`
-		Cursor *string `json:"cursor"`
 	}
 	if json.Unmarshal(args, &fields) != nil {
-		return r.endpDecision(OutcomeProtocolError)
+		return r.stop(OutcomeProtocolError)
 	}
-	sha := hexSHA(append([]byte(d.Name+"\x00"), args...))
-	rec, out, err := r.register(StepIdentity{Index: r.idx, Kind: StepTool, Tool: d.Name, RequestSHA256: sha, Snapshot: r.in.StorePin})
-	if out != nil || err != nil {
-		return nil, out, err
+	rec, err := r.register(StepIdentity{Index: r.idx, Kind: StepTool, Tool: d.Name,
+		RequestSHA256: hexSHA(append([]byte(d.Name+"\x00"), args...)), Snapshot: r.in.StorePin})
+	if errors.Is(err, ErrDrift) {
+		return r.drift()
+	}
+	if err != nil {
+		return nil, nil, err
 	}
 	bootstrap := r.idx == 0 && r.spec.isBootstrap(d.Name)
 	if rec.Committed {
-		if err := r.applyCommitted(rec); err != nil {
+		if err := r.committed(rec); err != nil {
 			return nil, nil, err
 		}
 		return r.afterTool(*rec.Tool, bootstrap)
 	}
 
+	// The model may only name handles that were issued in this task.
 	call := ToolCall{Name: d.Name, Args: args, Snapshot: r.in.StorePin}
 	refused := false
-	var handle Handle
 	if fields.Handle != nil {
-		handle = Handle(*fields.Handle)
-		if tg, ok := r.table.Resolve(handle); ok {
+		if tg, ok := r.table.Resolve(Handle(*fields.Handle)); ok {
 			call.Target = &tg
 		} else {
 			refused = true
 		}
 	}
-	if !refused && fields.Cursor != nil {
-		raw, ok := ResolveCursorFor(r.table, handle, r.in.StorePin, Cursor(*fields.Cursor))
-		if !ok {
-			refused = true
-		}
-		call.RawCursor = raw
-	}
-	var obs ToolObservation
+	obs := ToolObservation{Code: ToolRefused, StoreIdentity: r.in.StorePin}
 	var targets []HandleTarget
-	var grant *CursorGrant
-	if refused {
-		obs = ToolObservation{Code: ToolRefused, SHA256: hexSHA(nil), StoreIdentity: r.in.StorePin}
-	} else {
-		res, err := r.e.cfg.Tools.Dispatch(r.ctx, call)
+	if !refused {
+		res, err := r.cfg.Tools.Dispatch(r.ctx, call)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -518,99 +372,70 @@ func (r *run) toolStep(d ToolRequest) (Observation, *Outcome, error) {
 			return nil, nil, fmt.Errorf("arm: dispatcher returned invalid code %q", res.Code)
 		}
 		if res.StoreIdentity != r.in.StorePin {
-			return r.driftp()
+			return r.drift() // the store changed under a task
 		}
-		if obs, targets, grant, err = r.render(res, handle, bootstrap); err != nil {
+		if obs, targets, err = r.render(res, bootstrap); err != nil {
 			return nil, nil, err
 		}
 	}
-	rec.Tool, rec.Targets, rec.Cursor = &obs, targets, grant
-	if err := r.e.cfg.Journal.CommitStep(r.ctx, r.task, StepCommit{Index: r.idx, Tool: &obs, Targets: targets,
-		Cursor: grant, Binding: r.commitBinding(rec)}); err != nil {
+	if err := r.cfg.Journal.CommitStep(r.ctx, r.task, StepCommit{Index: r.idx, Tool: &obs, Targets: targets}); err != nil {
 		return nil, nil, err
 	}
-	rec.Committed = true
-	if err := r.applyCommitted(rec); err != nil {
+	rec.Tool, rec.Targets, rec.Committed = &obs, targets, true
+	if err := r.committed(rec); err != nil {
 		return nil, nil, err
 	}
 	return r.afterTool(obs, bootstrap)
 }
 
-// ResolveCursorFor resolves a cursor against a handle; an empty handle never resolves.
-func ResolveCursorFor(t HandleTable, h Handle, snapshot string, c Cursor) (string, bool) {
-	if h == "" {
-		return "", false
-	}
-	return t.ResolveCursor(h, snapshot, c)
-}
-
 // afterTool ends the task when the bootstrap step cannot feed the arm.
 func (r *run) afterTool(obs ToolObservation, bootstrap bool) (Observation, *Outcome, error) {
-	if bootstrap {
-		switch obs.Code {
-		case ToolRouteFailed:
-			return r.endp(OutcomeFailed)
-		case ToolRefused:
-			return r.endp(OutcomeToolRefused)
-		}
+	if bootstrap && obs.Code == ToolRouteFailed {
+		return r.stop(OutcomeFailed)
+	}
+	if bootstrap && obs.Code == ToolRefused {
+		return r.stop(OutcomeToolRefused)
 	}
 	return obs, nil, nil
 }
 
-// render applies whole-unit truncation under the per-result, bootstrap and remaining
-// total caps, assigns handles to the kept units only, and appends a bound cursor when
-// it fits. Dropped candidates get no handle.
-func (r *run) render(res ToolResult, callHandle Handle, bootstrap bool) (ToolObservation, []HandleTarget, *CursorGrant, error) {
-	obs := ToolObservation{Code: res.Code, SHA256: hexSHA(nil), StoreIdentity: res.StoreIdentity, IndexIdentity: res.IndexIdentity}
+// render keeps whole items while they fit the per-result, bootstrap and remaining total
+// caps. Dropped items get no handle and are reported as ToolTruncated. A line is
+// "[hN] text\n"; the cap counts the whole line.
+func (r *run) render(res ToolResult, bootstrap bool) (ToolObservation, []HandleTarget, error) {
+	obs := ToolObservation{Code: res.Code, StoreIdentity: res.StoreIdentity, IndexIdentity: res.IndexIdentity}
 	if res.Code != ToolOK && res.Code != ToolTruncated {
-		return obs, nil, nil, nil
+		return obs, nil, nil
 	}
 	lim := r.spec.Limits
 	capB := min(lim.MaxToolResultBytes, lim.MaxDeliveredBytes-r.delivered)
 	if bootstrap {
 		capB = min(capB, lim.MaxBootstrapBytes)
 	}
-	capB = max(capB, 0)
-	all := make([]HandleTarget, len(res.Items))
+	targets := make([]HandleTarget, len(res.Items))
 	for i, it := range res.Items {
 		if err := it.Target.Validate(); err != nil {
-			return obs, nil, nil, err
+			return obs, nil, err
 		}
-		all[i] = it.Target
+		targets[i] = it.Target
 	}
-	hs := r.table.Preview(all)
+	handles := r.table.Preview(targets)
 	var buf []byte
-	var kept []HandleTarget
+	kept := 0
 	for i, it := range res.Items {
-		line := "[" + string(hs[i]) + "] " + it.Text + "\n"
+		line := "[" + string(handles[i]) + "] " + it.Text + "\n"
 		if len(buf)+len(line) > capB {
 			break
 		}
 		buf = append(buf, line...)
-		kept = append(kept, it.Target)
+		kept++
 	}
-	truncated := len(kept) < len(res.Items) || res.Code == ToolTruncated
-	var grant *CursorGrant
-	if res.NextCursor != "" && !truncated {
-		bind := callHandle
-		if bind == "" && len(kept) > 0 {
-			bind = hs[0]
-		}
-		if bind != "" {
-			line := "next_cursor: " + string(CursorToken(bind, r.in.StorePin, res.NextCursor)) + "\n"
-			if len(buf)+len(line) <= capB {
-				buf = append(buf, line...)
-				grant = &CursorGrant{Handle: bind, Raw: res.NextCursor}
-			} else {
-				truncated = true
-			}
-		}
-	}
+	truncated := kept < len(res.Items) || res.Code == ToolTruncated
 	obs.Code = ToolOK
 	if truncated {
 		obs.Code = ToolTruncated
 	}
-	obs.Result, obs.SHA256, obs.DeliveredBytes = buf, hexSHA(buf), len(buf)
+	obs.Result, obs.DeliveredBytes = buf, len(buf)
 	obs.Covered, obs.Truncated = !truncated, truncated
-	return obs, kept, grant, nil
+	return obs, targets[:kept], nil
 }
