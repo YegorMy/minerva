@@ -65,6 +65,11 @@ func isLowerHexSHA256(s string) bool {
 // drill-down or citation right. One exact target reuses its handle. Issuance order and
 // content survive resume.
 type HandleTable interface {
+	// Preview returns the handles Issue would return for targets, in order, without
+	// issuing: existing targets keep their handle, new ones continue the sequence, a
+	// repeated target within the list maps to one handle. Used to size whole-unit
+	// truncation before the commit.
+	Preview(targets []HandleTarget) []Handle
 	// Issue returns the handle for target, creating the next sequential one on first
 	// committed delivery.
 	Issue(target HandleTarget) (Handle, error)
@@ -86,15 +91,22 @@ type Outcome struct {
 	Final *Final `json:"final,omitempty"`
 	// TranscriptSHA256 identifies the immutable transcript (private bytes stay private).
 	TranscriptSHA256 string `json:"transcript_sha256"`
-	Decisions        int    `json:"decisions"`
-	DeliveredBytes   int    `json:"delivered_bytes"`
+	// Decisions counts committed model decisions (the one returning final included).
+	Decisions int `json:"decisions"`
+	// ToolCalls counts committed tool steps, bootstrap included.
+	ToolCalls int `json:"tool_calls"`
+	// DeliveredBytes sums delivered retrieval bytes, repeats included.
+	DeliveredBytes int `json:"delivered_bytes"`
+	// Retries counts failed technical attempts that were retried or exhausted.
+	Retries int `json:"retries"`
 }
 
 // Executor drives an Arm over one case. Implementations own model and tool effects,
 // admission before every paid attempt, retries, unknown handling, fencing, journal,
 // order and limit enforcement (including step_limit), and the request fingerprint
 // (computed only by the executor from the actual assembled request and pinned profile).
-// This checkpoint defines the signature only.
+// task.CaseID must equal in.CaseID and task.Cell must equal the arm's spec ID. Run is
+// resumable: calling it again with the same journal continues or returns the terminal.
 type Executor interface {
-	Run(ctx context.Context, a Arm, in CaseInput) (Outcome, error)
+	Run(ctx context.Context, a Arm, task TaskKey, in CaseInput) (Outcome, error)
 }
