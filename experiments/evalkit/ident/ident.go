@@ -1,4 +1,4 @@
-// Package ident holds the shared identity primitives of the G3 harness: sha256 identities,
+// Package ident holds the shared identity primitives of experimental harnesses: sha256 identities,
 // coded errors that never carry private text, and bounded, root-confined, no-follow reads.
 package ident
 
