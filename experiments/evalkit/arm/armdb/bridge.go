@@ -33,6 +33,9 @@ type Config struct {
 	Now     func() time.Time
 	// ProfileID is passed to ReserveBound.
 	ProfileID string
+	// Limits are the runner limits of every request of the cell; MaxInputBytes,
+	// MaxOutputBytes and MaxOutputTokens are required. MaxOutputTokens also sizes the reserve.
+	Limits runner.Limits
 	// Price books the real cost of every dispatched attempt (required).
 	Price *pricetable.Table
 	// ReserveBound returns a conservative per-attempt reserve in pico-USD from the
@@ -84,7 +87,8 @@ type pending struct {
 
 // NewBridge validates cfg and returns a bridge.
 func NewBridge(cfg Config) (*Bridge, error) {
-	if cfg.DB == nil || cfg.Scope == "" || cfg.Backend == nil || cfg.Timeout <= 0 || cfg.ProfileID == "" || cfg.ReserveBound == nil || cfg.Price == nil {
+	if cfg.DB == nil || cfg.Scope == "" || cfg.Backend == nil || cfg.Timeout <= 0 || cfg.ProfileID == "" || cfg.ReserveBound == nil || cfg.Price == nil ||
+		cfg.Limits.MaxInputBytes <= 0 || cfg.Limits.MaxOutputBytes <= 0 || cfg.Limits.MaxOutputTokens <= 0 {
 		return nil, errors.New("armdb: incomplete config")
 	}
 	if cfg.Now == nil {
@@ -153,7 +157,7 @@ func (b *Bridge) Admit(_ context.Context, att arm.AttemptRef, requestSHA string,
 		}
 		return err
 	}
-	reserve, err := b.cfg.ReserveBound(b.cfg.ProfileID, inputBytes, b.cfg.Backend.Profile().MaxOutputTokens)
+	reserve, err := b.cfg.ReserveBound(b.cfg.ProfileID, inputBytes, b.cfg.Limits.MaxOutputTokens)
 	if err != nil {
 		return err
 	}
@@ -220,7 +224,7 @@ func (b *Bridge) run(ctx context.Context, id string, p pending, req arm.ModelReq
 	}()
 	task := attempt.Task{TaskID: id, ReservePico: p.reserve, Request: runner.Request{
 		TaskID: id, Instructions: req.Instructions, Input: req.Input, Schema: req.Schema,
-		Limits: runner.Limits{MaxInputBytes: runner.MaxInputBytesCap}}}
+		Limits: b.cfg.Limits}}
 	return attempt.RunTask(ctx, admitted{b.db, p.adm}, b.cfg.Backend, task, attempt.Options{
 		Timeout: b.cfg.Timeout,
 		Now:     b.cfg.Now,
