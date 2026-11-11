@@ -329,7 +329,7 @@ launch:
 			progress(cell, len(parents))
 		}
 	}
-	if err = p.runJudges(ctx, db, judgeStage, a.Judge, judgeRows, &rep); err != nil {
+	if err = p.runJudges(ctx, db, judgeStage, a.Judge, judgeRows, &rep, progress); err != nil {
 		return rep, err
 	}
 	if err = ctx.Err(); err != nil {
@@ -370,6 +370,9 @@ launch:
 func (p *Plan) prepareStore(ctx context.Context, a Adapters, c caseInput) (store.ExtractionPin, rundb.Exposure, int, error) {
 	var pin store.ExtractionPin
 	var money rundb.Exposure
+	if err := ctx.Err(); err != nil {
+		return pin, money, 0, err
+	}
 	dir := filepath.Join(p.Config.RunDir, "stores", c.Binding.CaseID)
 	if _, err := os.Stat(dir); os.IsNotExist(err) {
 		if err = os.MkdirAll(filepath.Dir(dir), 0700); err != nil {

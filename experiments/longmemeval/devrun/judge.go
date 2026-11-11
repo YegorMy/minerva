@@ -14,12 +14,12 @@ import (
 	"aluna/minerva/runner"
 )
 
-func (p *Plan) runJudges(ctx context.Context, db *rundb.DB, s stage, b runner.Backend, rows []static.JudgeRow, rep *Report) error {
+func (p *Plan) runJudges(ctx context.Context, db *rundb.DB, s stage, b runner.Backend, rows []static.JudgeRow, rep *Report, progress func(string, int)) error {
 	if err := db.Lease(s.scope, "lme-dev", time.Hour, time.Now()); err != nil {
 		return err
 	}
 	capture := &attempt.CaptureBackend{Backend: b, MaxOutputBytes: pilotrun.JudgeV2MaxOutputBytes}
-	for _, row := range rows {
+	for i, row := range rows {
 		if row.Request == nil {
 			continue
 		}
@@ -73,6 +73,9 @@ func (p *Plan) runJudges(ctx context.Context, db *rundb.DB, s stage, b runner.Ba
 			}, Backoff: func(n int) time.Duration { return time.Duration(n) * time.Second }})
 		if err != nil {
 			return err
+		}
+		if progress != nil {
+			progress("judge", i+1)
 		}
 	}
 	tasks, err := db.Tasks(s.scope)

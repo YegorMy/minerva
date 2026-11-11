@@ -97,7 +97,6 @@ type fakeModel struct {
 	profile            runner.Profile
 	calls, p2, answers int
 	unknown            bool
-	cancel             context.CancelFunc
 }
 
 func (b *fakeModel) Profile() runner.Profile { return b.profile }
@@ -117,19 +116,11 @@ func (b *fakeModel) Generate(_ context.Context, r runner.Request) runner.Complet
 		ev := wire.Events[0]
 		item := extraction.ExtractionItem{LocalID: "i1", Statement: "User likes blue tea.", Basis: "reported", RecordKind: model.RecordFact, Actor: "user", Scope: extraction.ItemScope{Kind: "unknown"}, OccurredAt: extraction.ItemTime{Kind: extraction.TimeUnknown}, ValidFrom: extraction.ItemTime{Kind: extraction.TimeUnknown}, Evidence: []extraction.ItemEvidence{{Alias: ev.EventID, Quote: ev.Text}}}
 		payload, _ = json.Marshal(extraction.ExtractionOutput{SchemaVersion: extraction.OutputSchemaVersion, Items: []extraction.ExtractionItem{item}})
-		if b.cancel != nil {
-			b.cancel()
-			b.cancel = nil
-		}
 	} else if bytes.Contains(r.Schema, []byte("verdict")) {
 		if bytes.Contains([]byte(r.Input), []byte("lme-static-")) {
 			b.t.Fatal("judge received cell identity")
 		}
 		payload = []byte(`{"verdict":"yes","explanation":"synthetic"}`)
-		if b.cancel != nil {
-			b.cancel()
-			b.cancel = nil
-		}
 	} else {
 		b.answers++
 		if b.unknown {
@@ -196,8 +187,11 @@ func TestInterruptedP2ResumesWithoutPayingForTheAcceptedWindowAgain(t *testing.T
 	p, _ := fixture(t)
 	a, l, j := adapters(t, p)
 	ctx, cancel := context.WithCancel(context.Background())
-	l.cancel = cancel
-	if _, err := p.Run(ctx, a, nil); err == nil {
+	if _, err := p.Run(ctx, a, func(stage string, n int) {
+		if stage == "p2" && n == 1 {
+			cancel()
+		}
+	}); err == nil {
 		t.Fatal("cancelled run succeeded")
 	}
 	if l.p2 != 1 || j.calls != 0 {
@@ -215,8 +209,11 @@ func TestInterruptedJudgeResumesTheUnjudgedRemainder(t *testing.T) {
 	p, _ := fixture(t)
 	a, l, j := adapters(t, p)
 	ctx, cancel := context.WithCancel(context.Background())
-	j.cancel = cancel
-	if _, err := p.Run(ctx, a, nil); err == nil {
+	if _, err := p.Run(ctx, a, func(stage string, n int) {
+		if stage == "judge" && n == 1 {
+			cancel()
+		}
+	}); err == nil {
 		t.Fatal("cancelled judge succeeded")
 	}
 	if j.calls != 1 {
