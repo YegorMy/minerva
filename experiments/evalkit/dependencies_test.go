@@ -11,6 +11,8 @@ import (
 )
 
 // The base must remain usable below both G3 and the independently owned Arm layer.
+// This guards production imports; cross-path compatibility tests intentionally
+// import the old G3 facades and are exempt through the _test.go exclusion below.
 func TestBaseDependencyDirection(t *testing.T) {
 	for _, pkg := range []string{"ident", "rundb", "attempt"} {
 		err := filepath.WalkDir(pkg, func(path string, entry os.DirEntry, err error) error {

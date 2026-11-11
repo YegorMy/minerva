@@ -5,7 +5,9 @@
 same implementation. No database migration or frozen identity change is required.
 
 Dependencies point down: a benchmark or Arm executor uses `attempt`, which uses
-`rundb` and `ident`. The base never imports G3, Arm, or provider configuration.
+`rundb` and `ident`. Production base code never imports G3, Arm, or provider configuration.
+Cross-path compatibility tests deliberately import the old G3 facades; `_test.go`
+files are exempt from this production dependency guard.
 The existing bounded filesystem/JSON helpers still come from `e1/artifact`; their
 separate migration must preserve their byte and path semantics.
 

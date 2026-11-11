@@ -48,6 +48,9 @@ type Options struct {
 // RunTask executes attempts until a final outcome, refusal, cancellation, shared stop
 // or error. Admission refusal and cancellation end this task normally; the outer batch
 // retains its existing context/report error precedence. Unknown is never retried.
+// Preconditions: non-nil Journal, Backend and Classify, positive Timeout, and a
+// nonempty TaskID equal to Request.TaskID. Violations return a configuration error
+// before Admit; they are not recorded runtime task outcomes.
 func RunTask(ctx context.Context, j Journal, b runner.Backend, task Task, o Options) error {
 	if j == nil || b == nil || o.Classify == nil || o.Timeout <= 0 || task.TaskID == "" || task.Request.TaskID != task.TaskID {
 		return errors.New("attempt: invalid execution configuration")
