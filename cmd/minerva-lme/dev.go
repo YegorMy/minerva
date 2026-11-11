@@ -1,0 +1,93 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+
+	"aluna/minerva/experiments/longmemeval/devrun"
+)
+
+const usageDev = `minerva-lme dev --config FILE [--dry-run] [--allow-hosted] [--quiet]
+
+Run the M4b development pipeline: persistent per-case import, P2 Luna extraction,
+local evidence/belief indexes, static raw and c20_evraw (49152 bytes), blinded LME
+requests, metered Anthropic judge, aggregate JSON report. Agents are a later slice.
+
+--config FILE   explicit benchmark, exposure, profiles, prompt, price tables, run
+                directory, ledger paths and separate P2/raw/hybrid/judge USD caps.
+--dry-run       counts and heuristic stage estimates, reserve upper bounds, each
+                ledger's remaining credit, and an illustrative four-cell eval
+                projection. Reads inputs only: no database/file writes, key lookup,
+                model call, embedding or reranking. Estimates are not measured costs.
+--allow-hosted  required for execution: source text, questions and final answers go
+                to the configured APIs; only the blinded judge receives gold.
+--quiet         suppress count-only progress on stderr (JSON stdout is unchanged).
+
+Default sample: 40 stratified cases from exposure.pilot_cases only, seed
+lme-m4b-dev/1. exposure.case_ids is the historical union excluded from evaluation;
+default eval size is 500 minus that union (53 exposed gives 447). The LME budget
+defaults to the approved $35.82 remainder, in a NEW lme-openai rundb ledger; the
+closed E1 ledger is never written. Every phase is capped before paid work.
+P2Concurrency in the config defaults to 8 independent stores (range 1-8); P2
+stays sequential inside each store, and local indexes are built sequentially.
+
+Restart with the same config/run directory; completed calls replay from journals.
+Unknown money stays reserved. Existing stores are never replaced. Output reports
+correct/full planned denominator, non-final reasons, answer tokens/correct (null
+when unavailable), P2 coverage holes, settled money and unknown/open reserves.
+Haiku-judged LME is not an official LongMemEval score.
+
+Config fields and a runnable setup example: experiments/longmemeval/devrun/README.md.
+Examples:
+  minerva-lme dev --config m4b-dev.json --dry-run
+  minerva-lme dev --config m4b-dev.json --allow-hosted --quiet
+`
+
+func runDev(ctx context.Context, args []string, out, errOut io.Writer) error {
+	for _, a := range args {
+		if isHelp(a) {
+			_, err := io.WriteString(out, usageDev)
+			return err
+		}
+	}
+	fs := flag.NewFlagSet("dev", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	config := fs.String("config", "", "")
+	dry := fs.Bool("dry-run", false, "")
+	hosted := fs.Bool("allow-hosted", false, "")
+	quiet := fs.Bool("quiet", false, "")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *config == "" {
+		return errors.New("dev: --config FILE required; run minerva-lme dev --help")
+	}
+	if !*dry && !*hosted {
+		return errors.New("dev: execution requires --allow-hosted; use --dry-run for an offline estimate")
+	}
+	p, err := devrun.Load(*config)
+	if err != nil {
+		return err
+	}
+	if *dry {
+		e, err := p.Estimate()
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(e)
+	}
+	a, err := p.Adapters(*hosted)
+	if err != nil {
+		return err
+	}
+	var progress func(string, int)
+	if !*quiet {
+		progress = func(stage string, n int) { fmt.Fprintf(errOut, "lme dev: %s completed=%d\n", stage, n) }
+	}
+	rep, err := p.Run(ctx, a, progress)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(rep)
+}
