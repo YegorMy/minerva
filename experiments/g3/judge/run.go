@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"aluna/minerva/experiments/evalkit/attempt"
 	"aluna/minerva/experiments/g3/answer"
 	"aluna/minerva/experiments/g3/ident"
 	"aluna/minerva/experiments/g3/rundb"
@@ -446,29 +447,6 @@ func Register(runDir string, b runner.Backend, plan JudgePlan, ps []BlindPacket,
 
 func qidOf(taskID string) string { return taskID[strings.LastIndex(taskID, "/")+1:] }
 
-// capture remembers the raw completion of an attempt so that a verdict whose only defect is a
-// schema-level explanation problem is still found (the runner would report it as a failure).
-type capture struct {
-	runner.Backend
-	m sync.Map
-}
-
-func (c *capture) Generate(ctx context.Context, req runner.Request) runner.Completion {
-	comp := c.Backend.Generate(ctx, req)
-	if comp.Status == runner.StatusOK && len(comp.Content) > 0 && len(comp.Content) <= MaxOutputBytes {
-		c.m.Store(req.AttemptID, append([]byte(nil), comp.Content...))
-	}
-	return comp
-}
-
-func (c *capture) take(id string) []byte {
-	v, ok := c.m.LoadAndDelete(id)
-	if !ok {
-		return nil
-	}
-	return v.([]byte)
-}
-
 func dispatchable(s rundb.State) bool {
 	switch s {
 	case rundb.StateUnrun, rundb.StateBudgetBlocked, rundb.StateFailed, rundb.StateProtocolError:
@@ -546,7 +524,7 @@ func Run(ctx context.Context, runDir string, b runner.Backend, plan JudgePlan, p
 	if o.Concurrency > 0 && o.Concurrency < conc {
 		conc = o.Concurrency
 	}
-	ex := &executor{d: d, cap: &capture{Backend: b}, o: o, st: st}
+	ex := &executor{d: d, cap: &attempt.CaptureBackend{Backend: b, MaxOutputBytes: MaxOutputBytes}, o: o, st: st}
 	ch := make(chan work)
 	var wg sync.WaitGroup
 	for i := 0; i < conc; i++ {
@@ -583,7 +561,7 @@ feed:
 
 type executor struct {
 	d    *rundb.DB
-	cap  *capture
+	cap  *attempt.CaptureBackend
 	st   stage
 	o    RunOptions
 	mu   sync.Mutex
@@ -611,50 +589,35 @@ func retryable(code string) bool {
 }
 
 func (e *executor) task(ctx context.Context, w work) {
-	for {
-		if ctx.Err() != nil || e.err() != nil {
-			return
-		}
-		adm, err := e.d.Admit(rundb.AdmitIn{TaskID: w.key, RunnerFP: w.fp, ReservePico: e.st.reserve, Now: e.o.now()})
-		switch {
-		case errors.Is(err, rundb.ErrNotDispatchable), ident.CodeOf(err) == ident.CodeBudget:
-			return
-		case err != nil:
-			e.setErr(err)
-			return
-		}
-		if f := e.o.Faults.CrashAfterAdmit; f != nil && f(w.key) {
-			e.setErr(ErrSimulatedCrash)
-			return
-		}
-		req := w.req
-		req.AttemptID = adm.AttemptID
-		callCtx, cancel := context.WithTimeout(ctx, CallTimeout)
-		res, rerr := runner.Run(callCtx, e.cap, req)
-		cancel()
-		in := e.outcome(adm, res, rerr)
-		if _, err := e.d.Finish(in); err != nil {
-			e.setErr(err)
-			return
-		}
-		if f := e.o.Faults.CrashAfterFinish; f != nil && f(w.key) {
-			e.setErr(ErrSimulatedCrash)
-			return
-		}
-		if in.Status == string(rundb.StateFailed) && adm.N < MaxAttempts && retryable(in.ErrorCode) {
-			if e.o.Sleep != nil {
-				e.o.Sleep(backoff(adm.N))
-			} else {
-				time.Sleep(backoff(adm.N))
+	err := attempt.RunTask(ctx, e.d, e.cap, attempt.Task{
+		TaskID: w.key, RunnerFP: w.fp, ReservePico: e.st.reserve, Request: w.req,
+	}, attempt.Options{
+		Timeout: CallTimeout, Now: e.o.now, Sleep: e.o.Sleep, Stopped: func() bool { return e.err() != nil },
+		Classify: e.outcome,
+		Retry: func(a rundb.Admission, in rundb.FinishIn) bool {
+			return in.Status == string(rundb.StateFailed) && a.N < MaxAttempts && retryable(in.ErrorCode)
+		},
+		Backoff: backoff,
+		AfterAdmit: func(rundb.Admission) error {
+			if f := e.o.Faults.CrashAfterAdmit; f != nil && f(w.key) {
+				return ErrSimulatedCrash
 			}
-			continue
-		}
-		return
+			return nil
+		},
+		AfterFinish: func(rundb.Admission, rundb.FinishIn) error {
+			if f := e.o.Faults.CrashAfterFinish; f != nil && f(w.key) {
+				return ErrSimulatedCrash
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		e.setErr(err)
 	}
 }
 
 func (e *executor) outcome(adm rundb.Admission, res runner.Result, rerr error) rundb.FinishIn {
-	in := rundb.FinishIn{AttemptID: adm.AttemptID, ClaimSeq: adm.ClaimSeq, Usage: res.Usage, Now: e.o.now()}
+	in := rundb.FinishIn{} // attempt.RunTask owns binding, usage and completion time
 	// cost books the money of an attempt that may have reached the provider: the subscription
 	// judge has none; a metered attempt is priced by the table from its typed billing basis
 	// (chargeable: the tariff, free_proven: zero, uncertain or unpriceable: unknown, the
@@ -666,7 +629,7 @@ func (e *executor) outcome(adm rundb.Admission, res runner.Result, rerr error) r
 			in.CostKnown = true
 		}
 	}
-	rawOut := e.cap.take(adm.AttemptID)
+	rawOut := e.cap.Take(adm.AttemptID)
 	accept := func(b []byte) {
 		in.OutputSHA, in.OutputJSON = ident.HashBytes(b), string(b)
 		if _, perr := ParseFull(b); perr != nil {

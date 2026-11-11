@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"aluna/minerva/experiments/evalkit/attempt"
 	"aluna/minerva/experiments/g3/ident"
 	"aluna/minerva/experiments/g3/retrieve"
 	"aluna/minerva/experiments/g3/rundb"
@@ -251,52 +252,40 @@ func retryable(p AttemptPolicy, code string) bool {
 
 // task runs one task through admission until it is final, not dispatchable or stopped.
 func (e *executor) task(ctx context.Context, w work) {
-	for {
-		if ctx.Err() != nil || e.stopped() {
-			return
-		}
-		adm, err := e.d.Admit(rundb.AdmitIn{TaskID: w.task.TaskID, RunnerFP: w.task.RunnerFP, ReservePico: w.task.ReservePico, Now: e.o.now()})
-		switch {
-		case errors.Is(err, rundb.ErrNotDispatchable), ident.CodeOf(err) == ident.CodeBudget:
-			return
-		case err != nil:
-			e.setErr(err)
-			return
-		}
-		if f := e.o.Faults.CrashAfterAdmit; f != nil && f(w.task.TaskID) {
-			e.setErr(ErrSimulatedCrash)
-			return
-		}
-		req := w.req
-		req.AttemptID = adm.AttemptID
-		callCtx, cancel := context.WithTimeout(ctx, e.plan.Attempts.Timeout)
-		res, rerr := runner.Run(callCtx, e.b, req)
-		cancel()
-		in := e.outcome(adm, w, res, rerr)
-		if _, err := e.d.Finish(in); err != nil {
-			e.setErr(err)
-			return
-		}
-		if f := e.o.Faults.OnFinish; f != nil {
-			f(w.task.TaskID)
-		}
-		if f := e.o.Faults.CrashAfterFinish; f != nil && f(w.task.TaskID) {
-			e.setErr(ErrSimulatedCrash)
-			return
-		}
-		if (in.Status == string(StateFailed) || in.Status == string(StateProtocolError)) && adm.N < e.plan.Attempts.MaxAttempts && retryable(e.plan.Attempts, in.ErrorCode) {
-			if d := e.backoff(adm.N); d > 0 {
-				e.o.sleep(d)
+	err := attempt.RunTask(ctx, e.d, e.b, attempt.Task{
+		TaskID: w.task.TaskID, RunnerFP: w.task.RunnerFP, ReservePico: w.task.ReservePico, Request: w.req,
+	}, attempt.Options{
+		Timeout: e.plan.Attempts.Timeout, Now: e.o.now, Sleep: e.o.sleep, Stopped: e.stopped,
+		Classify: func(a rundb.Admission, r runner.Result, err error) rundb.FinishIn { return e.outcome(a, w, r, err) },
+		Retry: func(a rundb.Admission, in rundb.FinishIn) bool {
+			return (in.Status == string(StateFailed) || in.Status == string(StateProtocolError)) &&
+				a.N < e.plan.Attempts.MaxAttempts && retryable(e.plan.Attempts, in.ErrorCode)
+		},
+		Backoff: e.backoff,
+		AfterAdmit: func(rundb.Admission) error {
+			if f := e.o.Faults.CrashAfterAdmit; f != nil && f(w.task.TaskID) {
+				return ErrSimulatedCrash
 			}
-			continue
-		}
-		return
+			return nil
+		},
+		AfterFinish: func(rundb.Admission, rundb.FinishIn) error {
+			if f := e.o.Faults.OnFinish; f != nil {
+				f(w.task.TaskID)
+			}
+			if f := e.o.Faults.CrashAfterFinish; f != nil && f(w.task.TaskID) {
+				return ErrSimulatedCrash
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		e.setErr(err)
 	}
 }
 
 // outcome maps a runner result and the C1 check to the durable outcome of one attempt.
 func (e *executor) outcome(adm rundb.Admission, w work, res runner.Result, rerr error) rundb.FinishIn {
-	in := rundb.FinishIn{AttemptID: adm.AttemptID, ClaimSeq: adm.ClaimSeq, Usage: res.Usage, Now: e.o.now()}
+	in := rundb.FinishIn{} // attempt.RunTask owns binding, usage and completion time
 	cost := func() {
 		if e.tbl != nil {
 			in.CostPico, in.CostKnown = e.tbl.Cost(e.prof, res.Usage)

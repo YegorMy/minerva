@@ -12,7 +12,7 @@ import (
 
 // The base must remain usable below both G3 and the independently owned Arm layer.
 func TestBaseDependencyDirection(t *testing.T) {
-	for _, pkg := range []string{"ident", "rundb"} {
+	for _, pkg := range []string{"ident", "rundb", "attempt"} {
 		err := filepath.WalkDir(pkg, func(path string, entry os.DirEntry, err error) error {
 			if err != nil {
 				return err
