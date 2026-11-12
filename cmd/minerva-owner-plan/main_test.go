@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -277,5 +278,29 @@ func TestOwnerPlanFramingNoneOmitsLMEFraming(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(planDir, "instructions.txt"))
 	if err != nil || p.Framing != "none" || strings.Contains(string(got), lme.FramingText) || string(got) != "Extract synthetic facts.\n"+extraction.QuoteRules {
 		t.Fatalf("instructions %v framing %q %q", err, p.Framing, got)
+	}
+}
+
+func TestOwnerPlanUnsettledOtherProviderDoesNotBlockSelected(t *testing.T) {
+	args, _ := mixedFixture(t, "openai-compatible")
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(args[1], "minerva.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("UPDATE import_runs SET status='failed' WHERE provider='claude' AND origin='mac'"); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	export := filepath.Join(filepath.Dir(args[1]), "export")
+	ok := runPlan(t, append(append([]string{}, args...), "--provider", "chatgpt", "--export", export))
+	if ok.ConversationCount != 1 {
+		t.Fatalf("chatgpt plan %+v", ok)
+	}
+	other := append(append([]string{}, args[:len(args)-2]...), "--out", filepath.Join(t.TempDir(), "p2"), "--provider", "claude", "--origin", "mac")
+	err = execute(other, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "import_unsettled") || !errors.Is(err, model.ErrInvalid) {
+		t.Fatalf("claude plan err %v", err)
 	}
 }

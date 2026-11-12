@@ -482,6 +482,8 @@ func ComputeWindowSetDigest(sourceDigest, spec string, segmentBytes int, wireFor
 // ConversationProbe is the cheap change signal of one conversation.
 type ConversationProbe struct {
 	ConversationID string     `json:"conversation_id"`
+	Provider       string     `json:"provider"`
+	Origin         string     `json:"origin"`
 	ProbeSHA256    string     `json:"probe_sha256"`
 	Status         ReadStatus `json:"status"`
 	Reason         ReasonCode `json:"reason,omitempty"`

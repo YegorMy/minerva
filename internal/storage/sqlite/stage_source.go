@@ -483,7 +483,7 @@ func clampLimit(v, def, max int) int {
 
 func (s *Store) probeConv(ctx context.Context, c querier, auth model.Auth, conv convRow) (model.ConversationProbe, error) {
 	sg, err := s.signalsTx(ctx, c, auth, conv)
-	return model.ConversationProbe{ConversationID: conv.ID, ProbeSHA256: sg.SHA, Status: sg.Status, Reason: sg.Reason}, err
+	return model.ConversationProbe{ConversationID: conv.ID, Provider: conv.Provider, Origin: conv.Origin, ProbeSHA256: sg.SHA, Status: sg.Status, Reason: sg.Reason}, err
 }
 
 // convPage returns up to n conversations of space after id.

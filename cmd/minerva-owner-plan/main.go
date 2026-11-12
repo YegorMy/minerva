@@ -33,6 +33,7 @@ import (
 func main() {
 	if err := execute(os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "owner-plan: preparation failed; check store/config paths and close its writer")
+		fmt.Fprintln(os.Stderr, "owner-plan: error:", err)
 		os.Exit(1)
 	}
 }
@@ -220,8 +221,11 @@ func execute(args []string, out io.Writer) error {
 			return err
 		}
 		for _, probe := range probes {
+			if probe.Provider != *provider || probe.Origin != *origin {
+				continue
+			}
 			if probe.Status != model.ReadOK {
-				return model.ErrInvalid
+				return fmt.Errorf("conversation unavailable: status %s reason %s: %w", probe.Status, probe.Reason, model.ErrInvalid)
 			}
 			obs, err := st.ReadObservation(ctx, auth, "owner", probe.ConversationID)
 			if err != nil {
@@ -229,10 +233,7 @@ func execute(args []string, out io.Writer) error {
 			}
 			m := obs.Manifest
 			if obs.Status != model.ReadOK {
-				return model.ErrInvalid
-			}
-			if m.Provider != *provider || m.Origin != *origin {
-				continue
+				return fmt.Errorf("conversation unavailable: status %s reason %s: %w", obs.Status, obs.Reason, model.ErrInvalid)
 			}
 			if m.TimeBindingSHA256 != binding {
 				return model.ErrInvalid
