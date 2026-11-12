@@ -160,8 +160,107 @@ func TestOfflineOwnerPlanCountsExactWindowsAndNeverCallsProvider(t *testing.T) {
 func TestOwnerPlanHelpIsSideEffectFree(t *testing.T) {
 	for _, help := range []string{"--help", "-h"} {
 		var out bytes.Buffer
-		if err := execute([]string{help}, &out); err != nil || !strings.Contains(out.String(), "No model calls") {
+		if err := execute([]string{help}, &out); err != nil || !strings.Contains(out.String(), "No model calls") || !strings.Contains(out.String(), "--provider") || !strings.Contains(out.String(), "openai-batch") {
 			t.Fatalf("help %v %s", err, out.String())
 		}
+	}
+}
+
+// mixedFixture imports one synthetic ChatGPT export (origin chatgpt-web) and one synthetic Claude
+// session (origin mac) into the same space and writes runner/price/prompt files for the given
+// runner provider. It returns the common args without provider flags and the plan directory.
+func mixedFixture(t *testing.T, runnerProvider string) (args []string, planDir string) {
+	t.Helper()
+	dir := t.TempDir()
+	data := filepath.Join(dir, "store")
+	export := filepath.Join(dir, "export")
+	proj := filepath.Join(dir, "claude", "projects", "p")
+	for _, d := range []string{export, proj} {
+		if err := os.MkdirAll(d, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chat := `[{"conversation_id":"gpt1","current_node":"n1","mapping":{"n1":{"id":"n1","message":{"id":"m1","author":{"role":"user"},"create_time":1763000000,"content":{"content_type":"text","parts":["synthetic chatgpt text"]}},"parent":null,"children":[]}}}]`
+	cc := `{"type":"user","uuid":"u1","sessionId":"s1","timestamp":"2026-11-10T09:00:00Z","message":{"role":"user","content":"synthetic claude text"}}` + "\n"
+	for p, b := range map[string]string{filepath.Join(export, "conversations.json"): chat, filepath.Join(proj, "s1.jsonl"): cc} {
+		if err := os.WriteFile(p, []byte(b), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc, err := minerva.Open(context.Background(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := model.Auth{Principal: "local-owner", Owner: true, Writable: true}
+	if _, err = svc.ImportPath(context.Background(), auth, "chatgpt", "chatgpt-web", "owner", export); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.ImportPath(context.Background(), auth, "claude", "mac", "owner", filepath.Join(dir, "claude")); err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	const profile = `{"provider":%q,"base_url":"https://example.invalid/v1","model":"gpt-6-luna","model_revision":"test","token_limit_param":"max_completion_tokens","reasoning_effort":"high","max_output_tokens":16000,"schema_mode":"native","api_key_env":"UNUSED"}`
+	// The batch twin shares every field with openai-compatible, so the digest is taken from the latter.
+	settings, err := runnerconfig.Parse([]byte(fmt.Sprintf(profile, "openai-compatible")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	be, err := runnerconfig.New(settings, runnerconfig.Options{AllowHosted: true, LookupEnv: func(string) (string, bool) { return "fake", true }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	priceRaw := fmt.Sprintf(`{"version":"price-table/1","entries":[{"runner_profile_id":%q,"mode":"rates","rates":{"input":100000000000,"output":500000000000,"cache_read":10000000000,"cache_write":125000000000},"reserve":{"pico_per_call":16704000000,"applies_when":{"max_input_bytes":69632,"max_output_tokens":16000}}}]}`, model.RunnerProfileDigest(be.Profile()))
+	files := map[string]string{"runner.json": fmt.Sprintf(profile, runnerProvider), "price.json": priceRaw, "prompt.txt": "Extract synthetic facts."}
+	for name, b := range files {
+		if err = os.WriteFile(filepath.Join(dir, name), []byte(b), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	planDir = filepath.Join(dir, "plan")
+	return []string{"--data", data, "--runner-config", filepath.Join(dir, "runner.json"), "--price-table", filepath.Join(dir, "price.json"), "--prompt", filepath.Join(dir, "prompt.txt"), "--out", planDir}, planDir
+}
+
+func runPlan(t *testing.T, args []string) plan {
+	t.Helper()
+	var out bytes.Buffer
+	if err := execute(args, &out); err != nil {
+		t.Fatal(err)
+	}
+	var p plan
+	if err := json.Unmarshal(out.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestOwnerPlanSelectsClaudeWithoutExportAndSkipsChatGPT(t *testing.T) {
+	args, planDir := mixedFixture(t, "openai-compatible")
+	p := runPlan(t, append(args, "--provider", "claude", "--origin", "mac"))
+	if p.Provider != "claude" || p.ConversationCount != 1 || len(p.Conversations) != 1 || p.Windows != 1 || p.VisibleBytes != len("synthetic claude text") {
+		t.Fatalf("bad selection %+v", p)
+	}
+	if p.EventTimePrecision["instant"] != 1 || len(p.ImportWarnings) != 0 {
+		t.Fatalf("precision %v warnings %v", p.EventTimePrecision, p.ImportWarnings)
+	}
+	cfg, err := os.ReadFile(filepath.Join(planDir, "extract-config.json"))
+	if err != nil || !strings.Contains(string(cfg), `"source_namespace": "owner-claude"`) {
+		t.Fatalf("namespace %v %s", err, cfg)
+	}
+}
+
+func TestOwnerPlanChatGPTStillRequiresExport(t *testing.T) {
+	args, _ := mixedFixture(t, "openai-compatible")
+	if err := execute(args, &bytes.Buffer{}); err == nil {
+		t.Fatal("chatgpt accepted without --export")
+	}
+}
+
+func TestOwnerPlanAcceptsOpenAIBatchRunner(t *testing.T) {
+	args, _ := mixedFixture(t, "openai-batch")
+	p := runPlan(t, append(args, "--provider", "claude", "--origin", "mac"))
+	if p.Windows != 1 || p.ProfileID == "" {
+		t.Fatalf("bad plan %+v", p)
 	}
 }

@@ -14,6 +14,13 @@ go run ./cmd/minerva-owner-plan --data ./owner-store --export ./chatgpt-export \
 ```
 
 `--help` and `-h` have no side effects. The output directory must not exist.
+`--provider`/`--origin` (default `chatgpt`/`chatgpt-web`) select one corpus per run;
+ScopeID and `source_namespace` are `owner-<provider>`, zone stays Europe/Moscow.
+`--export` is required only for chatgpt (warning replay) and ignored otherwise.
+Runner provider may be `openai-compatible` or `openai-batch`. PLAN.json adds
+provider, origin, conversation_count, visible_bytes and event_time_precision
+(instant/day/not_after/none).
+
 `PLAN.json` and stdout contain private conversation IDs, hashes and counts, with no
 source text. `scope.txt` lists every conversation in the space, including empty
 ones. `extract-config.json`, `instructions.txt` and `schema.json` prepare the exact
