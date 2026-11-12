@@ -1,7 +1,7 @@
 import json, os, stat, sys, tempfile, types, unittest
 from pathlib import Path
 import bench
-FIX = Path(__file__).resolve().parent.parent / 'fixtures' / 'canary-examples.json'
+FIX = Path(__file__).resolve().parent / 'fixtures' / 'canary-examples.json'
 
 FAKE_MINERVA = '''#!/usr/bin/env python3
 import sys, json
