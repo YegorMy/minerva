@@ -44,10 +44,10 @@ type Diagnostic struct {
 
 type Manifest struct {
 	TextCoverage *model.TextCoverage `json:"text_coverage,omitempty"`
-	Adapter  string       `json:"adapter"`
-	Version  string       `json:"version"`
-	Files    int          `json:"files"`
-	Warnings []Diagnostic `json:"warnings,omitempty"`
+	Adapter      string              `json:"adapter"`
+	Version      string              `json:"version"`
+	Files        int                 `json:"files"`
+	Warnings     []Diagnostic        `json:"warnings,omitempty"`
 }
 
 type Checkpoint struct {
