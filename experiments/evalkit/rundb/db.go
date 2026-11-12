@@ -166,7 +166,7 @@ func docOf(s RunSpec) (specDoc, error) {
 	if err != nil {
 		return d, ident.Fail(ident.CodeUsage, "run funding")
 	}
-	if rf.IsAnthropic() {
+	if rf.IsLedgerBound() {
 		d.Funding = &rf
 	}
 	return d, nil
@@ -395,7 +395,7 @@ func (d *DB) BindAllocation(a Allocation) error {
 	if err != nil || a.ID() == "" {
 		return ident.Fail(ident.CodeUsage, "allocation funding")
 	}
-	if !rf.IsAnthropic() {
+	if !rf.IsLedgerBound() {
 		return nil
 	}
 	want := allocBinding{id: a.ID(), scope: a.Scope, stage: a.Stage, parent: string(a.Binding.ParentPlanID), dbID: a.Binding.RunDBID, root: a.Binding.CanonicalRoot,

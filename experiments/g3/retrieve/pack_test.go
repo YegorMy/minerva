@@ -293,3 +293,17 @@ func TestG05EmptyReasonsAreDistinct(t *testing.T) {
 		t.Fatalf("reasons collapsed: %v", seen)
 	}
 }
+
+func TestPackOmitsQueuesOutsideOrder(t *testing.T) {
+	p := retrieve.DefaultH1()
+	p.PackOrder = []string{"evidence", "raw"}
+	c := retrieve.Candidates{Raw: []retrieve.RawItem{raw(1, "raw")}, Memory: []retrieve.MemoryItem{{Ref: memRef(1), Text: "belief-not-delivered"}}, Evidence: []retrieve.EvidenceItem{{Span: span(2), Text: "evidence"}}}
+	pc, err := retrieve.Pack(p, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := decode(t, pc).Items
+	if len(items) != 2 || items[0].Text != "evidence" || items[1].Text != "raw" {
+		t.Fatalf("packed %s", pc.Payload)
+	}
+}

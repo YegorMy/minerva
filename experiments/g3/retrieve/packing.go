@@ -132,8 +132,8 @@ func Pack(p RetrievalPolicy, c Candidates) (PackedContext, error) {
 				break
 			}
 		}
-		for _, q := range queues {
-			more = more || len(q) > 0
+		for _, name := range p.PackOrder { // omitted queues are not delivered
+			more = more || len(queues[name]) > 0
 		}
 	}
 

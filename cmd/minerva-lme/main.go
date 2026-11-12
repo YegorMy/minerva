@@ -28,10 +28,11 @@ Usage:
   minerva-lme import --dataset FILE --root DIR [--secret-file PATH] [--allow-empty-turns] [--recover]
   minerva-lme pilot-manifest | pilot-validate | dev-check | pilot-run | pilot-report   (pilot; see "minerva-lme pilot-run --help")
   minerva-lme judge-v2 snapshot | preflight | run | report   (judge v2 rescore; see "minerva-lme judge-v2 --help")
+  minerva-lme dev --config FILE --dry-run | --allow-hosted   (M4b development; see "minerva-lme dev --help")
   minerva-lme help | -h | --help
 
-Run "minerva-lme <command> --help" for one command. No command calls a model, reads credentials
-or downloads anything. Help does no file IO.
+Run "minerva-lme <command> --help" for one command. Audit/select/import are offline.
+Model execution requires an explicit opt-in. Help does no file IO.
 
 Pinned dataset: ` + "xiaowu0162/longmemeval-cleaned" + ` revision 98d7416c24c778c2fee6e6f3006e7a073259d48f,
 longmemeval_s_cleaned.json, sha256 d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442.
@@ -95,6 +96,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if isJudgeV2Command(args[0]) {
 		return runJudgeV2Command(ctx, args, out)
+	}
+	if args[0] == "dev" {
+		return runDev(ctx, args[1:], out, os.Stderr)
 	}
 	helps := map[string]string{"audit": usageAudit, "select": usageSelect, "import": usageImport}
 	h, known := helps[args[0]]
