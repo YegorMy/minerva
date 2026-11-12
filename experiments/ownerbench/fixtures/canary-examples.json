@@ -1,0 +1,129 @@
+{
+  "recall": {
+    "result": {
+      "status": "matches",
+      "items": [
+        {
+          "ref": {
+            "kind": "belief",
+            "id": "bel_b660b3357b008cb0bfa63253ceb84f0d",
+            "revision": 1
+          },
+          "kind": "belief",
+          "text": "kingfisher river preference",
+          "resolution": "full",
+          "distance_reason": "position_unknown",
+          "status": "active",
+          "basis": "reported",
+          "attribution": "user",
+          "record_kind": "fact",
+          "scope": {},
+          "occurred_at": "2026-11-04T00:00:00Z",
+          "occurred_at_precision": "day",
+          "freshness": "current",
+          "routes": [
+            "vector"
+          ],
+          "can_drill_down": true
+        }
+      ],
+      "limits": {
+        "max_items": 8,
+        "max_tokens": 16384,
+        "items_emitted": 1,
+        "tokens_emitted": 413,
+        "tokenizer": "utf8-bytes@1"
+      },
+      "coverage": {
+        "snapshot": "31497d207cc0c158f0daa5843feb1ba51a1c0c65b7db412a4d6e2cd80f7fdd9f",
+        "strategy": "dense-only-v1",
+        "routes": [
+          {
+            "name": "lexical",
+            "status": "disabled",
+            "detail": "not_selected_by_strategy",
+            "corpus_watermark": 0,
+            "control_watermark": 0
+          },
+          {
+            "name": "vector",
+            "status": "ok",
+            "generation_id": "gen_e4055d6943527678367f520db53787df",
+            "profile_id": "2f525043f4a625f9d9b850ad8b0457e19e07055a2d3d10c5de415fad5d2922ce",
+            "corpus_watermark": 1,
+            "control_watermark": 0,
+            "memory_watermark": 1
+          }
+        ],
+        "layers": [
+          {
+            "layer": "belief",
+            "status": "current",
+            "unit": "eligible_belief_heads",
+            "limitations": [
+              "Whole canonical Statements of current heads only; status and validity dates remain explicit.",
+              "One shared serialized-item UTF-8 byte budget; oversized items are skipped, never clipped.",
+              "At most 512 candidates after fusion; no refill or continuation. Pending count unknown.",
+              "Source exact and identifier-priority are not Recall routes.",
+              "RRF k=60 over selected belief routes and unique queries; at most 512 candidates per route/query."
+            ]
+          }
+        ],
+        "truncated": false
+      }
+    },
+    "elapsed_ms": 3
+  },
+  "evidence": {
+    "result": {
+      "ref": {
+        "kind": "belief",
+        "id": "bel_b660b3357b008cb0bfa63253ceb84f0d",
+        "revision": 1
+      },
+      "items": [
+        {
+          "role": "direct",
+          "depth": 0,
+          "via": {
+            "kind": "belief",
+            "id": "bel_b660b3357b008cb0bfa63253ceb84f0d",
+            "revision": 1
+          },
+          "span": {
+            "event_id": "evt_94daf2b22f993a31a90e275c9278bc3db68f5cba09f290dd7f4cf6d65d53c3bf",
+            "revision": 1,
+            "part_index": 0,
+            "utf8_start": 0,
+            "utf8_end": 52
+          },
+          "quote": "вопрос про зимородок на реке",
+          "actor": "user",
+          "occurred_at": "1970-01-01T00:00:10Z",
+          "conversation_id": "conv_43666f373d6d04a5391c3fd8c919ec4233fb61eea95a132ea102d1d80919358d",
+          "context_id": "ctx_c62b5f38316dc29303c1bee6dd1d262031106326131c441715e8c14cead993c5",
+          "provider": "chatgpt"
+        }
+      ],
+      "truncated": false
+    },
+    "elapsed_ms": 1
+  },
+  "open": {
+    "result": {
+      "ref": {
+        "event_id": "evt_94daf2b22f993a31a90e275c9278bc3db68f5cba09f290dd7f4cf6d65d53c3bf",
+        "revision": 1,
+        "part_index": 0,
+        "utf8_start": 0,
+        "utf8_end": 52
+      },
+      "text": "вопрос про зимородок на реке",
+      "role": "user",
+      "occurred_at": "1970-01-01T00:00:10Z",
+      "conversation_id": "conv_43666f373d6d04a5391c3fd8c919ec4233fb61eea95a132ea102d1d80919358d",
+      "context_id": "ctx_c62b5f38316dc29303c1bee6dd1d262031106326131c441715e8c14cead993c5"
+    },
+    "elapsed_ms": 0
+  }
+}

@@ -1,0 +1,503 @@
+"""Owner-bench harness: Claude answers from a Minerva store via tools. Single-turn.
+
+Run through the wrapper .hive-workspace/owner-bench/bench (see README.md). Data lives in --workdir, never in this tree.
+"""
+import argparse, json, os, random, re, subprocess, sys, tempfile, threading, time
+from datetime import datetime, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+MODEL = "claude-opus-5-5"
+# USD per MTok (input, output, cache read, cache write 5-min); source: claude-api skill shared/models.md
+PRICES = {
+    "claude-opus-5-5": (4, 20, 0.20, 5),
+    "claude-sonnet-5-5": (2, 10, 0.20, 2.50),
+    # Haiku 5.5 has two tiers ($0.10/$0.50 up to 100K prompt, $0.50/$2.50 above); we price the >100K tier
+    # everywhere (conservative). Cache read 0.1x input, 5-min write 1.25x (model-migration.md, Haiku 5.5 section).
+    "claude-haiku-5-5": (0.50, 2.50, 0.05, 0.625),
+}
+
+
+def prices(model):
+    if model not in PRICES:
+        raise ValueError(f"unsupported model {model!r}; allowed: {', '.join(PRICES)}")
+    return tuple(p * 1e-6 for p in PRICES[model])  # USD per token: in, out, read, write
+MAX_TOKENS = 16000
+RESULT_CAP = 16384
+ROOT = Path(__file__).resolve().parents[3]  # aluna root (minerva/experiments/ownerbench -> up 3)
+DEFAULT_WORKDIR = ROOT / ".hive-workspace" / "owner-bench"
+DEFAULT_MINERVA = ROOT / "minerva" / "bin" / "minerva-aa27b53"
+SYSTEM = ("You answer the owner's questions about their own history using only the tools provided "
+          "(recall, evidence, open_span, search). Today's date (the question date) is {today} (Europe/Moscow); "
+          "dates matter, so reason about them explicitly. Cite the handles you were shown, like [h3]. "
+          "Handles are typed: [hN факт] comes from recall and can be passed to evidence; "
+          "[hN цитата] comes from search/evidence and can be passed to open_span. "
+          "If the memory does not contain the answer, say so plainly. Answer in the language of the question.")
+TOOLS = [
+    {"name": "recall", "description": ("Semantic search over extracted FACTS about the owner (beliefs). Returns fact handles [hN факт] "
+                                              "with dates. Use first for what/when/preferences."),
+     "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
+    {"name": "evidence", "description": ("For a FACT handle only: shows the quotes from source messages that "
+                                                "support the fact (each a quote handle)."),
+     "input_schema": {"type": "object", "properties": {"handle": {"type": "string"}}, "required": ["handle"]}},
+    {"name": "open_span", "description": ("For a QUOTE handle only: opens the exact source text of that quote."),
+     "input_schema": {"type": "object", "properties": {"handle": {"type": "string"}}, "required": ["handle"]}},
+    {"name": "search", "description": ("Semantic search over the RAW conversation text (all messages, user and assistant). "
+                                              "Returns quote handles [hN цитата] with date and author. Use natural-language queries; "
+                                              "use when facts are missing or you need exact wording."),
+     "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
+]
+
+
+class CapStop(Exception):
+    pass
+
+
+HAIKU_LOW_TIER = (0.10, 0.50, 0.01, 0.125)  # prompt <= 100K tokens; reserve still uses the high tier
+
+
+def cost_of(u, model=MODEL):
+    p_in, p_out, p_read, p_write = prices(model)
+    if model == "claude-haiku-5-5" and u["input"] + u["cache_read"] + u["cache_write"] <= 100000:
+        p_in, p_out, p_read, p_write = (p * 1e-6 for p in HAIKU_LOW_TIER)
+    return u["input"] * p_in + u["output"] * p_out + u["cache_read"] * p_read + u["cache_write"] * p_write
+
+
+class Money:
+    def __init__(self, ledger, cap, total_cap, model=MODEL):
+        prices(model)
+        self.ledger, self.cap, self.total_cap, self.session = Path(ledger), cap, total_cap, 0.0
+        self.model = model
+
+    def committed(self):
+        if not self.ledger.exists():
+            return 0.0
+        return sum(json.loads(l)["cost_usd"] for l in self.ledger.read_text().splitlines() if l.strip())
+
+    def reserve(self, input_chars):  # worst case for one call; chars/2 over-estimates tokens
+        _, p_out, _, p_write = prices(self.model)
+        return MAX_TOKENS * p_out + (input_chars // 2) * p_write  # worst case: all input billed as cache write
+
+    def check(self, input_chars):
+        r = self.reserve(input_chars)
+        if self.session + r > self.cap:
+            raise CapStop(f"session cap ${self.cap} would be exceeded (spent {self.session:.4f} + reserve {r:.4f})")
+        if self.committed() + r > self.total_cap:
+            raise CapStop(f"total cap ${self.total_cap} would be exceeded (ledger {self.committed():.4f} + reserve {r:.4f})")
+        return r
+
+    def book(self, usage, cost, error=False):
+        self.session += cost
+        rec = {"ts": datetime.now(timezone.utc).isoformat(), "input": usage["input"], "output": usage["output"],
+               "cache_read": usage["cache_read"], "cache_write": usage["cache_write"], "cost_usd": cost, "model": self.model}
+        if error:
+            rec["error"] = True
+        self.ledger.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.ledger, "a") as f:
+            f.write(json.dumps(rec) + "\n")
+
+
+# ---- Minerva adapters: exact shapes from fixtures/canary-examples.json ----
+def when(d):  # keep the timestamp exactly as given
+    return d["occurred_at"] + (f" ~{d['occurred_at_precision']}" if d.get("occurred_at_precision") else "")
+
+
+def parse_recall(r):  # ref = the belief/note ref object exactly as returned
+    return ([{"text": i["text"], "time": when(i), "ref": i["ref"], "kind": "fact"} for i in r["items"]],
+            r["coverage"]["truncated"], r["status"])
+
+
+def parse_evidence(r):  # ref = SpanRef of each evidence item
+    return ([{"text": i["quote"], "time": when(i), "ref": i["span"], "kind": "quote", "who": i["actor"]} for i in r["items"]],
+            r["truncated"], None)
+
+
+def parse_open(r):
+    return [{"text": r["text"], "time": when(r), "ref": r["ref"], "kind": "quote", "who": r["role"]}], False, None
+
+
+def parse_search(r):  # search --quotes: {"hits":[{"spans":[{event_id,revision,part_index,utf8_start,utf8_end,role,text}]}]}
+    keys = ("event_id", "revision", "part_index", "utf8_start", "utf8_end")
+    items = [{"text": sp["text"], "time": "", "ref": {k: sp[k] for k in keys}, "kind": "quote", "who": sp["role"]}
+             for h in r["hits"] for sp in h["spans"]]
+    return items, bool((r.get("coverage") or {}).get("truncated", False)), r.get("status")
+
+
+KIND_RU = {"fact": "факт", "quote": "цитата"}
+
+
+def parse_handle(v):  # tolerate "h3", "[h3 факт]", "h3 факт"
+    m = re.search(r"\bh(\d+)\b", str(v or ""))
+    return f"h{m.group(1)}" if m else None
+
+
+class Handles:
+    def __init__(self):
+        self.refs, self.meta, self._by = {}, {}, {}
+
+    def add(self, item):
+        key = json.dumps(item["ref"], sort_keys=True)
+        if item["ref"] is not None and key in self._by:
+            return self._by[key]
+        h = f"h{len(self.refs) + 1}"
+        self.refs[h], self.meta[h] = item["ref"], item
+        if item["ref"] is not None:
+            self._by[key] = h
+        return h
+
+
+def render(items, handles, truncated=False, status=None):
+    lines, size = [], 0
+    for it in items:
+        h = handles.add(it)
+        who = f"{it['who']}: " if it.get("who") else ""
+        line = f"[{h} {KIND_RU.get(it.get('kind'), 'цитата')}] ({it['time'] or 'no date'}) {who}{' '.join(it['text'].split())}"
+        if size + len(line.encode()) + 1 > RESULT_CAP - 20:
+            lines.append("[truncated]")
+            break
+        lines.append(line)
+        size += len(line.encode()) + 1
+    if truncated:
+        lines.append("(results truncated)")
+    return "\n".join(lines) if items else f"(no results: {status})" if status else "(no results)"
+
+
+class Tools:
+    def __init__(self, minerva, store, space, embedding_config=None):
+        self.bin, self.store, self.space, self.handles = minerva, store, space, Handles()
+        self.emb = ["--embedding-config", embedding_config] if embedding_config else []
+
+    def _run(self, args, req=None):
+        t0 = time.monotonic()
+        path = None
+        try:
+            if req is not None:
+                fd, path = tempfile.mkstemp(suffix=".json")
+                with os.fdopen(fd, "w") as f:
+                    json.dump(req, f)
+                args = args + ["--request", path]
+            p = subprocess.run([self.bin, "--data", self.store] + args, capture_output=True, timeout=300)
+        except Exception:
+            return None, int((time.monotonic() - t0) * 1000)
+        finally:
+            if path:
+                os.unlink(path)
+        wall = int((time.monotonic() - t0) * 1000)
+        if p.returncode != 0:
+            return None, wall
+        try:
+            d = json.loads(p.stdout)
+        except ValueError:
+            return p.stdout.decode(errors="replace"), wall
+        if isinstance(d, dict) and "result" in d:
+            return d["result"], d.get("elapsed_ms", wall)
+        return d, wall
+
+    def call(self, name, inp):
+        """-> (text for model, elapsed_ms). Never echoes request content on failure."""
+        q, h = inp.get("query"), inp.get("handle")
+        if name in ("evidence", "open_span"):
+            h = parse_handle(h)
+            if h not in self.handles.refs:
+                return f"unknown handle{' ' + h if h else ''}: use a handle shown in earlier results.", 0
+            kind = self.handles.meta[h].get("kind")
+            if name == "evidence" and kind != "fact":
+                return f"{h} is a quote, not a fact: use open_span({h}) to read it, or recall/search for facts.", 0
+            if name == "open_span" and kind != "quote":
+                return f"{h} is a fact: use evidence({h}) to see its quotes.", 0
+        if name == "recall":
+            res, ms = self._run(["memory", "recall"] + self.emb, {"space_id": self.space, "queries": [q], "max_items": 8,
+                                                       "max_tokens": 16384, "strategy": "auto-v1"})
+        elif name == "evidence":
+            res, ms = self._run(["memory", "evidence"], {"ref": self.handles.refs[h], "max_items": 20,
+                                                         "max_bytes": 16384, "max_depth": 8})
+        elif name == "open_span":
+            res, ms = self._run(["evidence", "open"], self.handles.refs[h])
+        elif name == "search":
+            res, ms = self._run(["evidence", "search", "--space", self.space, "--query", q,
+                                 "--max-items", "8", "--quotes"] + self.emb)
+        else:
+            return f"tool failed: {name}", 0
+        if res is None:
+            return f"tool failed: {name}", ms
+        if isinstance(res, str):
+            return res.encode()[:RESULT_CAP].decode(errors="ignore"), ms
+        try:
+            p = {"recall": parse_recall, "evidence": parse_evidence, "open_span": parse_open}.get(name)
+            parsed = p(res) if p else parse_search(res)
+            if not p:
+                for it in parsed[0]:  # hits carry no time: take it from the opened span
+                    o, oms = self._run(["evidence", "open"], it["ref"])
+                    ms += oms
+                    try:
+                        it["time"] = when(o)
+                    except (KeyError, TypeError):
+                        pass
+        except (KeyError, TypeError):
+            return "unexpected tool output", ms
+        return render(*parsed[:1], self.handles, *parsed[1:]), ms
+
+
+def usage_of(u):
+    g = lambda k: getattr(u, k, 0) or 0
+    return {"input": g("input_tokens"), "output": g("output_tokens"),
+            "cache_read": g("cache_read_input_tokens"), "cache_write": g("cache_creation_input_tokens")}
+
+
+class Spinner:
+    """Live one-line status on stderr; a no-op unless stderr is a TTY."""
+    FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+    def __init__(self, enabled=None):
+        self.enabled = sys.stderr.isatty() if enabled is None else enabled
+        self.tools, self._stop, self._t, self._t0 = [], threading.Event(), None, 0.0
+
+    def start(self):
+        if not self.enabled or self._t:
+            return
+        self._t0 = time.monotonic()
+        self._stop.clear()
+        self._t = threading.Thread(target=self._run, daemon=True)
+        self._t.start()
+
+    def _run(self):
+        i = 0
+        while not self._stop.is_set():
+            tl = f" · {', '.join(self.tools)}" if self.tools else ""
+            sys.stderr.write(f"\r\033[K{self.FRAMES[i % len(self.FRAMES)]} думает {time.monotonic() - self._t0:.1f} с{tl}")
+            sys.stderr.flush()
+            i += 1
+            self._stop.wait(0.25)
+
+    def stop(self):
+        if self._t:
+            self._stop.set()
+            self._t.join()
+            self._t = None
+            sys.stderr.write("\r\033[K")
+            sys.stderr.flush()
+
+
+def progress(i, n, res):
+    m = res["metrics"]
+    print(f"[{i}/{n}] готово за {m['total_s']:.1f} с, ${m['cost_usd']}")
+
+
+def ask_question(client, cfg, money, question, quiet=False):
+    spin = Spinner()
+    spin.start()
+    try:
+        return _ask(client, cfg, money, question, quiet, spin)
+    finally:
+        spin.stop()
+
+
+def _ask(client, cfg, money, question, quiet, spin):
+    tools = Tools(cfg.minerva, cfg.store, cfg.space, cfg.embedding_config)
+    today = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%Y-%m-%d")
+    system = SYSTEM.format(today=today)
+    model = getattr(cfg, "model", MODEL)
+    prices(model)
+    messages = [{"role": "user", "content": question}]
+    t0 = time.monotonic()
+    tot = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
+    turns, ncalls, tool_ms = 0, 0, []
+    while True:
+        reserve = money.check(len(system) + len(json.dumps(messages, default=str)) + len(json.dumps(TOOLS)))
+        first = last = None
+        text = ""
+        try:
+            with client.messages.stream(model=model, max_tokens=MAX_TOKENS, system=system, tools=TOOLS,
+                                        thinking={"type": "adaptive"}, messages=messages,
+                                        cache_control={"type": "ephemeral"}) as stream:
+                for ev in stream:
+                    if ev.type == "text":
+                        now = time.monotonic()
+                        first = first if first is not None else now
+                        last = now
+                        text += ev.text
+                        if not quiet:
+                            spin.stop()
+                            print(ev.text, end="", flush=True)
+                msg = stream.get_final_message()
+        except Exception:
+            money.book({"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}, reserve, error=True)
+            raise
+        turns += 1
+        u = usage_of(msg.usage)
+        for k in tot:
+            tot[k] += u[k]
+        money.book(u, cost_of(u, model))
+        uses = [b for b in msg.content if b.type == "tool_use"]
+        if not uses or msg.stop_reason != "tool_use":
+            break
+        if not quiet:
+            print()
+        messages.append({"role": "assistant", "content": msg.content})
+        results = []
+        for b in uses:
+            if ncalls >= cfg.max_tool_calls:
+                out, ms = "tool budget exhausted; answer now with what you have", 0
+            else:
+                ncalls += 1
+                spin.tools.append(b.name)
+                out, ms = tools.call(b.name, b.input or {})
+                tool_ms.append((b.name, ms))
+            results.append({"type": "tool_result", "tool_use_id": b.id, "content": out})
+        messages.append({"role": "user", "content": results})
+        if turns > cfg.max_tool_calls + 3:
+            raise CapStop("too many model turns")
+    end = time.monotonic()
+    if not quiet:
+        print()
+    cited = sorted({h for h in re.findall(r"\bh\d+\b", text) if h in tools.handles.refs}, key=lambda s: int(s[1:]))
+    metrics = {"first_text_s": round(first - t0, 2) if first else None, "total_s": round(end - t0, 2),
+               "chars_per_s": round(len(text) / (last - first), 1) if first and last and last > first else None,
+               "turns": turns, "tool_calls": ncalls, "tool_ms": tool_ms, "usage": tot, "cost_usd": round(cost_of(tot, model), 4), "model": model}
+    return {"answer": text, "cited": cited, "metrics": metrics,
+            "cited_detail": {h: (tools.handles.meta[h]["time"], tools.handles.meta[h]["text"][:80]) for h in cited}}
+
+
+def show(res):
+    for h, (d, t) in res["cited_detail"].items():
+        print(f"  [{h}] {d} {t}")
+    m = res["metrics"]
+    print(f"-- first text {m['first_text_s']}s, total {m['total_s']}s, {m['chars_per_s']} chars/s (final turn), "
+          f"turns {m['turns']}, tool calls {m['tool_calls']} {m['tool_ms']}, usage {m['usage']}, ${m['cost_usd']}")
+
+
+def append(path, rec):
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def ask_record(cfg, q, res, rating, note, **extra):
+    return {"kind": "ask", "ts": datetime.now(timezone.utc).isoformat(), "question": q,
+            "answer": res["answer"], "handles_cited": res["cited"], "label": cfg.label,
+            "store": cfg.store, "model": res["metrics"]["model"], "metrics": res["metrics"],
+            "rating": rating, "note": note.strip(), **extra}
+
+
+def cmd_ask(client, cfg, money, inp=input):
+    while True:
+        q = inp("вопрос> ").strip()
+        if not q:
+            return
+        try:
+            res = ask_question(client, cfg, money, q)
+        except CapStop as e:
+            print(f"STOP: {e}")
+            return
+        show(res)
+        r = inp("оценка: 1 верно / 2 частично / 3 неверно, заметка (опционально): ").strip()
+        rating, _, note = r.partition(" ")
+        append(cfg.log, ask_record(cfg, q, res, rating, note))
+
+
+def cmd_batch(client, cfg, money, inp=input):
+    labels = {x.strip() for x in cfg.from_labels.split(",") if x.strip()}
+    qs = []
+    for l in Path(cfg.log).read_text().splitlines():
+        if l.strip():
+            r = json.loads(l)
+            if r.get("kind") == "ask" and r.get("label") in labels and r["question"] not in qs:
+                qs.append(r["question"])
+    done = []
+    for i, q in enumerate(qs, 1):
+        try:
+            res = ask_question(client, cfg, money, q, quiet=True)
+        except CapStop as e:
+            print(f"STOP: {e}")
+            break
+        append(cfg.log, {"kind": "batch", "ts": datetime.now(timezone.utc).isoformat(), "question": q,
+                         "answer": res["answer"], "handles_cited": res["cited"], "label": cfg.label,
+                         "model": res["metrics"]["model"], "store": cfg.store, "metrics": res["metrics"]})
+        progress(i, len(qs), res)
+        done.append((q, res))
+    for q, res in done:
+        print(f"\n=== {q}")
+        print(res["answer"])
+        show(res)
+        r = inp("оценка: 1 верно / 2 частично / 3 неверно, заметка (опционально): ").strip()
+        rating, _, note = r.partition(" ")
+        append(cfg.log, ask_record(cfg, q, res, rating, note, batch=True))
+
+
+def cmd_replay(client, cfg, money, inp=input):
+    old = [json.loads(l) for l in Path(cfg.replay_log).read_text().splitlines() if l.strip()]
+    old = [r for r in old if r.get("kind") == "ask" and r.get("label") == "A"]
+    new = []
+    for i, r in enumerate(old, 1):
+        try:
+            res = ask_question(client, cfg, money, r["question"], quiet=True)
+        except CapStop as e:
+            print(f"STOP: {e}")
+            break
+        progress(i, len(old), res)
+        new.append((r, res))
+    rng = random.Random(cfg.seed)
+    for r, res in new:
+        a_first = rng.random() < 0.5
+        mapping = {"1": "A", "2": cfg.label} if a_first else {"1": cfg.label, "2": "A"}
+        ans = {"A": r["answer"], cfg.label: res["answer"]}
+        print(f"\n=== {r['question']}")
+        for k in ("1", "2"):
+            print(f"--- ответ {k}:\n{ans[mapping[k]]}")
+        pick = inp("что лучше: 1 / 2 / равно: ").strip()
+        append(cfg.log, {"kind": "replay", "ts": datetime.now(timezone.utc).isoformat(), "question": r["question"],
+                         "answer": res["answer"], "handles_cited": res["cited"], "label": cfg.label,
+                         "store": cfg.store, "model": res["metrics"]["model"], "metrics": res["metrics"], "mapping": mapping, "seed": cfg.seed,
+                         "preferred": mapping.get(pick, "equal"), "choice": pick})
+
+
+def resolve_workdir(path):
+    wd = Path(path).expanduser().resolve()
+    tracked = (ROOT / "minerva").resolve()
+    if wd == tracked or tracked in wd.parents:
+        sys.exit(f"refusing workdir {wd}: inside {tracked} (private data must not enter the tracked tree)")
+    return wd
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--workdir", default=str(DEFAULT_WORKDIR), help="private data dir: log.jsonl, ledger.jsonl, store, embedding.json")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("ask", "replay", "batch"):
+        p = sub.add_parser(name)
+        p.add_argument("--minerva", default=None, help="default: minerva/bin/minerva-aa27b53 if present, else 'minerva'")
+        p.add_argument("--store", default=None, help="default: <workdir>/store")
+        p.add_argument("--space", default="owner")
+        p.add_argument("--embedding-config", default=None, help="default: <workdir>/embedding.json if present")
+        p.add_argument("--model", default=MODEL, choices=list(PRICES))
+        p.add_argument("--label", default="B" if name == "replay" else "A")
+        p.add_argument("--max-tool-calls", type=int, default=10)
+        p.add_argument("--cap-usd", type=float, default=5)
+        p.add_argument("--total-cap-usd", type=float, default=30)
+        p.add_argument("--ledger", default=None, help="default: <workdir>/ledger.jsonl")
+        if name == "replay":
+            p.add_argument("--log", dest="replay_log", default=None, help="default: <workdir>/log.jsonl")
+            p.add_argument("--seed", type=int, default=0)
+        if name == "batch":
+            p.add_argument("--from-labels", default="A,S")
+    cfg = ap.parse_args(argv)
+    wd = resolve_workdir(cfg.workdir)
+    cfg.workdir = str(wd)
+    cfg.store = cfg.store or str(wd / "store")
+    if cfg.embedding_config is None and (wd / "embedding.json").exists():
+        cfg.embedding_config = str(wd / "embedding.json")
+    cfg.minerva = cfg.minerva or (str(DEFAULT_MINERVA) if DEFAULT_MINERVA.exists() else "minerva")
+    cfg.ledger = cfg.ledger or str(wd / "ledger.jsonl")
+    if cfg.cmd == "replay" and cfg.replay_log is None:
+        cfg.replay_log = str(wd / "log.jsonl")
+    cfg.log = str(wd / "log.jsonl")
+    if "MINERVA_ANTHROPIC_API_KEY" not in os.environ:
+        sys.exit("MINERVA_ANTHROPIC_API_KEY is not set in this shell")
+    import anthropic
+    client = anthropic.Anthropic(api_key=os.environ["MINERVA_ANTHROPIC_API_KEY"])
+    money = Money(cfg.ledger, cfg.cap_usd, cfg.total_cap_usd, cfg.model)
+    {"ask": cmd_ask, "replay": cmd_replay, "batch": cmd_batch}[cfg.cmd](client, cfg, money)
+
+
+if __name__ == "__main__":
+    main()
