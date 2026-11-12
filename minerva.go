@@ -254,6 +254,13 @@ func (s *Service) ImportPath(ctx context.Context, auth model.Auth, provider, ori
 func (s *Service) ImportSnapshot(ctx context.Context, auth model.Auth, provider, origin, space string, snapshot source.Snapshot) (model.ImportReceipt, error) {
 	return s.core.Import(ctx, auth, provider, origin, space, snapshot)
 }
+
+// RecoverImport acknowledges an interrupted import only after a later complete
+// replay of the same captured bytes and adapter. Requires owner authority.
+// The original run becomes recovered, with its partial counters preserved.
+func (s *Service) RecoverImport(ctx context.Context, auth model.Auth, space, runID, completedRunID string) (model.ImportRecoveryReceipt, error) {
+	return s.core.RecoverImport(ctx, auth, space, runID, completedRunID)
+}
 func (s *Service) OpenSource(ctx context.Context, auth model.Auth, ref model.SourceRef) (model.Event, error) {
 	return s.core.Repo.OpenEvent(ctx, auth, ref)
 }

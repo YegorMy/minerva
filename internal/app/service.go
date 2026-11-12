@@ -58,6 +58,12 @@ func (s *Service) Write(ctx context.Context, auth model.Auth, w model.MemoryWrit
 	return s.Repo.WriteMemory(ctx, auth, w)
 }
 
+func (s *Service) RecoverImport(ctx context.Context, auth model.Auth, space, runID, completedRunID string) (model.ImportRecoveryReceipt, error) {
+	s.writes.Lock()
+	defer s.writes.Unlock()
+	return s.Repo.RecoverImport(ctx, auth, space, runID, completedRunID)
+}
+
 func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin, space string, snapshot source.Snapshot) (receipt model.ImportReceipt, err error) {
 	s.writes.Lock()
 	defer s.writes.Unlock()

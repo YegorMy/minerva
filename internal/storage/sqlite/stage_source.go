@@ -111,7 +111,8 @@ func importUnsettled(ctx context.Context, c querier, space, provider, origin str
 }
 
 // signalsTx computes everything the probe depends on from metadata only. A failed import run of
-// the origin is never settled by a completed one: recovery is an operator step (P2.4).
+// the origin is never settled automatically by a completed one: RecoverImport is
+// the explicit operator step, requiring a later complete replay of that snapshot.
 func (s *Store) signalsTx(ctx context.Context, c querier, auth model.Auth, conv convRow) (convSignals, error) {
 	var sg convSignals
 	var err error

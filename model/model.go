@@ -158,6 +158,19 @@ type ImportReceipt struct {
 	Warnings     int           `json:"warnings"`
 }
 
+// ImportRecoveryReceipt records an explicit operator acknowledgement of a full
+// replay of an interrupted import. The original run keeps its partial counters.
+type ImportRecoveryReceipt struct {
+	RunID          string `json:"run_id"`
+	CompletedRunID string `json:"completed_run_id"`
+	SpaceID        string `json:"space_id"`
+	Provider       string `json:"provider"`
+	Origin         string `json:"origin"`
+	Fingerprint    string `json:"fingerprint"`
+	Status         string `json:"status"`
+	Newly          bool   `json:"newly"`
+}
+
 // SpanRef addresses an exact quote: a half-open UTF-8 byte range of one
 // immutable Part.Text of one event revision. It is not a chunk and never
 // addresses the joined search string.

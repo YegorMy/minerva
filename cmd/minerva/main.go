@@ -35,6 +35,7 @@ func main() {
 }
 
 type commandOptions struct {
+	importRun, completedRun                                     string
 	provider, path, origin, space, query, role                  string
 	event, memory, file, destination, backup, journal, artifact string
 	limit                                                       int
@@ -64,6 +65,10 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 	f := flag.NewFlagSet(name, flag.ContinueOnError)
 	f.SetOutput(io.Discard) // flag errors can contain user-provided secret values.
 	switch name {
+	case "import recover":
+		f.StringVar(&o.space, "space", "", "namespace of both import runs (required)")
+		f.StringVar(&o.importRun, "run", "", "interrupted running/failed import run ID (required)")
+		f.StringVar(&o.completedRun, "completed-run", "", "later completed replay with the exact same snapshot/adapter (required)")
 	case "memory recall", "memory evidence", "evidence open":
 		f.StringVar(&o.requestPath, "request", "", "native request JSON file, at most 1 MiB (required)")
 		if name == "memory recall" {
@@ -190,7 +195,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		return runExtract(args[1:], *data, out, errOut, d)
 	}
 	name, rest := args[0], args[1:]
-	if (name == "memory" || name == "index" || name == "evidence" || name == "runner" || name == "source") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+	if (name == "import" || name == "memory" || name == "index" || name == "evidence" || name == "runner" || name == "source") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 		name += " " + rest[0]
 		rest = rest[1:]
 		if name == "source project" && len(rest) > 0 && rest[0] == "verify" {
@@ -300,6 +305,12 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		}
 	}()
 	switch name {
+	case "import recover":
+		r, err := svc.RecoverImport(ctx, auth, o.space, o.importRun, o.completedRun)
+		if err != nil {
+			return err
+		}
+		return encode(out, r)
 	case "evidence build":
 		r, err := runEvidenceBuild(ctx, svc, auth, o, usage, errOut)
 		if err != nil {
@@ -377,6 +388,11 @@ func validate(name string, o commandOptions) error {
 	}
 	var pairs [][2]string
 	switch name {
+	case "import recover":
+		pairs = append(pairs, [2]string{o.space, "space"}, [2]string{o.importRun, "run"}, [2]string{o.completedRun, "completed-run"})
+		if o.importRun != "" && o.importRun == o.completedRun {
+			return errors.New("--run and --completed-run must identify different imports")
+		}
 	case "inspect", "import":
 		if o.progress != "auto" && o.progress != "always" && o.progress != "never" {
 			return errors.New("--progress must be auto, always, or never")

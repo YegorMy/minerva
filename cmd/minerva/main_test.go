@@ -57,7 +57,7 @@ func TestHelpListsChatGPTProvider(t *testing.T) {
 }
 
 func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
-	paths := [][]string{{}, {"inspect"}, {"import"}, {"search"}, {"open"}, {"memory"}, {"memory", "write"}, {"memory", "history"}, {"memory", "recall"}, {"memory", "evidence"}, {"evidence", "open"}, {"index"}, {"index", "rebuild"}, {"evidence"}, {"evidence", "build"}, {"evidence", "search"}, {"runner"}, {"runner", "run"}, {"runner", "smoke"}, {"extract"}, {"extract", "run"}, {"extract", "status"}, {"extract", "resume"}, {"extract", "batch"}, {"extract", "batch", "prepare"}, {"extract", "batch", "submit"}, {"extract", "batch", "poll"}, {"extract", "batch", "collect"}, {"delete"}, {"backup"}, {"restore"}, {"export"}, {"source"}, {"source", "project"}, {"source", "project", "verify"}, {"source", "scope"}}
+	paths := [][]string{{}, {"inspect"}, {"import"}, {"import", "recover"}, {"search"}, {"open"}, {"memory"}, {"memory", "write"}, {"memory", "history"}, {"memory", "recall"}, {"memory", "evidence"}, {"evidence", "open"}, {"index"}, {"index", "rebuild"}, {"evidence"}, {"evidence", "build"}, {"evidence", "search"}, {"runner"}, {"runner", "run"}, {"runner", "smoke"}, {"extract"}, {"extract", "run"}, {"extract", "status"}, {"extract", "resume"}, {"extract", "batch"}, {"extract", "batch", "prepare"}, {"extract", "batch", "submit"}, {"extract", "batch", "poll"}, {"extract", "batch", "collect"}, {"delete"}, {"backup"}, {"restore"}, {"export"}, {"source"}, {"source", "project"}, {"source", "project", "verify"}, {"source", "scope"}}
 	for _, path := range paths {
 		for _, h := range []string{"--help", "-h"} {
 			t.Run(strings.Join(append(append([]string{}, path...), h), "/"), func(t *testing.T) {

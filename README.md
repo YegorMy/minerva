@@ -444,3 +444,22 @@ rows and failed input-validation batches at zero, and holds unknown/missing rows
 the same native Morpheus path. `extract status --space s --job JOB` reports holes
 and native ledger totals. An external funding host must allocate before submit
 and settle the native aggregate only, without charging the same attempts twice.
+
+### Interrupted imports
+
+Cancellation preserves committed batches. A failed or abandoned running import
+keeps its provider/origin `import_unsettled` for extraction. Replay the same
+selected source bytes with the same provider, origin and adapter to completion,
+then explicitly acknowledge that replay:
+
+```sh
+minerva --data ./data import --provider claude --path ./session.jsonl --origin laptop --space personal
+minerva --data ./data import recover --space personal --run run-broken --completed-run run-replay
+```
+
+Recovery requires owner authority and a later `completed` run with the exact
+snapshot fingerprint, including adapter version. It marks the original run
+`recovered`, preserves its partial counters and audits both IDs atomically.
+Events and deletion state are preserved; repeating recovery is a no-op.
+An unrelated successful import does not clear a broken run. Pause long imports
+between source files when another command needs the store writer.

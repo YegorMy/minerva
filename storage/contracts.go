@@ -22,6 +22,11 @@ type Repository interface {
 	BeginImport(context.Context, model.Auth, string, string, string, string, []Artifact) (string, error)
 	CommitBatch(context.Context, model.Auth, string, string, Batch) (model.ImportReceipt, error)
 	FinishImport(context.Context, model.Auth, string, string, string, int) error
+	// RecoverImport is owner-only: a later completed replay must have the exact
+	// space/provider/origin/fingerprint (including adapter version) of the broken
+	// run. It marks running|failed as recovered and audits both IDs atomically;
+	// no evidence, import counters or deletion state change. Repeat is a no-op.
+	RecoverImport(ctx context.Context, auth model.Auth, space, runID, completedRunID string) (model.ImportRecoveryReceipt, error)
 	OpenEvent(context.Context, model.Auth, model.SourceRef) (model.Event, error)
 	OpenSpan(context.Context, model.Auth, model.SpanRef) (model.SpanQuote, error)
 	EventHead(context.Context, model.Auth, string) (model.EventRef, error)
