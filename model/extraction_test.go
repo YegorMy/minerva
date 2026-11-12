@@ -969,7 +969,7 @@ func TestStaleErrorAndReasonCodes(t *testing.T) {
 		ReasonSchemaInvalid, ReasonWindowEmptyOK, ReasonWindowFailed, ReasonWindowUnknown, ReasonWindowCancelled, ReasonConfigMismatch, ReasonFingerprintMismatch,
 		ReasonItemDuplicateID, ReasonItemUnknownAlias, ReasonQuoteNotFound, ReasonQuoteAmbiguous, ReasonEvidenceUnresolved, ReasonActorRoleMismatch,
 		ReasonStatementInvalid, ReasonScopeInvalid, ReasonTimeInvalid, ReasonSupersedesUnknownID, ReasonSupersedesForwardRef, ReasonSupersedesPredecessorRejected,
-		ReasonWriteValidateFailed, ReasonItemDenied, ReasonItemDeleted, ReasonTimeAnchorUnknown, ReasonTimeZoneUnknown, ReasonLangDropped, ReasonForcedCandidate,
+		ReasonWriteValidateFailed, ReasonItemDenied, ReasonItemDeleted, ReasonTimeAnchorUnknown, ReasonTimeAnchorBound, ReasonTimeZoneUnknown, ReasonLangDropped, ReasonForcedCandidate,
 		ReasonAllItemsRejected, ReasonEmptyApplied, ReasonGuardSourceChanged, ReasonGuardSourceDenied, ReasonGuardPathChanged, ReasonGuardCorrectionNew,
 		ReasonGuardTargetMoved, ReasonGuardQuarantined, ReasonGuardAuthRevoked, ReasonGuardSetChanged, ReasonFenceLost, ReasonApplyFenceLost,
 		ReasonHeldReplacementIncomplete, ReasonHeldMappingFailures, ReasonHeldProtectedOwned, ReasonHeldPolicyDisabled, ReasonHeldTooLarge, ReasonHeldGuardIncompatible,
@@ -983,8 +983,8 @@ func TestStaleErrorAndReasonCodes(t *testing.T) {
 		}
 		seen[r] = true
 	}
-	if len(seen) != 65 {
-		t.Fatalf("reason code count %d, want the 65 of RFC-014 §10", len(seen))
+	if len(seen) != 66 {
+		t.Fatalf("reason code count %d, want the 66 of RFC-014 §10", len(seen))
 	}
 }
 

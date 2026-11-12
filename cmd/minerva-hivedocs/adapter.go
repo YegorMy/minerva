@@ -71,9 +71,14 @@ type eventRaw struct {
 	Date       string `json:"date,omitempty"`
 	// Hints: signed metadata, never the event time. The write-index first/last write cover any
 	// write-like event (Edit, patch too); the mtime does not prove when the bytes were authored.
-	HintFirstWrite string            `json:"hint_first_write,omitempty"`
-	HintLastWrite  string            `json:"hint_last_write,omitempty"`
-	HintFileMtime  string            `json:"hint_file_mtime,omitempty"`
+	HintFirstWrite string `json:"hint_first_write,omitempty"`
+	HintLastWrite  string `json:"hint_last_write,omitempty"`
+	HintFileMtime  string `json:"hint_file_mtime,omitempty"`
+	// Candidates are honest upper bounds on the write time (file_mtime, git_commit) and Chosen the
+	// not_after bound taken from them; a bound is never authored_at.
+	Candidates     []timeCandidate   `json:"time_candidates,omitempty"`
+	Chosen         *timeCandidate    `json:"time_chosen,omitempty"`
+	NoneReason     string            `json:"no_time_reason,omitempty"`
 	WriteUnmatched bool              `json:"write_events_unmatched,omitempty"`
 	Session        string            `json:"session,omitempty"`
 	Frontmatter    map[string]string `json:"frontmatter,omitempty"`
@@ -100,7 +105,7 @@ func docRecords(d *docInfo, file, text string) []source.Record {
 		}
 	}
 	base := eventRaw{Path: d.Abs, Root: d.Root, Rel: d.Rel, Class: d.Class, DateSource: d.DateSource, Session: d.Session, Frontmatter: meta,
-		HintFirstWrite: d.HintFirstWrite, HintLastWrite: d.HintLastWrite, WriteUnmatched: d.WriteUnmatched,
+		HintFirstWrite: d.HintFirstWrite, HintLastWrite: d.HintLastWrite, WriteUnmatched: d.WriteUnmatched, Candidates: d.Cands, Chosen: d.Chosen, NoneReason: d.NoneReason,
 		HintFileMtime: d.Mtime.Format("2006-01-02T15:04:05.000000000Z")}
 	// All sections are slices of the same bytes, so they share the document's source time.
 	var st *model.SourceTime
@@ -108,6 +113,9 @@ func docRecords(d *docInfo, file, text string) []source.Record {
 	case "write_event_exact":
 		base.DatePrec, base.Date = model.SourceTimeInstant, d.Occurred.Format(time.RFC3339Nano)
 		st = model.InstantSourceTime(*d.Occurred, "write_event")
+	case "not_after_file_mtime", "not_after_git_commit":
+		base.DatePrec, base.Date = model.SourceTimeNotAfter, d.Chosen.At
+		st = &model.SourceTime{At: d.Chosen.At, Precision: model.SourceTimeNotAfter, Source: d.Chosen.Source}
 	case "frontmatter_day":
 		base.DatePrec, base.Date = model.SourceTimeDay, d.Day
 		st = &model.SourceTime{At: d.Day, Precision: model.SourceTimeDay, Source: "frontmatter_created"}

@@ -79,6 +79,9 @@ type SourceTime struct {
 const (
 	SourceTimeInstant = "instant"
 	SourceTimeDay     = "day"
+	// SourceTimeNotAfter: At is an RFC 3339 upper bound ("written no later than"), never an event
+	// time. Sources: file_mtime | git_commit.
+	SourceTimeNotAfter = "not_after"
 )
 
 // Validate checks shape: known precision, parseable At, non-empty Source.
@@ -95,6 +98,13 @@ func (s SourceTime) Validate() error {
 		if d, err := time.Parse("2006-01-02", s.At); err != nil || d.Format("2006-01-02") != s.At {
 			return invalid("source time: bad day")
 		}
+	case SourceTimeNotAfter:
+		if _, err := time.Parse(time.RFC3339Nano, s.At); err != nil {
+			return invalid("source time: bad bound")
+		}
+		if s.Source != "file_mtime" && s.Source != "git_commit" {
+			return invalid("source time: bad bound source")
+		}
 	default:
 		return invalid("source time: unknown precision")
 	}
@@ -103,6 +113,9 @@ func (s SourceTime) Validate() error {
 
 // Day reports a day-precision source time.
 func (s *SourceTime) Day() bool { return s != nil && s.Precision == SourceTimeDay }
+
+// NotAfter reports a not_after bound.
+func (s *SourceTime) NotAfter() bool { return s != nil && s.Precision == SourceTimeNotAfter }
 
 // DayTime is the day as 00:00:00Z. It is a calendar-day carrier, never an instant.
 func (s *SourceTime) DayTime() (time.Time, bool) {
@@ -118,8 +131,13 @@ func InstantSourceTime(t time.Time, source string) *SourceTime {
 	return &SourceTime{At: t.UTC().Format(time.RFC3339Nano), Precision: SourceTimeInstant, Source: source}
 }
 
-// WireEventTime renders an event time for the wire: a day source time as its date, else WireTime.
+// WireEventTime renders an event time for the wire: a day source time as its date, a not_after
+// bound as "≤" + RFC 3339, else WireTime.
 func WireEventTime(occurred *time.Time, st *SourceTime) *string {
+	if st.NotAfter() {
+		s := "≤" + st.At
+		return &s
+	}
 	if st.Day() {
 		s := st.At
 		return &s
@@ -128,7 +146,7 @@ func WireEventTime(occurred *time.Time, st *SourceTime) *string {
 }
 
 // CheckEventTime enforces the invariant between OccurredAt and SourceTime: an instant SourceTime
-// equals OccurredAt, a day SourceTime leaves OccurredAt nil, and nil SourceTime is unconstrained.
+// equals OccurredAt, a day or not_after SourceTime leaves OccurredAt nil, and nil SourceTime is unconstrained.
 func CheckEventTime(occurred *time.Time, st *SourceTime) error {
 	if st == nil {
 		return nil
@@ -136,9 +154,9 @@ func CheckEventTime(occurred *time.Time, st *SourceTime) error {
 	if err := st.Validate(); err != nil {
 		return err
 	}
-	if st.Day() {
+	if st.Day() || st.NotAfter() {
 		if occurred != nil {
-			return invalid("source time: day precision with an instant occurred_at")
+			return invalid("source time: day or bound precision with an instant occurred_at")
 		}
 		return nil
 	}

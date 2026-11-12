@@ -75,6 +75,9 @@ func NormalizeTime(field string, t ItemTime, w model.WindowRef) (TimeResult, err
 		if err != nil {
 			return TimeResult{}, err
 		}
+		if s.SourceTime.NotAfter() { // a bound is never an event time
+			return unknown(model.ReasonTimeAnchorBound), nil
+		}
 		if d, ok := s.SourceTime.DayTime(); ok { // a day anchor stays a day, never an instant
 			return TimeResult{Time: &d, Precision: model.PrecisionDay,
 				Norm: TimeNorm{Field: field, Method: TimeMessage, Precision: string(model.PrecisionDay), AnchorEventID: s.EventID, AnchorRevision: s.EventRevision}}, nil
@@ -92,6 +95,9 @@ func NormalizeTime(field string, t ItemTime, w model.WindowRef) (TimeResult, err
 		s, err := anchor()
 		if err != nil {
 			return TimeResult{}, err
+		}
+		if s.SourceTime.NotAfter() {
+			return unknown(model.ReasonTimeAnchorBound), nil
 		}
 		if base, ok := s.SourceTime.DayTime(); ok { // a calendar date as written: no zone, no shift
 			d := base.AddDate(0, 0, int(*t.OffsetDays))

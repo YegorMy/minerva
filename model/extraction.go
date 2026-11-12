@@ -66,6 +66,7 @@ const (
 // Item reasons (accepted with a caveat).
 const (
 	ReasonTimeAnchorUnknown ReasonCode = "time_anchor_unknown"
+	ReasonTimeAnchorBound   ReasonCode = "time_anchor_bound" // anchor is a not_after bound: relative dates cannot start from it
 	ReasonTimeZoneUnknown   ReasonCode = "time_zone_unknown"
 	ReasonLangDropped       ReasonCode = "lang_dropped"
 	ReasonForcedCandidate   ReasonCode = "forced_candidate"

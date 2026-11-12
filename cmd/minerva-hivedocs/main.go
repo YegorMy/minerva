@@ -66,7 +66,11 @@ Source time of a document (shared by all its sections; never invented, no midnig
   write_event_exact  a Claude Write event in --write-index whose content sha256 equals the current
                      file bytes: instant, source write_event, the LATEST such event (sets OccurredAt)
   frontmatter_day    frontmatter "created" day: precision day, source frontmatter_created (OccurredAt unset)
-  none               no source time
+  not_after_file_mtime / not_after_git_commit
+                     a bound only (precision not_after, never an event time): the earliest of the
+                     file mtime and, if the root is in a git repo, the committer date of the earliest
+                     commit holding exactly these bytes at this path
+  none               no candidate (reason no_time_source); the document is still imported
 The index first/last write of any kind (Edit/patch carry no full content) and the file mtime only
 prove the path existed or was touched; they are kept in raw as hint_first_write, hint_last_write,
 hint_file_mtime, never as the event time. Dry-run counts date_sources and write_events_unmatched
@@ -152,7 +156,7 @@ func importDocs(ctx context.Context, dataDir, space string, docs []*docInfo) (mo
 	sort.Slice(docs, func(i, j int) bool { return docs[i].Abs < docs[j].Abs })
 	for _, d := range docs {
 		snap.Files = append(snap.Files, source.File{Path: snapPath(d.Abs), SHA256: d.SHA, Size: d.Size})
-		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%v\x00%s\n", d.Abs, d.SHA, d.DateSource, d.Occurred, d.Day)
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%v\x00%s\n", d.Abs, d.SHA, d.DateSource, d.Occurred, d.Day+boundAt(d))
 	}
 	if len(snap.Files) == 0 {
 		return zero, errors.New("no documents selected")

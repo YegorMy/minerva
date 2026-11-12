@@ -100,7 +100,7 @@ func TestSelectionSectionsDatesDryRun(t *testing.T) {
 			t.Fatalf("skipped[%s]=%d want %d (%v)", reason, sum.Skipped[reason], n, sum.Skipped)
 		}
 	}
-	if got := sum.Total.DateSources; got["write_event_exact"] != 1 || got["frontmatter_day"] != 1 || got["none"] != 3 {
+	if got := sum.Total.DateSources; got["write_event_exact"] != 1 || got["frontmatter_day"] != 1 || got["not_after_file_mtime"] != 3 {
 		t.Fatalf("date sources: %v", got)
 	}
 	if sum.Total.WriteEventsUnmatched != 2 {
@@ -135,7 +135,7 @@ func TestSelectionSectionsDatesDryRun(t *testing.T) {
 		t.Fatalf("ticket date: %+v", ticket)
 	}
 	for _, d := range docs {
-		if strings.HasSuffix(d.Rel, "PRD.md") && (d.DateSource != "none" || d.Occurred != nil) {
+		if strings.HasSuffix(d.Rel, "PRD.md") && (d.DateSource != "not_after_file_mtime" || d.Occurred != nil) {
 			t.Fatalf("a first_write without a matching content sha must not date the document: %+v", d)
 		}
 	}

@@ -63,13 +63,16 @@ type docInfo struct {
 	Size                       int64
 	Mtime                      time.Time
 	FM                         map[string]string
-	DateSource                 string // write_event_exact | frontmatter_day | none
+	DateSource                 string // write_event_exact | frontmatter_day | not_after_file_mtime | not_after_git_commit | none
 	Day                        string // frontmatter_day: YYYY-MM-DD
 	Occurred                   *time.Time
 	Session                    string
 	// Hints, never a source time: write-index first/last write of any kind (the file mtime is Mtime).
 	HintFirstWrite, HintLastWrite string
 	WriteUnmatched                bool // write events exist for the path but none wrote the current bytes
+	Cands                         []timeCandidate
+	Chosen                        *timeCandidate // the not_after bound taken from Cands
+	NoneReason                    string
 }
 
 type counts struct {
@@ -83,6 +86,8 @@ type rootStats struct {
 	DateSources map[string]int     `json:"date_sources"`
 	// WriteEventsUnmatched counts docs that have write events, none of which wrote the current bytes.
 	WriteEventsUnmatched int `json:"write_events_unmatched"`
+	// NoneReasons counts documents without any time, by reason.
+	NoneReasons map[string]int `json:"none_reasons"`
 }
 
 type summary struct {
@@ -94,7 +99,7 @@ type summary struct {
 }
 
 func newStats() *rootStats {
-	return &rootStats{ByClass: map[string]*counts{}, DateSources: map[string]int{}}
+	return &rootStats{ByClass: map[string]*counts{}, DateSources: map[string]int{}, NoneReasons: map[string]int{}}
 }
 
 func (r *rootStats) add(d *docInfo) {
@@ -110,6 +115,9 @@ func (r *rootStats) add(d *docInfo) {
 	r.DateSources[d.DateSource]++
 	if d.WriteUnmatched {
 		r.WriteEventsUnmatched++
+	}
+	if d.NoneReason != "" {
+		r.NoneReasons[d.NoneReason]++
 	}
 }
 
@@ -228,6 +236,7 @@ func isRepoDir(dir string) bool {
 func collect(roots []string, idx map[string]writeEntry) ([]*docInfo, *summary, error) {
 	sum := &summary{Roots: map[string]*rootStats{}, Total: *newStats(), Skipped: map[string]int{}}
 	seen := map[string]bool{}
+	gl := newGitLookup()
 	var docs []*docInfo
 	for _, root := range roots {
 		rs := newStats()
@@ -303,7 +312,7 @@ func collect(roots []string, idx map[string]writeEntry) ([]*docInfo, *summary, e
 			if ext == ".md" {
 				d.FM, _ = frontmatter(string(data))
 			}
-			assignDate(d, idx)
+			assignDate(d, data, idx, gl)
 			docs = append(docs, d)
 			rs.add(d)
 			sum.Total.add(d)
@@ -317,15 +326,33 @@ func collect(roots []string, idx map[string]writeEntry) ([]*docInfo, *summary, e
 	return docs, sum, nil
 }
 
-// assignDate decides the true "as written" time of the document bytes.
-//   - write_event_exact: a Claude Write event whose content sha256 equals the current file bytes;
-//     the LATEST such event is an instant source time (source write_event).
-//   - frontmatter_day: frontmatter "created" day, a day source time (source frontmatter_created).
-//   - none: no source time. Nothing is midnight-filled.
+// timeCandidate is one honest upper bound on when the current bytes were written.
+type timeCandidate struct {
+	Source string `json:"source"` // file_mtime | git_commit
+	At     string `json:"at"`
+	Commit string `json:"commit,omitempty"`
+	Blob   string `json:"blob,omitempty"`
+}
+
+func boundAt(d *docInfo) string {
+	if d.Chosen == nil {
+		return ""
+	}
+	return d.Chosen.Source + d.Chosen.At
+}
+
+// assignDate decides the time of the document bytes, first match wins:
+//  1. write_event_exact: a Claude Write event whose content sha256 equals the current bytes; the
+//     LATEST such event is an instant (source write_event).
+//  2. frontmatter_day: frontmatter "created" day (source frontmatter_created).
+//  3. not_after_<source>: the earliest of the candidates, a bound only, never an event time:
+//     file_mtime, and git_commit (committer date of the earliest commit holding exactly these bytes
+//     at this path).
+//  4. none (reason no_time_source): no source time; the document is still imported.
 //
-// The first/last write of any kind in the index only proves the path existed or was touched, not
-// that these bytes were written then; they and the file mtime stay hints in raw.
-func assignDate(d *docInfo, idx map[string]writeEntry) {
+// The first/last write of any kind in the index only proves the path existed or was touched; they
+// stay hints in raw.
+func assignDate(d *docInfo, data []byte, idx map[string]writeEntry, g *gitLookup) {
 	if w, ok := idx[d.Abs]; ok {
 		d.HintFirstWrite, d.HintLastWrite, d.Session = w.FirstWrite, w.LastWrite, w.Session
 		if at, ok := w.WriteSHAs[d.SHA]; ok {
@@ -343,7 +370,23 @@ func assignDate(d *docInfo, idx map[string]writeEntry) {
 			return
 		}
 	}
-	d.DateSource = "none"
+	if !d.Mtime.IsZero() {
+		d.Cands = append(d.Cands, timeCandidate{Source: "file_mtime", At: d.Mtime.UTC().Format(time.RFC3339Nano)})
+	}
+	if c, ok := g.exactBlob(d, data); ok {
+		d.Cands = append(d.Cands, c)
+	}
+	for i := range d.Cands {
+		// earliest wins; on a tie the later-listed git_commit wins
+		if d.Chosen == nil || !mustTime(d.Cands[i].At).After(mustTime(d.Chosen.At)) {
+			d.Chosen = &d.Cands[i]
+		}
+	}
+	if d.Chosen == nil {
+		d.DateSource, d.NoneReason = "none", "no_time_source"
+		return
+	}
+	d.DateSource = "not_after_" + d.Chosen.Source
 }
 
 // frontmatter returns the flat "key: value" lines of a leading --- block and the
