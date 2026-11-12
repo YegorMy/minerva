@@ -133,7 +133,7 @@ const (
 	ConfigVersion        = "extraction-config/1"
 	ApplyPlanVersion     = "apply-plan/1"
 	WireFormatVersion    = "e1-opus-input-format/1"
-	VisiblePartsVersion  = "visible-parts/1"
+	VisiblePartsVersion  = "visible-parts/2"
 	MappingVersion       = "extraction-mapping/1"
 	ResolverVersion      = "quote-resolver/1"
 	ApplyPolicyVersion   = "apply-policy/1"

@@ -176,7 +176,7 @@ func TestProjectedStoreWorksWithStagePublicReads(t *testing.T) {
 	if man.TimeBindingSHA256 != m.TimeBindingSHA256 || man.TimeBindingSHA256 != BindingFor(fxProvider, fxOrigin, "Europe/Moscow").SHA256() {
 		t.Fatalf("binding %s vs manifest %s", man.TimeBindingSHA256, m.TimeBindingSHA256)
 	}
-	// visible-parts/1 (engine) is wider than the split manifest's visible_bytes definition: it also
+	// visible-parts/2 (engine) is wider than the split manifest's visible_bytes definition: it also
 	// keeps the hidden event and the whitespace-only part (6 parts, not 4). The projection copies
 	// everything; it must not narrow either.
 	if len(man.Parts) != 6 {

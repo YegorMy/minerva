@@ -28,6 +28,18 @@ Run these from the `minerva` module directory. Start with a single Claude JSONL
 file if you want a small trial; a whole directory imports all selected transcripts.
 Pause active Claude Code sessions first: changing files are rejected during capture.
 The original files are not edited. Capture/import retains private local copies.
+Claude/Codex imports preserve raw records and expose `text_coverage` in inspect
+manifests and import receipts: visible UTF-8 message bytes and excluded segments by
+reason. These count normalized message text, not tool/thinking/raw-artifact bytes.
+Known leading runtime wrappers and Claude `isMeta` text remain stored but stay out
+of P2 and text indexes; genuine text following a closed wrapper stays visible.
+Claude sidechain/agent records and Codex subagent sessions are marked `subagent`
+and remain excluded from P2. Codex analysis-channel messages are also excluded.
+Claude active paths retain native parent links and select the latest message;
+Codex paths follow rollout order when an explicit parent is absent.
+This is `visible-parts/2`: reimport older Claude/Codex data and create a new
+extraction config/job to use the new semantics. Existing captures are not rewritten.
+
 Nested symbolic links are skipped without following their targets. `inspect`
 reports each as a `skipped_symlink` warning, and import includes the warning count.
 An explicitly selected symlink root is still rejected; select its real path instead.

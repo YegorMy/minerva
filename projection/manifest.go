@@ -29,7 +29,7 @@ type Counts struct {
 	Artifacts     int `json:"artifacts"`
 	Parts         int `json:"parts"`
 	VisibleParts  int `json:"visible_parts"`
-	// EngineVisibleParts counts parts under the engine's visible-parts/1 (hidden events and
+	// EngineVisibleParts counts parts under the engine's visible-parts/2 (hidden events and
 	// whitespace-only parts included); it, not visible_bytes, determines extractor input.
 	EngineVisibleParts int   `json:"engine_visible_parts"`
 	VisibleBytes       int64 `json:"visible_bytes"`

@@ -81,6 +81,11 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 				if !strings.Contains(out.String(), commandHelp[name].summary) {
 					t.Fatalf("wrong help page for %s: %s", name, out.String())
 				}
+				if name == "inspect" || name == "import" {
+					if !strings.Contains(out.String(), "text_coverage") {
+						t.Fatal("help omitted message text coverage")
+					}
+				}
 				if _, e := os.Stat(data); !os.IsNotExist(e) {
 					t.Fatalf("help touched data dir: %v", e)
 				}

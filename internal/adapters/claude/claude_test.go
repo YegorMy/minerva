@@ -29,6 +29,7 @@ func TestHistoryAndDiagnostics(t *testing.T) {
 	}
 	defer st.Close()
 	convs, events := 0, 0
+	seen := map[string]bool{}
 	for {
 		r, e := st.Next(context.Background())
 		if e == io.EOF {
@@ -41,7 +42,10 @@ func TestHistoryAndDiagnostics(t *testing.T) {
 			break
 		}
 		if r.Conversation != nil {
-			convs++
+			if !seen[r.Conversation.Key] {
+				convs++
+				seen[r.Conversation.Key] = true
+			}
 		}
 		if r.Event != nil {
 			events++

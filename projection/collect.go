@@ -165,8 +165,5 @@ func collect(ctx context.Context, r *Reader, ids []string) (*collected, error) {
 	return c, nil
 }
 
-// engineVisibleRole follows the engine's visible-parts/1 (user/assistant; text, multimodal_text or
-// audio_transcription events), which does not drop hidden events or whitespace-only parts.
-func engineVisibleRole(e model.Event) bool {
-	return (e.Role == "user" || e.Role == "assistant") && (e.Kind == "text" || e.Kind == "multimodal_text" || e.Kind == "audio_transcription")
-}
+// engineVisibleRole uses the same versioned event gate as canonical P2 reads.
+func engineVisibleRole(e model.Event) bool { return model.VisibleEvent(e.Role, e.Kind) }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"aluna/minerva/internal/adapters/agenttext"
 	"aluna/minerva/model"
 	"aluna/minerva/source"
 )
@@ -25,7 +26,7 @@ func relevant(p string) bool {
 	return strings.HasSuffix(strings.ToLower(p), ".jsonl")
 }
 func (*Adapter) Inspect(ctx context.Context, s source.Snapshot) (source.Manifest, error) {
-	m := source.Manifest{Adapter: "codex", Version: "1", Warnings: []source.Diagnostic{}}
+	m := source.Manifest{Adapter: "codex", Version: "2", TextCoverage: &model.TextCoverage{}, Warnings: []source.Diagnostic{}}
 	var selected []source.File
 	for _, f := range s.Files {
 		if relevant(f.Path) {
@@ -52,6 +53,7 @@ func (*Adapter) Inspect(ctx context.Context, s source.Snapshot) (source.Manifest
 		}
 		rd := source.NewJSONLReader(file)
 		supported := false
+		subagent := false
 		for {
 			if err := ctx.Err(); err != nil {
 				file.Close()
@@ -79,6 +81,13 @@ func (*Adapter) Inspect(ctx context.Context, s source.Snapshot) (source.Manifest
 			progress.Record(rd.BytesRead())
 			var typ string
 			_ = json.Unmarshal(x["type"], &typ)
+			var payload map[string]json.RawMessage
+			_ = json.Unmarshal(x["payload"], &payload)
+			if typ == "session_meta" {
+				subagent = isSubagent(payload)
+			}
+			_, _, _, coverage := messageParts(typ, payload, subagent, b)
+			m.TextCoverage.Add(coverage)
 			switch typ {
 			case "session_meta", "response_item", "event_msg", "turn_context":
 				supported = true
@@ -112,7 +121,7 @@ func (a *Adapter) Open(ctx context.Context, s source.Snapshot, cp source.Checkpo
 	if len(fs) == 0 {
 		return nil, fmt.Errorf("no Codex JSONL files in snapshot")
 	}
-	return &stream{ctx: ctx, s: s, files: fs, fp: s.Fingerprint, seen: map[string]bool{}}, nil
+	return &stream{ctx: ctx, s: s, files: fs, fp: s.Fingerprint}, nil
 }
 
 type stream struct {
@@ -124,9 +133,12 @@ type stream struct {
 	r           *source.JSONLReader
 	fp          string
 	closed      bool
-	seen        map[string]bool
 	conv        string
 	seq         int64
+	previous    string
+	subagent    bool
+	title       string
+	parent      string
 	pending     []byte
 	pendingFile string
 	pendingLine int
@@ -155,12 +167,14 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 			t.r = source.NewJSONLReader(t.f)
 			t.conv = ""
 			t.seq = 0
+			t.previous, t.title, t.parent, t.subagent = "", filepath.Base(t.files[t.i].Path), "", false
 		}
 		var b []byte
 		var n int
 		var e error
 		file := t.files[t.i].Path
-		if t.pending != nil {
+		fromPending := t.pending != nil
+		if fromPending {
 			b, n, file = t.pending, t.pendingLine, t.pendingFile
 			t.pending = nil
 		} else {
@@ -199,99 +213,16 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 				id = fmt.Sprintf("%s:%d", file, n)
 			}
 			t.conv = "codex:session:" + id
-			if !t.seen[t.conv] {
-				t.seen[t.conv] = true
-				t.pending = append([]byte(nil), b...)
-				t.pendingFile, t.pendingLine = file, n
-				title := filepath.Base(file)
-				if cwd != "" {
-					title = filepath.Base(cwd)
-				}
-				var parent string
-				_ = json.Unmarshal(payload["forked_from_id"], &parent)
-				parentKey := ""
-				if parent != "" {
-					parentKey = "codex:session:" + parent
-				}
-				return source.Record{Conversation: &source.Conversation{Key: t.conv, Title: title, ParentKey: parentKey}, File: file, Locator: loc}, nil
+			if cwd != "" {
+				t.title = filepath.Base(cwd)
 			}
+			_ = json.Unmarshal(payload["forked_from_id"], &t.parent)
+			t.subagent = isSubagent(payload)
 		}
 		if t.conv == "" {
 			t.conv = "codex:session:" + strings.TrimSuffix(filepath.Base(file), ".jsonl")
 		}
-		if !t.seen[t.conv] {
-			t.seen[t.conv] = true
-			t.pending = append([]byte(nil), b...)
-			t.pendingFile, t.pendingLine = file, n
-			title := filepath.Base(file)
-			parent := ""
-			if typ == "session_meta" {
-				_ = json.Unmarshal(payload["cwd"], &title)
-				var fork string
-				_ = json.Unmarshal(payload["forked_from_id"], &fork)
-				if fork != "" {
-					parent = "codex:session:" + fork
-				}
-			}
-			return source.Record{Conversation: &source.Conversation{Key: t.conv, Title: title, ParentKey: parent}, File: file, Locator: loc}, nil
-		}
-		kind := typ
-		if kind == "" {
-			kind = "unknown"
-		}
-		role := ""
-		parts := []model.Part{}
-		// response_item records carry the authoritative user/assistant/tool content.
-		if typ == "response_item" {
-			var itype string
-			_ = json.Unmarshal(payload["type"], &itype)
-			switch itype {
-			case "message":
-				_ = json.Unmarshal(payload["role"], &role)
-				var text string
-				if json.Unmarshal(payload["content"], &text) == nil {
-					if text != "" {
-						parts = append(parts, model.Part{Kind: "text", Text: text})
-					}
-				} else {
-					var blocks []json.RawMessage
-					if json.Unmarshal(payload["content"], &blocks) == nil {
-						for _, raw := range blocks {
-							var block map[string]json.RawMessage
-							_ = json.Unmarshal(raw, &block)
-							var bt string
-							_ = json.Unmarshal(block["type"], &bt)
-							var v string
-							_ = json.Unmarshal(block["text"], &v)
-							if (bt == "input_text" || bt == "output_text") && v != "" {
-								parts = append(parts, model.Part{Kind: "text", Text: v})
-							} else {
-								parts = append(parts, model.Part{Kind: "opaque", Raw: append(json.RawMessage(nil), raw...)})
-							}
-						}
-					} else {
-						parts = append(parts, model.Part{Kind: "opaque", Raw: append(json.RawMessage(nil), payload["content"]...)})
-					}
-				}
-			case "function_call":
-				var name, cid string
-				_ = json.Unmarshal(payload["name"], &name)
-				_ = json.Unmarshal(payload["call_id"], &cid)
-				role = "assistant"
-				parts = append(parts, model.Part{Kind: "tool_use", Name: name, CallID: cid, Raw: append(json.RawMessage(nil), payload["arguments"]...)})
-			case "function_call_output":
-				var cid string
-				_ = json.Unmarshal(payload["call_id"], &cid)
-				role = "tool"
-				var out string
-				_ = json.Unmarshal(payload["output"], &out)
-				parts = append(parts, model.Part{Kind: "tool_result", CallID: cid, Text: out, Raw: append(json.RawMessage(nil), payload["output"]...)})
-			default:
-				parts = append(parts, model.Part{Kind: "opaque", Raw: append(json.RawMessage(nil), b...)})
-			}
-		} else {
-			parts = append(parts, model.Part{Kind: "opaque", Raw: append(json.RawMessage(nil), b...)})
-		}
+		role, kind, parts, _ := messageParts(typ, payload, t.subagent, b)
 		var id string
 		_ = json.Unmarshal(payload["id"], &id)
 		if id == "" {
@@ -300,12 +231,25 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 		if id == "" {
 			id = fmt.Sprintf("%s:%d", file, n)
 		}
+		if !fromPending {
+			t.pending = append([]byte(nil), b...)
+			t.pendingFile, t.pendingLine = file, n
+			parent := ""
+			if t.parent != "" {
+				parent = "codex:session:" + t.parent
+			}
+			return source.Record{Conversation: &source.Conversation{Key: t.conv, Title: t.title, ParentKey: parent, ActiveLeafKey: "codex:event:" + id}, File: file, Locator: loc}, nil
+		}
 		var parent string
 		for _, k := range []string{"parent_id", "previous_item_id", "parentId"} {
 			if json.Unmarshal(x[k], &parent) == nil && parent != "" {
 				break
 			}
 		}
+		if parent == "" {
+			parent = t.previous
+		}
+		t.previous = id
 		t.seq++
 		var at *time.Time
 		var stamp string
@@ -328,4 +272,88 @@ func (t *stream) Close() error {
 		return t.f.Close()
 	}
 	return nil
+}
+
+func messageParts(typ string, payload map[string]json.RawMessage, subagent bool, rawRecord []byte) (string, string, []model.Part, model.TextCoverage) {
+	kind := typ
+	if kind == "" {
+		kind = "unknown"
+	}
+	role := ""
+	parts := []model.Part{}
+	// response_item records carry the authoritative user/assistant/tool content.
+	if typ == "response_item" {
+		var itype string
+		_ = json.Unmarshal(payload["type"], &itype)
+		switch itype {
+		case "message":
+			_ = json.Unmarshal(payload["role"], &role)
+			var text string
+			if json.Unmarshal(payload["content"], &text) == nil {
+				if text != "" {
+					parts = append(parts, model.Part{Kind: "text", Text: text})
+				}
+			} else {
+				var blocks []json.RawMessage
+				if json.Unmarshal(payload["content"], &blocks) == nil {
+					for _, raw := range blocks {
+						var block map[string]json.RawMessage
+						_ = json.Unmarshal(raw, &block)
+						var bt string
+						_ = json.Unmarshal(block["type"], &bt)
+						var v string
+						_ = json.Unmarshal(block["text"], &v)
+						if (bt == "input_text" || bt == "output_text") && v != "" {
+							parts = append(parts, model.Part{Kind: "text", Text: v})
+						} else {
+							parts = append(parts, model.Part{Kind: "opaque", Raw: append(json.RawMessage(nil), raw...)})
+						}
+					}
+				} else {
+					parts = append(parts, model.Part{Kind: "opaque", Raw: append(json.RawMessage(nil), payload["content"]...)})
+				}
+			}
+		case "function_call":
+			var name, cid string
+			_ = json.Unmarshal(payload["name"], &name)
+			_ = json.Unmarshal(payload["call_id"], &cid)
+			role = "assistant"
+			parts = append(parts, model.Part{Kind: "tool_use", Name: name, CallID: cid, Raw: append(json.RawMessage(nil), payload["arguments"]...)})
+		case "function_call_output":
+			var cid string
+			_ = json.Unmarshal(payload["call_id"], &cid)
+			role = "tool"
+			var out string
+			_ = json.Unmarshal(payload["output"], &out)
+			parts = append(parts, model.Part{Kind: "tool_result", CallID: cid, Text: out, Raw: append(json.RawMessage(nil), payload["output"]...)})
+		default:
+			parts = append(parts, model.Part{Kind: "opaque", Raw: append(json.RawMessage(nil), rawRecord...)})
+		}
+	} else {
+		parts = append(parts, model.Part{Kind: "opaque", Raw: append(json.RawMessage(nil), rawRecord...)})
+	}
+
+	reason := ""
+	var channel string
+	_ = json.Unmarshal(payload["channel"], &channel)
+	if subagent {
+		kind, reason = "subagent", "subagent"
+	} else if channel == "analysis" {
+		kind, reason = "analysis", "analysis"
+	} else if !model.VisibleEvent(role, kind) {
+		reason = "event_kind"
+	}
+	parts, coverage := agenttext.Normalize(parts, role, reason, false)
+	return role, kind, parts, coverage
+}
+
+func isSubagent(payload map[string]json.RawMessage) bool {
+	var parent string
+	_ = json.Unmarshal(payload["parent_thread_id"], &parent)
+	if parent != "" {
+		return true
+	}
+	var source map[string]json.RawMessage
+	_ = json.Unmarshal(payload["source"], &source)
+	return len(source["subagent"]) > 0 && string(source["subagent"]) != "null"
 }

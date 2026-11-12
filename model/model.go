@@ -131,13 +131,14 @@ type SearchPage struct {
 }
 
 type ImportReceipt struct {
-	RunID     string `json:"run_id"`
-	Status    string `json:"status"`
-	Provider  string `json:"provider"`
-	Created   int    `json:"created"`
-	Revised   int    `json:"revised"`
-	Unchanged int    `json:"unchanged"`
-	Warnings  int    `json:"warnings"`
+	TextCoverage *TextCoverage `json:"text_coverage,omitempty"`
+	RunID        string        `json:"run_id"`
+	Status       string        `json:"status"`
+	Provider     string        `json:"provider"`
+	Created      int           `json:"created"`
+	Revised      int           `json:"revised"`
+	Unchanged    int           `json:"unchanged"`
+	Warnings     int           `json:"warnings"`
 }
 
 // SpanRef addresses an exact quote: a half-open UTF-8 byte range of one

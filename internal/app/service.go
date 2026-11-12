@@ -113,7 +113,7 @@ func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin,
 	if err != nil {
 		return receipt, err
 	}
-	receipt = model.ImportReceipt{RunID: run, Provider: provider, Status: "running", Warnings: len(manifest.Warnings)}
+	receipt = model.ImportReceipt{RunID: run, Provider: provider, Status: "running", Warnings: len(manifest.Warnings), TextCoverage: manifest.TextCoverage}
 	defer func() {
 		status := "completed"
 		if err != nil {

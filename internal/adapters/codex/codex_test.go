@@ -31,6 +31,7 @@ func TestRolloutEvents(t *testing.T) {
 	}
 	defer st.Close()
 	var conv, events int
+	seen := map[string]bool{}
 	var parent string
 	for {
 		r, e := st.Next(context.Background())
@@ -41,7 +42,10 @@ func TestRolloutEvents(t *testing.T) {
 			t.Fatal(e)
 		}
 		if r.Conversation != nil {
-			conv++
+			if !seen[r.Conversation.Key] {
+				conv++
+				seen[r.Conversation.Key] = true
+			}
 			parent = r.Conversation.ParentKey
 		}
 		if r.Event != nil {

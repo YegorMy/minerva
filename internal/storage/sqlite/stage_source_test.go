@@ -38,7 +38,7 @@ func TestE01ManifestActivePathAndVisibleParts(t *testing.T) {
 	if m.Path[0].OccurredAt == nil || !m.Path[0].OccurredAt.Equal(t1) || m.Path[3].OccurredAt != nil || m.Path[1].ParentEventID != "a/n1" {
 		t.Fatalf("event metadata %+v", m.Path)
 	}
-	// visible-parts/1: text parts of user/assistant events only; the code part and the tool event are filtered.
+	// visible-parts/2: text parts of user/assistant events only; the code part and the tool event are filtered.
 	type pk struct {
 		e string
 		i int

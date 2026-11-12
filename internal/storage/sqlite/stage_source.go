@@ -56,7 +56,7 @@ func (s *Store) gateDenied(ctx context.Context, auth model.Auth, space, object s
 	return false, err
 }
 
-// ---------------------------------------------------------------- visible parts (visible-parts/1)
+// ---------------------------------------------------------------- visible parts (visible-parts/2)
 
 type pathEvent struct {
 	ID       string
@@ -65,13 +65,8 @@ type pathEvent struct {
 	Raw      []byte
 }
 
-func visibleRole(role string) bool { return role == "user" || role == "assistant" }
-func visibleKind(kind string) bool {
-	return kind == "text" || kind == "multimodal_text" || kind == "audio_transcription"
-}
-
 func (p pathEvent) visiblePart(i int) bool {
-	if i < 0 || i >= len(p.Event.Parts) || !visibleRole(p.Event.Role) || !visibleKind(p.Event.Kind) {
+	if i < 0 || i >= len(p.Event.Parts) || !model.VisibleEvent(p.Event.Role, p.Event.Kind) {
 		return false
 	}
 	pt := p.Event.Parts[i]

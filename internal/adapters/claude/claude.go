@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"aluna/minerva/internal/adapters/agenttext"
 	"aluna/minerva/model"
 	"aluna/minerva/source"
 )
@@ -23,7 +24,7 @@ func relevant(p string) bool {
 	return strings.HasSuffix(strings.ToLower(p), ".jsonl")
 }
 func (*Adapter) Inspect(ctx context.Context, s source.Snapshot) (source.Manifest, error) {
-	m := source.Manifest{Adapter: "claude", Version: "1", Warnings: []source.Diagnostic{}}
+	m := source.Manifest{Adapter: "claude", Version: "2", TextCoverage: &model.TextCoverage{}, Warnings: []source.Diagnostic{}}
 	var selected []source.File
 	for _, f := range s.Files {
 		if relevant(f.Path) {
@@ -75,6 +76,8 @@ func (*Adapter) Inspect(ctx context.Context, s source.Snapshot) (source.Manifest
 				return m, fmt.Errorf("claude %s line %d: malformed JSONL record", f.Path, n)
 			}
 			progress.Record(rd.BytesRead())
+			_, _, _, coverage := messageParts(x, f.Path, b)
+			m.TextCoverage.Add(coverage)
 			var typ string
 			_ = json.Unmarshal(x["type"], &typ)
 			if typ != "" {
@@ -108,7 +111,7 @@ func (a *Adapter) Open(ctx context.Context, s source.Snapshot, cp source.Checkpo
 	if len(files) == 0 {
 		return nil, fmt.Errorf("no Claude JSONL files in snapshot")
 	}
-	return &stream{ctx: ctx, s: s, files: files, fp: s.Fingerprint, seen: map[string]bool{}, seq: map[string]int64{}}, nil
+	return &stream{ctx: ctx, s: s, files: files, fp: s.Fingerprint, seen: map[string]bool{}, seq: map[string]int64{}, parents: map[string]string{}}, nil
 }
 
 type stream struct {
@@ -123,6 +126,7 @@ type stream struct {
 	closed      bool
 	seen        map[string]bool
 	seq         map[string]int64
+	parents     map[string]string
 	pending     []byte
 	pendingFile string
 	pendingLine int
@@ -161,7 +165,8 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 		var n int
 		var e error
 		file := t.files[t.idx].Path
-		if t.pending != nil {
+		fromPending := t.pending != nil
+		if fromPending {
 			b, n, file = t.pending, t.pendingLine, t.pendingFile
 			t.pending = nil
 		} else {
@@ -190,7 +195,6 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 			return source.Record{}, fmt.Errorf("claude %s line %d: malformed JSONL record", file, n)
 		}
 		str := func(k string) string { var v string; _ = json.Unmarshal(x[k], &v); return v }
-		typ := str("type")
 		id := str("uuid")
 		session := str("sessionId")
 		if session == "" {
@@ -200,14 +204,20 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 			session = file
 		}
 		agent := str("agentId")
-		if agent == "" && strings.Contains(filepath.ToSlash(file), "/subagents/") {
+		if agent == "" && strings.Contains("/"+filepath.ToSlash(file), "/subagents/") {
 			agent = filepath.Base(file)
 		}
 		conv := "claude:session:" + session
 		if agent != "" {
 			conv += "/agent:" + agent
 		}
-		if !t.seen[conv] {
+		if id == "" {
+			id = fmt.Sprintf("%s:%d", file, n)
+		}
+		role, kind, parts, _ := messageParts(x, file, b)
+		// A sidechain in a main transcript must not replace the main selected path.
+		updateLeaf := model.VisibleEvent(role, kind) || (kind == "subagent" && (!t.seen[conv] || agent != ""))
+		if !fromPending && (!t.seen[conv] || updateLeaf) {
 			t.seen[conv] = true
 			t.pending = append([]byte(nil), b...)
 			t.pendingFile, t.pendingLine = file, n
@@ -218,7 +228,16 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 					parent = str("root_session_id")
 				}
 			}
-			rec := source.Record{Conversation: &source.Conversation{Key: conv, Title: filepath.Base(file), ParentKey: func() string {
+			if parent != "" {
+				t.parents[conv] = parent
+			} else {
+				parent = t.parents[conv]
+			}
+			leaf := ""
+			if updateLeaf {
+				leaf = "claude:event:" + id
+			}
+			rec := source.Record{Conversation: &source.Conversation{Key: conv, Title: filepath.Base(file), ActiveLeafKey: leaf, ParentKey: func() string {
 				if parent != "" {
 					return "claude:session:" + parent
 				}
@@ -226,55 +245,7 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 			}()}, File: file, Locator: loc}
 			return rec, nil
 		}
-		if id == "" {
-			id = fmt.Sprintf("%s:%d", file, n)
-		}
 		parent := str("parentUuid")
-		role := ""
-		kind := typ
-		parts := []model.Part{}
-		var msg map[string]json.RawMessage
-		_ = json.Unmarshal(x["message"], &msg)
-		_ = json.Unmarshal(msg["role"], &role)
-		if role != "" {
-			var content json.RawMessage
-			content = msg["content"]
-			var text string
-			if json.Unmarshal(content, &text) == nil && text != "" {
-				parts = append(parts, model.Part{Kind: "text", Text: text})
-			} else {
-				var blocks []json.RawMessage
-				if json.Unmarshal(content, &blocks) == nil {
-					for _, rawBlock := range blocks {
-						var bl map[string]json.RawMessage
-						_ = json.Unmarshal(rawBlock, &bl)
-						var bt string
-						_ = json.Unmarshal(bl["type"], &bt)
-						switch bt {
-						case "text":
-							var v string
-							_ = json.Unmarshal(bl["text"], &v)
-							parts = append(parts, model.Part{Kind: "text", Text: v})
-						case "tool_use":
-							var nm, cid string
-							_ = json.Unmarshal(bl["name"], &nm)
-							_ = json.Unmarshal(bl["id"], &cid)
-							parts = append(parts, model.Part{Kind: "tool_use", Name: nm, CallID: cid, Raw: append(json.RawMessage(nil), rawBlock...)})
-						case "tool_result":
-							var cid string
-							_ = json.Unmarshal(bl["tool_use_id"], &cid)
-							parts = append(parts, model.Part{Kind: "tool_result", CallID: cid, Raw: append(json.RawMessage(nil), rawBlock...)})
-						default:
-							parts = append(parts, model.Part{Kind: "opaque", Raw: append(json.RawMessage(nil), rawBlock...)})
-						}
-					}
-				} else if len(content) > 0 {
-					parts = append(parts, model.Part{Kind: "opaque", Raw: content})
-				}
-			}
-		} else {
-			parts = append(parts, model.Part{Kind: "opaque", Raw: append(json.RawMessage(nil), b...)})
-		}
 		var at *time.Time
 		var ts string
 		if json.Unmarshal(x["timestamp"], &ts) == nil {
@@ -299,4 +270,68 @@ func (t *stream) Close() error {
 		return t.f.Close()
 	}
 	return nil
+}
+
+func messageParts(x map[string]json.RawMessage, file string, raw []byte) (string, string, []model.Part, model.TextCoverage) {
+	var typ string
+	_ = json.Unmarshal(x["type"], &typ)
+	role := ""
+	kind := typ
+	parts := []model.Part{}
+	var msg map[string]json.RawMessage
+	_ = json.Unmarshal(x["message"], &msg)
+	_ = json.Unmarshal(msg["role"], &role)
+	if role != "" {
+		var content json.RawMessage
+		content = msg["content"]
+		var text string
+		if json.Unmarshal(content, &text) == nil && text != "" {
+			parts = append(parts, model.Part{Kind: "text", Text: text})
+		} else {
+			var blocks []json.RawMessage
+			if json.Unmarshal(content, &blocks) == nil {
+				for _, rawBlock := range blocks {
+					var bl map[string]json.RawMessage
+					_ = json.Unmarshal(rawBlock, &bl)
+					var bt string
+					_ = json.Unmarshal(bl["type"], &bt)
+					switch bt {
+					case "text":
+						var v string
+						_ = json.Unmarshal(bl["text"], &v)
+						parts = append(parts, model.Part{Kind: "text", Text: v})
+					case "tool_use":
+						var nm, cid string
+						_ = json.Unmarshal(bl["name"], &nm)
+						_ = json.Unmarshal(bl["id"], &cid)
+						parts = append(parts, model.Part{Kind: "tool_use", Name: nm, CallID: cid, Raw: append(json.RawMessage(nil), rawBlock...)})
+					case "tool_result":
+						var cid string
+						_ = json.Unmarshal(bl["tool_use_id"], &cid)
+						parts = append(parts, model.Part{Kind: "tool_result", CallID: cid, Raw: append(json.RawMessage(nil), rawBlock...)})
+					default:
+						parts = append(parts, model.Part{Kind: "opaque", Raw: append(json.RawMessage(nil), rawBlock...)})
+					}
+				}
+			} else if len(content) > 0 {
+				parts = append(parts, model.Part{Kind: "opaque", Raw: content})
+			}
+		}
+	} else {
+		parts = append(parts, model.Part{Kind: "opaque", Raw: append(json.RawMessage(nil), raw...)})
+	}
+
+	reason := ""
+	var side, meta bool
+	_ = json.Unmarshal(x["isSidechain"], &side)
+	_ = json.Unmarshal(x["isMeta"], &meta)
+	var agent string
+	_ = json.Unmarshal(x["agentId"], &agent)
+	if side || agent != "" || strings.Contains("/"+filepath.ToSlash(file), "/subagents/") {
+		kind, reason = "subagent", "subagent"
+	} else if !model.VisibleEvent(role, kind) {
+		reason = "event_kind"
+	}
+	parts, coverage := agenttext.Normalize(parts, role, reason, meta)
+	return role, kind, parts, coverage
 }
