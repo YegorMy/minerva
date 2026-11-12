@@ -181,6 +181,20 @@ func (s *Store) LedgerTotals(ctx context.Context, auth model.Auth, ledgerID stri
 	return t, err
 }
 
+// SpaceLedgerTotals sums every extraction ledger of one space (a store may hold several paid stages).
+func (s *Store) SpaceLedgerTotals(ctx context.Context, auth model.Auth, space string) (model.LedgerTotals, error) {
+	var t model.LedgerTotals
+	if err := s.authorizeSpace(ctx, auth, space, false, "space-ledgers"); err != nil {
+		return t, err
+	}
+	err := s.snapshot(ctx, func(c querier) error {
+		return c.QueryRowContext(ctx, `SELECT coalesce(sum(l.d_calls),0),coalesce(sum(l.d_metered_pico),0),coalesce(sum(l.d_unknown_attempts),0),coalesce(sum(l.d_open_pico),0),coalesce(sum(l.d_unknown_pico),0)
+ FROM extraction_ledger l JOIN extraction_ledgers g ON g.ledger_id=l.ledger_id WHERE g.space_id=?`, space).
+			Scan(&t.SubscriptionCalls, &t.MeteredPicoUSD, &t.UnknownAttempts, &t.OpenReservedPico, &t.UnknownReservedPico)
+	})
+	return t, err
+}
+
 // ReconcileLedger records an operator decision about an unknown attempt: append-only, CAS on
 // the attempt's last state row, idempotent per OperationID.
 func (s *Store) ReconcileLedger(ctx context.Context, auth model.Auth, req model.ReconcileRequest) (model.ReconcileResult, error) {

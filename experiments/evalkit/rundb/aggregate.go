@@ -165,7 +165,7 @@ func parseLedger(path string) ([]ledgerLine, error) {
 			}
 			if fs, has := m["funding_source"]; has {
 				var isStr bool
-				if l.funding, isStr = fs.(string); !isStr || l.funding != FundingAnthropic && l.funding != FundingLMEOpenAI {
+				if l.funding, isStr = fs.(string); !isStr || l.funding != FundingAnthropic && l.funding != FundingLMEOpenAI && l.funding != FundingBigMemory {
 					return nil, bad("allocation funding")
 				}
 			}

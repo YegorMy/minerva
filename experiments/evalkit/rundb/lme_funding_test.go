@@ -71,3 +71,19 @@ func TestLMEFundingPinsItsApprovedRemainderAndLedger(t *testing.T) {
 		t.Fatalf("wrong ledger settlement: %v", err)
 	}
 }
+
+func TestBigMemoryFundingIsLedgerBoundWithFixedHundredDollars(t *testing.T) {
+	ledger := filepath.Join(t.TempDir(), "ledger.jsonl")
+	rf, err := rundb.Funding{Source: rundb.FundingBigMemory, LedgerPath: ledger, TotalCapPico: 100_000_000_000_000}.Resolve()
+	if err != nil || !rf.IsLedgerBound() || rf.IsAnthropic() {
+		t.Fatalf("big-memory funding: %+v %v", rf, err)
+	}
+	for _, total := range []int64{0, 99_000_000_000_000, 100_000_000_000_001} {
+		if _, err = (rundb.Funding{Source: rundb.FundingBigMemory, LedgerPath: ledger, TotalCapPico: total}).Resolve(); !errors.Is(err, rundb.ErrFundingMismatch) {
+			t.Fatalf("total %d accepted: %v", total, err)
+		}
+	}
+	if _, err = (rundb.Funding{Source: rundb.FundingBigMemory, LedgerPath: "relative", TotalCapPico: 100_000_000_000_000}).Resolve(); err == nil {
+		t.Fatal("relative ledger accepted")
+	}
+}
