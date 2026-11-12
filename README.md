@@ -434,6 +434,9 @@ and use mode 0600; they are outside canonical source deletion handling.
 intent precedes remote creation. After a lost reply, repeating submit only finds
 and binds the existing batch; ambiguous/no matches keep money held. No phase
 repeats a paid generation automatically. Queued claims survive lease expiry.
+Polling opens no canonical database and can overlap an import. Prepare, submit
+and collect require the store writer; submit holds it only through admission
+and upload/create, never while waiting for generation.
 Poll externally about every 10 minutes (completion can take up to 24h), then
 collect each terminal shard immediately. Collect downloads both result files,
 accounts completed requests once, releases explicit unexecuted `batch_expired`

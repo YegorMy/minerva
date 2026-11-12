@@ -126,19 +126,11 @@ func execute(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	// One-off: "openai-batch" is the peer's batch adapter; trunk has no constant yet, so accept the
-	// literal and parse the profile as its openai-compatible twin (same fields).
-	const providerOpenAIBatch = "openai-batch"
-	parseRaw := rawProfile
-	var head struct{ Provider string }
-	if json.Unmarshal(rawProfile, &head) == nil && head.Provider == providerOpenAIBatch {
-		parseRaw = []byte(strings.Replace(string(rawProfile), `"`+providerOpenAIBatch+`"`, `"`+runnerconfig.ProviderOpenAICompatible+`"`, 1))
-	}
-	settings, err := runnerconfig.Parse(parseRaw)
+	settings, err := runnerconfig.Parse(rawProfile)
 	if err != nil {
 		return err
 	}
-	if settings.Provider != runnerconfig.ProviderOpenAICompatible {
+	if settings.Provider != runnerconfig.ProviderOpenAICompatible && settings.Provider != runnerconfig.ProviderOpenAIBatch {
 		return model.ErrInvalid
 	}
 	backend, err := runnerconfig.New(settings, runnerconfig.Options{AllowHosted: true, LookupEnv: func(string) (string, bool) { return "offline-profile-only", true }})

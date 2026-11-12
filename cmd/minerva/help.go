@@ -31,7 +31,7 @@ var commandHelp = map[string]helpPage{
 		syntax:   "extract batch poll --batch-dir DIR --config FILE --price-table FILE [--allow-hosted] [--timeout DUR]",
 		summary:  "Read one remote batch status and save it locally; return without waiting for completion.",
 		examples: "minerva --data ./data extract batch poll --batch-dir ./batch-001 --config extract-batch.json --price-table batch-price.json --allow-hosted",
-		notes:    "One GET; no generation, admission or retry. Invoke externally about every 10 minutes. Terminal statuses are completed, failed, expired and cancelled. Then run collect immediately, including on partial/expired/cancelled batches. Remote result files are retained by the provider for 30 days. Same pinned config/price and hosted guard as submit. Output: metadata-only JSON summary. --timeout bounds this phase.",
+		notes:    "One GET; no generation, admission, canonical database open or retry. Can run while an import holds the store writer. Invoke externally about every 10 minutes. Terminal statuses are completed, failed, expired and cancelled. Then run collect immediately, including on partial/expired/cancelled batches. Remote result files are retained by the provider for 30 days. Same pinned config/price and hosted guard as submit. Output: metadata-only JSON summary. --timeout bounds this phase.",
 	},
 	"extract batch collect": {
 		syntax:   "extract batch collect --batch-dir DIR --config FILE --price-table FILE [--allow-hosted] [--timeout DUR]",

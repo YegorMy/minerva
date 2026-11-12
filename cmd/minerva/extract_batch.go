@@ -112,15 +112,22 @@ func runExtractBatch(args []string, data string, out io.Writer) error {
 	if err != nil {
 		return failure(out, err)
 	}
-	if _, err = os.Stat(filepath.Join(data, "minerva.db")); err != nil {
-		return refuse(out, "invalid", "", "no existing Minerva database")
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if o.timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, o.timeout)
 		defer cancel()
+	}
+	if phase == "poll" {
+		sum, err := morpheus.PollBatch(ctx, client, o.batchDir, cfg.Config.ID(), price.PriceTableID())
+		if err != nil {
+			return failure(out, err)
+		}
+		return json.NewEncoder(out).Encode(sum)
+	}
+	if _, err = os.Stat(filepath.Join(data, "minerva.db")); err != nil {
+		return refuse(out, "invalid", "", "no existing Minerva database")
 	}
 	st, err := openExtractStore(ctx, data)
 	if err != nil {
@@ -139,8 +146,6 @@ func runExtractBatch(args []string, data string, out io.Writer) error {
 	switch phase {
 	case "submit":
 		sum, err = b.Submit(ctx)
-	case "poll":
-		sum, err = b.Poll(ctx)
 	case "collect":
 		sum, err = b.Collect(ctx)
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -118,7 +119,14 @@ func TestBatchCLIEndToEndAndOfflinePrepare(t *testing.T) {
 	if inputID != "file_cli" || planID != prepared.PlanID {
 		t.Fatal("submit binding")
 	}
+	writer, err := openExtractStore(context.Background(), x.data)
+	if err != nil {
+		t.Fatal(err)
+	}
 	do(append([]string{"poll"}, common...)...)
+	if err = writer.Close(); err != nil {
+		t.Fatal(err)
+	}
 	collected := do(append([]string{"collect"}, common...)...)
 	if collected.Applied != 4 || collected.Accounted != 4 {
 		t.Fatalf("collect %+v", collected)

@@ -202,8 +202,8 @@ func mixedFixture(t *testing.T, runnerProvider string) (args []string, planDir s
 		t.Fatal(err)
 	}
 	const profile = `{"provider":%q,"base_url":"https://example.invalid/v1","model":"gpt-6-luna","model_revision":"test","token_limit_param":"max_completion_tokens","reasoning_effort":"high","max_output_tokens":16000,"schema_mode":"native","api_key_env":"UNUSED"}`
-	// The batch twin shares every field with openai-compatible, so the digest is taken from the latter.
-	settings, err := runnerconfig.Parse([]byte(fmt.Sprintf(profile, "openai-compatible")))
+	// Resolve the actual provider so Batch keeps its separate profile and tariff.
+	settings, err := runnerconfig.Parse([]byte(fmt.Sprintf(profile, runnerProvider)))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -230,22 +230,30 @@ func (b *BatchRun) Prepare(ctx context.Context, jobID string, lim BatchLimits) (
 	return p.summary(s), nil
 }
 
-func (b *BatchRun) load(ctx context.Context) (batchPlan, batchState, error) {
+func loadBatchFiles(dir string, profile runner.Profile) (batchPlan, batchState, error) {
 	var p batchPlan
 	var s batchState
-	raw, err := os.ReadFile(filepath.Join(b.dir, "PLAN.json"))
+	raw, err := os.ReadFile(filepath.Join(dir, "PLAN.json"))
 	if err != nil {
 		return p, s, err
 	}
-	if json.Unmarshal(raw, &p) != nil || p.Version != batchPlanVersion || p.Directory != b.dir || p.ID != p.identity() || len(p.Entries) == 0 || model.RunnerProfileDigest(p.Profile) != model.RunnerProfileDigest(b.client.Profile()) {
+	if json.Unmarshal(raw, &p) != nil || p.Version != batchPlanVersion || p.Directory != dir || p.ID != p.identity() || len(p.Entries) == 0 || model.RunnerProfileDigest(p.Profile) != model.RunnerProfileDigest(profile) {
 		return p, s, batchInvalid()
 	}
-	raw, err = os.ReadFile(filepath.Join(b.dir, "STATE.json"))
+	raw, err = os.ReadFile(filepath.Join(dir, "STATE.json"))
 	if err != nil {
 		return p, s, err
 	}
 	if json.Unmarshal(raw, &s) != nil || s.PlanID != p.ID {
 		return p, s, batchInvalid()
+	}
+	return p, s, nil
+}
+
+func (b *BatchRun) load(ctx context.Context) (batchPlan, batchState, error) {
+	p, s, err := loadBatchFiles(b.dir, b.client.Profile())
+	if err != nil {
+		return p, s, err
 	}
 	job, err := b.st.LoadJob(ctx, b.ex.auth, p.JobID)
 	if err != nil {
@@ -376,20 +384,44 @@ func (b *BatchRun) Submit(ctx context.Context) (BatchSummary, error) {
 	return p.summary(s), err
 }
 
-// Poll makes one status request and returns immediately. The CLI host may invoke
-// it every ~10 minutes and collect each terminal shard independently.
+// PollBatch updates only the private transport journal. It opens no canonical
+// store, so a host can poll while an import holds the store's writer lock.
+func PollBatch(ctx context.Context, client *openaicompat.BatchClient, dir, configID, priceTableID string) (BatchSummary, error) {
+	if client == nil {
+		return BatchSummary{}, model.ErrInvalid
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return BatchSummary{}, err
+	}
+	p, s, err := loadBatchFiles(dir, client.Profile())
+	if err != nil {
+		return BatchSummary{}, err
+	}
+	if p.ConfigID != configID || p.PriceTableID != priceTableID {
+		return BatchSummary{}, batchInvalid()
+	}
+	return pollBatch(ctx, client, dir, p, s)
+}
+
+// Poll makes one status request and returns immediately. The CLI uses PollBatch
+// directly so it can run while another command holds the canonical writer.
 func (b *BatchRun) Poll(ctx context.Context) (BatchSummary, error) {
 	p, s, err := b.load(ctx)
 	if err != nil {
 		return BatchSummary{}, err
 	}
+	return pollBatch(ctx, b.client, b.dir, p, s)
+}
+
+func pollBatch(ctx context.Context, client *openaicompat.BatchClient, dir string, p batchPlan, s batchState) (BatchSummary, error) {
 	if s.Remote == nil {
 		return p.summary(s), model.ErrConflict
 	}
 	if s.Collected {
 		return p.summary(s), nil
 	}
-	v, err := b.client.Poll(ctx, s.Remote.ID)
+	v, err := client.Poll(ctx, s.Remote.ID)
 	if err != nil {
 		return p.summary(s), err
 	}
@@ -397,13 +429,13 @@ func (b *BatchRun) Poll(ctx context.Context) (BatchSummary, error) {
 		return p.summary(s), batchInvalid()
 	}
 	s.Remote = &v
-	err = b.save(s)
+	err = privateBatchJSON(dir, "STATE.json", s)
 	return p.summary(s), err
 }
 
 // Collect downloads both terminal files before applying anything. Conflicting
 // duplicate/foreign IDs stop collection; missing rows settle as unknown/held.
-// Explicit batch_expired rows alone prove that a request never executed.
+// Explicit batch_expired rows or input validation failure prove non-execution.
 func (b *BatchRun) Collect(ctx context.Context) (BatchSummary, error) {
 	p, s, err := b.load(ctx)
 	if err != nil {
