@@ -142,6 +142,7 @@ type stream struct {
 	pending     []byte
 	pendingFile string
 	pendingLine int
+	ws          *model.Workspace
 }
 
 func (t *stream) Next(ctx context.Context) (source.Record, error) {
@@ -167,7 +168,7 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 			t.r = source.NewJSONLReader(t.f)
 			t.conv = ""
 			t.seq = 0
-			t.previous, t.title, t.parent, t.subagent = "", filepath.Base(t.files[t.i].Path), "", false
+			t.previous, t.title, t.parent, t.subagent, t.ws = "", filepath.Base(t.files[t.i].Path), "", false, nil
 		}
 		var b []byte
 		var n int
@@ -215,6 +216,7 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 			t.conv = "codex:session:" + id
 			if cwd != "" {
 				t.title = filepath.Base(cwd)
+				t.ws = source.WorkspaceOf(cwd)
 			}
 			_ = json.Unmarshal(payload["forked_from_id"], &t.parent)
 			t.subagent = isSubagent(payload)
@@ -238,7 +240,7 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 			if t.parent != "" {
 				parent = "codex:session:" + t.parent
 			}
-			return source.Record{Conversation: &source.Conversation{Key: t.conv, Title: t.title, ParentKey: parent, ActiveLeafKey: "codex:event:" + id}, File: file, Locator: loc}, nil
+			return source.Record{Conversation: &source.Conversation{Key: t.conv, Title: t.title, Workspace: t.ws, ParentKey: parent, ActiveLeafKey: "codex:event:" + id}, File: file, Locator: loc}, nil
 		}
 		var parent string
 		for _, k := range []string{"parent_id", "previous_item_id", "parentId"} {

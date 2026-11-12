@@ -193,7 +193,7 @@ func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin,
 			if c.ActiveLeafKey != "" {
 				leaf = EventID(space, provider, origin, c.Key, c.ActiveLeafKey)
 			}
-			batch.Conversations = append(batch.Conversations, model.Conversation{ID: ConversationID(space, provider, origin, c.Key), SpaceID: space, Provider: provider, Origin: origin, ExternalID: c.Key, Title: c.Title, ParentID: parent, ActiveLeafEventID: leaf})
+			batch.Conversations = append(batch.Conversations, model.Conversation{ID: ConversationID(space, provider, origin, c.Key), SpaceID: space, Provider: provider, Origin: origin, ExternalID: c.Key, Title: c.Title, ParentID: parent, ActiveLeafEventID: leaf, Workspace: c.Workspace})
 		} else {
 			e := r.Event
 			artifact, ok := byFile[r.File]

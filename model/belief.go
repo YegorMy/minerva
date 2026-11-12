@@ -845,6 +845,7 @@ type EvidenceItem struct {
 	OccurredAt     *time.Time `json:"occurred_at,omitempty"`
 	ConversationID string     `json:"conversation_id,omitempty"`
 	ContextID      string     `json:"context_id,omitempty"`
+	Workspace      *Workspace `json:"workspace,omitempty"`
 	Provider       string     `json:"provider,omitempty"`
 	Premise        *MemoryRef `json:"premise,omitempty"`
 	Unavailable    string     `json:"unavailable,omitempty"` // deleted|missing|denied instead of a substitute

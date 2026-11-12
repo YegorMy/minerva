@@ -62,6 +62,8 @@ type Conversation struct {
 	// ActiveLeafKey is the provider's selected leaf event key of a branching
 	// conversation (ChatGPT current_node); "" when unknown or not branching.
 	ActiveLeafKey string
+	// Workspace is the session working directory for agent transcripts; nil when unknown.
+	Workspace *model.Workspace
 }
 
 type Event struct {
