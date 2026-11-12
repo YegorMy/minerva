@@ -200,6 +200,9 @@ func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin,
 			if !ok || e.Key == "" || e.ConversationKey == "" || r.Locator == "" {
 				return receipt, fmt.Errorf("invalid source anchor: %w", model.ErrInvalid)
 			}
+			if err := model.CheckEventTime(e.OccurredAt, e.SourceTime); err != nil {
+				return receipt, err
+			}
 			size := len(e.Raw)
 			for _, p := range e.Parts {
 				size += len(p.Raw) + len(p.Text)
@@ -216,7 +219,7 @@ func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin,
 			if e.ParentKey != "" {
 				parent = EventID(space, provider, origin, e.ConversationKey, e.ParentKey)
 			}
-			batch.Events = append(batch.Events, model.Event{ID: EventID(space, provider, origin, e.ConversationKey, e.Key), ConversationID: ConversationID(space, provider, origin, e.ConversationKey), ExternalID: e.Key, ParentID: parent, Ordinal: e.Ordinal, Role: e.Role, Kind: e.Kind, OccurredAt: e.OccurredAt, Parts: e.Parts, Raw: e.Raw, ArtifactID: artifact, Locator: r.File + "#" + r.Locator})
+			batch.Events = append(batch.Events, model.Event{ID: EventID(space, provider, origin, e.ConversationKey, e.Key), ConversationID: ConversationID(space, provider, origin, e.ConversationKey), ExternalID: e.Key, ParentID: parent, Ordinal: e.Ordinal, Role: e.Role, Kind: e.Kind, OccurredAt: e.OccurredAt, SourceTime: e.SourceTime, Parts: e.Parts, Raw: e.Raw, ArtifactID: artifact, Locator: r.File + "#" + r.Locator})
 			batchBytes += size
 		}
 		if len(batch.Events)+len(batch.Conversations) >= 100 {

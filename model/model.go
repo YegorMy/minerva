@@ -82,6 +82,9 @@ type Event struct {
 	Role           string          `json:"role"`
 	Kind           string          `json:"kind"`
 	OccurredAt     *time.Time      `json:"occurred_at,omitempty"`
+	// SourceTime is the honest time the source states for the event, with precision and origin.
+	// An instant SourceTime equals OccurredAt; a day SourceTime leaves OccurredAt nil.
+	SourceTime *SourceTime `json:"source_time,omitempty"`
 	RecordedAt     time.Time       `json:"recorded_at"`
 	Parts          []Part          `json:"parts"`
 	Raw            json.RawMessage `json:"raw,omitempty"`

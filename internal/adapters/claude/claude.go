@@ -268,7 +268,7 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 				return "claude:event:" + parent
 			}
 			return ""
-		}(), Ordinal: t.seq[conv], Role: role, Kind: kind, OccurredAt: at, Parts: parts, Raw: append(json.RawMessage(nil), b...)}
+		}(), Ordinal: t.seq[conv], Role: role, Kind: kind, OccurredAt: at, SourceTime: source.RecordTime(at), Parts: parts, Raw: append(json.RawMessage(nil), b...)}
 		return source.Record{Event: ev, File: file, Locator: loc}, nil
 	}
 }

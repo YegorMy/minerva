@@ -264,7 +264,7 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 				return "codex:event:" + parent
 			}
 			return ""
-		}(), Ordinal: t.seq, Role: role, Kind: kind, OccurredAt: at, Parts: parts, Raw: append(json.RawMessage(nil), b...)}, File: file, Locator: loc}, nil
+		}(), Ordinal: t.seq, Role: role, Kind: kind, OccurredAt: at, SourceTime: source.RecordTime(at), Parts: parts, Raw: append(json.RawMessage(nil), b...)}, File: file, Locator: loc}, nil
 	}
 }
 func (t *stream) Checkpoint() source.Checkpoint { return source.Checkpoint{Snapshot: t.fp} }

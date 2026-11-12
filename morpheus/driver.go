@@ -520,7 +520,7 @@ func (d *Driver) cut(ctx context.Context, cfg model.ExtractionConfig, m model.So
 		if err != nil {
 			return nil, err
 		}
-		parts = append(parts, segment.Part{EventID: p.EventID, Revision: p.Revision, PartIndex: p.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireTime(ev.OccurredAt), Text: text})
+		parts = append(parts, segment.Part{EventID: p.EventID, Revision: p.Revision, PartIndex: p.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireEventTime(ev.OccurredAt, ev.SourceTime), Text: text})
 	}
 	res, err := segment.Build(m.ContextID, parts, cfg.SegmentBytes)
 	if err != nil {
@@ -533,7 +533,7 @@ func (d *Driver) cut(ctx context.Context, cfg model.ExtractionConfig, m model.So
 			mp := m.Parts[ev.PartPos]
 			me := events[mp.EventID]
 			w.Slices = append(w.Slices, model.WindowSlice{Alias: ev.Alias, EventID: mp.EventID, Role: me.Role, EventRevision: mp.Revision, PartIndex: mp.PartIndex,
-				Start: ev.Start, End: ev.End, Sliced: ev.Sliced, PartSHA256: mp.TextSHA256, OccurredAt: me.OccurredAt, Zone: me.Zone})
+				Start: ev.Start, End: ev.End, Sliced: ev.Sliced, PartSHA256: mp.TextSHA256, OccurredAt: me.OccurredAt, SourceTime: me.SourceTime, Zone: me.Zone})
 		}
 		w.Key = model.ComputeWindowKey(model.WindowKeyInput{SegmentationSpec: cfg.SegmentationSpec, SegmentBytes: cfg.SegmentBytes, WireFormat: cfg.WireFormat,
 			ConversationID: m.ConversationID, ContextID: m.ContextID, WireSHA256: w.WireSHA256, Slices: w.KeySlices()})

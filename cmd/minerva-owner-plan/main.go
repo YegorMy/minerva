@@ -216,7 +216,7 @@ func execute(args []string, out io.Writer) error {
 				if err != nil {
 					return err
 				}
-				parts = append(parts, segment.Part{EventID: mp.EventID, Revision: mp.Revision, PartIndex: mp.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireTime(ev.OccurredAt), Text: text})
+				parts = append(parts, segment.Part{EventID: mp.EventID, Revision: mp.Revision, PartIndex: mp.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireEventTime(ev.OccurredAt, ev.SourceTime), Text: text})
 				c.TextBytes += len(text)
 			}
 			cut, err := segment.Build(m.ContextID, parts, 16000)

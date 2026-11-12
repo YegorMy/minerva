@@ -40,10 +40,12 @@ type TimeResult struct {
 // valid_from. An error means time_invalid (bad combination, bad date, unknown anchor alias,
 // message_time for valid_from).
 //
-//   - message_time: the anchor event's own OccurredAt, instant.
+//   - message_time: the anchor event's own OccurredAt, instant; a day-precision anchor
+//     (SourceTime) gives that day, precision day.
 //   - stated_date: YYYY-MM-DD as 00:00:00Z, day, no zone needed.
 //   - anchor_offset_days: the calendar date of the anchor in its zone plus N calendar days
-//     (never +N*24h), as 00:00:00Z, day. Unknown zone -> unknown + time_zone_unknown.
+//     (never +N*24h), as 00:00:00Z, day. Unknown zone -> unknown + time_zone_unknown. A
+//     day-precision anchor is already a calendar date: plus N days, no zone needed.
 func NormalizeTime(field string, t ItemTime, w model.WindowRef) (TimeResult, error) {
 	if field != "occurred_at" && field != "valid_from" {
 		return TimeResult{}, fmt.Errorf("time field %q", field)
@@ -73,6 +75,10 @@ func NormalizeTime(field string, t ItemTime, w model.WindowRef) (TimeResult, err
 		if err != nil {
 			return TimeResult{}, err
 		}
+		if d, ok := s.SourceTime.DayTime(); ok { // a day anchor stays a day, never an instant
+			return TimeResult{Time: &d, Precision: model.PrecisionDay,
+				Norm: TimeNorm{Field: field, Method: TimeMessage, Precision: string(model.PrecisionDay), AnchorEventID: s.EventID, AnchorRevision: s.EventRevision}}, nil
+		}
 		if s.OccurredAt == nil {
 			return unknown(model.ReasonTimeAnchorUnknown), nil
 		}
@@ -86,6 +92,11 @@ func NormalizeTime(field string, t ItemTime, w model.WindowRef) (TimeResult, err
 		s, err := anchor()
 		if err != nil {
 			return TimeResult{}, err
+		}
+		if base, ok := s.SourceTime.DayTime(); ok { // a calendar date as written: no zone, no shift
+			d := base.AddDate(0, 0, int(*t.OffsetDays))
+			return TimeResult{Time: &d, Precision: model.PrecisionDay,
+				Norm: TimeNorm{Field: field, Method: TimeAnchorOffsetDays, Precision: string(model.PrecisionDay), AnchorEventID: s.EventID, AnchorRevision: s.EventRevision}}, nil
 		}
 		if s.OccurredAt == nil {
 			return unknown(model.ReasonTimeAnchorUnknown), nil

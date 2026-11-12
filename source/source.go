@@ -74,6 +74,7 @@ type Event struct {
 	Role            string
 	Kind            string
 	OccurredAt      *time.Time
+	SourceTime      *model.SourceTime
 	Parts           []model.Part
 	Raw             json.RawMessage
 }
@@ -134,3 +135,11 @@ func (s *SliceStream) Checkpoint() Checkpoint {
 	return Checkpoint{Snapshot: s.Fingerprint, Position: int64(s.Position)}
 }
 func (s *SliceStream) Close() error { return nil }
+
+// RecordTime is the instant source time of a timestamp parsed from the source record; nil stays nil.
+func RecordTime(at *time.Time) *model.SourceTime {
+	if at == nil {
+		return nil
+	}
+	return model.InstantSourceTime(*at, "source_record")
+}

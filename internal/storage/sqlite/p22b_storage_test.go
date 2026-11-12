@@ -317,7 +317,7 @@ func TestP22b_B1_MapperIDDerivation(t *testing.T) {
 	for name, mod := range map[string]func(*model.ExtractionConfig){
 		"mapping_version":  func(c *model.ExtractionConfig) { c.MappingVersion = "extraction-mapping/2" },
 		"resolver_version": func(c *model.ExtractionConfig) { c.ResolverVersion = "quote-resolver/2" },
-		"time_policy":      func(c *model.ExtractionConfig) { c.TimePolicy = "time-policy/2" },
+		"time_policy":      func(c *model.ExtractionConfig) { c.TimePolicy = "time-policy/9" },
 	} {
 		c := testConfig("")
 		mod(&c)

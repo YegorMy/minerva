@@ -137,7 +137,7 @@ const (
 	MappingVersion       = "extraction-mapping/1"
 	ResolverVersion      = "quote-resolver/1"
 	ApplyPolicyVersion   = "apply-policy/1"
-	TimePolicyVersion    = "time-policy/1"
+	TimePolicyVersion    = "time-policy/2" // /2: day-precision source times reach the wire and NormalizeTime
 	MaxReplacementWrites = 512
 	MaxReplacementBytes  = 8 << 20
 )
@@ -352,6 +352,9 @@ type ManifestEvent struct {
 	Role          string     `json:"role"` // user|assistant|tool|system
 	OccurredAt    *time.Time `json:"occurred_at"`
 	Zone          string     `json:"zone"` // IANA; "" = unknown
+	// SourceTime carries precision and source of the event time (time-policy/2). Nil for events
+	// without one; an instant one equals OccurredAt, a day one leaves OccurredAt nil.
+	SourceTime *SourceTime `json:"source_time,omitempty"`
 	Ordinal       int64      `json:"ordinal"`
 	// Speaker is the author name of the source message, if any. It is wire metadata taken from the
 	// source revision (so covered by the revision) and stays out of SourceDigest.
@@ -381,6 +384,7 @@ type WindowSlice struct {
 	PartSHA256    string     `json:"part_sha256"`
 	OccurredAt    *time.Time `json:"occurred_at"`
 	Zone          string     `json:"zone"` // IANA from ManifestEvent.Zone; not part of WindowKey
+	SourceTime    *SourceTime `json:"source_time,omitempty"` // from ManifestEvent; a day one has nil OccurredAt
 }
 
 // WindowRef is one extraction window of a manifest.
