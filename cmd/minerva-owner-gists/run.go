@@ -24,6 +24,7 @@ type runReport struct {
 	PlanID                     ident.SHA256
 	Planned, Accepted, Written int
 	States                     map[string]int
+	ErrorCodes                 map[string]int
 	Money                      rundb.Exposure
 	Nodes                      []node
 }
@@ -37,8 +38,8 @@ func (p plan) fund(db *rundb.DB, runDir string) (rundb.Allocation, error) {
 		return rundb.Allocation{}, err
 	}
 	funding := rundb.Funding{Source: rundb.FundingLMEOpenAI, LedgerPath: p.Ledger, TotalCapPico: 60_000_000_000_000}
-	a := rundb.Allocation{Scope: p.scope(), Stage: "owner-gists", CapPico: gistCap, CallsCap: len(p.Groups), Funding: funding, Binding: rundb.ExecBinding{CanonicalRoot: root, RunDBID: "run.db", ParentPlanID: p.ID}}
-	row, err := db.EnsureStandaloneRun(rundb.RunSpec{Scope: p.scope(), Kind: "owner-gists", PlanSHA: p.ID, AllocationID: a.ID(), StageCapPico: gistCap, CallsCap: len(p.Groups), Billing: rundb.BillingMetered, MaxAttempts: 1, Extra: string(p.ID), Funding: funding})
+	a := rundb.Allocation{Scope: p.scope(), Stage: "owner-gists", CapPico: p.cap(), CallsCap: len(p.Groups), Funding: funding, Binding: rundb.ExecBinding{CanonicalRoot: root, RunDBID: "run.db", ParentPlanID: p.ID}}
+	row, err := db.EnsureStandaloneRun(rundb.RunSpec{Scope: p.scope(), Kind: "owner-gists", PlanSHA: p.ID, AllocationID: a.ID(), StageCapPico: p.cap(), CallsCap: len(p.Groups), Billing: rundb.BillingMetered, MaxAttempts: 1, Extra: string(p.ID), Funding: funding})
 	if err != nil {
 		return a, err
 	}
@@ -52,7 +53,7 @@ func (p plan) fund(db *rundb.DB, runDir string) (rundb.Allocation, error) {
 	return a, rundb.VerifyAllocation(p.Ledger, a)
 }
 func (p plan) run(ctx context.Context, runDir string, backend runner.Backend) (runReport, error) {
-	rep := runReport{PlanID: p.ID, Planned: len(p.Groups), States: map[string]int{}}
+	rep := runReport{PlanID: p.ID, Planned: len(p.Groups), States: map[string]int{}, ErrorCodes: map[string]int{}}
 	if model.RunnerProfileDigest(backend.Profile()) != model.RunnerProfileDigest(p.Profile) {
 		return rep, model.ErrConflict
 	}
@@ -124,14 +125,15 @@ func (p plan) run(ctx context.Context, runDir string, backend runner.Backend) (r
 					in.CostPico, in.CostKnown = prices.Cost(p.Profile, res.Usage)
 					in.Status = string(rundb.StateFailed)
 					if res.Status == runner.StatusOK {
+						// Preserve every schema-valid model response before support validation.
+						in.OutputJSON = string(res.Payload)
+						in.OutputSHA = ident.HashBytes(res.Payload)
 						if _, err := g.write(res.Payload); err == nil {
 							in.Status = string(rundb.StateAccepted)
 							in.ErrorCode = ""
-							in.OutputJSON = string(res.Payload)
-							in.OutputSHA = ident.HashBytes(res.Payload)
 						} else {
 							in.Status = string(rundb.StateProtocolError)
-							in.ErrorCode = "invalid_gist_support"
+							in.ErrorCode = supportCode(err)
 						}
 					}
 					return in
@@ -228,7 +230,7 @@ func (p plan) verify(ctx context.Context, svc *minerva.Service) error {
 	return nil
 }
 func (p plan) applyAccepted(ctx context.Context, runDir string, db *rundb.DB, svc *minerva.Service) (runReport, error) {
-	rep := runReport{PlanID: p.ID, Planned: len(p.Groups), States: map[string]int{}}
+	rep := runReport{PlanID: p.ID, Planned: len(p.Groups), States: map[string]int{}, ErrorCodes: map[string]int{}}
 	rows, err := db.Tasks(p.scope())
 	if err != nil {
 		return rep, err
@@ -237,11 +239,25 @@ func (p plan) applyAccepted(ctx context.Context, runDir string, db *rundb.DB, sv
 	orders := map[string]int{}
 	for i, g := range p.Groups {
 		orders[g.ID] = i + 1
+		if g.Order > 0 {
+			orders[g.ID] = g.Order
+		}
 		groups[g.ID] = g
 	}
 	var applyErr error
 	for _, row := range rows {
 		rep.States[string(row.State)]++
+		if row.State != rundb.StateAccepted {
+			attempts, e := db.Attempts(row.TaskID)
+			if e != nil {
+				return rep, e
+			}
+			for _, at := range attempts {
+				if at.ErrorCode != "" {
+					rep.ErrorCodes[at.ErrorCode]++
+				}
+			}
+		}
 		if row.State != rundb.StateAccepted {
 			continue
 		}

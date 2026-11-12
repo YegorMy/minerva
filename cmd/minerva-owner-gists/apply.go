@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -31,11 +32,23 @@ type node struct {
 func (g group) write(payload []byte) (model.BeliefWrite, error) {
 	var out gistOutput
 	var w model.BeliefWrite
-	if json.Unmarshal(payload, &out) != nil || strings.TrimSpace(out.Summary) == "" || len(out.Summary) > 6000 || len(out.Facts) > 8 || len(out.Evidence) < 1 || len(out.Evidence) > 8 {
-		return w, model.ErrInvalid
+	if json.Unmarshal(payload, &out) != nil {
+		return w, badSupport("gist_json")
+	}
+	if strings.TrimSpace(out.Summary) == "" {
+		return w, badSupport("gist_summary_empty")
+	}
+	if len(out.Summary) > 6000 {
+		return w, badSupport("gist_summary_bytes")
+	}
+	if len(out.Facts) > 8 {
+		return w, badSupport("gist_fact_limit")
+	}
+	if len(out.Evidence) < 1 || len(out.Evidence) > 8 {
+		return w, badSupport("gist_evidence_count")
 	}
 	if len(g.Facts) > 0 && len(out.Facts) == 0 {
-		return w, model.ErrInvalid
+		return w, badSupport("gist_missing_premises")
 	}
 	w = model.BeliefWrite{SpaceID: "owner", RequestID: g.ID, Statement: out.Summary, RecordKind: model.RecordNote, Attribution: model.AttributionAssistant, Basis: model.BasisInferred, Status: model.StatusActive, HomeContexts: []string{g.Context}}
 	refs := map[string]model.MemoryRef{}
@@ -45,8 +58,11 @@ func (g group) write(payload []byte) (model.BeliefWrite, error) {
 	seen := map[string]bool{}
 	for _, id := range out.Facts {
 		ref, ok := refs[id]
-		if !ok || seen[id] {
-			return w, model.ErrInvalid
+		if !ok {
+			return w, badSupport("gist_unknown_fact")
+		}
+		if seen[id] {
+			return w, badSupport("gist_duplicate_fact")
 		}
 		seen[id] = true
 		w.Premises = append(w.Premises, ref)
@@ -55,7 +71,7 @@ func (g group) write(payload []byte) (model.BeliefWrite, error) {
 		Windows []model.WireConversation `json:"windows"`
 	}
 	if json.Unmarshal([]byte(g.Input), &input) != nil {
-		return w, model.ErrInvalid
+		return w, badSupport("gist_plan_input")
 	}
 	texts := map[string]string{}
 	for _, window := range input.Windows {
@@ -71,19 +87,45 @@ func (g group) write(payload []byte) (model.BeliefWrite, error) {
 	for _, ev := range out.Evidence {
 		text, ok := texts[ev.Alias]
 		sl, hasSlice := slices[ev.Alias]
-		if !ok || !hasSlice || ev.Quote == "" || utf8.RuneCountInString(ev.Quote) > 200 {
-			return w, model.ErrInvalid
+		if !ok || !hasSlice {
+			return w, badSupport("gist_unknown_alias")
+		}
+		if ev.Quote == "" {
+			return w, badSupport("gist_quote_empty")
+		}
+		if utf8.RuneCountInString(ev.Quote) > 200 {
+			return w, badSupport("gist_quote_limit")
 		}
 		at := strings.Index(text, ev.Quote)
-		if at < 0 || at != strings.LastIndex(text, ev.Quote) {
-			return w, model.ErrInvalid
+		if at < 0 {
+			return w, badSupport("gist_quote_not_found")
+		}
+		if at != strings.LastIndex(text, ev.Quote) {
+			return w, badSupport("gist_quote_ambiguous")
 		}
 		ref := model.SpanRef{EventID: sl.EventID, Revision: sl.EventRevision, PartIndex: sl.PartIndex, Start: sl.Start + at, End: sl.Start + at + len(ev.Quote), PartSHA256: sl.PartSHA256}
 		if seenSpans[ref] {
-			return w, model.ErrInvalid
+			return w, badSupport("gist_duplicate_span")
 		}
 		seenSpans[ref] = true
 		w.Evidence = append(w.Evidence, model.EvidenceRef{Span: &ref})
 	}
-	return w, w.ValidateForRemember()
+	if err := w.ValidateForRemember(); err != nil {
+		return w, badSupport("gist_native_write")
+	}
+	return w, nil
+}
+
+// Support errors are fixed codes; never include a model quote or source content.
+type supportError string
+
+func (e supportError) Error() string { return string(e) }
+func (e supportError) Unwrap() error { return model.ErrInvalid }
+func badSupport(code string) error   { return supportError(code) }
+func supportCode(err error) string {
+	var e supportError
+	if errors.As(err, &e) {
+		return string(e)
+	}
+	return "invalid_gist_support"
 }

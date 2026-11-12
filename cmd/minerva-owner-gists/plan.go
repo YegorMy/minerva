@@ -24,7 +24,8 @@ const instructions = `Create a concise factual retelling of these adjacent sourc
 var schema = []byte(`{"type":"object","properties":{"summary":{"type":"string","minLength":1,"maxLength":6000},"fact_ids":{"type":"array","items":{"type":"string"},"maxItems":8},"evidence":{"type":"array","items":{"type":"object","properties":{"alias":{"type":"string"},"quote":{"type":"string","minLength":1,"maxLength":200}},"required":["alias","quote"],"additionalProperties":false},"minItems":1,"maxItems":8}},"required":["summary","fact_ids","evidence"],"additionalProperties":false}`)
 var limits = runner.Limits{MaxInputBytes: 69632, MaxOutputBytes: 64 << 10, MaxOutputTokens: 16000}
 
-const gistCap int64 = 2_000_000_000_000
+const gistCap int64 = 2_000_000_000_000 // Legacy plans keep their original cap.
+const freshCap int64 = 1_500_000_000_000
 
 var auth = model.Auth{Principal: "local-owner", Owner: true, Writable: true}
 
@@ -43,6 +44,7 @@ type group struct {
 	Fingerprint           string
 	From, To              *time.Time
 	FactsOmitted          int
+	Order                 int `json:",omitempty"`
 }
 type plan struct {
 	Version                             string
@@ -54,6 +56,16 @@ type plan struct {
 	Windows, Singletons, FactsOmitted   int
 	WireBytes                           int
 	EstimatedPico, Reserve              int64
+	RetryOf                             ident.SHA256 `json:",omitempty"`
+	ParentInvalid                       int          `json:",omitempty"`
+	CapPico                             int64        `json:",omitempty"`
+}
+
+func (p plan) cap() int64 {
+	if p.CapPico > 0 {
+		return p.CapPico
+	}
+	return gistCap
 }
 
 func (p *plan) scope() string { return "owner-gists:" + string(p.ID) }
@@ -90,7 +102,7 @@ func readPrices(path string) (*pricetable.Table, error) {
 	return pricetable.Parse(b)
 }
 func prepare(ctx context.Context, data, runDir, jobFile, runnerFile, priceFile, ledger string) (plan, error) {
-	p := plan{Version: "owner-gists/1", Data: data, RunnerFile: runnerFile, PriceFile: priceFile, Ledger: ledger}
+	p := plan{CapPico: freshCap, Version: "owner-gists/1", Data: data, RunnerFile: runnerFile, PriceFile: priceFile, Ledger: ledger}
 	if filepath.Base(data) != "store-b" {
 		return p, model.ErrDenied
 	}
@@ -185,12 +197,15 @@ func prepare(ctx context.Context, data, runDir, jobFile, runnerFile, priceFile, 
 	if len(p.Groups) == 0 {
 		return p, model.ErrInvalid
 	}
+	return savePlan(p, runDir)
+}
+func savePlan(p plan, runDir string) (plan, error) {
 	raw, _ := json.Marshal(p)
 	p.ID = ident.HashBytes(raw)
-	if err = os.Mkdir(runDir, 0700); err != nil {
+	if err := os.Mkdir(runDir, 0700); err != nil {
 		return p, err
 	}
-	b, err = json.Marshal(p)
+	b, err := json.Marshal(p)
 	if err != nil {
 		return p, err
 	}
@@ -324,6 +339,9 @@ func loadPlan(runDir string) (plan, error) {
 	if json.Unmarshal(b, &p) != nil || p.Version != "owner-gists/1" || filepath.Base(p.Data) != "store-b" {
 		return p, model.ErrInvalid
 	}
+	if (p.RetryOf == "" && p.CapPico != 0 && p.CapPico != freshCap) || (p.RetryOf != "" && (p.CapPico != pilotCap || len(p.Groups) > 20 || p.ParentInvalid < len(p.Groups))) {
+		return p, model.ErrInvalid
+	}
 	saved := p.ID
 	p.ID = ""
 	raw, _ := json.Marshal(p)
@@ -352,7 +370,11 @@ func (p plan) estimate() any {
 	peak := map[string]string{}
 	for _, k := range []int{1, 8, 16, 32} {
 		eta[fmt.Sprint(k)] = float64((len(p.Groups)+k-1)/k) * 29.4
-		peak[fmt.Sprint(k)] = rundb.USD(int64(min(k, len(p.Groups))) * p.Reserve)
+		peak[fmt.Sprint(k)] = rundb.USD(min(int64(min(k, len(p.Groups)))*p.Reserve, p.cap()))
 	}
-	return map[string]any{"plan_id": p.ID, "groups": len(p.Groups), "source_windows": p.Windows, "singleton_groups": p.Singletons, "facts_omitted_from_input": p.FactsOmitted, "input_bytes": p.WireBytes, "heuristic_usd": rundb.USD(p.EstimatedPico), "cap_usd": "2", "reserve_per_call_usd": rundb.USD(p.Reserve), "peak_open_reserves_usd": peak, "ideal_model_seconds_by_k": eta, "assumptions": "uncached bytes/4 + prompt/schema/framing4096; output2000 including reasoning; ETA uses P2 mean29.4s, excludes wave-tail latency/indexing and is not a gist measurement; singleton conversations stay separate"}
+	initialParallel := 0
+	if p.Reserve > 0 {
+		initialParallel = min(16, len(p.Groups), int(p.cap()/p.Reserve))
+	}
+	return map[string]any{"max_initial_parallelism_at_reserve": initialParallel, "plan_id": p.ID, "groups": len(p.Groups), "source_windows": p.Windows, "singleton_groups": p.Singletons, "facts_omitted_from_input": p.FactsOmitted, "input_bytes": p.WireBytes, "heuristic_usd": rundb.USD(p.EstimatedPico), "cap_usd": rundb.USD(p.cap()), "retry_parent_plan": p.RetryOf, "parent_invalid_groups": p.ParentInvalid, "reserve_per_call_usd": rundb.USD(p.Reserve), "peak_open_reserves_usd": peak, "ideal_model_seconds_by_k": eta, "assumptions": "uncached bytes/4 + prompt/schema/framing4096; output2000 including reasoning; nominal ETA ignores allocation pressure; uses P2 mean29.4s, excludes wave-tail latency/indexing and is not a gist measurement; singleton conversations stay separate"}
 }

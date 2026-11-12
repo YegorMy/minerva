@@ -279,6 +279,20 @@ func TestInvalidOrUnknownGistIsNotRememberedOrRetried(t *testing.T) {
 			if notes(t, e) != want || rep.Written != want {
 				t.Fatal("unsupported gist written")
 			}
+			if kind == "bad support" {
+				db, openErr := rundb.Open(e.dir)
+				if openErr != nil {
+					t.Fatal(openErr)
+				}
+				attempts, readErr := db.Attempts(e.p.Groups[0].ID)
+				db.Close()
+				if readErr != nil || len(attempts) != 1 || attempts[0].OutputJSON == "" || attempts[0].OutputSHA == "" || attempts[0].ErrorCode != "gist_unknown_alias" {
+					t.Fatalf("rejected payload was not preserved: attempts=%d error=%v", len(attempts), readErr)
+				}
+				if rep.ErrorCodes["gist_unknown_alias"] != len(e.p.Groups) {
+					t.Fatalf("reason counts: %+v", rep.ErrorCodes)
+				}
+			}
 			s, err := e.p.settle(context.Background(), e.dir)
 			if err != nil {
 				t.Fatal(err)
@@ -402,7 +416,7 @@ func TestMixedIndexIncludesNotesUsingLoopback(t *testing.T) {
 
 func TestTemporaryReservePressureDoesNotLeaveGistHole(t *testing.T) {
 	e := newEnv(t)
-	e.p.Reserve = 1_500_000_000_000
+	e.p.Reserve = e.p.cap() * 3 / 4
 	e.be.delay = 50 * time.Millisecond
 	rep, err := e.p.run(context.Background(), e.dir, e.be)
 	if err != nil || rep.Written != len(e.p.Groups) || e.be.calls.Load() != int64(len(e.p.Groups)) {
