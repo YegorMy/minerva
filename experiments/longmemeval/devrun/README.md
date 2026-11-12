@@ -123,3 +123,30 @@ scores/tokens and P2 costs are inherited unchanged; old and new judge costs are
 summed once. The parent report is unchanged. Follow-up estimates show inherited
 costs separately and use measured parent static token means as an explicit proxy
 for six decisions per agent cell; growing agent histories are not yet measured.
+
+If answers completed but judging failed, recover only the judgments in a new run:
+
+```json
+{
+  "ParentConfig": "m4b-dev.json",
+  "RunDir": "judge-recovery",
+  "JudgeOnly": true,
+  "JudgeMaxUSD": "5"
+}
+```
+
+Use `dev --config m4b-judge-recovery.json --dry-run` to price the saved final
+requests offline; `--allow-hosted` execution needs the owner's separate GO. This
+phase constructs only the judge adapter, reads the original answer journal
+read-only, and funds only a new Anthropic judge scope. It does not open product
+stores, run P2, answer again, embed or rerank. The new report preserves P2 and
+answer usage/costs, replaces old judgment scores/reasons with the new judgments,
+and includes old plus new judge expense once. The original report is unchanged.
+The schema is a closed object with string explanation and a bounded free-string
+verdict; the existing v2 rubric and input text are unchanged.
+
+For the later agent phase, keep `ParentConfig` pointing to the original base config
+and add `StaticJudgeReport: "judge-recovery/REPORT.json"`. It inherits corrected
+static scores and judge costs while reusing the base stores and answer pins. The
+report must identify the same base and retain its P2/answer money and usage.
+No files are copied or SQL rows reset; follow-ups cannot be chained.

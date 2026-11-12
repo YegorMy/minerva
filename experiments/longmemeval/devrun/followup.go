@@ -6,9 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
-	"aluna/minerva/experiments/e1/artifact"
 	"aluna/minerva/experiments/evalkit/arm"
 	"aluna/minerva/experiments/evalkit/arm/armdb"
 	"aluna/minerva/experiments/evalkit/ident"
@@ -73,6 +73,28 @@ func loadFollowup(path string, c Config) (*Plan, error) {
 			return nil, errors.New("LME follow-up: parent denominator mismatch")
 		}
 	}
+	if c.StaticJudgeReport != "" {
+		if c.JudgeOnly {
+			return nil, errors.New("LME follow-up: StaticJudgeReport is only for the agent phase")
+		}
+		c.StaticJudgeReport = resolvePath(path, c.StaticJudgeReport)
+		var corrected Report
+		raw, e := readJSON(c.StaticJudgeReport, &corrected)
+		if e != nil {
+			return nil, e
+		}
+		if corrected.ParentPlanID != string(parent.ID) || corrected.PlanID == "" || corrected.Cases != inherited.Cases || len(corrected.Cells) != 2 || corrected.P2Holes != inherited.P2Holes || corrected.P2Money != inherited.P2Money {
+			return nil, errors.New("LME follow-up: corrected report differs from base run")
+		}
+		for _, cell := range []string{static.Raw, static.Hybrid} {
+			cr, ok := corrected.Cells[cell]
+			old := inherited.Cells[cell]
+			if !ok || cr.Denominator != old.Denominator || cr.Money != old.Money || cr.InputTokens != old.InputTokens || cr.OutputTokens != old.OutputTokens || cr.UnknownTokenAttempts != old.UnknownTokenAttempts {
+				return nil, errors.New("LME follow-up: corrected report changed inherited answer usage")
+			}
+		}
+		inherited, b = corrected, raw
+	}
 	if c.RunDir == "" {
 		return nil, errors.New("LME follow-up: new RunDir required")
 	}
@@ -86,20 +108,32 @@ func loadFollowup(path string, c Config) (*Plan, error) {
 	p.Config = parent.Config
 	p.Config.RunDir = runDir
 	p.Config.ParentConfig = parentPath
+	p.Config.JudgeOnly = c.JudgeOnly
+	p.Config.StaticJudgeReport = c.StaticJudgeReport
 	p.Config.AgentRawMaxUSD, p.Config.AgentDrillMaxUSD = c.AgentRawMaxUSD, c.AgentDrillMaxUSD
-	p.Config.LMERemainingUSD, p.Config.JudgeMaxUSD = c.LMERemainingUSD, c.JudgeMaxUSD
-	for _, pair := range []struct {
+	p.Config.JudgeMaxUSD = c.JudgeMaxUSD
+	pairs := []struct {
 		s   string
 		dst *int64
-	}{{c.LMERemainingUSD, &p.lmeTotal}, {c.AgentRawMaxUSD, &p.agentRawCap}, {c.AgentDrillMaxUSD, &p.agentDrillCap}, {c.JudgeMaxUSD, &p.judgeCap}} {
+	}{{c.JudgeMaxUSD, &p.judgeCap}, {c.LMERemainingUSD, &p.lmeTotal}, {c.AgentRawMaxUSD, &p.agentRawCap}, {c.AgentDrillMaxUSD, &p.agentDrillCap}}
+	if c.JudgeOnly {
+		pairs = pairs[:1]
+	} else {
+		p.Config.LMERemainingUSD = c.LMERemainingUSD
+	}
+	for _, pair := range pairs {
 		v, e := pricetable.DecimalUSDToPico(pair.s, false)
 		if e != nil || v <= 0 || v > 100_000_000_000_000 {
 			return nil, errors.New("LME follow-up: explicit positive credit and all three caps required")
 		}
 		*pair.dst = v
 	}
+	if c.JudgeOnly {
+		p.ID, err = ident.HashArray("lme-judge-followup/1", string(parent.ID), string(ident.HashBytes(b)), runDir, strconv.FormatInt(p.judgeCap, 10), string(static.JudgeSchema))
+		return &p, err
+	}
 	limits, _ := json.Marshal([]int64{p.lmeTotal, p.agentRawCap, p.agentDrillCap, p.judgeCap, agentDecisions, agentResultBytes, ContextBytes})
-	p.ID, err = ident.HashArray("lme-agent-followup/1", string(parent.ID), string(ident.HashBytes(b)), runDir, string(limits), "lme-agent/1;paired-bootstrap/1", agent.Schema, lme.FramingText)
+	p.ID, err = ident.HashArray("lme-agent-followup/1", string(parent.ID), string(ident.HashBytes(b)), runDir, string(limits), "lme-agent/1;paired-bootstrap/1", agent.Schema, lme.FramingText, string(static.JudgeSchema))
 	return &p, err
 }
 
@@ -284,22 +318,7 @@ func (p *Plan) runFollowup(ctx context.Context, a Adapters, progress func(string
 	if err != nil {
 		return rep, err
 	}
-	b, _ := json.Marshal(rep)
-	reportSHA := string(ident.HashBytes(b))
-	for _, s := range []stage{stages[agentRawCell], stages[agentDrillCell], judgeStage} {
-		res, e := db.Settle(s.scope, time.Now())
-		if e != nil {
-			return rep, e
-		}
-		f, _ := s.allocation.Funding.Resolve()
-		if e = rundb.SettleAllocation(res, f, reportSHA, time.Now()); e != nil {
-			return rep, e
-		}
-	}
-	if err = artifact.WriteFileSync(filepath.Join(p.Config.RunDir, "REPORT.json"), b); err != nil {
-		return rep, err
-	}
-	return rep, nil
+	return p.settleFollowup(db, []stage{stages[agentRawCell], stages[agentDrillCell], judgeStage}, rep)
 }
 
 func cellReport(db *rundb.DB, scope string, rows []static.JudgeRow) (CellReport, error) {
@@ -374,8 +393,11 @@ func mergeFollowup(parent, current Report) (Report, error) {
 }
 
 func (p *Plan) estimateFollowup() (Estimate, error) {
+	if p.Config.JudgeOnly {
+		return p.estimateJudgeFollowup()
+	}
 	n := int64(len(p.cases))
-	e := Estimate{PlanID: string(p.ID), ParentPlanID: string(p.parent.ID), Cases: int(n), ContextBytes: ContextBytes, Stages: map[string]StageEstimate{}, EvalCases: p.Config.EvalN, EvalCells: 4, EvalAnswerCallsPerCase: 14, Assumptions: "agent follow-up only; expected 6 decisions/case/cell without technical retries; uncached token proxy is the larger parent static mean plus 2048 input tokens; upper reserves allow 1 technical retry per decision; judge proxy is parent known spend per scheduled judgment; inherited committed costs include held unknowns; no P2/static/old judge calls"}
+	e := Estimate{PlanID: string(p.ID), ParentPlanID: p.inherited.PlanID, Cases: int(n), ContextBytes: ContextBytes, Stages: map[string]StageEstimate{}, EvalCases: p.Config.EvalN, EvalCells: 4, EvalAnswerCallsPerCase: 14, Assumptions: "agent follow-up only; expected 6 decisions/case/cell without technical retries; uncached token proxy is the larger parent static mean plus 2048 input tokens; upper reserves allow 1 technical retry per decision; judge proxy is parent known spend per scheduled judgment; inherited committed costs include held unknowns; no P2/static/old judge calls"}
 	spent, err := rundb.CommittedPico(p.Config.LMELedger)
 	if err != nil {
 		return e, err

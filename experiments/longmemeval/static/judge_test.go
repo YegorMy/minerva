@@ -10,6 +10,8 @@ import (
 	lme "aluna/minerva/experiments/longmemeval"
 	"aluna/minerva/experiments/longmemeval/pilot"
 	"aluna/minerva/experiments/longmemeval/pilotrun"
+	"aluna/minerva/runner"
+	"aluna/minerva/runner/anthropic"
 )
 
 func TestJudgePreservesLMERubricsAndBlinding(t *testing.T) {
@@ -35,6 +37,9 @@ func TestJudgePreservesLMERubricsAndBlinding(t *testing.T) {
 			if err != nil || sha == "" {
 				t.Fatal(err)
 			}
+			if _, err := anthropic.WireSchema(req.Schema); err != nil {
+				t.Fatalf("real LME judge request is incompatible with Anthropic structured output: %v", err)
+			}
 			if !strings.Contains(strings.ToLower(req.Instructions), c.marker) {
 				t.Fatalf("wrong rubric: %s", req.Instructions)
 			}
@@ -54,5 +59,20 @@ func TestJudgePreservesLMERubricsAndBlinding(t *testing.T) {
 				t.Fatal("wrong gold joined")
 			}
 		})
+	}
+}
+
+func TestNativeJudgeSchemaKeepsPilotV2VerdictParsing(t *testing.T) {
+	schema, err := runner.CompileSchema(JudgeSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, verdict := range []string{"yes", "no", "Yes.", "No.", "maybe"} {
+		raw, _ := json.Marshal(map[string]string{"verdict": verdict, "explanation": "synthetic"})
+		payload, code, _ := schema.Validate(raw, pilotrun.JudgeV2MaxOutputBytes)
+		env, ok := pilot.ParseJudgeEnvelope(payload)
+		if code != "" || !ok || pilot.ParseVerdict(env.Verdict) != pilot.ParseVerdict(verdict) {
+			t.Fatalf("schema changed verdict parsing for %q", verdict)
+		}
 	}
 }

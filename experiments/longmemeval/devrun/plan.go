@@ -40,6 +40,8 @@ type Config struct {
 	ParentConfig                                               string `json:",omitempty"`
 	AgentRawMaxUSD                                             string `json:",omitempty"`
 	AgentDrillMaxUSD                                           string `json:",omitempty"`
+	JudgeOnly                                                  bool   `json:",omitempty"`
+	StaticJudgeReport                                          string `json:",omitempty"`
 }
 
 type Exposure struct {
@@ -92,6 +94,9 @@ func Load(path string) (*Plan, error) {
 	}
 	if c.ParentConfig != "" {
 		return loadFollowup(path, c)
+	}
+	if c.JudgeOnly || c.StaticJudgeReport != "" {
+		return nil, errors.New("LME follow-up: ParentConfig required")
 	}
 	return loadBase(path, c)
 }

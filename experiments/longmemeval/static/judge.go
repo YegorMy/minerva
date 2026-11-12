@@ -10,6 +10,7 @@ import (
 
 	"aluna/minerva/experiments/evalkit/arm"
 	"aluna/minerva/experiments/evalkit/arm/armdb"
+	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/answer"
 	lme "aluna/minerva/experiments/longmemeval"
@@ -33,6 +34,10 @@ type JudgeRow struct {
 	Request    *runner.Request
 	RequestSHA string
 }
+
+// JudgeSchema matches the v2 prompt's two string fields while remaining expressible
+// as an Anthropic structured output. Verdict stays free text for the protocol parser.
+var JudgeSchema = []byte(`{"type":"object","additionalProperties":false,"required":["verdict"],"properties":{"explanation":{"type":"string"},"verdict":{"type":"string","maxLength":512}}}`)
 
 // PrepareJudges joins finalized answers to the scheduled parents, then builds the
 // existing LME judge requests. db may be read-only. The same seed keeps blind IDs stable
@@ -100,5 +105,11 @@ func judgeRequest(r armdb.AnswerRecord, ref Reference, seed []byte) (runner.Requ
 	h := hmac.New(sha256.New, seed)
 	h.Write([]byte("lme-arm-judge/1\n"))
 	h.Write(key)
-	return pilotrun.JudgeCallRequestV2(pilot.JudgeRequest{BlindID: hex.EncodeToString(h.Sum(nil))[:32], PromptID: prompt, Question: ref.Question.Question, Gold: gold, Hypothesis: hypothesis})
+	req, _, err := pilotrun.JudgeCallRequestV2(pilot.JudgeRequest{BlindID: hex.EncodeToString(h.Sum(nil))[:32], PromptID: prompt, Question: ref.Question.Question, Gold: gold, Hypothesis: hypothesis})
+	if err != nil {
+		return req, "", err
+	}
+	req.Schema = JudgeSchema
+	sha, err := ident.HashArray("lme-judge-req/3", prompt, req.Instructions, req.Input, string(req.Schema))
+	return req, string(sha), err
 }

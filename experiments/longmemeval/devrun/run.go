@@ -40,11 +40,14 @@ type Adapters struct {
 func (p *Plan) Adapters(allowHosted bool) (Adapters, error) {
 	var a Adapters
 	var err error
-	a.Luna, err = runnerconfig.New(p.luna, runnerconfig.Options{AllowHosted: allowHosted})
+	a.Judge, err = runnerconfig.New(p.judge, runnerconfig.Options{AllowHosted: allowHosted})
 	if err != nil {
 		return a, err
 	}
-	a.Judge, err = runnerconfig.New(p.judge, runnerconfig.Options{AllowHosted: allowHosted})
+	if p.Config.JudgeOnly {
+		return a, nil
+	}
+	a.Luna, err = runnerconfig.New(p.luna, runnerconfig.Options{AllowHosted: allowHosted})
 	if err != nil {
 		return a, err
 	}
@@ -136,13 +139,19 @@ func (p *Plan) fund(db *rundb.DB, name string, cap int64, calls, attempts int, f
 // executors; on restart their journals decide what can run. Progress carries counts only.
 func (p *Plan) Run(ctx context.Context, a Adapters, progress func(string, int)) (Report, error) {
 	rep := Report{PlanID: string(p.ID), JudgeLabel: "Haiku-judged LME (not official score)", Cases: len(p.cases), Cells: map[string]CellReport{}}
-	if a.Luna == nil || a.Judge == nil || a.Embed == nil || a.Rerank == nil || model.RunnerProfileDigest(a.Luna.Profile()) != model.RunnerProfileDigest(p.profile) || model.RunnerProfileDigest(a.Judge.Profile()) != model.RunnerProfileDigest(p.judgeProfile) {
+	if a.Judge == nil || model.RunnerProfileDigest(a.Judge.Profile()) != model.RunnerProfileDigest(p.judgeProfile) {
+		return rep, errors.New("LME dev: missing or different adapters")
+	}
+	if !p.Config.JudgeOnly && (a.Luna == nil || a.Embed == nil || a.Rerank == nil || model.RunnerProfileDigest(a.Luna.Profile()) != model.RunnerProfileDigest(p.profile)) {
 		return rep, errors.New("LME dev: missing or different adapters")
 	}
 	if _, err := p.Estimate(); err != nil {
 		return rep, err
 	}
 	if p.parent != nil {
+		if p.Config.JudgeOnly {
+			return p.runJudgeFollowup(ctx, a.Judge, progress, rep)
+		}
 		return p.runFollowup(ctx, a, progress, rep)
 	}
 	if err := os.MkdirAll(p.Config.RunDir, 0700); err != nil {

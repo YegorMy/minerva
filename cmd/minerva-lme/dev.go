@@ -23,6 +23,9 @@ only agent-raw/drill on the completed parent's stores and report all four cells.
                 Agent follow-up: ParentConfig, new RunDir, LMERemainingUSD,
                 AgentRawMaxUSD, AgentDrillMaxUSD and JudgeMaxUSD; other inputs
                 and both ledgers are inherited from the completed parent.
+                Optional StaticJudgeReport points to its corrected 2-cell report.
+                Judge-only recovery: ParentConfig, new RunDir, JudgeOnly:true
+                and JudgeMaxUSD; reads saved finals and runs only new judgments.
 --dry-run       counts and heuristic stage estimates, reserve upper bounds, each
                 ledger's remaining credit, and an illustrative four-cell eval
                 projection. Reads inputs only: no database/file writes, key lookup,
@@ -42,6 +45,8 @@ Agent limits: 6 decisions including final, 16384 bytes/result, 49152 bytes total
 including matched bootstrap and repeat deliveries; 1 technical retry/decision.
 Follow-up does not repeat P2, static answers or their judgments. It uses new
 scopes/caps; inherited money appears once. A separate owner GO is needed to run it.
+Judge-only recovery replaces prior judgment scores/reasons in its new report;
+answer tokens/money and P2 remain inherited. It constructs only the judge adapter.
 
 Restart with the same config/run directory; completed calls replay from journals.
 Unknown money stays reserved. Existing stores are never replaced. Output reports
@@ -54,6 +59,7 @@ Examples:
   minerva-lme dev --config m4b-dev.json --dry-run
   minerva-lme dev --config m4b-dev.json --allow-hosted --quiet
   minerva-lme dev --config m4b-agents.json --dry-run
+  minerva-lme dev --config m4b-judge-recovery.json --dry-run
 `
 
 func runDev(ctx context.Context, args []string, out, errOut io.Writer) error {

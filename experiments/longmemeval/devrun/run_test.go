@@ -103,6 +103,7 @@ type fakeModel struct {
 	unknown            bool
 	unknownP2          bool
 	duplicateJudgeOnce bool
+	unsupportedJudge   bool
 }
 
 func (b *fakeModel) Profile() runner.Profile { return b.profile }
@@ -127,6 +128,9 @@ func (b *fakeModel) Generate(_ context.Context, r runner.Request) runner.Complet
 		item := extraction.ExtractionItem{LocalID: "i1", Statement: "User likes blue tea.", Basis: "reported", RecordKind: model.RecordFact, Actor: "user", Scope: extraction.ItemScope{Kind: "unknown"}, OccurredAt: extraction.ItemTime{Kind: extraction.TimeUnknown}, ValidFrom: extraction.ItemTime{Kind: extraction.TimeUnknown}, Evidence: []extraction.ItemEvidence{{Alias: ev.EventID, Quote: ev.Text}}}
 		payload, _ = json.Marshal(extraction.ExtractionOutput{SchemaVersion: extraction.OutputSchemaVersion, Items: []extraction.ExtractionItem{item}})
 	} else if bytes.Contains(r.Schema, []byte("verdict")) {
+		if b.unsupportedJudge {
+			return runner.Completion{Status: runner.StatusFailed, ErrorCode: runner.CodeUnsupported, Usage: runner.Usage{ProviderRequests: &zero, Billing: &runner.BillingBasis{Certainty: runner.BillingFreeProven, Evidence: runner.EvidenceNoRequest}}}
+		}
 		if bytes.Contains([]byte(r.Input), []byte("lme-static-")) {
 			b.t.Fatal("judge received cell identity")
 		}
