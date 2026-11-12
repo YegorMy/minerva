@@ -26,7 +26,7 @@ import (
 
 const help = `minerva-hivedocs: one-off import of agent-authored documents (.md/.yaml/.yml) from .hive-workspace roots.
 
-Usage: minerva-hivedocs --roots FILE [--dry-run] [--write-index FILE] --data STORE --space NAME
+Usage: minerva-hivedocs --roots FILE [--dry-run] [--write-index FILE] [--exclude FILE] --data STORE --space NAME
        minerva-hivedocs --help | -h
 
 Flags:
@@ -35,6 +35,9 @@ Flags:
   --space NAME        target space (required unless --dry-run).
   --write-index FILE  JSON {abs_path: {"first_write", "last_write", "session", "write_shas": {sha256 of Write
                       content: RFC3339}}}, built by write_index.py.
+  --exclude FILE      text file, one absolute directory per line (# comments ok); every document under
+                      such a directory is skipped (directory boundary match), counted as skipped
+                      "excluded". Relative paths are an error. Optional.
   --dry-run           print counts only (files/bytes by root and class, duplicates, skipped, date sources);
                       opens no store and writes nothing.
 
@@ -102,6 +105,7 @@ func run(args []string, out, errOut io.Writer) error {
 	data := fs.String("data", "", "")
 	space := fs.String("space", "", "")
 	indexFile := fs.String("write-index", "", "")
+	excludeFile := fs.String("exclude", "", "")
 	dry := fs.Bool("dry-run", false, "")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return errors.New("invalid arguments; see --help")
@@ -113,11 +117,15 @@ func run(args []string, out, errOut io.Writer) error {
 	if err != nil {
 		return err
 	}
+	excludes, err := readExcludes(*excludeFile)
+	if err != nil {
+		return err
+	}
 	idx, err := readIndex(*indexFile)
 	if err != nil {
 		return err
 	}
-	docs, sum, err := collect(roots, idx)
+	docs, sum, err := collect(roots, excludes, idx)
 	if err != nil {
 		return err
 	}

@@ -146,6 +146,39 @@ func readRoots(path string) ([]string, error) {
 	return roots, nil
 }
 
+// readExcludes reads --exclude: one absolute directory per line (# comments ok).
+func readExcludes(path string) ([]string, error) {
+	if path == "" {
+		return nil, nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, errors.New("cannot read exclude file")
+	}
+	var dirs []string
+	for _, l := range strings.Split(string(b), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		if !filepath.IsAbs(l) {
+			return nil, errors.New("exclude paths must be absolute")
+		}
+		dirs = append(dirs, filepath.Clean(l))
+	}
+	return dirs, nil
+}
+
+// excluded reports whether p lies under one of dirs (directory boundary, not string prefix).
+func excluded(p string, dirs []string) bool {
+	for _, d := range dirs {
+		if strings.HasPrefix(p, d+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
 func readIndex(path string) (map[string]writeEntry, error) {
 	idx := map[string]writeEntry{}
 	if path == "" {
@@ -233,7 +266,7 @@ func isRepoDir(dir string) bool {
 }
 
 // collect walks the roots and returns selected, deduplicated documents.
-func collect(roots []string, idx map[string]writeEntry) ([]*docInfo, *summary, error) {
+func collect(roots, excludes []string, idx map[string]writeEntry) ([]*docInfo, *summary, error) {
 	sum := &summary{Roots: map[string]*rootStats{}, Total: *newStats(), Skipped: map[string]int{}}
 	seen := map[string]bool{}
 	gl := newGitLookup()
@@ -273,6 +306,9 @@ func collect(roots []string, idx map[string]writeEntry) ([]*docInfo, *summary, e
 				return nil
 			}
 			switch {
+			case excluded(p, excludes):
+				sum.Skipped["excluded"]++
+				return nil
 			case secretLike(rel):
 				sum.Skipped["secret_like_name"]++
 				return nil

@@ -59,7 +59,7 @@ func TestNotAfterGitExactBlobAndMin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	docs, sum, err := collect(roots, map[string]writeEntry{})
+	docs, sum, err := collect(roots, nil, map[string]writeEntry{})
 	if err != nil {
 		t.Fatal(err)
 	}

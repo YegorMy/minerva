@@ -110,7 +110,7 @@ func TestSelectionSectionsDatesDryRun(t *testing.T) {
 		t.Fatal("dry-run output must not contain document text")
 	}
 
-	docs, _, err := collect([]string{ws}, map[string]writeEntry{prd: {FirstWrite: stamp}}) // first_write alone proves nothing
+	docs, _, err := collect([]string{ws}, nil, map[string]writeEntry{prd: {FirstWrite: stamp}}) // first_write alone proves nothing
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,60 @@ func TestHelpAndBadArgs(t *testing.T) {
 			t.Fatalf("%s: %v", a, err)
 		}
 	}
+	var h bytes.Buffer
+	_ = run([]string{"--help"}, &h, &bytes.Buffer{})
+	if !strings.Contains(h.String(), "--exclude FILE") {
+		t.Fatal("help must document --exclude")
+	}
 	if run([]string{"--bogus"}, &bytes.Buffer{}, &bytes.Buffer{}) == nil || run(nil, &bytes.Buffer{}, &bytes.Buffer{}) == nil {
 		t.Fatal("bad invocations must fail")
+	}
+}
+
+func dryWithExclude(t *testing.T, ws, excl string) (summary, error) {
+	t.Helper()
+	rootsFile := filepath.Join(t.TempDir(), "roots.txt")
+	write(t, rootsFile, ws+"\n")
+	exFile := filepath.Join(t.TempDir(), "exclude.txt")
+	write(t, exFile, "# eval sets\n\n"+excl+"\n")
+	var out bytes.Buffer
+	var sum summary
+	if err := run([]string{"--roots", rootsFile, "--exclude", exFile, "--dry-run"}, &out, &bytes.Buffer{}); err != nil {
+		return sum, err
+	}
+	return sum, json.Unmarshal(out.Bytes(), &sum)
+}
+
+func TestExcludeSkipsAndCounts(t *testing.T) {
+	ws := filepath.Join(t.TempDir(), "ws")
+	write(t, filepath.Join(ws, "g3/q/NOTES.md"), "synthetic one")
+	write(t, filepath.Join(ws, "keep/NOTES.md"), "synthetic two")
+	sum, err := dryWithExclude(t, ws, filepath.Join(ws, "g3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Total.Files != 1 || sum.Skipped["excluded"] != 1 {
+		t.Fatalf("files=%d skipped=%v", sum.Total.Files, sum.Skipped)
+	}
+}
+
+func TestExcludeDirectoryBoundary(t *testing.T) {
+	ws := filepath.Join(t.TempDir(), "ws")
+	write(t, filepath.Join(ws, "g3/NOTES.md"), "synthetic one")
+	write(t, filepath.Join(ws, "g3x/NOTES.md"), "synthetic two")
+	sum, err := dryWithExclude(t, ws, filepath.Join(ws, "g3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Total.Files != 1 || sum.Skipped["excluded"] != 1 {
+		t.Fatalf("g3x must be kept: files=%d skipped=%v", sum.Total.Files, sum.Skipped)
+	}
+}
+
+func TestExcludeRelativePathIsError(t *testing.T) {
+	ws := filepath.Join(t.TempDir(), "ws")
+	write(t, filepath.Join(ws, "a/NOTES.md"), "synthetic")
+	if _, err := dryWithExclude(t, ws, "g3"); err == nil || !strings.Contains(err.Error(), "absolute") {
+		t.Fatalf("want absolute-path error, got %v", err)
 	}
 }
