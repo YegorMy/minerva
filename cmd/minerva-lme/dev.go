@@ -15,10 +15,14 @@ const usageDev = `minerva-lme dev --config FILE [--dry-run] [--allow-hosted] [--
 
 Run the M4b development pipeline: persistent per-case import, P2 Luna extraction,
 local evidence/belief indexes, static raw and c20_evraw (49152 bytes), blinded LME
-requests, metered Anthropic judge, aggregate JSON report. Agents are a later slice.
+requests, metered Anthropic judge, aggregate JSON report. With ParentConfig, run
+only agent-raw/drill on the completed parent's stores and report all four cells.
 
 --config FILE   explicit benchmark, exposure, profiles, prompt, price tables, run
                 directory, ledger paths and separate P2/raw/hybrid/judge USD caps.
+                Agent follow-up: ParentConfig, new RunDir, LMERemainingUSD,
+                AgentRawMaxUSD, AgentDrillMaxUSD and JudgeMaxUSD; other inputs
+                and both ledgers are inherited from the completed parent.
 --dry-run       counts and heuristic stage estimates, reserve upper bounds, each
                 ledger's remaining credit, and an illustrative four-cell eval
                 projection. Reads inputs only: no database/file writes, key lookup,
@@ -34,6 +38,10 @@ is required: explicitly name the approved credit of the NEW lme-openai rundb led
 The closed E1 ledger is never written. Every phase is capped before paid work.
 P2Concurrency in the config defaults to 8 independent stores (range 1-8); P2
 stays sequential inside each store, and local indexes are built sequentially.
+Agent limits: 6 decisions including final, 16384 bytes/result, 49152 bytes total
+including matched bootstrap and repeat deliveries; 1 technical retry/decision.
+Follow-up does not repeat P2, static answers or their judgments. It uses new
+scopes/caps; inherited money appears once. A separate owner GO is needed to run it.
 
 Restart with the same config/run directory; completed calls replay from journals.
 Unknown money stays reserved. Existing stores are never replaced. Output reports
@@ -45,6 +53,7 @@ Config fields and a runnable setup example: experiments/longmemeval/devrun/READM
 Examples:
   minerva-lme dev --config m4b-dev.json --dry-run
   minerva-lme dev --config m4b-dev.json --allow-hosted --quiet
+  minerva-lme dev --config m4b-agents.json --dry-run
 `
 
 func runDev(ctx context.Context, args []string, out, errOut io.Writer) error {

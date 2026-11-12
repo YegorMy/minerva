@@ -12,10 +12,8 @@ import (
 	"aluna/minerva/embed"
 	embedconfig "aluna/minerva/embed/config"
 	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/evalkit/arm/armdb"
 	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/experiments/g3/question"
 	"aluna/minerva/experiments/g3/store"
 	lme "aluna/minerva/experiments/longmemeval"
 	"aluna/minerva/experiments/longmemeval/static"
@@ -84,13 +82,14 @@ type CellReport struct {
 }
 
 type Report struct {
-	PlanID     string
-	JudgeLabel string
-	Cases      int
-	P2Money    rundb.Exposure
-	P2Holes    int
-	Cells      map[string]CellReport
-	JudgeMoney rundb.Exposure
+	ParentPlanID string `json:",omitempty"`
+	PlanID       string
+	JudgeLabel   string
+	Cases        int
+	P2Money      rundb.Exposure
+	P2Holes      int
+	Cells        map[string]CellReport
+	JudgeMoney   rundb.Exposure
 }
 
 func immutable(path string, b []byte) error {
@@ -142,6 +141,9 @@ func (p *Plan) Run(ctx context.Context, a Adapters, progress func(string, int)) 
 	}
 	if _, err := p.Estimate(); err != nil {
 		return rep, err
+	}
+	if p.parent != nil {
+		return p.runFollowup(ctx, a, progress, rep)
 	}
 	if err := os.MkdirAll(p.Config.RunDir, 0700); err != nil {
 		return rep, err
@@ -255,12 +257,7 @@ launch:
 		rep.P2Money.OpenReservePico += exposure.OpenReservePico
 		rep.P2Holes += holes
 		for _, cell := range []string{static.Raw, static.Hybrid} {
-			b := store.StoreBinding{StorePath: filepath.Join(p.Config.RunDir, "stores", c.Binding.CaseID), Auth: auth, SpaceID: c.Source.NamespaceID, Scope: question.ScopeBinding{Split: "lme-dev", ScopeSHA: ident.HashBytes([]byte(c.Binding.SourcesSHA256)), Conversations: c.Question.ContextIDs}, SnapshotSHA: ident.SHA256(c.Binding.SourcesSHA256), Embedder: a.Embed, Rerank: a.Rerank, Embedding: store.ProfilePin{ID: a.Embed.Profile().ID, SettingsSHA: ident.SHA256(p.pins[p.Config.EmbedProfile])}, Reranker: store.ProfilePin{ID: a.Rerank.Profile().ID, SettingsSHA: ident.SHA256(p.pins[p.Config.RerankProfile])}}
-			b.Search = model.SearchProfile{EmbeddingProfileID: b.Embedding.ID, RerankerProfileID: b.Reranker.ID, CandidatePolicy: model.CandidatePolicyDenseRerankV1, DenseTopK: 50, MaxPairs: 50}
-			b.Search.ID = model.SearchProfileID(b.Search)
-			if cell == static.Hybrid {
-				b.Extraction = pin
-			}
+			b := p.binding(a, c, filepath.Join(p.Config.RunDir, "stores", c.Binding.CaseID), cell, pin)
 			svc, e := store.Open(ctx, b)
 			if e != nil {
 				return rep, e
@@ -284,9 +281,7 @@ launch:
 		if err = db.Lease(s.scope, owner, time.Hour, time.Now()); err != nil {
 			return rep, err
 		}
-		cfg := armdb.Config{DB: db, Scope: s.scope, Backend: a.Luna, Timeout: 300 * time.Second, ProfileID: model.RunnerProfileDigest(p.profile), Limits: answerLimits, Price: p.price, ReserveBound: func(_ string, _ int, _ int) (int64, error) {
-			return p.price.Reserve(p.profile, runner.Request{Limits: answerLimits})
-		}}
+		cfg := p.bridgeConfig(db, s.scope, a.Luna)
 		parents, e := static.RunCell(ctx, cfg, cell, ContextBytes, cells[cell])
 		if e != nil {
 			return rep, e
@@ -296,35 +291,10 @@ launch:
 			return rep, e
 		}
 		judgeRows = append(judgeRows, rows...)
-		cr := CellReport{Denominator: len(parents), NonFinal: map[string]int{}}
-		for _, r := range rows {
-			if r.Request == nil {
-				cr.NonFinal[r.Outcome]++
-			}
-		}
-		cr.Money, e = db.Exposure(s.scope)
+		rep.Cells[cell], e = cellReport(db, s.scope, rows)
 		if e != nil {
 			return rep, e
 		}
-		tasks, e := db.Tasks(s.scope)
-		if e != nil {
-			return rep, e
-		}
-		for _, t := range tasks {
-			atts, e := db.Attempts(t.TaskID)
-			if e != nil {
-				return rep, e
-			}
-			for _, at := range atts {
-				if at.Usage.InputTokens == nil || at.Usage.OutputTokens == nil {
-					cr.UnknownTokenAttempts++
-				} else {
-					cr.InputTokens += *at.Usage.InputTokens
-					cr.OutputTokens += *at.Usage.OutputTokens
-				}
-			}
-		}
-		rep.Cells[cell] = cr
 		if progress != nil {
 			progress(cell, len(parents))
 		}
@@ -335,13 +305,7 @@ launch:
 	if err = ctx.Err(); err != nil {
 		return rep, err
 	}
-	for cell, cr := range rep.Cells {
-		if cr.Correct > 0 && cr.UnknownTokenAttempts == 0 {
-			v := float64(cr.InputTokens+cr.OutputTokens) / float64(cr.Correct)
-			cr.TokensPerCorrect = &v
-		}
-		rep.Cells[cell] = cr
-	}
+	tokensPerCorrect(&rep)
 	// Product-store ledgers remain P2's per-attempt source of truth. Only their aggregate
 	// exposure is settled into the common stage allocation; it is never charged twice.
 	rf, _ := funding.Resolve()
