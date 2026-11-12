@@ -14,10 +14,6 @@ import (
 	"aluna/minerva/model"
 )
 
-// bootstrapTool is the first call of agent-drill: recall of the question itself. The model
-// uses "recall" for later queries; both reach the same code.
-const bootstrapTool = "recall_start"
-
 // Service is the part of *minerva.Service the tools use.
 type Service interface {
 	Recall(ctx context.Context, auth model.Auth, req model.RecallRequest) (model.RecallResult, error)
@@ -69,8 +65,10 @@ func (t *tools) Dispatch(ctx context.Context, call arm.ToolCall) (arm.ToolResult
 	var items []arm.ToolItem
 	var truncated bool
 	switch call.Name {
-	case bootstrapTool:
+	case "recall_start": // the bootstraps retrieve the question itself; the model's later calls use the plain names
 		items, err = t.recall(ctx, svc, args.Question)
+	case "search_start":
+		items, err = t.search(ctx, svc, args.Question)
 	case "recall", "search_evidence":
 		if args.Query == "" {
 			res.Code = arm.ToolRefused

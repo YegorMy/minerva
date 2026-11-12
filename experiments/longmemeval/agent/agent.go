@@ -125,14 +125,16 @@ func Run(ctx context.Context, cfg armdb.Config, cell string, caps Caps, cases []
 		return nil, errors.New("agent: input limit leaves no framing room")
 	}
 	actions, tools := searchAction, []arm.ToolSpec{{Name: "search_evidence", ArgsSchema: json.RawMessage(`{"type":"object"}`)}}
-	var bootstrap *arm.ToolSpec
+	// Matched bootstrap: both cells start with the retrieval of the question itself (drill:
+	// recall, raw: raw search), under the same byte cap, counted in the total.
+	bootstrap := &arm.ToolSpec{Name: "search_start", ArgsSchema: json.RawMessage(`{"type":"object"}`)}
 	if cell == Drill {
+		bootstrap.Name = "recall_start"
 		actions = drillActions + searchAction
 		tools = []arm.ToolSpec{{Name: "recall"}, {Name: "evidence"}, tools[0]}
 		for i := range tools {
 			tools[i].ArgsSchema = json.RawMessage(`{"type":"object"}`)
 		}
-		bootstrap = &arm.ToolSpec{Name: bootstrapTool, ArgsSchema: json.RawMessage(`{"type":"object"}`)}
 	}
 	text := lme.FramingText + "\n" + fmt.Sprintf(instructions, actions, caps.Decisions)
 	policy, _ := json.Marshal(struct {
@@ -144,11 +146,8 @@ func Run(ctx context.Context, cfg armdb.Config, cell string, caps Caps, cases []
 		Schema       string
 	}{retrieve.DefaultH1(), cfg.Backend.Profile(), cfg.Limits, caps, text, Schema})
 	spec := arm.ArmSpec{ID: arm.ArmID(cell), Version: "lme-agent/1", Kind: arm.KindAgent, Tools: tools, Bootstrap: bootstrap, PolicyConfig: policy,
-		Limits: arm.Limits{MaxDecisions: caps.Decisions, MaxTechnicalRetriesPerDecision: 1, MaxToolResultBytes: caps.ResultBytes,
+		Limits: arm.Limits{MaxDecisions: caps.Decisions, MaxTechnicalRetriesPerDecision: 1, MaxToolResultBytes: caps.ResultBytes, MaxBootstrapBytes: caps.ResultBytes,
 			MaxDeliveredBytes: caps.TotalBytes, MaxModelInputBytes: cfg.Limits.MaxInputBytes - answer.FramingBytes}}
-	if bootstrap != nil {
-		spec.Limits.MaxBootstrapBytes = caps.ResultBytes
-	}
 	specJSON, _ := json.Marshal(spec)
 
 	key := store.CellKey{Arm: store.ArmRaw, Extractor: store.ExtNone}
