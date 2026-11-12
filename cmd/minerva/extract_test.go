@@ -208,10 +208,8 @@ func TestRunRefusalsAreExit2BeforeAnyStoreWrite(t *testing.T) {
 		args   []string
 		reason string
 	}{
-		{"concurrency 2", r.runArgs("--concurrency", "2"), "unsupported_mode"},
-		{"concurrency 8", r.runArgs("--concurrency", "8"), "unsupported_mode"},
 		{"concurrency 0", r.runArgs("--concurrency", "0"), ""},
-		{"concurrency 9", r.runArgs("--concurrency", "9"), ""},
+		{"concurrency 33", r.runArgs("--concurrency", "33"), ""},
 		{"retry", r.runArgs("--retry"), "unsupported_mode"},
 		{"retry-stale", r.runArgs("--retry-stale"), "unsupported_mode"},
 		{"enable-replacement", r.runArgs("--enable-replacement"), "unsupported_mode"},
@@ -475,7 +473,7 @@ func TestResumeAndStatusRequireSpaceAndJob(t *testing.T) {
 	for _, c := range [][]string{
 		{"extract", "resume", "--job", "j"}, {"extract", "resume", "--space", "sp"},
 		{"extract", "status", "--job", "j"}, {"extract", "status", "--space", "sp"},
-		{"extract", "resume", "--space", "sp", "--job", "j", "--concurrency", "2"},
+		{"extract", "resume", "--space", "sp", "--job", "j", "--concurrency", "33"},
 		{"extract", "resume", "--space", "sp", "--job", "j", "--retry"},
 		{"extract", "resume", "--space", "sp", "--job", "j", "--enable-replacement"},
 		{"extract", "status", "--space", "sp", "--job", "j", "--config", r.subCfg},
@@ -591,4 +589,16 @@ func TestGeneratorReceivesRunnerConfigAndHostedFlag(t *testing.T) {
 	}
 	sum := sha256.Sum256([]byte("x"))
 	_ = hex.EncodeToString(sum[:])
+}
+
+func TestExtractPassesBoundedConcurrency(t *testing.T) {
+	for _, k := range []string{"1", "8", "16", "32"} {
+		r := newRig(t)
+		if _, _, err := r.do(r.runArgs("--concurrency", k)...); err != nil {
+			t.Fatalf("K%s: %v", k, err)
+		}
+		if len(r.gotRun) != 1 || fmt.Sprint(r.gotRun[0].Concurrency) != k {
+			t.Fatalf("K%s not passed", k)
+		}
+	}
 }
