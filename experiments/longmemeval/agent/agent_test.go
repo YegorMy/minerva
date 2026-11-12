@@ -240,3 +240,23 @@ func TestGrowingHistoryStopsBeforeTheCallThatWouldBeTooLarge(t *testing.T) {
 		t.Errorf("outcome %s after %d calls (limit %d)", got.Outcome, len(r.be.inputs), limit)
 	}
 }
+
+// Both cells start with the retrieval of the question, under one byte cap that counts in the total.
+func TestBothCellsStartWithAMatchedBootstrapCountedInTheTotal(t *testing.T) {
+	for cell, name := range map[string]string{agent.Drill: "recall_start", agent.Raw: "search_start"} {
+		probe := run(t, cell, caps, 0, final("blue tea", "h1"))
+		first, _, ok := strings.Cut(probe.be.inputs[0], "Result of "+name+" (ok):\n")
+		bootstrap := strings.TrimPrefix(probe.be.inputs[0], first)
+		bootstrap = strings.TrimPrefix(bootstrap, "Result of "+name+" (ok):\n")
+		if !ok || len(bootstrap) == 0 || len(bootstrap) > caps.ResultBytes {
+			t.Fatalf("%s: first request lacks a bootstrap result within the cap:\n%s", cell, probe.be.inputs[0])
+		}
+		// A total that the bootstrap alone fills leaves nothing for the next tool result.
+		tight := agent.Caps{Decisions: 6, ResultBytes: len(bootstrap), TotalBytes: len(bootstrap)}
+		r := run(t, cell, tight, 0, act("search_evidence", "tea", ""), final("blue tea", "h1"))
+		if got := r.record(t); got.Outcome != arm.OutcomeFinal || !strings.Contains(r.be.inputs[1], "Result of search_evidence (truncated)") ||
+			strings.Contains(strings.SplitN(r.be.inputs[1], "Result of search_evidence", 2)[1], "[h") {
+			t.Errorf("%s: the bootstrap did not count toward the total:\n%s", cell, r.be.inputs[1])
+		}
+	}
+}
