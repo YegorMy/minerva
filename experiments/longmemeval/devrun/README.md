@@ -41,6 +41,8 @@ Example config (all paths can be absolute or relative to this file):
 }
 ```
 
+`LMERemainingUSD` is required and has no default. Stage allocations are checked
+against the approved credit and existing ledger exposure by `SealAllocation`.
 The caps above are a proposal, not authorization to spend. `LunaPriceTable` is a
 root `price-table/1` or `/2` for the **effective** Luna-high profile. It must cover
 69632 input bytes (64 KiB plus framing) and 16000 output tokens with a sufficient

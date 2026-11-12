@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	embedfake "aluna/minerva/embed/fake"
+	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/answer"
 	lme "aluna/minerva/experiments/longmemeval"
@@ -83,6 +85,7 @@ func fixture(t *testing.T) (*Plan, string) {
 	}
 	path := filepath.Join(dir, "config.json")
 	config.P2Concurrency = 1
+	config.LMERemainingUSD = "35.82"
 	writeTest(t, path, config)
 	pl, err := Load(path)
 	if err != nil {
@@ -346,11 +349,35 @@ func TestSelectionUsesPilotOnlyAndCoversStrata(t *testing.T) {
 }
 
 func TestGlobalAllocationRefusalPrecedesModelCalls(t *testing.T) {
-	p, _ := fixture(t)
+	p, path := fixture(t)
+	p.Config.LMERemainingUSD = "60"
+	p.Config.P2MaxUSD, p.Config.RawMaxUSD, p.Config.HybridMaxUSD = "40", "40", "40"
+	writeTest(t, path, p.Config)
+	var err error
+	p, err = Load(path)
+	if err != nil {
+		t.Fatalf("stage caps must be checked by ledger admission: %v", err)
+	}
 	a, l, j := adapters(t, p)
-	p.lmeTotal = 1
-	if _, err := p.Run(context.Background(), a, nil); err == nil || l.calls != 0 || j.calls != 0 {
+	if _, err := p.Run(context.Background(), a, nil); ident.CodeOf(err) != ident.CodeBudget || l.calls != 0 || j.calls != 0 {
 		t.Fatalf("budget refusal err=%v calls=%d/%d", err, l.calls, j.calls)
+	}
+}
+
+func TestLMECreditMustBeExplicit(t *testing.T) {
+	_, path := fixture(t)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c map[string]any
+	if err = json.Unmarshal(b, &c); err != nil {
+		t.Fatal(err)
+	}
+	delete(c, "LMERemainingUSD")
+	writeTest(t, path, c)
+	if _, err = Load(path); err == nil || !strings.Contains(err.Error(), "LMERemainingUSD") {
+		t.Fatalf("missing credit accepted: %v", err)
 	}
 }
 

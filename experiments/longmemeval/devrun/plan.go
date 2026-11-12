@@ -109,13 +109,10 @@ func Load(path string) (*Plan, error) {
 	if c.N < 1 || c.N > 40 {
 		return nil, errors.New("LME dev: invalid sample size")
 	}
-	if c.LMERemainingUSD == "" {
-		c.LMERemainingUSD = "35.82"
-	}
 	var err error
 	p.lmeTotal, err = pricetable.DecimalUSDToPico(c.LMERemainingUSD, false)
 	if err != nil || p.lmeTotal <= 0 || p.lmeTotal > 100_000_000_000_000 {
-		return nil, errors.New("LME dev: invalid approved LME remainder")
+		return nil, errors.New("LME dev: LMERemainingUSD must explicitly name a positive approved credit of at most $100")
 	}
 	for _, pair := range []struct {
 		s   string
@@ -126,9 +123,6 @@ func Load(path string) (*Plan, error) {
 			return nil, errors.New("LME dev: each stage needs a positive cap of at most $100")
 		}
 		*pair.dst = v
-	}
-	if p.p2Cap+p.rawCap+p.hybridCap > 100_000_000_000_000 {
-		return nil, errors.New("LME dev: combined LME caps exceed $100")
 	}
 	// Derive API profiles with a synthetic lookup, never the operator's environment. New
 	// constructs these adapters without making requests; CLI providers are excluded.

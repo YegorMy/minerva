@@ -29,9 +29,9 @@ requests, metered Anthropic judge, aggregate JSON report. Agents are a later sli
 
 Default sample: 40 stratified cases from exposure.pilot_cases only, seed
 lme-m4b-dev/1. exposure.case_ids is the historical union excluded from evaluation;
-default eval size is 500 minus that union (53 exposed gives 447). The LME budget
-defaults to the approved $35.82 remainder, in a NEW lme-openai rundb ledger; the
-closed E1 ledger is never written. Every phase is capped before paid work.
+default eval size is 500 minus that union (53 exposed gives 447). LMERemainingUSD
+is required: explicitly name the approved credit of the NEW lme-openai rundb ledger.
+The closed E1 ledger is never written. Every phase is capped before paid work.
 P2Concurrency in the config defaults to 8 independent stores (range 1-8); P2
 stays sequential inside each store, and local indexes are built sequentially.
 
