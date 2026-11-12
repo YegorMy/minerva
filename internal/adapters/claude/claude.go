@@ -111,7 +111,7 @@ func (a *Adapter) Open(ctx context.Context, s source.Snapshot, cp source.Checkpo
 	if len(files) == 0 {
 		return nil, fmt.Errorf("no Claude JSONL files in snapshot")
 	}
-	return &stream{ctx: ctx, s: s, files: files, fp: s.Fingerprint, seen: map[string]bool{}, seq: map[string]int64{}, parents: map[string]string{}}, nil
+	return &stream{ctx: ctx, s: s, files: files, fp: s.Fingerprint, seen: map[string]bool{}, seq: map[string]int64{}, parents: map[string]string{}, ws: map[string]*model.Workspace{}}, nil
 }
 
 type stream struct {
@@ -130,6 +130,7 @@ type stream struct {
 	pending     []byte
 	pendingFile string
 	pendingLine int
+	ws          map[string]*model.Workspace
 }
 
 func (t *stream) open() error {
@@ -214,6 +215,14 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 		if id == "" {
 			id = fmt.Sprintf("%s:%d", file, n)
 		}
+		// First non-empty cwd of the conversation wins; a later different one is only flagged.
+		if cwd := str("cwd"); cwd != "" {
+			if w := t.ws[conv]; w == nil {
+				t.ws[conv] = source.WorkspaceOf(cwd)
+			} else if w.CWD != cwd {
+				w.CWDChanged = true
+			}
+		}
 		role, kind, parts, _ := messageParts(x, file, b)
 		// A sidechain in a main transcript must not replace the main selected path.
 		updateLeaf := model.VisibleEvent(role, kind) || (kind == "subagent" && (!t.seen[conv] || agent != ""))
@@ -237,7 +246,7 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 			if updateLeaf {
 				leaf = "claude:event:" + id
 			}
-			rec := source.Record{Conversation: &source.Conversation{Key: conv, Title: filepath.Base(file), ActiveLeafKey: leaf, ParentKey: func() string {
+			rec := source.Record{Conversation: &source.Conversation{Key: conv, Title: filepath.Base(file), ActiveLeafKey: leaf, Workspace: t.ws[conv], ParentKey: func() string {
 				if parent != "" {
 					return "claude:session:" + parent
 				}
@@ -325,12 +334,16 @@ func messageParts(x map[string]json.RawMessage, file string, raw []byte) (string
 	var side, meta bool
 	_ = json.Unmarshal(x["isSidechain"], &side)
 	_ = json.Unmarshal(x["isMeta"], &meta)
+	var compact bool
+	_ = json.Unmarshal(x["isCompactSummary"], &compact)
 	var agent string
 	_ = json.Unmarshal(x["agentId"], &agent)
 	if side || agent != "" || strings.Contains("/"+filepath.ToSlash(file), "/subagents/") {
 		kind, reason = "subagent", "subagent"
 	} else if !model.VisibleEvent(role, kind) {
 		reason = "event_kind"
+	} else if compact {
+		reason = "compact_summary"
 	}
 	parts, coverage := agenttext.Normalize(parts, role, reason, meta)
 	return role, kind, parts, coverage
