@@ -64,6 +64,7 @@ type plan struct {
 	Pins                  map[string]string  `json:"input_sha256"`
 	Conversations         []conversation     `json:"conversations"`
 	Provider              string             `json:"provider"`
+	Framing               string             `json:"framing"`
 	Origin                string             `json:"origin"`
 	ConversationCount     int                `json:"conversation_count"`
 	VisibleBytes          int                `json:"visible_bytes"`
@@ -90,9 +91,10 @@ func execute(args []string, out io.Writer) error {
 	profilePath := f.String("runner-config", "", "pinned Luna high runner JSON (required; credentials never read)")
 	pricePath := f.String("price-table", "", "pinned Luna price-table JSON (required)")
 	promptPath := f.String("prompt", "", "P2 extraction prompt (required; same framing as devrun)")
+	framing := f.String("framing", "lme", "prompt framing: lme prepends the LongMemEval floating-clock text; none uses the prompt file as is (big owner import)")
 	outPath := f.String("out", "", "NEW output directory for PLAN.json, scope.txt and extract-config.json (required)")
 	if err := f.Parse(args); errors.Is(err, flag.ErrHelp) {
-		fmt.Fprintln(out, "Usage: minerva-owner-plan --data STORE [--provider chatgpt --origin chatgpt-web --export EXPORT] --runner-config FILE --price-table FILE --prompt FILE --out NEW_DIR\n\nOffline preparation of one provider/origin corpus (default chatgpt/chatgpt-web; ScopeID and source_namespace owner-<provider>): sets corpus time binding Europe/Moscow, counts exact segment.Build(16000) windows, writes private scope IDs and metadata only. No model calls, credentials, jobs, ledger or allocation. For provider chatgpt only, --export is required and its adapter is replayed to count warning codes; for other providers --export is optional and ignored (no warning counts). No records are reimported. Conversations of other providers/origins are skipped; unreadable ones are refused. Runner provider openai-compatible or openai-batch. Estimates use bytes/4 + framing4096 and 2000 output tokens/window; ETA uses dev mean29.4s and ideal K scaling, excludes indexing, retries, rate limits and wave-tail latency. Output files mode0600; directory0700. --help/-h have no side effects. Both stdout and PLAN.json contain metadata, never source text.\n\nExample: minerva-owner-plan --data ./store --export ./chatgpt-export --runner-config ./luna.json --price-table ./price.json --prompt ./p2.md --out ./plan")
+		fmt.Fprintln(out, "Usage: minerva-owner-plan --data STORE [--provider chatgpt --origin chatgpt-web --export EXPORT] --runner-config FILE --price-table FILE --prompt FILE [--framing lme|none] --out NEW_DIR\n\nOffline preparation of one provider/origin corpus (default chatgpt/chatgpt-web; ScopeID and source_namespace owner-<provider>): sets corpus time binding Europe/Moscow, counts exact segment.Build(16000) windows, writes private scope IDs and metadata only. No model calls, credentials, jobs, ledger or allocation. For provider chatgpt only, --export is required and its adapter is replayed to count warning codes; for other providers --export is optional and ignored (no warning counts). No records are reimported. Conversations of other providers/origins are skipped; unreadable ones are refused. Runner provider openai-compatible or openai-batch. Estimates use bytes/4 + framing4096 and 2000 output tokens/window; ETA uses dev mean29.4s and ideal K scaling, excludes indexing, retries, rate limits and wave-tail latency. Output files mode0600; directory0700. --help/-h have no side effects. Both stdout and PLAN.json contain metadata, never source text.\n\nExample: minerva-owner-plan --data ./store --export ./chatgpt-export --runner-config ./luna.json --price-table ./price.json --prompt ./p2.md --out ./plan")
 		f.SetOutput(out)
 		f.PrintDefaults()
 		return nil
@@ -161,7 +163,15 @@ func execute(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	instructions := []byte(lme.FramingText + "\n" + string(rawPrompt) + "\n" + extraction.QuoteRules)
+	var instructions []byte
+	switch *framing {
+	case "lme":
+		instructions = []byte(lme.FramingText + "\n" + string(rawPrompt) + "\n" + extraction.QuoteRules)
+	case "none":
+		instructions = []byte(string(rawPrompt) + "\n" + extraction.QuoteRules)
+	default:
+		return model.ErrInvalid
+	}
 	schema := extraction.OutputSchema()
 	limits := runner.Limits{MaxInputBytes: 24576, MaxOutputBytes: 1 << 20, MaxOutputTokens: 16000}
 	reserve, err := prices.Reserve(profile, runner.Request{Limits: limits})
@@ -204,7 +214,7 @@ func execute(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	p := plan{Version: "owner-ingest-plan/1", Provider: *provider, Origin: *origin, EventTimePrecision: map[string]int{}, Store: *data, ConfigID: parsed.Config.ID(), ProfileID: model.RunnerProfileDigest(profile), PriceID: prices.PriceTableID(), BindingSHA: binding, Pins: map[string]string{"runner_config": digest(rawProfile), "price_table": digest(rawPrice), "prompt": digest(rawPrompt), "instructions": digest(instructions), "schema": digest(schema)}, Assumptions: "Heuristic, not measured usage: ceil((window wire + instructions + schema +4096)/4) input tokens; 2000 output tokens/window, reasoning included; uncached price. ETA: ceil(windows/K)*29.4s, optimistic model-only estimate from dev mean; excludes wave-tail latency, rate limits, retries, import and index compute. Sum of worst-case reserves is not the required allocation. No live calls or allocation; only corpus time binding is written to the store."}
+	p := plan{Version: "owner-ingest-plan/1", Provider: *provider, Framing: *framing, Origin: *origin, EventTimePrecision: map[string]int{}, Store: *data, ConfigID: parsed.Config.ID(), ProfileID: model.RunnerProfileDigest(profile), PriceID: prices.PriceTableID(), BindingSHA: binding, Pins: map[string]string{"runner_config": digest(rawProfile), "price_table": digest(rawPrice), "prompt": digest(rawPrompt), "instructions": digest(instructions), "schema": digest(schema)}, Assumptions: "Heuristic, not measured usage: ceil((window wire + instructions + schema +4096)/4) input tokens; 2000 output tokens/window, reasoning included; uncached price. ETA: ceil(windows/K)*29.4s, optimistic model-only estimate from dev mean; excludes wave-tail latency, rate limits, retries, import and index compute. Sum of worst-case reserves is not the required allocation. No live calls or allocation; only corpus time binding is written to the store."}
 	p.ImportWarnings = warnings
 	for _, n := range warnings {
 		p.ImportWarningTotal += n

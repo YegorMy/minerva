@@ -15,7 +15,9 @@ import (
 	"testing"
 
 	"aluna/minerva"
+	lme "aluna/minerva/experiments/longmemeval"
 	"aluna/minerva/extractcfg"
+	"aluna/minerva/extraction"
 	"aluna/minerva/extraction/segment"
 	"aluna/minerva/model"
 	"aluna/minerva/runner"
@@ -160,7 +162,7 @@ func TestOfflineOwnerPlanCountsExactWindowsAndNeverCallsProvider(t *testing.T) {
 func TestOwnerPlanHelpIsSideEffectFree(t *testing.T) {
 	for _, help := range []string{"--help", "-h"} {
 		var out bytes.Buffer
-		if err := execute([]string{help}, &out); err != nil || !strings.Contains(out.String(), "No model calls") || !strings.Contains(out.String(), "--provider") || !strings.Contains(out.String(), "openai-batch") {
+		if err := execute([]string{help}, &out); err != nil || !strings.Contains(out.String(), "No model calls") || !strings.Contains(out.String(), "--provider") || !strings.Contains(out.String(), "openai-batch") || !strings.Contains(out.String(), "--framing") {
 			t.Fatalf("help %v %s", err, out.String())
 		}
 	}
@@ -262,5 +264,18 @@ func TestOwnerPlanAcceptsOpenAIBatchRunner(t *testing.T) {
 	p := runPlan(t, append(args, "--provider", "claude", "--origin", "mac"))
 	if p.Windows != 1 || p.ProfileID == "" {
 		t.Fatalf("bad plan %+v", p)
+	}
+}
+
+func TestOwnerPlanFramingNoneOmitsLMEFraming(t *testing.T) {
+	args, planDir := mixedFixture(t, "openai-compatible")
+	args = append(args, "--provider", "claude", "--origin", "mac")
+	if err := execute(append(append([]string{}, args...), "--framing", "bogus"), &bytes.Buffer{}); err == nil {
+		t.Fatal("bad framing accepted")
+	}
+	p := runPlan(t, append(args, "--framing", "none"))
+	got, err := os.ReadFile(filepath.Join(planDir, "instructions.txt"))
+	if err != nil || p.Framing != "none" || strings.Contains(string(got), lme.FramingText) || string(got) != "Extract synthetic facts.\n"+extraction.QuoteRules {
+		t.Fatalf("instructions %v framing %q %q", err, p.Framing, got)
 	}
 }
