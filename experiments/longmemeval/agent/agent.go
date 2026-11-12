@@ -8,12 +8,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"aluna/minerva/experiments/evalkit/arm"
 	"aluna/minerva/experiments/evalkit/arm/armdb"
 	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/g3/answer"
 	"aluna/minerva/experiments/g3/retrieve"
+	"aluna/minerva/experiments/g3/store"
+	lme "aluna/minerva/experiments/longmemeval"
+	"aluna/minerva/experiments/longmemeval/static"
 	"aluna/minerva/runner"
 )
 
@@ -28,16 +32,6 @@ type Caps struct {
 	Decisions   int // model decisions including the final
 	ResultBytes int // delivered bytes per tool result
 	TotalBytes  int // delivered bytes per case
-}
-
-// Case holds the answering inputs of one question and its opened per-case store. The
-// caller verifies the store against its pin and closes it.
-type Case struct {
-	CaseID, Question, QueryNow string
-	StorePin                   string
-	Svc                        Service
-	SpaceID, EvidenceGen       string
-	BeliefGen                  string // drill only
 }
 
 // Schema is the flat action schema; every field is required so providers accept it.
@@ -116,9 +110,10 @@ func ParseCitations(envelope []byte) ([]arm.Handle, error) {
 }
 
 // Run seals every case as a scheduled parent, then runs them one by one through the shared
-// executor and bridge and finalizes each outcome. cfg.DB and cfg.Scope are the same for
+// executor and bridge and finalizes each outcome. The cases are the static LME cases: the
+// same question, store binding and index identity. cfg.DB and cfg.Scope are the same for
 // every case and on restart. The scheduled parents are returned even on an error.
-func Run(ctx context.Context, cfg armdb.Config, cell string, caps Caps, cases []Case) ([]armdb.ParentSpec, error) {
+func Run(ctx context.Context, cfg armdb.Config, cell string, caps Caps, cases []static.Case) ([]armdb.ParentSpec, error) {
 	if (cell != Drill && cell != Raw) || caps.Decisions < 1 || caps.ResultBytes < 1 || caps.TotalBytes < caps.ResultBytes {
 		return nil, errors.New("agent: bad cell or caps")
 	}
@@ -139,7 +134,7 @@ func Run(ctx context.Context, cfg armdb.Config, cell string, caps Caps, cases []
 		}
 		bootstrap = &arm.ToolSpec{Name: bootstrapTool, ArgsSchema: json.RawMessage(`{"type":"object"}`)}
 	}
-	text := fmt.Sprintf(instructions, actions, caps.Decisions)
+	text := lme.FramingText + "\n" + fmt.Sprintf(instructions, actions, caps.Decisions)
 	policy, _ := json.Marshal(struct {
 		Retrieval    retrieve.RetrievalPolicy
 		Profile      runner.Profile
@@ -156,14 +151,22 @@ func Run(ctx context.Context, cfg armdb.Config, cell string, caps Caps, cases []
 	}
 	specJSON, _ := json.Marshal(spec)
 
+	key := store.CellKey{Arm: store.ArmRaw, Extractor: store.ExtNone}
+	if cell == Drill {
+		key = store.CellKey{Arm: store.ArmHybrid, Extractor: store.ExtLuna}
+	}
 	parents := make([]armdb.ParentSpec, len(cases))
 	seen := map[string]bool{}
 	for i, c := range cases {
-		if c.CaseID == "" || c.Question == "" || c.QueryNow == "" || seen[c.CaseID] {
-			return nil, errors.New("agent: bad or duplicate case")
+		q := c.Question
+		a, b := slices.Clone(q.ContextIDs), slices.Clone(c.Binding.Scope.Conversations)
+		slices.Sort(a)
+		slices.Sort(b)
+		if q.CaseID == "" || q.Question == "" || q.QuestionDate.Normal == "" || seen[q.CaseID] || !slices.Equal(a, b) || c.Index.Cell != key {
+			return nil, errors.New("agent: case, source scope or cell mismatch")
 		}
-		seen[c.CaseID] = true
-		parents[i] = armdb.ParentSpec{Task: arm.TaskKey{CaseID: c.CaseID, Cell: cell}, QID: c.CaseID}
+		seen[q.CaseID] = true
+		parents[i] = armdb.ParentSpec{Task: arm.TaskKey{CaseID: q.CaseID, Cell: cell}, QID: q.CaseID}
 	}
 	if err = br.Init(); err != nil {
 		return parents, err
@@ -175,7 +178,7 @@ func Run(ctx context.Context, cfg armdb.Config, cell string, caps Caps, cases []
 		a := &arm.AgentArm{ArmSpec: spec, Instructions: text, Schema: []byte(Schema), Decide: Decide}
 		ex := arm.NewExecutor(arm.ExecConfig{Journal: br.Journal(), Admission: br.Admission(), Model: br.Model(), Tools: newTools(c),
 			ProfileID: cfg.ProfileID, SpecDigest: string(ident.HashBytes(specJSON)), ParseCitations: ParseCitations})
-		out, err := ex.Run(ctx, a, parents[i].Task, arm.CaseInput{CaseID: c.CaseID, StorePin: c.StorePin, Question: c.Question, QueryNow: c.QueryNow})
+		out, err := ex.Run(ctx, a, parents[i].Task, arm.CaseInput{CaseID: c.Question.CaseID, StorePin: string(c.Index.ID()), Question: c.Question.Question, QueryNow: c.Question.QuestionDate.Normal})
 		if err != nil {
 			return parents, err
 		}

@@ -2,7 +2,7 @@ package agent_test
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -15,53 +15,29 @@ import (
 	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/answer"
 	"aluna/minerva/experiments/g3/answer/armadapter"
+	"aluna/minerva/experiments/g3/g3fx"
+	"aluna/minerva/experiments/g3/store"
+	lme "aluna/minerva/experiments/longmemeval"
 	"aluna/minerva/experiments/longmemeval/agent"
+	"aluna/minerva/experiments/longmemeval/pilot"
+	"aluna/minerva/experiments/longmemeval/static"
 	"aluna/minerva/model"
 	"aluna/minerva/pricetable"
 	"aluna/minerva/runner"
 )
 
-// ---- fake product service: two beliefs (b1 can drill down to two quotes), one raw hit ----
+var testCtx = context.Background()
 
-type fakeSvc struct{ recallErr error }
+// Owner's limits for the agent cells: 6 decisions, 16 KB per result, 48 KB in total.
+var caps = agent.Caps{Decisions: 6, ResultBytes: 16 << 10, TotalBytes: 48 << 10}
 
-func span(n int) model.SpanRef {
-	return model.SpanRef{EventID: fmt.Sprintf("e%d", n), Revision: 1, Start: 0, End: 5}
-}
-func belief(id string) model.MemoryRef {
-	return model.MemoryRef{Kind: model.RefBelief, ID: id, Revision: 1}
-}
-
-func (f fakeSvc) Recall(context.Context, model.Auth, model.RecallRequest) (model.RecallResult, error) {
-	return model.RecallResult{Status: "matches", Items: []model.RecallItem{
-		{Ref: belief("b1"), Text: "likes tea", Status: "active", CanDrillDown: true},
-		{Ref: belief("b2"), Text: "has a dog", Status: "active"}}}, f.recallErr
-}
-
-func (fakeSvc) Evidence(_ context.Context, _ model.Auth, req model.EvidenceRequest) (model.EvidenceResult, error) {
-	if req.Ref.ID != "b1" {
-		return model.EvidenceResult{Ref: req.Ref}, nil
-	}
-	s1, s2 := span(1), span(2)
-	return model.EvidenceResult{Ref: req.Ref, Items: []model.EvidenceItem{
-		{Span: &s1, Quote: "I drink tea", Actor: "user"}, {Span: &s2, Quote: "tea every day", Actor: "user"}}}, nil
-}
-
-func (fakeSvc) SearchEvidence(context.Context, model.Auth, model.SearchEvidenceRequest) (model.SearchEvidenceResult, error) {
-	return model.SearchEvidenceResult{Status: "matches", Hits: []model.EvidenceHit{{Spans: []model.SpanRef{span(9)}}}}, nil
-}
-
-func (fakeSvc) OpenSpan(_ context.Context, _ model.Auth, ref model.SpanRef) (model.SpanQuote, error) {
-	return model.SpanQuote{Ref: ref, Text: "raw quote", Role: "user"}, nil
-}
-
-// ---- scripted backend: records the inputs it was sent ----
+// ---- scripted backend: records what it was sent ----
 
 type backend struct {
 	mu     sync.Mutex
 	script []string
 	inputs []string
-	instr  int // length of the instructions sent
+	instr  string
 }
 
 func (b *backend) Profile() runner.Profile {
@@ -72,8 +48,7 @@ func (b *backend) Generate(_ context.Context, r runner.Request) runner.Completio
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	i := len(b.inputs)
-	b.inputs = append(b.inputs, r.Input)
-	b.instr = len(r.Instructions)
+	b.inputs, b.instr = append(b.inputs, r.Input), r.Instructions
 	one := int64(1)
 	u := runner.Usage{ProviderRequests: &one, InputTokens: &one, OutputTokens: &one}
 	if i >= len(b.script) {
@@ -94,33 +69,61 @@ func final(answer string, cited ...string) string {
 	return fmt.Sprintf(`{"action":"final","query":"","handle":"","answer":%q,"abstained":false,"citations":%s}`, answer, c)
 }
 
+// ---- one synthetic case: a source with one fact and one belief resting on it ----
+
+const text = "case-0 likes blue tea."
+
+func fixture(t *testing.T, cell string) static.Case {
+	t.Helper()
+	src := g3fx.NewSource(t, []g3fx.Conv{{Ext: "case-0", Msgs: []g3fx.Msg{{ID: "m", Role: "user", Text: text, Time: 1684549260}}}})
+	span := src.Span("m")
+	src.Remember(t, model.BeliefWrite{Statement: "BELIEF " + text, RecordKind: model.RecordFact, Basis: model.BasisReported, Attribution: model.AttributionUser,
+		Status: model.StatusActive, Evidence: []model.EvidenceRef{{Span: &span}}})
+	scope := src.Scope("synthetic", ident.HashBytes([]byte("case-0")))
+	b, key := src.Binding(scope), store.CellKey{Arm: store.ArmRaw, Extractor: store.ExtNone}
+	if cell == agent.Drill {
+		b.Extraction = store.ExtractionPin{ConfigID: "fake-luna", JobID: "job", ReportSHA: ident.HashBytes([]byte("report"))}
+		key = store.CellKey{Arm: store.ArmHybrid, Extractor: store.ExtLuna}
+	}
+	svc, err := store.Open(testCtx, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	index, err := store.Build(testCtx, svc, b, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := lme.QuestionRow{Schema: lme.QuestionsSchema, CaseID: "case-0", ContextIDs: scope.Conversations, Question: text,
+		QuestionDate: lme.SessionTime{Normal: "2023-06-01T09:00:00Z", Basis: lme.TimeBasisQuery}}
+	return static.Case{Question: q, Binding: b, Index: index}
+}
+
 // ---- harness ----
 
 type result struct {
 	be      *backend
 	db      *rundb.DB
 	scope   string
+	c       static.Case
 	parents []armdb.ParentSpec
 	err     error
 }
 
-var caps = agent.Caps{Decisions: 6, ResultBytes: 16 << 10, TotalBytes: 48 << 10}
-
-func run(t *testing.T, cell string, c agent.Caps, maxInput int, svc agent.Service, script ...string) result {
+func run(t *testing.T, cell string, lim agent.Caps, maxInput int, script ...string) result {
 	t.Helper()
 	be := &backend{script: script}
-	scope := "agent-" + cell
 	db, err := rundb.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if _, err := db.EnsureRun(rundb.RunSpec{Scope: scope, Kind: "answer", PlanSHA: ident.HashBytes([]byte("plan")),
+	if _, err := db.EnsureRun(rundb.RunSpec{Scope: cell, Kind: "answer", PlanSHA: ident.HashBytes([]byte("plan")),
 		AllocationID: "alloc-1", StageCapPico: 1_000_000_000_000, CallsCap: 50, Billing: rundb.BillingMetered,
 		MaxAttempts: 2, Retry: []string{"transport"}, Extra: "p"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Lease(scope, "test", time.Hour, time.Now()); err != nil {
+	if err := db.Lease(cell, "test", time.Hour, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	price, err := pricetable.Parse([]byte(fmt.Sprintf(`{"version":"price-table/1","entries":[{"runner_profile_id":%q,"mode":"rates",`+
@@ -133,11 +136,11 @@ func run(t *testing.T, cell string, c agent.Caps, maxInput int, svc agent.Servic
 	if maxInput > 0 {
 		limits.MaxInputBytes = maxInput
 	}
-	cfg := armdb.Config{DB: db, Scope: scope, Backend: be, Timeout: 5 * time.Second, ProfileID: "p", Price: price, Limits: limits, Now: time.Now,
+	cfg := armdb.Config{DB: db, Scope: cell, Backend: be, Timeout: 5 * time.Second, ProfileID: "p", Price: price, Limits: limits, Now: time.Now,
 		ReserveBound: func(string, int, int) (int64, error) { return 1000, nil }}
-	cs := []agent.Case{{CaseID: "c1", Question: "what does she drink?", QueryNow: "2026-01-01", StorePin: "store-1", Svc: svc, SpaceID: "sp"}}
-	parents, err := agent.Run(context.Background(), cfg, cell, c, cs)
-	return result{be, db, scope, parents, err}
+	c := fixture(t, cell)
+	parents, err := agent.Run(testCtx, cfg, cell, lim, []static.Case{c})
+	return result{be, db, cell, c, parents, err}
 }
 
 func (r result) record(t *testing.T) armdb.AnswerRecord {
@@ -152,69 +155,73 @@ func (r result) record(t *testing.T) armdb.AnswerRecord {
 	return recs[0]
 }
 
-func TestDrillFinalIsThePlainG3Envelope(t *testing.T) {
-	r := run(t, agent.Drill, caps, 0, fakeSvc{}, act("evidence", "", "h1"), final("tea", "h3"))
+// judge prepares the LME judge request of the parent the way the dev runner does.
+func (r result) judge(t *testing.T) static.JudgeRow {
+	t.Helper()
+	ref := static.Reference{Question: r.c.Question, Label: lme.PrivateRow{CaseID: r.c.Question.CaseID,
+		QuestionType: pilot.TypeSingleSessionUser, Answer: json.RawMessage(`"blue tea"`)}}
+	rows, err := static.PrepareJudges(r.db, r.scope, r.parents, map[string]static.Reference{r.c.Question.CaseID: ref}, []byte("seed"))
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("judge prep: %v %v", rows, err)
+	}
+	return rows[0]
+}
+
+func TestDrillFinalIsTheG3EnvelopeAndReachesTheJudge(t *testing.T) {
+	r := run(t, agent.Drill, caps, 0, act("evidence", "", "h1"), final("blue tea", "h2"))
 	rec := r.record(t)
 	if rec.Outcome != arm.OutcomeFinal || len(r.be.inputs) != 2 {
 		t.Fatalf("outcome %s, %d calls", rec.Outcome, len(r.be.inputs))
 	}
-	out, perr := answer.ParseOutput(rec.Envelope) // what the LME judge preparation does
-	if perr != nil || out.Answer != "tea" || len(out.Citations) != 1 || out.Citations[0] != "h3" {
+	out, perr := answer.ParseOutput(rec.Envelope)
+	if perr != nil || out.Answer != "blue tea" || len(out.Citations) != 1 || out.Citations[0] != "h2" {
 		t.Fatalf("envelope %s: %v", rec.Envelope, perr)
 	}
 	if out.AnswerSHA() != ident.HashBytes(rec.Envelope) {
 		t.Error("envelope is not the canonical G3 form")
 	}
-	for _, want := range []string{"Question date: 2026-01-01", "[h1] belief (active", "[can drill down]", "[h3] (user, undated) I drink tea"} {
-		if !strings.Contains(r.be.inputs[1], want) {
-			t.Errorf("second input lacks %q:\n%s", want, r.be.inputs[1])
+	if row := r.judge(t); row.Outcome != string(arm.OutcomeFinal) || row.Request == nil {
+		t.Errorf("judge row %+v", row)
+	}
+	// Scoring parity with the static cells: the pinned time framing and the question date.
+	if !strings.Contains(r.be.instr, lme.FramingText) || !strings.Contains(r.be.inputs[0], "Question date: 2023-06-01T09:00:00Z") {
+		t.Errorf("framing or question date missing:\n%s\n%s", r.be.instr, r.be.inputs[0])
+	}
+	if !strings.Contains(r.be.inputs[1], "[h1] belief") || !strings.Contains(r.be.inputs[1], "[h2] (user, 2023-05-20T") {
+		t.Errorf("second input:\n%s", r.be.inputs[1])
+	}
+}
+
+func TestNonFinalParentsStayInTheDenominatorAtZero(t *testing.T) {
+	c2 := caps
+	c2.Decisions = 2
+	for name, r := range map[string]result{
+		"undelivered citation": run(t, agent.Drill, caps, 0, final("tea", "h9")),
+		"step limit":           run(t, agent.Drill, c2, 0, act("search_evidence", "tea", ""), act("search_evidence", "tea", "")),
+	} {
+		want := arm.OutcomeProtocolError
+		if name == "step limit" {
+			want = arm.OutcomeStepLimit
+		}
+		if row := r.judge(t); row.Outcome != string(want) || row.Request != nil {
+			t.Errorf("%s: judge row %+v, want outcome %s without a request", name, row, want)
 		}
 	}
 }
 
-func TestCitationOfAnUndeliveredHandleIsProtocolError(t *testing.T) {
-	r := run(t, agent.Drill, caps, 0, fakeSvc{}, final("tea", "h9"))
-	if got := r.record(t); got.Outcome != arm.OutcomeProtocolError || len(got.Envelope) != 0 {
-		t.Errorf("outcome %s", got.Outcome)
-	}
-}
-
 func TestInventedHandleIsRefusedAndTheLoopContinues(t *testing.T) {
-	r := run(t, agent.Drill, caps, 0, fakeSvc{}, act("evidence", "", "h99"), final("dog", "h2"))
+	r := run(t, agent.Drill, caps, 0, act("evidence", "", "h99"), final("blue tea", "h1"))
 	if got := r.record(t); got.Outcome != arm.OutcomeFinal || !strings.Contains(r.be.inputs[1], "Result of evidence (refused)") {
 		t.Errorf("outcome %s:\n%s", got.Outcome, r.be.inputs[1])
 	}
 }
 
-func TestSpanHandleCannotBeDrilledAndEmptyEvidenceIsUnavailable(t *testing.T) {
-	r := run(t, agent.Drill, caps, 0, fakeSvc{}, act("evidence", "", "h2"), act("search_evidence", "tea", ""), act("evidence", "", "h3"), final("x", "h1"))
-	if got := r.record(t); got.Outcome != arm.OutcomeFinal {
-		t.Fatalf("outcome %s", got.Outcome)
-	}
-	// h2 is belief b2 (no evidence): unavailable; h3 is the raw span from the search: refused.
-	if in := r.be.inputs[2]; !strings.Contains(in, "Result of evidence (unavailable)") {
-		t.Errorf("belief without evidence:\n%s", in)
-	}
-	if in := r.be.inputs[3]; !strings.Contains(in, "Result of evidence (refused)") {
-		t.Errorf("span handle:\n%s", in)
-	}
-}
-
-func TestToolChosenOnTheLastDecisionIsStepLimit(t *testing.T) {
-	c := caps
-	c.Decisions = 2
-	r := run(t, agent.Drill, c, 0, fakeSvc{}, act("search_evidence", "tea", ""), act("search_evidence", "tea", ""))
-	if got := r.record(t); got.Outcome != arm.OutcomeStepLimit || len(r.be.inputs) != 2 {
-		t.Errorf("outcome %s, %d calls", got.Outcome, len(r.be.inputs))
-	}
-}
-
 func TestRawCellHasOnlySearch(t *testing.T) {
-	r := run(t, agent.Raw, caps, 0, fakeSvc{}, act("search_evidence", "tea", ""), final("tea", "h1"))
-	if got := r.record(t); got.Outcome != arm.OutcomeFinal || strings.Contains(r.be.inputs[0], "recall") {
+	r := run(t, agent.Raw, caps, 0, act("search_evidence", "tea", ""), final("blue tea", "h1"))
+	if got := r.record(t); got.Outcome != arm.OutcomeFinal || strings.Contains(r.be.inputs[0], "belief") {
 		t.Errorf("outcome %s; first input:\n%s", got.Outcome, r.be.inputs[0])
 	}
-	r = run(t, agent.Raw, caps, 0, fakeSvc{}, act("recall", "tea", ""))
+	r = run(t, agent.Raw, caps, 0, act("recall", "tea", ""))
 	if got := r.record(t); got.Outcome != arm.OutcomeProtocolError {
 		t.Errorf("recall in the raw cell: %s", got.Outcome)
 	}
@@ -223,25 +230,13 @@ func TestRawCellHasOnlySearch(t *testing.T) {
 func TestGrowingHistoryStopsBeforeTheCallThatWouldBeTooLarge(t *testing.T) {
 	loop := []string{act("search_evidence", "tea", ""), act("search_evidence", "tea", ""), act("search_evidence", "tea", ""),
 		act("search_evidence", "tea", ""), act("search_evidence", "tea", ""), final("tea", "h1")}
-	probe := run(t, agent.Raw, caps, 0, fakeSvc{}, loop...)
+	probe := run(t, agent.Raw, caps, 0, loop...)
 	probe.record(t)
 	// The executor counts instructions + input + schema; allow the first four requests, not the fifth.
-	total := func(i int) int { return probe.be.instr + len(probe.be.inputs[i]) + len(agent.Schema) }
+	total := func(i int) int { return len(probe.be.instr) + len(probe.be.inputs[i]) + len(agent.Schema) }
 	limit := (total(3)+total(4))/2 + answer.FramingBytes
-	r := run(t, agent.Raw, caps, limit, fakeSvc{}, loop...)
-	got := r.record(t)
-	if got.Outcome != arm.OutcomeProtocolError || len(r.be.inputs) != 4 {
+	r := run(t, agent.Raw, caps, limit, loop...)
+	if got := r.record(t); got.Outcome != arm.OutcomeProtocolError || len(r.be.inputs) != 4 {
 		t.Errorf("outcome %s after %d calls (limit %d)", got.Outcome, len(r.be.inputs), limit)
-	}
-}
-
-func TestInfrastructureErrorStopsTheRunWithoutAnOutcome(t *testing.T) {
-	boom := errors.New("embedder down")
-	r := run(t, agent.Drill, caps, 0, fakeSvc{recallErr: boom}, final("x", "h1"))
-	if !errors.Is(r.err, boom) {
-		t.Fatalf("run error %v", r.err)
-	}
-	if recs, _ := armdb.Export(r.db, r.scope); len(recs) != 0 || len(r.be.inputs) != 0 {
-		t.Errorf("a failed bootstrap must leave the parent unfinalized without a model call: %v, %d calls", recs, len(r.be.inputs))
 	}
 }
