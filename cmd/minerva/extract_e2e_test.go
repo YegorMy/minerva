@@ -79,7 +79,7 @@ type e2e struct {
 
 func sha256hex(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
 
-func newE2E(t *testing.T) *e2e {
+func newE2E(t *testing.T, sourceTime ...time.Time) *e2e {
 	t.Helper()
 	x := &e2e{t: t, dir: t.TempDir(), gen: &e2eGen{}}
 	x.data = filepath.Join(x.dir, "data")
@@ -94,6 +94,9 @@ func newE2E(t *testing.T) *e2e {
 	}
 	owner := model.Auth{Principal: "local-owner", Owner: true, Writable: true}
 	t1 := time.Date(2026, 3, 2, 10, 0, 0, 0, time.UTC)
+	if len(sourceTime) != 0 {
+		t1 = sourceTime[0]
+	}
 	var evs []model.Event
 	for i := 1; i <= 4; i++ {
 		parent := ""

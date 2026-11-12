@@ -302,7 +302,7 @@ func eventText(n int) string {
 
 // newEnv builds the source (four events, one window each), the pinned config, a job and a work
 // per window on demand. metered selects a metered ledger (price table pt-1, cost 777, reserve 1000).
-func newEnv(t *testing.T, metered bool) *env {
+func newEnv(t *testing.T, metered bool, sourceTime ...time.Time) *env {
 	t.Helper()
 	e := &env{t: t, ctx: context.Background(), root: filepath.Join(t.TempDir(), "data"), works: map[int]model.WorkEpoch{}, denied: map[string]bool{}}
 	b, err := blobfs.New(filepath.Join(e.root, "blobs"))
@@ -329,6 +329,9 @@ func newEnv(t *testing.T, metered bool) *env {
 	t.Cleanup(func() { e.raw.Close() })
 
 	t1 := time.Date(2026, 3, 2, 10, 0, 0, 0, time.UTC)
+	if len(sourceTime) != 0 {
+		t1 = sourceTime[0]
+	}
 	var evs []model.Event
 	for i := 1; i <= 4; i++ {
 		parent := ""

@@ -116,3 +116,7 @@ func TestLoadSelectedOutputReturnsModelEnvelope(t *testing.T) {
 	}
 	var _ model.SelectedOutput = out // the envelope type lives in model
 }
+
+func (fakeExtraction) QueueAttempt(context.Context, model.Auth, model.ProcessingFence, string, model.ClaimToken) error {
+	return errFake
+}

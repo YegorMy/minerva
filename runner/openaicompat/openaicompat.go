@@ -277,27 +277,8 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 	if ctx.Err() != nil {
 		return stopped(ctx, false)
 	}
-	maxTokens := req.Limits.MaxOutputTokens
-	if maxTokens <= 0 {
-		maxTokens = b.profile.MaxOutputTokens
-	}
-	cr := chatRequest{
-		Model:       b.profile.Model,
-		Messages:    []message{{"system", req.Instructions}, {"user", req.Input}},
-		Temperature: b.profile.Temperature, ReasoningEffort: b.profile.ReasoningEffort,
-	}
-	if b.profile.TokenLimitParam == TokenLimitMaxCompletionTokens {
-		cr.MaxCompletionTokens = maxTokens
-	} else {
-		cr.MaxTokens = maxTokens
-	}
-	if b.native {
-		rf := &responseFormat{Type: "json_schema"}
-		rf.JSONSchema.Name, rf.JSONSchema.Strict, rf.JSONSchema.Schema = "result", true, req.Schema
-		cr.ResponseFormat = rf
-	}
-	body, err := json.Marshal(cr)
-	if err != nil || len(body) > maxRequestBytes {
+	body, err := b.encodeRequest(req)
+	if err != nil {
 		return fail(runner.CodeInvalidRequest, "request body cannot be encoded within limits", runner.Usage{ProviderRequests: count(0)})
 	}
 
@@ -341,6 +322,38 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 		}
 		return unknownTransport(err, resp.StatusCode, "response body read failed")
 	}
+	return b.decodeResponse(raw)
+}
+
+// encodeRequest and decodeResponse are shared by synchronous and batch transport.
+func (b *Backend) encodeRequest(req runner.Request) ([]byte, error) {
+	maxTokens := req.Limits.MaxOutputTokens
+	if maxTokens <= 0 {
+		maxTokens = b.profile.MaxOutputTokens
+	}
+	cr := chatRequest{
+		Model:       b.profile.Model,
+		Messages:    []message{{"system", req.Instructions}, {"user", req.Input}},
+		Temperature: b.profile.Temperature, ReasoningEffort: b.profile.ReasoningEffort,
+	}
+	if b.profile.TokenLimitParam == TokenLimitMaxCompletionTokens {
+		cr.MaxCompletionTokens = maxTokens
+	} else {
+		cr.MaxTokens = maxTokens
+	}
+	if b.native {
+		rf := &responseFormat{Type: "json_schema"}
+		rf.JSONSchema.Name, rf.JSONSchema.Strict, rf.JSONSchema.Schema = "result", true, req.Schema
+		cr.ResponseFormat = rf
+	}
+	body, err := json.Marshal(cr)
+	if err != nil || len(body) > maxRequestBytes {
+		return nil, invalid("request body cannot be encoded within limits")
+	}
+	return body, nil
+}
+
+func (b *Backend) decodeResponse(raw []byte) runner.Completion {
 	used := runner.Usage{ProviderRequests: count(1)}
 	if len(raw) > b.maxResp {
 		return fail(runner.CodeOutputTooLarge, "response exceeds the byte limit", used)

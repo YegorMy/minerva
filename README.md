@@ -405,3 +405,39 @@ build a `GenerationBeliefVector` generation and request
 Strategy: model.StrategyDenseRerankV1}`. The profile's `CandidatePolicy` must match
 that explicit strategy. This shares provider configuration, not source generations.
 No real-provider quality or performance claim is made by the synthetic tests.
+
+### OpenAI Batch extraction
+
+Use `provider: "openai-batch"` in runner settings (same fields as
+`openai-compatible`, native schema only). Its profile and adapter version are
+separate, so pin a **Batch** tariff in the price table. Synchronous `extract run`
+refuses a Batch profile before admission.
+
+```sh
+minerva --data ./data extract batch prepare --space s --scope-file scope.txt --config extract-batch.json --ledger L-batch --max-usd 40 --price-table batch-price.json --batch-dir ./batch-001 --queued-input-tokens 1000000
+minerva --data ./data extract batch submit --batch-dir ./batch-001 --config extract-batch.json --price-table batch-price.json --allow-hosted
+minerva --data ./data extract batch poll --batch-dir ./batch-001 --config extract-batch.json --price-table batch-price.json --allow-hosted
+minerva --data ./data extract batch collect --batch-dir ./batch-001 --config extract-batch.json --price-table batch-price.json --allow-hosted
+```
+
+`prepare` records work and captures a shard without credentials, API calls,
+attempts or reservations. Its JSON summary shows worst-case reserve and a
+conservative input-token bound (JSONL bytes + 512 per request). Set
+`--queued-input-tokens` to the model's available queue quota after other batches.
+The shard fits the current free native cap, 256 requests and 16 MiB by default;
+`--batch-max-requests`/`--batch-max-bytes` may raise those to 50,000/200 MB.
+Use a new directory and the returned `--job` ID for each next shard after the
+previous shard is admitted. Plan/request/result files contain private plaintext
+and use mode 0600; they are outside canonical source deletion handling.
+
+`submit` reserves the whole shard before uploading source text. A saved submit
+intent precedes remote creation. After a lost reply, repeating submit only finds
+and binds the existing batch; ambiguous/no matches keep money held. No phase
+repeats a paid generation automatically. Queued claims survive lease expiry.
+Poll externally about every 10 minutes (completion can take up to 24h), then
+collect each terminal shard immediately. Collect downloads both result files,
+accounts completed requests once, releases explicit unexecuted `batch_expired`
+rows and failed input-validation batches at zero, and holds unknown/missing rows. It validates and applies through
+the same native Morpheus path. `extract status --space s --job JOB` reports holes
+and native ledger totals. An external funding host must allocate before submit
+and settle the native aggregate only, without charging the same attempts twice.

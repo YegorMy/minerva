@@ -72,14 +72,17 @@ type extractRequest struct {
 	Concurrency                    int
 	CallTimeout                    time.Duration
 	Now                            time.Time
+	BatchDir                       string
+	BatchLimits                    morpheus.BatchLimits
 }
 
 // extractDeps are the injectable dependencies of the extract commands.
 type extractDeps struct {
-	Generator func(runnerConfig string, allowHosted bool) (morpheus.Generator, error)
-	Now       func() time.Time
-	Run       func(ctx context.Context, req extractRequest, progress io.Writer) (report.Report, error)
-	Status    func(ctx context.Context, req extractRequest) (report.Report, error)
+	Generator    func(runnerConfig string, allowHosted bool) (morpheus.Generator, error)
+	Now          func() time.Time
+	Run          func(ctx context.Context, req extractRequest, progress io.Writer) (report.Report, error)
+	Status       func(ctx context.Context, req extractRequest) (report.Report, error)
+	BatchPrepare func(context.Context, extractRequest) (morpheus.BatchSummary, error)
 }
 
 func prodExtractDeps() extractDeps {
@@ -91,9 +94,10 @@ func prodExtractDeps() extractDeps {
 			}
 			return morpheus.BackendGenerator(b), nil
 		},
-		Now:    time.Now,
-		Run:    prodRun,
-		Status: prodStatus,
+		Now:          time.Now,
+		Run:          prodRun,
+		Status:       prodStatus,
+		BatchPrepare: prodBatchPrepare,
 	}
 }
 
@@ -326,6 +330,14 @@ func reasonFor(err error) model.ReasonCode { return model.ReasonOf(err) }
 
 // runExtract implements the extract group. args follow the word "extract".
 func runExtract(args []string, data string, out, errOut io.Writer, d extractDeps) error {
+	batchPrepare := len(args) >= 2 && args[0] == "batch" && args[1] == "prepare"
+	if len(args) > 0 && args[0] == "batch" && !batchPrepare {
+		return runExtractBatch(args[1:], data, out)
+	}
+	if batchPrepare {
+		args = append([]string{"run"}, args[2:]...)
+		d.Generator = offlineBatchGenerator
+	}
 	if len(args) == 0 {
 		return refuse(out, "invalid", "", "missing subcommand; run minerva extract --help")
 	}
@@ -337,6 +349,9 @@ func runExtract(args []string, data string, out, errOut io.Writer, d extractDeps
 		return refuse(out, "invalid", "", "unknown extract subcommand; run minerva extract --help")
 	}
 	name := "extract " + sub
+	if batchPrepare {
+		name = "extract batch prepare"
+	}
 	var o commandOptions
 	fs := commandFlags(name, &o)
 	if perr := fs.Parse(args[1:]); errors.Is(perr, flag.ErrHelp) {
@@ -345,6 +360,9 @@ func runExtract(args []string, data string, out, errOut io.Writer, d extractDeps
 		return refuse(out, "invalid", "", "invalid command arguments; run minerva %s --help", name)
 	}
 
+	if batchPrepare && (o.batchDir == "" || o.batchRequests <= 0 || o.batchRequests > 50000 || o.batchBytes <= 0 || o.batchBytes > 200000000 || o.batchTokens <= 0) {
+		return refuse(out, "invalid", "", "batch prepare needs --batch-dir, positive limits and --queued-input-tokens")
+	}
 	// Unsupported modes first: nothing else matters when the mode cannot run.
 	if o.retry || o.retryStale || o.enableReplacement {
 		return refuse(out, "unsupported", model.ReasonUnsupportedMode, "--retry, --retry-stale and --enable-replacement are not supported")
@@ -374,7 +392,7 @@ func runExtract(args []string, data string, out, errOut io.Writer, d extractDeps
 		}
 	}
 
-	req := extractRequest{Command: sub, Space: o.space, JobID: o.jobID, DataDir: data, AllowHosted: o.allowHosted, Concurrency: o.concurrency, LedgerID: o.ledger, CallTimeout: o.callTimeout}
+	req := extractRequest{BatchDir: o.batchDir, BatchLimits: morpheus.BatchLimits{Requests: o.batchRequests, FileBytes: o.batchBytes, InputTokens: o.batchTokens}, Command: sub, Space: o.space, JobID: o.jobID, DataDir: data, AllowHosted: o.allowHosted, Concurrency: o.concurrency, LedgerID: o.ledger, CallTimeout: o.callTimeout}
 	if sub == "run" {
 		for _, p := range [][2]string{{o.scopeFile, "scope-file"}, {o.configPath, "config"}, {o.ledger, "ledger"}} {
 			if p[0] == "" {
@@ -470,6 +488,16 @@ func runExtract(args []string, data string, out, errOut io.Writer, d extractDeps
 		defer cancel()
 	}
 	req.Now = d.Now()
+	if batchPrepare {
+		if req.Config.Config.RunnerProfile.Kind != "openai-batch" || req.Price == nil {
+			return refuse(out, "invalid", "", "batch prepare requires an openai-batch profile and --price-table")
+		}
+		sum, err := d.BatchPrepare(ctx, req)
+		if err != nil {
+			return failure(out, err)
+		}
+		return json.NewEncoder(out).Encode(sum)
+	}
 	var rep report.Report
 	var err error
 	if sub == "status" {

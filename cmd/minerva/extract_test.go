@@ -165,7 +165,7 @@ func TestExitCodeMapping(t *testing.T) {
 
 func TestExtractHelpIsSideEffectFreeAndDocumented(t *testing.T) {
 	want := map[string][]string{
-		"extract":        {"run", "status", "resume"},
+		"extract":        {"run", "status", "resume", "batch"},
 		"extract run":    {"--space", "--scope-file", "--config", "--ledger", "--price-table", "--max-calls", "--max-usd", "--allow-hosted", "--concurrency", "--report", "--timeout", "--call-timeout", "--job", "exit", "unsupported_mode"},
 		"extract resume": {"--space", "--job", "--report", "pins"},
 		"extract status": {"--space", "--job", "read-only", "migrat"},
@@ -193,7 +193,7 @@ func TestExtractHelpIsSideEffectFreeAndDocumented(t *testing.T) {
 	}
 	r := newRig(t)
 	out, _, _ := r.do("--help")
-	if !strings.Contains(out, "extract {run|status|resume}") {
+	if !strings.Contains(out, "extract {run|status|resume|batch}") {
 		t.Fatal("root help must list the extract group")
 	}
 }

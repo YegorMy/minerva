@@ -110,7 +110,8 @@ func (s *Store) acquireLease(ctx context.Context, auth model.Auth, jobID, owner 
 				}
 				// A new ownership term: every dispatch fence granted to the previous term (including the
 				// right to select an accepted result) is invalidated; the new term must ReclaimAccepted.
-				if _, err := c.ExecContext(ctx, "UPDATE extraction_epochs SET claim_seq=claim_seq+1 WHERE claim_job_id=? AND selected_attempt_id IS NULL", job.ID); err != nil {
+				// Queued asynchronous dispatch claims remain valid until their original result settles.
+				if _, err := c.ExecContext(ctx, "UPDATE extraction_epochs SET claim_seq=claim_seq+1 WHERE claim_job_id=? AND selected_attempt_id IS NULL AND NOT EXISTS(SELECT 1 FROM extraction_attempts a WHERE a.id=extraction_epochs.claim_attempt_id AND a.status='queued')", job.ID); err != nil {
 					return err
 				}
 				term++
@@ -353,6 +354,11 @@ func releaseOrHold(ctx context.Context, c querier, ep epochRow, now time.Time, s
 	if err != nil {
 		return err
 	}
+	// Queued remote work outlives the short processing lease. Only the original
+	// claim may settle it; expiry never authorizes another paid dispatch.
+	if prev.Status == "queued" {
+		return reasoned(model.ErrConflict, model.ReasonClaimHeld)
+	}
 	// An accepted, unselected result is processed under the claim as well: a live holder keeps it
 	// whatever the provider status says. A rejected result (not accepted) holds nothing.
 	pending := prev.Status == "intent" || (prev.Status == "ok" && prev.Accepted && ep.SelectedAttempt == "")
@@ -468,7 +474,7 @@ func (s *Store) ListUnfinished(ctx context.Context, auth model.Auth, jobID strin
 		rows, err := c.QueryContext(ctx, `SELECT DISTINCT t.work_key FROM extraction_tasks t
  JOIN extraction_work w ON w.work_key=t.work_key
  JOIN extraction_epochs e ON e.work_key=w.work_key AND e.epoch=w.current_epoch
- WHERE t.job_id=? AND e.selected_attempt_id IS NULL AND EXISTS(SELECT 1 FROM extraction_attempts a WHERE a.work_key=e.work_key AND a.epoch=e.epoch AND (a.status='intent' OR (a.status='ok' AND a.accepted=1)))
+ WHERE t.job_id=? AND e.selected_attempt_id IS NULL AND EXISTS(SELECT 1 FROM extraction_attempts a WHERE a.work_key=e.work_key AND a.epoch=e.epoch AND (a.status IN ('intent','queued') OR (a.status='ok' AND a.accepted=1)))
  ORDER BY t.work_key`, jobID)
 		if err != nil {
 			return err

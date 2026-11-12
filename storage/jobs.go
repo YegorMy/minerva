@@ -50,6 +50,11 @@ type JobsStore interface {
 	// AdmitAndClaimFenced: one tx = job live + owner + fence.LeaseTerm equals the job's term, then AdmitAndClaim.
 	// A stale term is fence_lost with no attempt, reserve or claim.
 	AdmitAndClaimFenced(ctx context.Context, auth model.Auth, fence model.ProcessingFence, req model.AdmitRequest) (model.Claim, error)
+	// QueueAttempt keeps an admitted asynchronous attempt and its reserve pending across lease
+	// expiry/reopen. It requires the current processing fence and dispatch token. Recovery does
+	// not classify queued attempts as unknown; a new paid attempt remains blocked. Finish/Accept
+	// of the original claim settles it once. The prepared request must already be durable.
+	QueueAttempt(ctx context.Context, auth model.Auth, fence model.ProcessingFence, attemptID string, token model.ClaimToken) error
 	// ReclaimAcceptedFenced: the same fence check, then ReclaimAccepted. A stale term is fence_lost, no token.
 	ReclaimAcceptedFenced(ctx context.Context, auth model.Auth, fence model.ProcessingFence, we model.WorkEpoch) (model.ClaimToken, error)
 	RecordObserved(ctx context.Context, auth model.Auth, m model.SourceManifest, seq int64) (model.ConversationProgress, error)

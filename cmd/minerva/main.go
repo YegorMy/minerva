@@ -50,6 +50,9 @@ type commandOptions struct {
 	jobID, scopeFile, ledger, priceTable, maxCalls, maxUSD, reportPath string
 	concurrency                                                        int
 	retry, retryStale, enableReplacement                               bool
+	batchDir                                                           string
+	batchRequests, batchBytes                                          int
+	batchTokens                                                        int64
 	// G3 source projection (scopeFile is shared with extract run)
 	snapshot, expectSnapshotSHA, splitName, zone, namespace string
 	outDir, manifestOut, storeDir, manifestPath             string
@@ -103,6 +106,18 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 		} else {
 			f.DurationVar(&o.timeout, "timeout", 0, "deadline per check, e.g. 90s (0: 120s)")
 		}
+	case "extract batch prepare":
+		extractFlags("extract run", f, o)
+		f.StringVar(&o.batchDir, "batch-dir", "", "private shard directory (required; JSONL contains source text)")
+		f.IntVar(&o.batchRequests, "batch-max-requests", 256, "maximum requests per shard (1..50000)")
+		f.IntVar(&o.batchBytes, "batch-max-bytes", 16<<20, "maximum JSONL bytes per shard (1..200000000)")
+		f.Int64Var(&o.batchTokens, "queued-input-tokens", 0, "available queued input-token quota for this model, after other batches (required)")
+	case "extract batch submit", "extract batch poll", "extract batch collect":
+		f.StringVar(&o.batchDir, "batch-dir", "", "private prepared shard directory (required)")
+		f.StringVar(&o.configPath, "config", "", "pinned extract-config/1 JSON (required)")
+		f.StringVar(&o.priceTable, "price-table", "", "pinned Batch price-table JSON (required)")
+		f.BoolVar(&o.allowHosted, "allow-hosted", false, "permit remote API access and source upload on submit")
+		f.DurationVar(&o.timeout, "timeout", 0, "overall command deadline (0: no overall limit; individual HTTP requests are bounded)")
 	case "extract run", "extract resume", "extract status":
 		extractFlags(name, f, o)
 	case "open":

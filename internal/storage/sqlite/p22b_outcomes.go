@@ -446,7 +446,7 @@ func (s *Store) outcomeTx(ctx context.Context, c querier, auth model.Auth, we mo
 		last := atts[len(atts)-1]
 		out.AttemptID = last.ID
 		switch {
-		case last.Status == "intent", last.Status == "ok" && last.Accepted:
+		case last.Status == "intent", last.Status == "queued", last.Status == "ok" && last.Accepted:
 			out.Class = model.OutcomeInFlight
 		case last.Status == "failed":
 			out.Class = model.OutcomeFailed

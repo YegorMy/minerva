@@ -1655,7 +1655,7 @@ type AttemptRecord struct {
 	WorkEpoch
 	N           int
 	Fingerprint string
-	Status      string // intent|started|ok|failed|cancelled|unknown
+	Status      string // intent|queued|started|ok|failed|cancelled|unknown
 	ErrorCode   string
 	OutputSHA   string
 	Accepted    bool

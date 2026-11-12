@@ -317,6 +317,9 @@ func (e *Executor) RunWindow(ctx context.Context, jobID string, we model.WorkEpo
 	if r, bad, err := e.unsupported(); bad {
 		return r, err
 	}
+	if e.gen.Profile().Kind == "openai-batch" {
+		return refusal(model.ErrInvalid, model.ReasonUnsupportedMode)
+	}
 	return e.drive(ctx, jobID, we, true, false)
 }
 
@@ -422,6 +425,8 @@ func (e *Executor) durable(ctx context.Context, jw jobWork, we model.WorkEpoch) 
 	}
 	last := jw.attempts[len(jw.attempts)-1]
 	switch {
+	case last.Status == "queued":
+		return RunResult{Disposition: DispNeedsRecover, Outcome: o, Reason: model.ReasonBatchPending}, nil
 	case last.Status == "intent":
 		if last.JobID != jw.job.ID {
 			return RunResult{Disposition: DispBusy, Outcome: o}, nil // another job holds the dispatch claim
@@ -645,28 +650,38 @@ func (e *Executor) preflight(job model.JobRecord) (runner.Profile, error) {
 	return prof, nil
 }
 
-func (e *Executor) fresh(ctx context.Context, jw jobWork, we model.WorkEpoch) (RunResult, error) {
+type dispatchRequest struct {
+	capture     model.WindowCapture
+	request     runner.Request
+	fingerprint string
+	reserve     int64
+	haveCapture bool
+}
+
+// prepareRequest shares the exact capture, request, profile and price checks of
+// synchronous execution and asynchronous batch preparation. It reserves no money.
+func (e *Executor) prepareRequest(ctx context.Context, jw jobWork, we model.WorkEpoch) (dispatchRequest, error) {
 	job := jw.job
 	prof, err := e.preflight(job)
 	if err != nil {
-		return refusedBy(err, "")
+		return dispatchRequest{}, err
 	}
 	cp, err := e.st.LoadCapture(ctx, e.auth, we)
 	have := err == nil
 	switch {
 	case have:
 		if cp.Window.Key != jw.work.WindowKey || cp.ConfigID != job.ConfigID {
-			return refusal(model.ErrConflict, model.ReasonCaptureMismatch)
+			return dispatchRequest{}, model.Reasoned(model.ErrConflict, model.ReasonCaptureMismatch)
 		}
 	case errors.Is(err, model.ErrNotFound):
 		if len(jw.attempts) != 0 {
-			return refusedBy(err, "") // retry must use the original capture, never recut
+			return dispatchRequest{}, err // retry must use the original capture, never recut
 		}
 		if cp, err = e.buildWindow(ctx, jw, we); err != nil {
-			return refusedBy(err, "")
+			return dispatchRequest{}, err
 		}
 	default:
-		return holeResult(err)
+		return dispatchRequest{}, model.Reasoned(err, model.ReasonRawUnavailable)
 	}
 	req := runner.Request{TaskID: we.WorkKey, AttemptID: attemptID(we), Instructions: e.tmpl.Instructions, Input: string(cp.Input),
 		Schema: append([]byte(nil), e.tmpl.Schema...), Limits: e.tmpl.Limits}
@@ -674,16 +689,26 @@ func (e *Executor) fresh(ctx context.Context, jw jobWork, we model.WorkEpoch) (R
 		req.AttemptID = sha([]byte("morpheus-transport-retry/1|" + jw.attempts[0].ID))
 	}
 	if _, _, err := runner.Prepare(req); err != nil {
-		return refusal(model.ErrInvalid, model.ReasonUnsupportedMode)
+		return dispatchRequest{}, model.Reasoned(model.ErrInvalid, model.ReasonUnsupportedMode)
 	}
 	fp, err := runner.Fingerprint(req, prof)
 	if err != nil {
-		return refusal(model.ErrInvalid, model.ReasonUnsupportedMode)
+		return dispatchRequest{}, model.Reasoned(model.ErrInvalid, model.ReasonUnsupportedMode)
 	}
 	reserve, rerr := e.ps.Reserve(prof, req)
 	if rerr != nil || reserve < 0 || (job.Budget.Mode == model.BudgetMetered && reserve <= 0) {
-		return refusal(model.ErrConflict, model.ReasonBudgetUnknown)
+		return dispatchRequest{}, model.Reasoned(model.ErrConflict, model.ReasonBudgetUnknown)
 	}
+	return dispatchRequest{cp, req, fp, reserve, have}, nil
+}
+
+func (e *Executor) fresh(ctx context.Context, jw jobWork, we model.WorkEpoch) (RunResult, error) {
+	dp, err := e.prepareRequest(ctx, jw, we)
+	if err != nil {
+		return refusedBy(err, "")
+	}
+	job, prof := jw.job, e.gen.Profile()
+	cp, req, fp, reserve, have := dp.capture, dp.request, dp.fingerprint, dp.reserve, dp.haveCapture
 	s, err := e.begin(ctx, job.ID)
 	if err != nil {
 		if isBusy(err) {

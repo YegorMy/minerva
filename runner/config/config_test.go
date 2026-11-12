@@ -9,9 +9,31 @@ import (
 
 	"aluna/minerva/runner"
 	"aluna/minerva/runner/config"
+	"aluna/minerva/runner/openaicompat"
 )
 
 const good = `{"provider":"openai-compatible","base_url":"http://127.0.0.1:3999/v1","model":"m","model_revision":"r","temperature":0,"max_output_tokens":10,"schema_mode":"native","api_key_env":""}`
+
+func TestBatchProfileUsesSeparateIdentityAndHostedGate(t *testing.T) {
+	raw := strings.Replace(good, config.ProviderOpenAICompatible, config.ProviderOpenAIBatch, 1)
+	s, err := config.Parse([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := config.New(s, config.Options{})
+	if err != nil || b.Profile().Kind != openaicompat.BatchKind || b.Profile().AdapterVersion != openaicompat.BatchAdapterVersion {
+		t.Fatalf("%v", err)
+	}
+	if _, err = config.Parse([]byte(strings.Replace(raw, `"native"`, `"prompt"`, 1))); err == nil {
+		t.Fatal("batch prompt mode accepted")
+	}
+	s.BaseURL, s.APIKeyEnv = "https://api.openai.com/v1", "KEY"
+	lookups := 0
+	_, err = config.New(s, config.Options{LookupEnv: func(string) (string, bool) { lookups++; return "key", true }})
+	if !errors.Is(err, config.ErrHosted) || lookups != 0 {
+		t.Fatal("hosted gate after lookup")
+	}
+}
 
 func TestExampleFile(t *testing.T) {
 	s, err := config.Read("../../testdata/runner/omlx-chat.example.json")

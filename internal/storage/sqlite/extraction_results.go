@@ -81,7 +81,7 @@ func (s *Store) AcceptAttemptResult(ctx context.Context, auth model.Auth, res mo
 			return reasoned(model.ErrConflict, model.ReasonBudgetUnknown)
 		}
 		now := time.Now()
-		if att.Status != "intent" {
+		if att.Status != "intent" && att.Status != "queued" {
 			if att.ResultSHA != "" { // a result of the executor was already stored
 				if att.ResultSHA != rd {
 					return reasoned(model.ErrConflict, model.ReasonRequestConflict)
@@ -176,7 +176,7 @@ func (s *Store) AcceptAttemptResult(ctx context.Context, auth model.Auth, res mo
 		if res.Status == "ok" {
 			outSHA = res.OutputSHA
 		}
-		if _, err := c.ExecContext(ctx, "UPDATE extraction_attempts SET status=?,error_code=?,output_sha=?,accepted=?,disposition=?,usage_json=?,result_sha=?,finished_at=? WHERE id=? AND status='intent'",
+		if _, err := c.ExecContext(ctx, "UPDATE extraction_attempts SET status=?,error_code=?,output_sha=?,accepted=?,disposition=?,usage_json=?,result_sha=?,finished_at=? WHERE id=? AND status IN ('intent','queued')",
 			res.Status, res.ErrorCode, outSHA, acc, string(disposition), string(usage), rd, ts(now), att.ID); err != nil {
 			return err
 		}

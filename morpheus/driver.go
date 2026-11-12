@@ -99,11 +99,15 @@ func NewDriver(ex *Executor, st DriverStore, c DriverConfig) (*Driver, error) {
 
 // Run creates (or loads and verifies) the job and drives every window: fresh windows are
 // dispatched once, durable ones are completed from state, mapped ones are applied.
-func (d *Driver) Run(ctx context.Context) (JobSummary, error) { return d.drive(ctx, true) }
+func (d *Driver) Run(ctx context.Context) (JobSummary, error) { return d.drive(ctx, true, false) }
 
 // Resume finishes an existing job from its pins: never-started windows stay holes and
 // durable outputs are not regenerated. The eval opt-in may repeat a first transport-unknown.
-func (d *Driver) Resume(ctx context.Context) (JobSummary, error) { return d.drive(ctx, false) }
+func (d *Driver) Resume(ctx context.Context) (JobSummary, error) { return d.drive(ctx, false, false) }
+
+// Plan records source observations and work identities without generation,
+// admission or reservations. Batch preparation uses the same source policy and cuts.
+func (d *Driver) Plan(ctx context.Context) (JobSummary, error) { return d.drive(ctx, true, true) }
 
 func (d *Driver) job(ctx context.Context, run bool) (model.JobRecord, bool, error) {
 	if d.c.JobID == "" {
@@ -143,7 +147,7 @@ func sameScope(a, b []string) bool {
 	return true
 }
 
-func (d *Driver) drive(ctx context.Context, run bool) (JobSummary, error) {
+func (d *Driver) drive(ctx context.Context, run, planOnly bool) (JobSummary, error) {
 	job, created, err := d.job(ctx, run)
 	sum := JobSummary{JobID: job.ID, Created: created, Refusals: map[model.ReasonCode]int{}}
 	if err != nil {
@@ -224,6 +228,10 @@ func (d *Driver) drive(ctx context.Context, run bool) (JobSummary, error) {
 	}
 	for _, w := range works {
 		see(w.WorkKey)
+		if planOnly {
+			handled[w.WorkKey] = true
+			continue
+		}
 		if blocked[w.ConversationID] {
 			handled[w.WorkKey] = true
 			continue
@@ -290,6 +298,9 @@ func (d *Driver) drive(ctx context.Context, run bool) (JobSummary, error) {
 				return sum, err
 			}
 			see(rec.WorkKey)
+			if planOnly {
+				continue
+			}
 			if handled[rec.WorkKey] {
 				continue
 			}

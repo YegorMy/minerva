@@ -45,16 +45,37 @@ func prodRun(ctx context.Context, req extractRequest, progress io.Writer) (repor
 
 // prodDrive opens the write store, drives the job and closes the store.
 func prodDrive(ctx context.Context, req extractRequest, progress io.Writer) (string, error) {
-	blobs, err := blobfs.New(filepath.Join(req.DataDir, "blobs"))
-	if err != nil {
-		return "", err
-	}
-	st, err := sqlite.Open(ctx, req.DataDir, blobs)
+	st, err := openExtractStore(ctx, req.DataDir)
 	if err != nil {
 		return "", err
 	}
 	defer st.Close()
+	_, d, err := extractDriver(ctx, st, req)
+	if err != nil {
+		return "", err
+	}
+	var sum morpheus.JobSummary
+	if req.Command == "run" {
+		sum, err = d.Run(ctx)
+	} else {
+		sum, err = d.Resume(ctx)
+	}
+	if progress != nil && sum.JobID != "" {
+		fmt.Fprintf(progress, "extract: job %s windows=%d dispatched=%d applied=%d skipped_sources=%d held=%d unconfirmed=%d lease_lost=%t\n", sum.JobID, sum.Windows, sum.Dispatch, sum.Applied, len(sum.Skipped), len(sum.Held), sum.Unconfirmed, sum.LeaseLost)
+	}
+	return sum.JobID, err
+}
 
+// openExtractStore is shared by synchronous extraction and batch hosts.
+func openExtractStore(ctx context.Context, data string) (*sqlite.Store, error) {
+	blobs, err := blobfs.New(filepath.Join(data, "blobs"))
+	if err != nil {
+		return nil, err
+	}
+	return sqlite.Open(ctx, data, blobs)
+}
+
+func extractDriver(ctx context.Context, st *sqlite.Store, req extractRequest) (*morpheus.Executor, *morpheus.Driver, error) {
 	var gen morpheus.Generator
 	var tmpl *morpheus.RequestTemplate
 	var ps morpheus.PriceSeam
@@ -69,7 +90,7 @@ func prodDrive(ctx context.Context, req extractRequest, progress io.Writer) (str
 	}
 	ex, err := morpheus.New(cliAuth, st, gen, ps, nil, morpheus.Config{Owner: fmt.Sprintf("minerva-cli-%d", os.Getpid()), Template: tmpl, Apply: st, CallTimeout: req.CallTimeout})
 	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
 	dc := morpheus.DriverConfig{Auth: cliAuth, Space: req.Space, JobID: req.JobID, Concurrency: req.Concurrency}
 	if req.Command == "run" {
@@ -79,26 +100,17 @@ func prodDrive(ctx context.Context, req extractRequest, progress io.Writer) (str
 			spec.PriceTableID = req.Price.PriceTableID()
 		}
 		if err := spec.Validate(); err != nil {
-			return "", err
+			return nil, nil, err
 		}
 		dc.Spec = &spec
 	} else if err := checkPins(ctx, st, req); err != nil {
-		return "", err
+		return nil, nil, err
 	}
 	d, err := morpheus.NewDriver(ex, st, dc)
 	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
-	var sum morpheus.JobSummary
-	if req.Command == "run" {
-		sum, err = d.Run(ctx)
-	} else {
-		sum, err = d.Resume(ctx)
-	}
-	if progress != nil && sum.JobID != "" {
-		fmt.Fprintf(progress, "extract: job %s windows=%d dispatched=%d applied=%d skipped_sources=%d held=%d unconfirmed=%d lease_lost=%t\n", sum.JobID, sum.Windows, sum.Dispatch, sum.Applied, len(sum.Skipped), len(sum.Held), sum.Unconfirmed, sum.LeaseLost)
-	}
-	return sum.JobID, err
+	return ex, d, nil
 }
 
 // checkPins compares the explicit overrides of a resume with the stored pins of the job.

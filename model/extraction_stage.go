@@ -93,6 +93,7 @@ type CaptureCheck struct {
 const (
 	ReasonUnsupportedMode     ReasonCode = "unsupported_mode"
 	ReasonFinalizeUnconfirmed ReasonCode = "finalize_unconfirmed"
+	ReasonBatchPending        ReasonCode = "batch_pending"
 )
 
 // ProcessingFence is the post-selection publication fence: the job lease term of one lease

@@ -31,6 +31,7 @@ import (
 
 const (
 	ProviderOpenAICompatible = "openai-compatible"
+	ProviderOpenAIBatch      = "openai-batch"
 	ProviderAnthropic        = "anthropic"
 	ProviderClaudeCLI        = "claude-cli"
 	ProviderCodexCLI         = "codex-cli"
@@ -210,7 +211,7 @@ func (s Settings) Validate() error {
 	switch s.Provider {
 	case ProviderAnthropic:
 		return s.validateAnthropic()
-	case ProviderOpenAICompatible:
+	case ProviderOpenAICompatible, ProviderOpenAIBatch:
 		u, ok := parseBaseURL(s.BaseURL)
 		if !ok || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 			return invalid("base_url must be an http(s) URL without credentials, query or fragment")
@@ -230,13 +231,16 @@ func (s Settings) Validate() error {
 		if s.SchemaMode != runner.SchemaModeNone && s.SchemaMode != runner.SchemaModePrompt && s.SchemaMode != runner.SchemaModeNative {
 			return invalid("schema_mode must be none, prompt or native")
 		}
+		if s.Provider == ProviderOpenAIBatch && s.SchemaMode != runner.SchemaModeNative {
+			return invalid("openai-batch requires schema_mode native")
+		}
 		if s.MaxOutputTokens <= 0 || s.MaxOutputTokens > runner.MaxOutputTokensCap {
 			return invalid("max_output_tokens must be positive and within the cap")
 		}
 	case ProviderClaudeCLI, ProviderCodexCLI, ProviderOpenCodeCLI:
 		return s.validateCLI()
 	default:
-		return invalid("provider must be openai-compatible, anthropic, claude-cli, codex-cli or opencode-cli")
+		return invalid("provider must be openai-compatible, openai-batch, anthropic, claude-cli, codex-cli or opencode-cli")
 	}
 	return nil
 }
@@ -246,7 +250,7 @@ func (s Settings) Validate() error {
 // malformed, not http(s), carries userinfo or names a non-loopback host. It does not check
 // overall shape validity; New runs Validate before this guard.
 func (s Settings) Hosted() bool {
-	if s.Provider != ProviderOpenAICompatible {
+	if s.Provider != ProviderOpenAICompatible && s.Provider != ProviderOpenAIBatch {
 		return true
 	}
 	u, ok := parseBaseURL(s.BaseURL)
@@ -283,12 +287,19 @@ func New(s Settings, o Options) (runner.Backend, error) {
 	if s.Provider == ProviderAnthropic {
 		return newAnthropic(s, o)
 	}
-	b, err := openaicompat.New(openaicompat.Config{
+	cfg := openaicompat.Config{
 		BaseURL: s.BaseURL, Model: s.Model, ModelRevision: s.ModelRevision, Temperature: s.Temperature,
 		TokenLimitParam: s.TokenLimitParam, ReasoningEffort: s.ReasoningEffort,
 		MaxOutputTokens: s.MaxOutputTokens, SchemaMode: s.SchemaMode,
 		APIKeyEnv: s.APIKeyEnv, LookupEnv: o.LookupEnv, HTTPClient: o.HTTPClient,
-	})
+	}
+	var b runner.Backend
+	var err error
+	if s.Provider == ProviderOpenAIBatch {
+		b, err = openaicompat.NewBatch(cfg)
+	} else {
+		b, err = openaicompat.New(cfg)
+	}
 	if err != nil {
 		if errors.Is(err, runner.ErrInvalid) {
 			return nil, invalid("adapter rejected the settings or the API key environment variable is unset")

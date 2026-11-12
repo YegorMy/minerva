@@ -23,10 +23,13 @@ type Store interface {
 	RenewLease(ctx context.Context, auth model.Auth, fence model.ProcessingFence, ttl time.Duration) error
 	LoadWork(ctx context.Context, auth model.Auth, workKey string) (storage.WorkDetail, error)
 	LoadCapture(ctx context.Context, auth model.Auth, we model.WorkEpoch) (model.WindowCapture, error)
+	RecheckCapture(ctx context.Context, auth model.Auth, we model.WorkEpoch) (model.CaptureCheck, error)
+	LedgerTotals(ctx context.Context, auth model.Auth, ledgerID string) (model.LedgerTotals, error)
 	CaptureWindow(ctx context.Context, auth model.Auth, jobID string, c model.WindowCapture) (model.CaptureRef, error)
 	ReadObservation(ctx context.Context, auth model.Auth, space, conversationID string) (model.Observation, error)
 	ReadSlice(ctx context.Context, auth model.Auth, s model.WindowSlice) ([]byte, error)
 	AdmitAndClaimFenced(ctx context.Context, auth model.Auth, fence model.ProcessingFence, req model.AdmitRequest) (model.Claim, error)
+	QueueAttempt(ctx context.Context, auth model.Auth, fence model.ProcessingFence, attemptID string, token model.ClaimToken) error
 	AcceptAttemptResult(ctx context.Context, auth model.Auth, res model.AttemptResult, payload []byte, fence model.ClaimToken) (storage.AcceptOutcome, error)
 	FinishAttempt(ctx context.Context, auth model.Auth, res model.AttemptResult, fence model.ClaimToken) error
 	SelectOutput(ctx context.Context, auth model.Auth, we model.WorkEpoch, attemptID, outputSHA string, fence model.ClaimToken) (bool, error)
