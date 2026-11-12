@@ -136,7 +136,8 @@ const (
 	WireFormatVersion    = "e1-opus-input-format/1"
 	VisiblePartsVersion  = "visible-parts/2"
 	MappingVersion       = "extraction-mapping/1"
-	ResolverVersion      = "quote-resolver/1"
+	ResolverVersion      = "quote-resolver/2" // /2: whitespace, typography, markdown and case tolerant; /1 (ResolverExactVersion) was exact only
+	ResolverExactVersion = "quote-resolver/1"
 	ApplyPolicyVersion   = "apply-policy/1"
 	TimePolicyVersion    = "time-policy/2" // /2: day-precision source times reach the wire and NormalizeTime
 	MaxReplacementWrites = 512

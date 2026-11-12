@@ -1,7 +1,6 @@
 package extraction
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"sort"
@@ -138,7 +137,10 @@ type Resolution struct {
 // ResolveEvidence maps quotes to absolute SpanRefs. Every quote must resolve: the first
 // failure (item_unknown_alias, quote_not_found, quote_ambiguous) makes the whole item
 // unresolved (Q6); one resolved quote never proves the rest. A source change is an error.
-func ResolveEvidence(w model.WindowRef, ev []ItemEvidence, read SliceReader) (Resolution, error) {
+// resolver is the pinned ResolverVersion: quote-resolver/2 also matches through whitespace,
+// typography, markdown and case differences inside the one slice; /1 is exact only. The span is
+// always an exact range of the original source text.
+func ResolveEvidence(w model.WindowRef, ev []ItemEvidence, read SliceReader, resolver string) (Resolution, error) {
 	slices := make(map[string]model.WindowSlice, len(w.Slices))
 	for _, s := range w.Slices {
 		slices[s.Alias] = s
@@ -167,23 +169,18 @@ func ResolveEvidence(w model.WindowRef, ev []ItemEvidence, read SliceReader) (Re
 			}
 			texts[e.Alias] = text
 		}
-		q := []byte(e.Quote)
-		first := bytes.Index(text, q)
-		if first < 0 || !utf8.Valid(q) {
-			res.Cause = firstCause(res.Cause, model.ReasonQuoteNotFound)
-			continue
-		}
-		if bytes.Index(text[first+1:], q) >= 0 { // overlapping occurrences count
-			res.Cause = firstCause(res.Cause, model.ReasonQuoteAmbiguous)
+		first, last, cause := resolveQuote(text, e.Quote, resolver == model.ResolverVersion)
+		if cause != "" {
+			res.Cause = firstCause(res.Cause, cause)
 			continue
 		}
 		ref := model.SpanRef{EventID: s.EventID, Revision: s.EventRevision, PartIndex: s.PartIndex,
-			Start: s.Start + first, End: s.Start + first + len(q), PartSHA256: s.PartSHA256}
-		// Extract must return the quote. Only the slice text is at hand, so check the same
-		// span rebased to the slice against a one-part event made of the slice.
-		rebased := model.SpanRef{EventID: ref.EventID, Revision: ref.Revision, PartIndex: 0, Start: first, End: first + len(q)}
+			Start: s.Start + first, End: s.Start + last, PartSHA256: s.PartSHA256}
+		// Extract must return the original source text at the range. Only the slice text is
+		// at hand, so check the same span rebased to the slice against a one-part event made of it.
+		rebased := model.SpanRef{EventID: ref.EventID, Revision: ref.Revision, PartIndex: 0, Start: first, End: last}
 		got, err := rebased.Extract([]model.Part{{Kind: "text", Text: string(text)}})
-		if err != nil || got != e.Quote {
+		if err != nil || got != string(text[first:last]) {
 			return Resolution{}, fmt.Errorf("quote resolver: span extract mismatch: %w", model.ErrInvalid)
 		}
 		if seen[ref] {
@@ -216,6 +213,7 @@ type MapParams struct {
 	Epoch       int64
 	Window      model.WindowRef
 	Read        SliceReader
+	Resolver    string // pinned ResolverVersion of the extraction config
 }
 
 // MappedItem is one item after mapping. Member is nil for a rejected item.
@@ -283,7 +281,7 @@ func MapOutput(out ExtractionOutput, p MapParams) (MappedOutput, error) {
 		if v.Rejected {
 			continue
 		}
-		res, err := ResolveEvidence(p.Window, v.Item.Evidence, p.Read)
+		res, err := ResolveEvidence(p.Window, v.Item.Evidence, p.Read, p.Resolver)
 		if err != nil {
 			return MappedOutput{}, err
 		}

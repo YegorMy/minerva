@@ -471,7 +471,7 @@ func holeResult(err error) (RunResult, error) {
 // the mapping would otherwise be recorded under a MapperID/ConfigID it was not produced by.
 // It reads only the stored config: no live dependency is needed.
 func checkSemantic(cfg model.ExtractionConfig) error {
-	if cfg.MappingVersion != model.MappingVersion || cfg.ResolverVersion != model.ResolverVersion || cfg.TimePolicy != model.TimePolicyVersion ||
+	if cfg.MappingVersion != model.MappingVersion || (cfg.ResolverVersion != model.ResolverVersion && cfg.ResolverVersion != model.ResolverExactVersion) || cfg.TimePolicy != model.TimePolicyVersion ||
 		cfg.OutputSchemaVer != extraction.OutputSchemaVersion || cfg.VisibleParts != model.VisiblePartsVersion {
 		return model.Reasoned(model.ErrInvalid, model.ReasonUnsupportedMode)
 	}
@@ -563,7 +563,7 @@ func (e *Executor) mapAndRecord(ctx context.Context, s *session, job model.JobRe
 	if err != nil {
 		return refusedBy(err, "")
 	}
-	mo, err := extraction.MapOutput(out, extraction.MapParams{SpaceID: job.SpaceID, HomeContext: home, WorkKey: we.WorkKey, Epoch: we.Epoch, Window: w,
+	mo, err := extraction.MapOutput(out, extraction.MapParams{SpaceID: job.SpaceID, HomeContext: home, WorkKey: we.WorkKey, Epoch: we.Epoch, Window: w, Resolver: job.Config.ResolverVersion,
 		Read: func(sl model.WindowSlice) ([]byte, error) { return e.st.ReadSlice(ctx, e.auth, sl) }})
 	if err != nil {
 		var se *model.StaleError

@@ -139,7 +139,7 @@ func execute(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	instructions := []byte(lme.FramingText + "\n" + string(rawPrompt))
+	instructions := []byte(lme.FramingText + "\n" + string(rawPrompt) + "\n" + extraction.QuoteRules)
 	schema := extraction.OutputSchema()
 	limits := runner.Limits{MaxInputBytes: 24576, MaxOutputBytes: 1 << 20, MaxOutputTokens: 16000}
 	reserve, err := prices.Reserve(profile, runner.Request{Limits: limits})

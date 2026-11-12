@@ -55,3 +55,12 @@ func TestTimePolicyBumpChangesConfigIdentity(t *testing.T) {
 		t.Fatal("day-time semantics must have a separate config and mapper identity")
 	}
 }
+
+func TestResolverBumpChangesConfigIdentity(t *testing.T) {
+	cur := testConfig()
+	old := cur
+	old.ResolverVersion = ResolverExactVersion
+	if cur.ResolverVersion != "quote-resolver/2" || cur.ID() == old.ID() || cur.MapperID() == old.MapperID() {
+		t.Fatal("normalizing resolver must have a separate config and mapper identity")
+	}
+}

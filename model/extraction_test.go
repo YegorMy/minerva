@@ -41,7 +41,8 @@ func TestGoldenIdentityVectors(t *testing.T) {
 	cfg := testConfig()
 	// Stored v1 work keeps its identity after the current visibility version changes.
 	cfg.VisibleParts = "visible-parts/1"
-	cfg.TimePolicy = "time-policy/1" // stored work keeps its identity after the time policy bump
+	cfg.TimePolicy = "time-policy/1"         // stored work keeps its identity after the time policy bump
+	cfg.ResolverVersion = "quote-resolver/1" // stored work keeps its identity after the resolver bump
 	wk := ComputeWindowKey(WindowKeyInput{SegmentationSpec: xh("spec"), SegmentBytes: 16384, WireFormat: WireFormatVersion, ConversationID: "c1", ContextID: "ctx1",
 		WireSHA256: xh("wire"), Slices: []WindowKeySlice{{"e1", 1, 0, 0, 10, xh("p")}}})
 	work := WorkKey("sp", "alice", "c1", wk, cfg.ID())

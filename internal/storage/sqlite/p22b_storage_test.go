@@ -316,7 +316,7 @@ func TestP22b_B1_MapperIDDerivation(t *testing.T) {
 	}
 	for name, mod := range map[string]func(*model.ExtractionConfig){
 		"mapping_version":  func(c *model.ExtractionConfig) { c.MappingVersion = "extraction-mapping/2" },
-		"resolver_version": func(c *model.ExtractionConfig) { c.ResolverVersion = "quote-resolver/2" },
+		"resolver_version": func(c *model.ExtractionConfig) { c.ResolverVersion = "quote-resolver/3" },
 		"time_policy":      func(c *model.ExtractionConfig) { c.TimePolicy = "time-policy/9" },
 	} {
 		c := testConfig("")
@@ -633,7 +633,7 @@ func TestP22b_E10_RecordMappingRefusals(t *testing.T) {
 	good := w.mapping("mapped", 1, 1, 0, body)
 
 	other := j.cfg
-	other.ResolverVersion = "quote-resolver/2"
+	other.ResolverVersion = "quote-resolver/3"
 	if other.MapperID() == j.cfg.MapperID() {
 		t.Fatal("fixture: the changed resolver version must change MapperID")
 	}
