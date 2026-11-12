@@ -1,8 +1,10 @@
 package sqlite
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"aluna/minerva/migrations"
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
+	"golang.org/x/sys/unix"
 )
 
 // ReadStore is a read-only handle for `extract status` (RFC-014 P2.4a §3.4). It never takes the
@@ -30,6 +33,36 @@ type ReadStore struct {
 // other than the current one is refused with model.ErrInvalid: an older one names the write
 // command that migrates it, a newer one asks for a newer binary.
 func OpenReadOnly(ctx context.Context, root string, blobs app.BlobStore, gates ...policy.Gate) (*ReadStore, error) {
+	return openReadOnly(ctx, root, blobs, false, gates...)
+}
+
+// OpenContentReadOnly pins an idle, checkpointed store under a shared existing
+// writer lock. Immutable SQLite reads prevent creation of WAL/SHM sidecars. A live
+// writer or unreconciled WAL is refused rather than silently reading stale data.
+func OpenContentReadOnly(ctx context.Context, root string, blobs app.BlobStore, gates ...policy.Gate) (*ReadStore, error) {
+	path := filepath.Join(root, ".lock")
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return nil, model.ErrInvalid
+	}
+	lock, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	if err = unix.Flock(int(lock.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("close the store writer before reading content: %w", model.ErrConflict)
+	}
+	s, err := openReadOnly(ctx, root, blobs, true, gates...)
+	if err != nil {
+		unix.Flock(int(lock.Fd()), unix.LOCK_UN)
+		lock.Close()
+		return nil, err
+	}
+	s.st.lock = lock
+	return s, nil
+}
+
+func openReadOnly(ctx context.Context, root string, blobs app.BlobStore, immutable bool, gates ...policy.Gate) (*ReadStore, error) {
 	if len(gates) > 1 {
 		return nil, fmt.Errorf("at most one policy gate is supported: %w", model.ErrInvalid)
 	}
@@ -51,7 +84,20 @@ func OpenReadOnly(ctx context.Context, root string, blobs app.BlobStore, gates .
 		return nil, fmt.Errorf("database must be a regular file: %w", model.ErrInvalid)
 	}
 	u := url.URL{Scheme: "file", Path: path}
-	db, err := sql.Open("sqlite", u.String()+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)")
+	query := "?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)"
+	if immutable {
+		for _, suffix := range []string{"-wal", "-journal"} {
+			info, err := os.Stat(path + suffix)
+			if err != nil && !os.IsNotExist(err) {
+				return nil, err
+			}
+			if err == nil && info.Size() != 0 {
+				return nil, fmt.Errorf("checkpoint or recover the store before reading content: %w", model.ErrConflict)
+			}
+		}
+		query += "&immutable=1"
+	}
+	db, err := sql.Open("sqlite", u.String()+query)
 	if err != nil {
 		return nil, err
 	}
@@ -81,6 +127,39 @@ func OpenReadOnly(ctx context.Context, root string, blobs app.BlobStore, gates .
 // SchemaVersion is the user_version seen at open.
 func (s *ReadStore) SchemaVersion() int { return s.version }
 
+// ContentStore exposes canonical queries over the read-only connection only after
+// every journaled deletion has reached the DB. Status can inspect an unreconciled
+// store, but content reads must not resurrect a deletion recorded before a crash.
+// The caller owns the returned Store and closes it instead of this ReadStore.
+func (s *ReadStore) ContentStore(ctx context.Context) (*Store, error) {
+	f, err := os.Open(filepath.Join(s.root, "deletions.jsonl"))
+	if err != nil {
+		return nil, fmt.Errorf("cannot verify deletion policy; open the store for recovery: %w", model.ErrInvalid)
+	}
+	defer f.Close()
+	scan := bufio.NewScanner(f)
+	scan.Buffer(make([]byte, 64<<10), 16<<20)
+	for scan.Scan() {
+		var e deletionEntry
+		if json.Unmarshal(scan.Bytes(), &e) != nil || e.ArtifactID == "" || e.SpaceID == "" {
+			return nil, fmt.Errorf("invalid deletion policy: %w", model.ErrInvalid)
+		}
+		for _, id := range append([]string{e.ArtifactID}, e.Artifacts...) {
+			var n int
+			if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM tombstones WHERE kind='artifact' AND id=?", id).Scan(&n); err != nil {
+				return nil, err
+			}
+			if n != 1 {
+				return nil, fmt.Errorf("pending deletion policy; open the store for recovery: %w", model.ErrInvalid)
+			}
+		}
+	}
+	if err := scan.Err(); err != nil {
+		return nil, err
+	}
+	return s.st, nil
+}
+
 // ReadTx runs fn inside ONE read transaction: every read of fn sees the same snapshot.
 func (s *ReadStore) ReadTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -92,4 +171,4 @@ func (s *ReadStore) ReadTx(ctx context.Context, fn func(tx *sql.Tx) error) error
 }
 
 // Close releases the handle.
-func (s *ReadStore) Close() error { return s.db.Close() }
+func (s *ReadStore) Close() error { return s.st.Close() }

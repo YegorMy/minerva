@@ -98,23 +98,31 @@ func WithRerankObserver(observe func([]model.SpanRef)) Option {
 	}
 }
 
-// Open uses the bundled SQLite/FTS5/blob implementation and all bundled adapters.
-func Open(ctx context.Context, dataDir string, options ...Option) (*Service, error) {
+func openConfig(options []Option) (config, error) {
 	c := config{}
 	for _, option := range options {
 		if option == nil {
-			return nil, fmt.Errorf("nil option")
+			return c, fmt.Errorf("nil option")
 		}
 		if err := option(&c); err != nil {
-			return nil, err
+			return c, err
 		}
 	}
 	if c.reranker != nil {
 		if err := retrieval.ValidateRerankBinding(c.embedder, c.reranker, c.searchProfile); err != nil {
-			return nil, err
+			return c, err
 		}
 	} else if c.observeCandidates != nil {
-		return nil, fmt.Errorf("rerank observer requires reranker: %w", model.ErrInvalid)
+		return c, fmt.Errorf("rerank observer requires reranker: %w", model.ErrInvalid)
+	}
+	return c, nil
+}
+
+// Open uses the bundled SQLite/FTS5/blob implementation and all bundled adapters.
+func Open(ctx context.Context, dataDir string, options ...Option) (*Service, error) {
+	c, err := openConfig(options)
+	if err != nil {
+		return nil, err
 	}
 	if info, err := os.Lstat(dataDir); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		return nil, fmt.Errorf("data directory must not be a symlink")

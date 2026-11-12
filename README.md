@@ -319,6 +319,42 @@ res, err := svc.Recall(ctx, auth, model.RecallRequest{
 })
 ```
 
+The read CLI uses native JSON request files so questions and refs need not appear
+in command arguments:
+
+```sh
+cat > recall.json <<'JSON'
+{"space_id":"personal","queries":["editor preference"],"max_items":8,"max_tokens":16384,"strategy":"auto-v1"}
+JSON
+go run ./cmd/minerva --data ./data memory recall --request recall.json
+# Add --embedding-config matching.json for an existing belief-vector index.
+cat > evidence.json <<'JSON'
+{"ref":{"kind":"belief","id":"BELIEF_ID","revision":1},"max_items":20,"max_bytes":16384,"max_depth":8}
+JSON
+go run ./cmd/minerva --data ./data memory evidence --request evidence.json
+cat > span.json <<'JSON'
+{"event_id":"EVENT_ID","revision":1,"part_index":0,"utf8_start":0,"utf8_end":100}
+JSON
+go run ./cmd/minerva --data ./data evidence open --request span.json
+```
+
+Replace `BELIEF_ID` with a recall ref and the span fields with an evidence span.
+Each command emits `{"result":<native result>,"elapsed_ms":N}`; refs, time precision,
+coverage, cursors and truncation retain their public API meaning. Short handles
+are assigned by the caller. Errors are nonzero and redact request/source/provider
+contents; no progress is printed. Results and request files contain private text.
+Only recall may embed queries; hosted endpoints require `--allow-hosted`.
+Request files must be regular JSON files up to 1 MiB, with no unknown fields or
+trailing JSON. `--help` documents native budgets and defaults.
+
+These commands use `OpenReadOnly`: an existing idle, checkpointed current-schema
+store, held under its existing shared lock against writers. No directory/file
+creation, blob opening, WAL/SHM creation, migrations, recovery or deletion replay.
+A live writer, nonempty WAL/journal, old schema or pending deletion policy is
+refused; close/recover the writable service before invoking tools. Public
+`OpenReadOnly` accepts the same retrieval options as `Open`; SQLite rejects writes.
+Belief-index construction still uses the public Go API above.
+
 `belief_vector` additionally requires `WithEmbedder`. `ActiveBeliefGeneration`
 returns the generation ID for replacement. The separate whole-Statement projection
 has a 64 KiB default limit; it fails on oversized or unverified input instead of

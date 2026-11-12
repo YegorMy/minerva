@@ -61,6 +61,12 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 	f := flag.NewFlagSet(name, flag.ContinueOnError)
 	f.SetOutput(io.Discard) // flag errors can contain user-provided secret values.
 	switch name {
+	case "memory recall", "memory evidence", "evidence open":
+		f.StringVar(&o.requestPath, "request", "", "native request JSON file, at most 1 MiB (required)")
+		if name == "memory recall" {
+			f.StringVar(&o.embeddingConfig, "embedding-config", "", "embedding profile JSON matching the belief vector index, at most 64 KiB")
+			f.BoolVar(&o.allowHosted, "allow-hosted", false, "permit a hosted embedding endpoint; sends query text to that service")
+		}
 	case "inspect", "import":
 		f.StringVar(&o.provider, "provider", "", "source adapter: opencode, codex, claude, chatgpt (required)")
 		f.StringVar(&o.path, "path", "", "explicit source file or directory (required)")
@@ -212,7 +218,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		return errors.New("restore requires an explicit --data NEW_DIRECTORY before the command")
 	}
 	var emb embed.Embedder
-	if (name == "evidence build" || name == "evidence search") && o.embeddingConfig != "" {
+	if (name == "evidence build" || name == "evidence search" || name == "memory recall") && o.embeddingConfig != "" {
 		purpose := "search"
 		if name == "evidence build" {
 			purpose = "build"
@@ -229,6 +235,9 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if name == "memory recall" || name == "memory evidence" || name == "evidence open" {
+		return runReadTool(ctx, out, *data, name, o, emb)
+	}
 	if name == "inspect" || name == "import" {
 		var finish func(error)
 		ctx, finish = startProgress(ctx, errOut, name, o.progress)
@@ -416,6 +425,8 @@ func validate(name string, o commandOptions) error {
 		if _, err := parseExpect(o.expectCSV); err != nil {
 			return err
 		}
+	case "memory recall", "memory evidence", "evidence open":
+		pairs = append(pairs, [2]string{o.requestPath, "request"})
 	case "memory write":
 		pairs = append(pairs, [2]string{o.file, "file"})
 	case "memory history":
