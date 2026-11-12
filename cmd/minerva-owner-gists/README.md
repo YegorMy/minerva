@@ -73,3 +73,16 @@ validation, including rejected responses. `ErrorCodes` reports fixed counters fo
 summary/fact/evidence limits, unknown or duplicate facts, unknown aliases, missing
 or ambiguous exact quotes, duplicate spans and native-write validation. No quotes
 or summaries are printed. Exact and unique quote validation remains unchanged.
+
+After a pilot, `--phase diagnose --run-dir DIR` replays saved replies read-only
+with the current quote resolver and verifies every accepted span with canonical
+OpenSpan. It prints only counts and fixed reason codes; no allocation, model call,
+canonical write or provider mutation. New plans pin their own prompt and
+`gist-quote/2`; old plan fingerprints and exact-only replay semantics are preserved.
+
+The resolver tries exact matches first, then whitespace, typography, Markdown and
+Unicode case folding. Every fallback must be unique within the supplied alias and
+maps back to a contiguous range of the original UTF-8 source. It rechecks the
+normalized original range, including fold expansions. Ambiguous quotes, unknown
+aliases, paraphrases and cross-alias matches stay rejected. Source bytes are never
+rewritten. The prompt requests 1–3 short verbatim quotes with original formatting.

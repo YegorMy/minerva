@@ -31,14 +31,15 @@ import (
 )
 
 type backend struct {
-	profile runner.Profile
-	p2      bool
-	calls   atomic.Int64
-	unknown bool
-	delay   time.Duration
-	invalid bool
-	cancel  bool
-	entered chan struct{}
+	profile    runner.Profile
+	p2         bool
+	calls      atomic.Int64
+	unknown    bool
+	delay      time.Duration
+	invalid    bool
+	upperQuote bool
+	cancel     bool
+	entered    chan struct{}
 }
 
 func (b *backend) Profile() runner.Profile { return b.profile }
@@ -83,7 +84,11 @@ func (b *backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 		if b.invalid {
 			alias = "invented"
 		}
-		payload, _ = json.Marshal(map[string]any{"summary": "Synthetic retelling supported by the source and facts.", "fact_ids": ids, "evidence": []any{map[string]string{"alias": alias, "quote": ev.Text[:min(20, len(ev.Text))]}}})
+		quote := ev.Text[:min(20, len(ev.Text))]
+		if b.upperQuote {
+			quote = strings.ToUpper(quote)
+		}
+		payload, _ = json.Marshal(map[string]any{"summary": "Synthetic retelling supported by the source and facts.", "fact_ids": ids, "evidence": []any{map[string]string{"alias": alias, "quote": quote}}})
 	}
 	return runner.Completion{Status: runner.StatusOK, Content: payload, Usage: runner.Usage{ProviderRequests: &one, InputTokens: &in, OutputTokens: &out, CacheReadTokens: &zero, CacheWriteTokens: &zero, CacheWrite1hTokens: &zero, Cost: runner.Cost{Source: runner.CostUnknown}}}
 }
@@ -321,7 +326,7 @@ func TestGistSupportRejectsUnknownRefsAndQuotes(t *testing.T) {
 func TestHelpAndWrongDestinationDoNotWrite(t *testing.T) {
 	for _, h := range []string{"--help", "-h"} {
 		var out bytes.Buffer
-		if err := execute(context.Background(), []string{h}, &out); err != nil || !strings.Contains(out.String(), "Owner version B only") {
+		if err := execute(context.Background(), []string{"--phase", "diagnose", h}, &out); err != nil || !strings.Contains(out.String(), "Owner version B only") {
 			t.Fatalf("help %v", err)
 		}
 	}

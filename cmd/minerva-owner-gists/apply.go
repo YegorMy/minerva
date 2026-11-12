@@ -96,14 +96,26 @@ func (g group) write(payload []byte) (model.BeliefWrite, error) {
 		if utf8.RuneCountInString(ev.Quote) > 200 {
 			return w, badSupport("gist_quote_limit")
 		}
-		at := strings.Index(text, ev.Quote)
-		if at < 0 {
-			return w, badSupport("gist_quote_not_found")
+		at, end := 0, 0
+		if g.Resolver == quoteResolverVersion {
+			var code string
+			at, end, code = resolveQuote(text, ev.Quote)
+			if code != "" {
+				return w, badSupport(code)
+			}
+		} else if g.Resolver == "" {
+			at = strings.Index(text, ev.Quote)
+			if at < 0 {
+				return w, badSupport("gist_quote_not_found")
+			}
+			if at != strings.LastIndex(text, ev.Quote) {
+				return w, badSupport("gist_quote_ambiguous")
+			}
+			end = at + len(ev.Quote)
+		} else {
+			return w, badSupport("gist_plan_input")
 		}
-		if at != strings.LastIndex(text, ev.Quote) {
-			return w, badSupport("gist_quote_ambiguous")
-		}
-		ref := model.SpanRef{EventID: sl.EventID, Revision: sl.EventRevision, PartIndex: sl.PartIndex, Start: sl.Start + at, End: sl.Start + at + len(ev.Quote), PartSHA256: sl.PartSHA256}
+		ref := model.SpanRef{EventID: sl.EventID, Revision: sl.EventRevision, PartIndex: sl.PartIndex, Start: sl.Start + at, End: sl.Start + end, PartSHA256: sl.PartSHA256}
 		if seenSpans[ref] {
 			return w, badSupport("gist_duplicate_span")
 		}

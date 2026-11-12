@@ -90,6 +90,16 @@ func preparePilot(ctx context.Context, parentDir, runDir, data string) (plan, er
 	}
 	p.RetryOf, p.ParentInvalid, p.CapPico = p.ID, len(failed), pilotCap
 	p.ID = ident.SHA256("")
+	for i := range selected {
+		selected[i].Prompt, selected[i].Resolver = instructions, quoteResolverVersion
+		if len(selected[i].Input)+len(instructions)+len(schema)+4096 > limits.MaxInputBytes {
+			return p, model.ErrInvalid
+		}
+		selected[i].Fingerprint, err = runner.Fingerprint(selected[i].request(), p.Profile)
+		if err != nil {
+			return p, err
+		}
+	}
 	p.Groups = selected
 	p.Windows, p.Singletons, p.FactsOmitted, p.WireBytes, p.EstimatedPico = 0, 0, 0, 0, 0
 	prices, err := readPrices(p.PriceFile)
