@@ -101,6 +101,7 @@ type EvidenceOutcomes struct {
 
 // Counts are the aggregate distributions.
 type Counts struct {
+	TransportRetries   int              `json:"transport_retries,omitempty"`
 	ByClass            map[string]int   `json:"by_class"`
 	Items              ItemCounts       `json:"items"`
 	EvidenceOutcomes   EvidenceOutcomes `json:"evidence_outcomes"`
@@ -270,6 +271,7 @@ func BuildReport(s JobSnapshot, m ReportMeta) (Report, error) {
 		}
 		r.Windows = append(r.Windows, row)
 		c.ByClass[row.Class]++
+		c.TransportRetries += w.TransportRetries
 		if o.MapperID != "" {
 			mappers[o.MapperID] = true
 		}

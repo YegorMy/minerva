@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
@@ -260,6 +261,18 @@ func stopped(ctx context.Context, dispatched bool) runner.Completion {
 	return c
 }
 
+// Unknown transport is distinct from a timeout so the caller can explicitly allow a
+// bounded repeat without retrying deadlines or treating the first call as free.
+func unknownTransport(err error, status int, detail string) runner.Completion {
+	code := runner.CodeTransport
+	var ne net.Error
+	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout() {
+		code = runner.CodeUnknownOutcome
+	}
+	return runner.Completion{Status: runner.StatusUnknown, ErrorCode: code,
+		Diagnostics: runner.Diagnostics{HTTPStatus: status, Detail: detail}}
+}
+
 func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Completion {
 	if ctx.Err() != nil {
 		return stopped(ctx, false)
@@ -305,8 +318,7 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 		case ctx.Err() != nil:
 			return stopped(ctx, written.Load())
 		case written.Load():
-			return runner.Completion{Status: runner.StatusUnknown, ErrorCode: runner.CodeUnknownOutcome,
-				Diagnostics: runner.Diagnostics{Detail: "transport error after the request was written"}}
+			return unknownTransport(err, 0, "transport error after the request was written")
 		default:
 			return fail(runner.CodeTransport, "transport error before the request was written", runner.Usage{ProviderRequests: count(0)})
 		}
@@ -327,8 +339,7 @@ func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 		if ctx.Err() != nil {
 			return stopped(ctx, true)
 		}
-		return runner.Completion{Status: runner.StatusUnknown, ErrorCode: runner.CodeUnknownOutcome,
-			Diagnostics: runner.Diagnostics{HTTPStatus: resp.StatusCode, Detail: "response body read failed"}}
+		return unknownTransport(err, resp.StatusCode, "response body read failed")
 	}
 	used := runner.Usage{ProviderRequests: count(1)}
 	if len(raw) > b.maxResp {

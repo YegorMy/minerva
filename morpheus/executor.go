@@ -317,12 +317,18 @@ func (e *Executor) RunWindow(ctx context.Context, jobID string, we model.WorkEpo
 	if r, bad, err := e.unsupported(); bad {
 		return r, err
 	}
-	return e.drive(ctx, jobID, we, true)
+	return e.drive(ctx, jobID, we, true, false)
 }
 
 // Resume completes a window from durable state only: no Generator call, no recapture.
 func (e *Executor) Resume(ctx context.Context, jobID string, we model.WorkEpoch) (RunResult, error) {
-	return e.drive(ctx, jobID, we, false)
+	return e.drive(ctx, jobID, we, false, false)
+}
+
+// Only the opted-in Driver may repeat a transport-unknown call. The durable count
+// and the pinned two-call budget rule out a third call across restarts.
+func (e *Executor) retryUnknownTransport(ctx context.Context, jobID string, we model.WorkEpoch) (RunResult, error) {
+	return e.drive(ctx, jobID, we, false, true)
 }
 
 // jobWork is everything loaded about the window before routing.
@@ -360,7 +366,7 @@ func (e *Executor) load(ctx context.Context, jobID string, we model.WorkEpoch) (
 	return jw, nil
 }
 
-func (e *Executor) drive(ctx context.Context, jobID string, we model.WorkEpoch, fresh bool) (RunResult, error) {
+func (e *Executor) drive(ctx context.Context, jobID string, we model.WorkEpoch, fresh, retry bool) (RunResult, error) {
 	if !e.claimWork(we.WorkKey) {
 		return RunResult{Disposition: DispBusy}, nil
 	}
@@ -374,6 +380,15 @@ func (e *Executor) drive(ctx context.Context, jobID string, we model.WorkEpoch, 
 			return refusedBy(fmt.Errorf("morpheus: nothing durable to resume: %w", model.ErrNotFound), "")
 		}
 		return e.fresh(ctx, jw, we)
+	}
+	if retry && jw.selected == "" && jw.job.Budget.Mode == model.BudgetMetered && jw.job.Budget.MaxCallsPerWork == 2 && len(jw.attempts) == 1 {
+		a := jw.attempts[0]
+		if a.JobID == jobID && a.N == 1 && a.Status == "unknown" && a.ErrorCode == string(runner.CodeTransport) {
+			if r, bad, err := e.unsupported(); bad {
+				return r, err
+			}
+			return e.fresh(ctx, jw, we)
+		}
 	}
 	return e.durable(ctx, jw, we)
 }
@@ -644,6 +659,9 @@ func (e *Executor) fresh(ctx context.Context, jw jobWork, we model.WorkEpoch) (R
 			return refusal(model.ErrConflict, model.ReasonCaptureMismatch)
 		}
 	case errors.Is(err, model.ErrNotFound):
+		if len(jw.attempts) != 0 {
+			return refusedBy(err, "") // retry must use the original capture, never recut
+		}
 		if cp, err = e.buildWindow(ctx, jw, we); err != nil {
 			return refusedBy(err, "")
 		}
@@ -652,6 +670,9 @@ func (e *Executor) fresh(ctx context.Context, jw jobWork, we model.WorkEpoch) (R
 	}
 	req := runner.Request{TaskID: we.WorkKey, AttemptID: attemptID(we), Instructions: e.tmpl.Instructions, Input: string(cp.Input),
 		Schema: append([]byte(nil), e.tmpl.Schema...), Limits: e.tmpl.Limits}
+	if len(jw.attempts) != 0 {
+		req.AttemptID = sha([]byte("morpheus-transport-retry/1|" + jw.attempts[0].ID))
+	}
 	if _, _, err := runner.Prepare(req); err != nil {
 		return refusal(model.ErrInvalid, model.ReasonUnsupportedMode)
 	}

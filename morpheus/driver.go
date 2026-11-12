@@ -41,6 +41,9 @@ type DriverConfig struct {
 	Spec        *model.JobSpec
 	Concurrency int // only 1 is supported
 	Timeout     time.Duration
+	// Eval opt-in: repeat a first transport-unknown once, keeping its reserve held.
+	// The job must pin a metered Budget with MaxCallsPerWork=2.
+	RetryUnknownTransportOnce bool
 }
 
 // SourceSkip is a scope conversation that was not dispatched because its source is not ok.
@@ -98,8 +101,8 @@ func NewDriver(ex *Executor, st DriverStore, c DriverConfig) (*Driver, error) {
 // dispatched once, durable ones are completed from state, mapped ones are applied.
 func (d *Driver) Run(ctx context.Context) (JobSummary, error) { return d.drive(ctx, true) }
 
-// Resume finishes an existing job from its pins: no window is dispatched fresh, durable
-// outputs are never regenerated, a window that was never dispatched stays a hole.
+// Resume finishes an existing job from its pins: never-started windows stay holes and
+// durable outputs are not regenerated. The eval opt-in may repeat a first transport-unknown.
 func (d *Driver) Resume(ctx context.Context) (JobSummary, error) { return d.drive(ctx, false) }
 
 func (d *Driver) job(ctx context.Context, run bool) (model.JobRecord, bool, error) {
@@ -145,6 +148,9 @@ func (d *Driver) drive(ctx context.Context, run bool) (JobSummary, error) {
 	sum := JobSummary{JobID: job.ID, Created: created, Refusals: map[model.ReasonCode]int{}}
 	if err != nil {
 		return sum, err
+	}
+	if d.c.RetryUnknownTransportOnce && (job.Budget.Mode != model.BudgetMetered || job.Budget.MaxCallsPerWork != 2) {
+		return sum, model.Reasoned(model.ErrInvalid, model.ReasonUnsupportedMode)
 	}
 	// One processing lease for the whole run, renewed continuously (also between windows) and
 	// shared by every window: the fence the Executor publishes under is this one.
@@ -351,9 +357,16 @@ func (d *Driver) window(ctx context.Context, jobID string, we model.WorkEpoch, r
 	}
 	durable := o.Class != model.OutcomeNone
 	switch o.Class {
-	case model.OutcomeNone, model.OutcomeInFlight, model.OutcomeSelected:
+	case model.OutcomeNone, model.OutcomeInFlight, model.OutcomeSelected, model.OutcomeUnknown:
 		var res RunResult
+		retried := false
 		switch {
+		case o.Class == model.OutcomeUnknown:
+			if !d.c.RetryUnknownTransportOnce {
+				return true, nil
+			}
+			res, err = d.ex.retryUnknownTransport(ctx, jobID, we)
+			retried = true
 		case o.Class == model.OutcomeNone && !run:
 			return false, nil // never dispatched, no live dispatch here: stays a hole
 		case o.Class == model.OutcomeNone:
@@ -362,45 +375,53 @@ func (d *Driver) window(ctx context.Context, jobID string, we model.WorkEpoch, r
 		default:
 			res, err = d.ex.Resume(ctx, jobID, we)
 		}
-		if res.Pending != nil {
-			// A measured result that is not yet accounted: finalize it (bounded, survives a
-			// cancelled ctx) before anything else; never regenerate, never release the reserve.
-			fres, ferr := d.ex.Finalize(ctx, *res.Pending)
-			switch {
-			case ferr != nil:
-				sum.Refusals[reasonOf(ferr, fres.Reason)]++
-				return durable, d.fold(ctx, we, reasonOf(ferr, fres.Reason), ctx.Err())
-			case fres.Pending != nil:
-				sum.Unconfirmed++
-				return true, d.fold(ctx, we, model.ReasonFinalizeUnconfirmed, ctx.Err())
+		for {
+			if res.Pending != nil {
+				// A measured result that is not yet accounted: finalize it (bounded, survives a
+				// cancelled ctx) before anything else; never regenerate, never release the reserve.
+				fres, ferr := d.ex.Finalize(ctx, *res.Pending)
+				switch {
+				case ferr != nil:
+					sum.Refusals[reasonOf(ferr, fres.Reason)]++
+					return durable, d.fold(ctx, we, reasonOf(ferr, fres.Reason), ctx.Err())
+				case fres.Pending != nil:
+					sum.Unconfirmed++
+					return true, d.fold(ctx, we, model.ReasonFinalizeUnconfirmed, ctx.Err())
+				}
+				if ctx.Err() != nil {
+					return true, ctx.Err()
+				}
+				res, err = fres, nil
+				if fres.Disposition != DispDone {
+					res, err = d.ex.Resume(ctx, jobID, we) // accounted: publish and map from durable state
+				}
 			}
-			if ctx.Err() != nil {
-				return true, ctx.Err()
-			}
-			res, err = fres, nil
-			if fres.Disposition != DispDone {
-				res, err = d.ex.Resume(ctx, jobID, we) // accounted: publish and map from durable state
-			}
-		}
-		if err != nil {
-			if ctx.Err() != nil || fatalForJob(err) {
-				return durable, err
-			}
-			r := reasonOf(err, res.Reason)
-			sum.Refusals[r]++
-			return durable, d.note(ctx, we, r)
-		}
-		if res.Disposition != DispDone {
-			r := res.Reason
-			if r == "" && res.Disposition == DispBusy {
-				r = model.ReasonClaimHeld
-			}
-			if r != "" {
+			if err != nil {
+				if ctx.Err() != nil || fatalForJob(err) {
+					return durable, err
+				}
+				r := reasonOf(err, res.Reason)
 				sum.Refusals[r]++
+				return durable, d.note(ctx, we, r)
 			}
-			return durable, d.note(ctx, we, r)
+			if res.Outcome.Class == model.OutcomeUnknown && d.c.RetryUnknownTransportOnce && !retried {
+				res, err = d.ex.retryUnknownTransport(ctx, jobID, we)
+				retried = true
+				continue
+			}
+			if res.Disposition != DispDone {
+				r := res.Reason
+				if r == "" && res.Disposition == DispBusy {
+					r = model.ReasonClaimHeld
+				}
+				if r != "" {
+					sum.Refusals[r]++
+				}
+				return durable, d.note(ctx, we, r)
+			}
+			o = res.Outcome
+			break
 		}
-		o = res.Outcome
 	}
 	switch o.Class {
 	case model.OutcomeMapped, model.OutcomePartial, model.OutcomeEmpty, model.OutcomeStale:

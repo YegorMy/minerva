@@ -434,6 +434,8 @@ func Run(ctx context.Context, b Backend, req Request) (Result, error) {
 		res.Status, res.Payload = StatusOK, payload
 	case c.Status == StatusFailed && c.ErrorCode.valid() && c.ErrorCode != CodeCancelled && c.ErrorCode != CodeUnknownOutcome:
 		res.Status, res.ErrorCode = StatusFailed, c.ErrorCode
+	case c.Status == StatusUnknown && c.ErrorCode == CodeTransport:
+		res.Status, res.ErrorCode = StatusUnknown, CodeTransport
 	case c.Status == StatusUnknown && (c.ErrorCode == CodeUnknownOutcome || c.ErrorCode == ""):
 		res.Status, res.ErrorCode = StatusUnknown, CodeUnknownOutcome
 	default:

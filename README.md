@@ -246,6 +246,20 @@ minerva extract resume --space s --job JOB_ID
 
 `extract.json` is `extract-config/1`: `version`, `runner_config`, `prompt_file`, `schema_file` (paths relative to the config), `segment_bytes`, `source_namespace`, `limits{max_input_bytes,max_output_bytes,max_output_tokens}`, `budget{mode,max_calls_per_work,max_unknown_attempts?}`, optional `time_zone`, `time_binding_sha256`, pinned version fields and a declared `freeze` object. A job's identity is the hash of the pinned content (`ExtractionConfig.ID`), not of the file. Metered budgets add `--price-table` (`price-table/1`: per runner profile `reported_usd` or `rates` in pico dollars per million tokens, where cache read/write tokens are subsets of input tokens, plus a fixed `reserve` valid for stated request limits) and `--max-usd`. `status` opens the store read-only (no lock, migration or lease recovery) and refuses a schema that needs migrating. Output is one JSON report on stdout; exit 0 ok, 1 failure, 2 refused before admission, 3 report written with holes. `--concurrency` above 1, `--retry`, `--retry-stale` and `--enable-replacement` are not supported yet.
 
+The eval Go driver can opt into `morpheus.DriverConfig.RetryUnknownTransportOnce`
+with a metered job whose pinned `Budget.MaxCallsPerWork` is exactly 2. It repeats
+only a first `unknown/transport`, using the same captured bytes, guard and runner
+fingerprint and a new attempt ID. Deadlines, cancellation, expired leases, failed
+calls and refusals are not repeated. A second unknown remains a hole; restart
+cannot create a third attempt. This option is not enabled by the extraction CLI,
+the LME dev runner or agent follow-up.
+
+The first unknown reserve stays held and counts against the cap while the retry
+needs its own reserve. Known retry cost is settled separately; held reserve is
+conservative consumed budget, not a confirmed provider bill. The report records
+admitted retries as `counts.transport_retries` when nonzero, and remaining unknown windows under
+`counts.by_class.unknown`. Reports without retries retain their existing encoding.
+
 ## Reranker adapter (oMLX)
 
 `rerank/omlx` implements `rerank.Reranker` for a local oMLX server (audited: 0.7.2) serving `BAAI/bge-reranker-v2-m3` over `POST {base_url}/rerank`; `rerank/config` reads a strict settings file (see `testdata/rerank/bge-reranker-omlx.example.json`; non-loopback endpoints need `AllowHosted`, checked before any environment lookup). The server silently truncates each (query, document) pair at `min(max_length, tokenizer_limit)` tokens, so the adapter always sends `max_length = max_pair_tokens`, accepts a request group only when `usage.total_tokens` is a valid integer strictly below it (then no pair was truncated), splits a failing group in halves, and rejects a single pair at or above the limit with an error naming only its index. Missing or invalid usage is an error ("cannot verify truncation"). There are no hidden retries and no redirects (at most 2N-1 requests for N documents; the initial grouping policy `bytes-greedy/1` is pinned in the profile's adapter version); scores come back in input order, each in [0,1]. `Usage.Calls` counts every HTTP attempt including discarded split groups; `TotalTokens` is the sum of valid reported totals and nil when any attempt failed or lacked a count. The proof is valid only for an audited combination: New accepts only the XLM-R `tokenizer.json` revision of bge-reranker-v2-m3 with framing `xlmr-pair/1`, tokenizer limit 8192 and `;omlx:0.7.2` in `model_revision` (anything else is rejected as unsupported; a smaller `max_pair_tokens` is allowed), and the response must name the requested model. Query and document byte caps are fixed (4096 and 8192) and recorded in the adapter version. Tests use `httptest` with a simulated server only; real-server behaviour is untested here.

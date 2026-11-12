@@ -8,6 +8,7 @@ import (
 
 	"aluna/minerva/model"
 	"aluna/minerva/report"
+	"aluna/minerva/runner"
 )
 
 // ReadJobSnapshot reads everything `extract status` reports in ONE authorized read transaction:
@@ -53,6 +54,13 @@ func (s *ReadStore) ReadJobSnapshot(ctx context.Context, auth model.Auth, jobID 
 			withWork[w.Conversation] = true
 			we := model.WorkEpoch{WorkKey: k, Epoch: w.CurrentEpoch}
 			ws := report.WindowSnapshot{Work: w.record()}
+			atts, err := attemptsOf(ctx, tx, k, we.Epoch)
+			if err != nil {
+				return err
+			}
+			if len(atts) >= 2 && atts[0].JobID == jobID && atts[1].JobID == jobID && atts[0].N == 1 && atts[1].N == 2 && atts[0].Status == "unknown" && atts[0].ErrorCode == string(runner.CodeTransport) {
+				ws.TransportRetries = 1
+			}
 			if ws.Outcome, err = st.outcomeTx(ctx, tx, auth, we); err != nil {
 				return err
 			}

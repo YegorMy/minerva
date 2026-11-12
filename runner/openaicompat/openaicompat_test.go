@@ -343,7 +343,7 @@ func TestTransportFailureAfterWriteIsUnknown(t *testing.T) {
 	}))
 	defer s.Close()
 	res := run(t, newBackend(t, s.URL, nil), req())
-	if res.Status != runner.StatusUnknown || res.ErrorCode != runner.CodeUnknownOutcome || res.Usage.ProviderRequests != nil || res.Usage.AdapterAttempts != 1 {
+	if res.Status != runner.StatusUnknown || res.ErrorCode != runner.CodeTransport || res.Usage.ProviderRequests != nil || res.Usage.AdapterAttempts != 1 {
 		t.Fatalf("%+v", res)
 	}
 }
@@ -356,8 +356,26 @@ func TestBodyReadFailureIsUnknown(t *testing.T) {
 	}))
 	defer s.Close()
 	res := run(t, newBackend(t, s.URL, nil), req())
-	if res.Status != runner.StatusUnknown || res.Diagnostics.HTTPStatus != 200 {
+	if res.Status != runner.StatusUnknown || res.ErrorCode != runner.CodeTransport || res.Diagnostics.HTTPStatus != 200 {
 		t.Fatalf("%+v", res)
+	}
+}
+
+func TestHTTPClientTimeoutIsNotTransportRetryable(t *testing.T) {
+	release := make(chan struct{})
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+	}))
+	defer s.Close()
+	defer close(release)
+	transport := &http.Transport{ResponseHeaderTimeout: 10 * time.Millisecond}
+	defer transport.CloseIdleConnections()
+	b := newBackend(t, s.URL, func(c *openaicompat.Config) {
+		c.HTTPClient = &http.Client{Transport: transport}
+	})
+	res := run(t, b, req())
+	if res.Status != runner.StatusUnknown || res.ErrorCode != runner.CodeUnknownOutcome {
+		t.Fatalf("timeout became transport-retryable: %+v", res)
 	}
 }
 
