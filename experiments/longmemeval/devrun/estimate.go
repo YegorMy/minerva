@@ -17,6 +17,9 @@ type StageEstimate struct {
 }
 
 type Estimate struct {
+	ParentPlanID                                                 string `json:",omitempty"`
+	InheritedLMEUSD                                              string `json:",omitempty"`
+	InheritedJudgeUSD                                            string `json:",omitempty"`
 	PlanID                                                       string `json:"plan_id"`
 	Cases, ContextBytes                                          int
 	Assumptions                                                  string                   `json:"assumptions"`
@@ -47,6 +50,9 @@ func (p *Plan) judgeLimits() runner.Limits {
 // Estimate uses no-model wire counts and explicit token heuristics, not measured usage.
 // Reserves use the price tables' actual admission bounds, including Anthropic's hard bound.
 func (p *Plan) Estimate() (Estimate, error) {
+	if p.parent != nil {
+		return p.estimateFollowup()
+	}
 	e := Estimate{PlanID: string(p.ID), Cases: len(p.cases), ContextBytes: ContextBytes, Stages: map[string]StageEstimate{}, Assumptions: "heuristic, not a measured sample: 4 UTF-8 bytes/token; no cache discount; output tokens P2=2000, answer=512, judge=256; static=1 attempt; judge reserve includes 3 protocol attempts; eval agents each up to 6 decisions (14 answer calls/case total); excludes dev spend and local index compute", EvalCases: p.Config.EvalN, EvalCells: 4, EvalAnswerCallsPerCase: 14}
 	lmeSpent, err := rundb.CommittedPico(p.Config.LMELedger)
 	if err != nil {

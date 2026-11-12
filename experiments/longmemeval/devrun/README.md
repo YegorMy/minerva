@@ -87,4 +87,39 @@ correct while retaining the full planned denominator and separate reason counts.
 `TokensPerCorrect` includes all reported answer attempts (input plus output,
 including reasoning counted in output); it is null at zero correct or missing
 usage. P2 and judge money are reported separately. This is Haiku-judged LME,
-**not an official LongMemEval score**. Agent arms remain a separate slice.
+**not an official LongMemEval score**.
+
+After the base run completes, estimate an agent-only follow-up with the same
+`dev --config m4b-agents.json --dry-run` command and this thin config:
+
+```json
+{
+  "ParentConfig": "m4b-dev.json",
+  "RunDir": "agent-followup",
+  "LMERemainingUSD": "60",
+  "AgentRawMaxUSD": "2",
+  "AgentDrillMaxUSD": "2",
+  "JudgeMaxUSD": "5"
+}
+```
+
+These caps are an example; execution with `--allow-hosted` needs a separate owner
+GO. The completed parent `PLAN.sha256` and `REPORT.json` must match its config.
+The new plan pins their identity, agent schema/policy and limits. Benchmark,
+profiles, prices, source pins and ledger paths come from the parent. Ready indexes
+are checked against its answer journal before any paid work; no stores, blobs or
+ledgers are copied, and indexes are not rebuilt. P2 holes remain the same.
+
+Only the two new cells and their judgments run. Each cell has a new scope and USD
+cap in the shared `lme-openai` ledger; already committed parent costs remain there.
+Each case gets 6 model decisions including final, one technical transport retry
+per decision, 16384 bytes per result and 49152 delivered bytes total. Both cells
+start with a bounded retrieval of the question (raw search / belief recall);
+bootstrap and repeat deliveries count toward the total. Cases run sequentially.
+Unknown attempts keep their reserves and are not resent.
+
+The new directory holds its own plan, journal and four-cell report. Old static
+scores/tokens and P2 costs are inherited unchanged; old and new judge costs are
+summed once. The parent report is unchanged. Follow-up estimates show inherited
+costs separately and use measured parent static token means as an explicit proxy
+for six decisions per agent cell; growing agent histories are not yet measured.

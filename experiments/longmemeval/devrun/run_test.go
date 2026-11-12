@@ -99,7 +99,9 @@ type fakeModel struct {
 	t                  *testing.T
 	profile            runner.Profile
 	calls, p2, answers int
+	agents             int
 	unknown            bool
+	unknownP2          bool
 	duplicateJudgeOnce bool
 }
 
@@ -113,6 +115,10 @@ func (b *fakeModel) Generate(_ context.Context, r runner.Request) runner.Complet
 	var payload []byte
 	if bytes.Contains(r.Schema, []byte("schema_version")) {
 		b.p2++
+		if b.unknownP2 {
+			b.unknownP2 = false
+			return runner.Completion{Status: runner.StatusUnknown, ErrorCode: runner.CodeUnknownOutcome}
+		}
 		var wire model.WireConversation
 		if err := json.Unmarshal([]byte(r.Input), &wire); err != nil || len(wire.Events) == 0 {
 			b.t.Fatal("invalid extraction input")
@@ -128,6 +134,16 @@ func (b *fakeModel) Generate(_ context.Context, r runner.Request) runner.Complet
 		if b.duplicateJudgeOnce {
 			payload = []byte(`{"verdict":"no","verdict":"yes"}`)
 			b.duplicateJudgeOnce = false
+		}
+	} else if bytes.Contains(r.Schema, []byte(`"action"`)) {
+		b.agents++
+		if b.unknown {
+			b.unknown = false
+			return runner.Completion{Status: runner.StatusUnknown, ErrorCode: runner.CodeUnknownOutcome}
+		}
+		payload = []byte(`{"action":"final","query":"","handle":"","answer":"blue tea","abstained":false,"citations":["h1"]}`)
+		if !bytes.Contains([]byte(r.Input), []byte("[h1]")) {
+			payload = []byte(`{"action":"search_evidence","query":"blue tea","handle":"","answer":"","abstained":false,"citations":[]}`)
 		}
 	} else {
 		b.answers++

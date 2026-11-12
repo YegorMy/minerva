@@ -37,6 +37,9 @@ type Config struct {
 	Seed                                                       string
 	N, EvalN                                                   int
 	P2Concurrency                                              int
+	ParentConfig                                               string `json:",omitempty"`
+	AgentRawMaxUSD                                             string `json:",omitempty"`
+	AgentDrillMaxUSD                                           string `json:",omitempty"`
 }
 
 type Exposure struct {
@@ -65,6 +68,9 @@ type Plan struct {
 	p2Cap, rawCap, hybridCap, judgeCap int64
 	lmeTotal                           int64
 	pins                               map[string]string
+	parent                             *Plan
+	inherited                          Report
+	agentRawCap, agentDrillCap         int64
 }
 
 func readJSON(path string, dst any) ([]byte, error) {
@@ -80,10 +86,18 @@ func readJSON(path string, dst any) ([]byte, error) {
 
 // Load reads inputs only. It never opens a database, reads credentials or calls a service.
 func Load(path string) (*Plan, error) {
-	p := &Plan{pins: map[string]string{}}
-	if _, err := readJSON(path, &p.Config); err != nil {
+	var c Config
+	if _, err := readJSON(path, &c); err != nil {
 		return nil, err
 	}
+	if c.ParentConfig != "" {
+		return loadFollowup(path, c)
+	}
+	return loadBase(path, c)
+}
+
+func loadBase(path string, cfg Config) (*Plan, error) {
+	p := &Plan{Config: cfg, pins: map[string]string{}}
 	c := &p.Config
 	for _, s := range []*string{&c.BenchmarkRoot, &c.ExposureFile, &c.RunDir, &c.LunaProfile, &c.LunaPriceTable, &c.JudgeProfile, &c.JudgePriceTable, &c.EmbedProfile, &c.RerankProfile, &c.PromptFile, &c.LMELedger, &c.AnthropicLedger} {
 		if *s == "" {
