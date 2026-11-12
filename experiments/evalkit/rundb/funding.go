@@ -11,11 +11,14 @@ const (
 	FundingG3OpenAI  = "g3-openai"
 	FundingAnthropic = "anthropic"
 	FundingLMEOpenAI = "lme-openai"
+	FundingBigMemory = "big-memory"
 
 	// G3TotalCapPico is the default G3 aggregate budget ($40).
 	G3TotalCapPico = 40_000_000_000_000
 	// AnthropicTotalCapPico is the separate Anthropic API credit ($100).
 	AnthropicTotalCapPico = 100_000_000_000_000
+	// BigMemoryTotalCapPico is the separate OpenAI big-memory import budget ($100).
+	BigMemoryTotalCapPico = 100_000_000_000_000
 )
 
 // ErrFundingMismatch: a ledger path, total or source differs from the funding recorded in the
@@ -42,7 +45,9 @@ type ResolvedFunding struct {
 func (r ResolvedFunding) IsAnthropic() bool { return r.Source == FundingAnthropic }
 
 // IsLedgerBound distinguishes explicit ledger identities from legacy G3 funding.
-func (r ResolvedFunding) IsLedgerBound() bool { return r.IsAnthropic() || r.Source == FundingLMEOpenAI }
+func (r ResolvedFunding) IsLedgerBound() bool {
+	return r.IsAnthropic() || r.Source == FundingLMEOpenAI || r.Source == FundingBigMemory
+}
 
 // Resolve normalises f once. "" and g3-openai are the legacy source (path as given, total
 // defaults to $40); ledger-bound sources need an absolute clean path. Anthropic has a
@@ -58,9 +63,15 @@ func (f Funding) Resolve() (ResolvedFunding, error) {
 			total = G3TotalCapPico
 		}
 		return ResolvedFunding{Source: FundingG3OpenAI, LedgerPath: f.LedgerPath, TotalCapPico: total}, nil
-	case FundingAnthropic, FundingLMEOpenAI:
+	case FundingAnthropic, FundingLMEOpenAI, FundingBigMemory:
 		if f.LedgerPath == "" || !filepath.IsAbs(f.LedgerPath) || filepath.Clean(f.LedgerPath) != f.LedgerPath {
 			return ResolvedFunding{}, errors.New("rundb: the funding ledger path must be absolute and clean")
+		}
+		if f.Source == FundingBigMemory {
+			if f.TotalCapPico != BigMemoryTotalCapPico {
+				return ResolvedFunding{}, ErrFundingMismatch
+			}
+			return ResolvedFunding{Source: f.Source, LedgerPath: f.LedgerPath, TotalCapPico: f.TotalCapPico}, nil
 		}
 		if f.Source == FundingLMEOpenAI {
 			if f.TotalCapPico <= 0 || f.TotalCapPico > AnthropicTotalCapPico {
@@ -107,7 +118,7 @@ func Attribute(stages []StageExposure) (Attribution, error) {
 		if src == "" {
 			src = FundingG3OpenAI
 		}
-		if src != FundingG3OpenAI && src != FundingAnthropic && src != FundingLMEOpenAI {
+		if src != FundingG3OpenAI && src != FundingAnthropic && src != FundingLMEOpenAI && src != FundingBigMemory {
 			return Attribution{}, errors.New("rundb: unknown funding source")
 		}
 		e := at.ByFunding[src]

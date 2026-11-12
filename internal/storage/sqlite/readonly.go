@@ -124,6 +124,11 @@ func openReadOnly(ctx context.Context, root string, blobs app.BlobStore, immutab
 	return s, nil
 }
 
+// SpaceLedgerTotals is Store.SpaceLedgerTotals over the read-only connection.
+func (s *ReadStore) SpaceLedgerTotals(ctx context.Context, auth model.Auth, space string) (model.LedgerTotals, error) {
+	return s.st.SpaceLedgerTotals(ctx, auth, space)
+}
+
 // SchemaVersion is the user_version seen at open.
 func (s *ReadStore) SchemaVersion() int { return s.version }
 
