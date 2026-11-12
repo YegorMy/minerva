@@ -444,12 +444,18 @@ func (b *BatchRun) Collect(ctx context.Context) (BatchSummary, error) {
 	if s.Remote == nil || !s.Remote.Terminal() {
 		return p.summary(s), model.ErrConflict
 	}
+	validationFailed := s.Remote.Status == "failed" && s.Remote.Counts.Completed == 0 && s.Remote.OutputFileID == ""
 	rows := map[string][]byte{}
 	known := map[string]bool{}
 	for _, v := range p.Entries {
 		known[v.Request.AttemptID] = true
 	}
 	for _, file := range []struct{ id, name string }{{s.Remote.OutputFileID, "output.jsonl"}, {s.Remote.ErrorFileID, "errors.jsonl"}} {
+		// A failed validation batch never began generation. Its optional error
+		// file is diagnostic, not evidence of an executed request or its cost.
+		if validationFailed {
+			continue
+		}
 		if file.id == "" {
 			continue
 		}
@@ -542,7 +548,7 @@ func (b *BatchRun) Collect(ctx context.Context) (BatchSummary, error) {
 				if err != nil {
 					return sum, err
 				}
-			} else if s.Remote.Status == "failed" && s.Remote.Counts.Completed == 0 && s.Remote.OutputFileID == "" && len(rows) == 0 {
+			} else if validationFailed {
 				// The provider's failed batch status means input validation failed,
 				// before any generation. This is not a partial/expired result.
 				zero := int64(0)

@@ -234,6 +234,9 @@ func TestBatchValidationFailureSettlesUnexecutedAtZero(t *testing.T) {
 	// Synthetic terminal metadata from the provider: validation failed, no outputs.
 	state.Admitted, state.SubmitIntent, state.InputFileID = true, true, "file_validation"
 	state.Remote = &openaicompat.Batch{ID: "batch_validation", InputFileID: state.InputFileID, Endpoint: openaicompat.BatchEndpoint, Status: "failed", Metadata: map[string]string{"minerva_plan": p.ID}}
+	// Validation may attach a diagnostic error file; it is not a result file.
+	// No network is available here, so collection must rely on the failed status.
+	state.Remote.ErrorFileID = "file_validation_diagnostics"
 	if err = b.save(state); err != nil {
 		t.Fatal(err)
 	}
