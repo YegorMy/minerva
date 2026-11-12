@@ -73,23 +73,23 @@ type Part struct {
 }
 
 type Event struct {
-	ID             string          `json:"id"`
-	ConversationID string          `json:"conversation_id"`
-	ExternalID     string          `json:"external_id"`
-	ParentID       string          `json:"parent_id,omitempty"`
-	Revision       int64           `json:"revision"`
-	Ordinal        int64           `json:"ordinal"`
-	Role           string          `json:"role"`
-	Kind           string          `json:"kind"`
-	OccurredAt     *time.Time      `json:"occurred_at,omitempty"`
+	ID             string     `json:"id"`
+	ConversationID string     `json:"conversation_id"`
+	ExternalID     string     `json:"external_id"`
+	ParentID       string     `json:"parent_id,omitempty"`
+	Revision       int64      `json:"revision"`
+	Ordinal        int64      `json:"ordinal"`
+	Role           string     `json:"role"`
+	Kind           string     `json:"kind"`
+	OccurredAt     *time.Time `json:"occurred_at,omitempty"`
 	// SourceTime is the honest time the source states for the event, with precision and origin.
 	// An instant SourceTime equals OccurredAt; a day SourceTime leaves OccurredAt nil.
-	SourceTime *SourceTime `json:"source_time,omitempty"`
-	RecordedAt     time.Time       `json:"recorded_at"`
-	Parts          []Part          `json:"parts"`
-	Raw            json.RawMessage `json:"raw,omitempty"`
-	ArtifactID     string          `json:"artifact_id"`
-	Locator        string          `json:"locator"`
+	SourceTime *SourceTime     `json:"source_time,omitempty"`
+	RecordedAt time.Time       `json:"recorded_at"`
+	Parts      []Part          `json:"parts"`
+	Raw        json.RawMessage `json:"raw,omitempty"`
+	ArtifactID string          `json:"artifact_id"`
+	Locator    string          `json:"locator"`
 }
 
 type SourceRef struct {

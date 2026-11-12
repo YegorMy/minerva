@@ -355,7 +355,7 @@ type ManifestEvent struct {
 	// SourceTime carries precision and source of the event time (time-policy/2). Nil for events
 	// without one; an instant one equals OccurredAt, a day one leaves OccurredAt nil.
 	SourceTime *SourceTime `json:"source_time,omitempty"`
-	Ordinal       int64      `json:"ordinal"`
+	Ordinal    int64       `json:"ordinal"`
 	// Speaker is the author name of the source message, if any. It is wire metadata taken from the
 	// source revision (so covered by the revision) and stays out of SourceDigest.
 	Speaker *string `json:"-"`
@@ -373,17 +373,17 @@ type ManifestPart struct {
 
 // WindowSlice is one wire event of a window: a whole part or a rune-aligned slice of it.
 type WindowSlice struct {
-	Alias         string     `json:"alias"`
-	EventID       string     `json:"event_id"`
-	Role          string     `json:"role"`
-	EventRevision int64      `json:"event_revision"`
-	PartIndex     int        `json:"part_index"`
-	Start         int        `json:"start"` // bytes of Part.Text
-	End           int        `json:"end"`
-	Sliced        bool       `json:"sliced"`
-	PartSHA256    string     `json:"part_sha256"`
-	OccurredAt    *time.Time `json:"occurred_at"`
-	Zone          string     `json:"zone"` // IANA from ManifestEvent.Zone; not part of WindowKey
+	Alias         string      `json:"alias"`
+	EventID       string      `json:"event_id"`
+	Role          string      `json:"role"`
+	EventRevision int64       `json:"event_revision"`
+	PartIndex     int         `json:"part_index"`
+	Start         int         `json:"start"` // bytes of Part.Text
+	End           int         `json:"end"`
+	Sliced        bool        `json:"sliced"`
+	PartSHA256    string      `json:"part_sha256"`
+	OccurredAt    *time.Time  `json:"occurred_at"`
+	Zone          string      `json:"zone"`                  // IANA from ManifestEvent.Zone; not part of WindowKey
 	SourceTime    *SourceTime `json:"source_time,omitempty"` // from ManifestEvent; a day one has nil OccurredAt
 }
 

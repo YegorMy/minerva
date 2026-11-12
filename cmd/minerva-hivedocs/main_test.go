@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -24,6 +26,16 @@ func write(t *testing.T, p, s string) {
 	if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func shaOf(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
 }
 
 // fixture builds a synthetic project with a .hive-workspace; all text is marked synthetic.
@@ -56,7 +68,15 @@ func TestSelectionSectionsDatesDryRun(t *testing.T) {
 	stamp := time.Now().UTC().Format(time.RFC3339Nano) // real time of writing, synthetic marker is in the fixture text
 	idx := filepath.Join(t.TempDir(), "idx.json")
 	prd := filepath.Join(ws, "features/FEAT-1/PRD.md")
-	b, _ := json.Marshal(map[string]writeEntry{prd: {FirstWrite: stamp, Session: "synthetic-session"}})
+	review := filepath.Join(ws, "STATE.md")
+	ticketMd := filepath.Join(ws, "tickets/TICKET-aaaa1111/TICKET.md")
+	// PRD: a Write wrote exactly these bytes. STATE and TICKET: write events exist, but none wrote
+	// the current bytes (their first_write is a hint, never the event time).
+	b, _ := json.Marshal(map[string]writeEntry{
+		prd:      {FirstWrite: "2020-01-01T00:00:00Z", Session: "synthetic-session", WriteSHAs: map[string]string{shaOf(t, prd): stamp}},
+		review:   {FirstWrite: stamp, LastWrite: stamp, Session: "synthetic-session", WriteSHAs: map[string]string{strings.Repeat("0", 64): stamp}},
+		ticketMd: {FirstWrite: stamp, Session: "synthetic-session"},
+	})
 	write(t, idx, string(b))
 
 	var out, errOut bytes.Buffer
@@ -80,14 +100,17 @@ func TestSelectionSectionsDatesDryRun(t *testing.T) {
 			t.Fatalf("skipped[%s]=%d want %d (%v)", reason, sum.Skipped[reason], n, sum.Skipped)
 		}
 	}
-	if got := sum.Total.DateSources; got["write_index"] != 1 || got["frontmatter_created"] != 1 || got["file_mtime"] != 3 {
+	if got := sum.Total.DateSources; got["write_event_exact"] != 1 || got["frontmatter_day"] != 1 || got["none"] != 3 {
 		t.Fatalf("date sources: %v", got)
+	}
+	if sum.Total.WriteEventsUnmatched != 2 {
+		t.Fatalf("write events unmatched: %d", sum.Total.WriteEventsUnmatched)
 	}
 	if strings.Contains(out.String(), "body synthetic") {
 		t.Fatal("dry-run output must not contain document text")
 	}
 
-	docs, _, err := collect([]string{ws}, map[string]writeEntry{prd: {FirstWrite: stamp}})
+	docs, _, err := collect([]string{ws}, map[string]writeEntry{prd: {FirstWrite: stamp}}) // first_write alone proves nothing
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,8 +131,13 @@ func TestSelectionSectionsDatesDryRun(t *testing.T) {
 	if strings.Join(heads, "|") != "|Synthetic ticket|Synthetic ticket > Goal|Synthetic ticket > Notes" || rebuilt != string(text) {
 		t.Fatalf("sections %q tile=%v", heads, rebuilt == string(text))
 	}
-	if ticket.DateSource != "frontmatter_created" || ticket.Day != "2026-11-12" || ticket.Occurred != nil {
+	if ticket.DateSource != "frontmatter_day" || ticket.Day != "2026-11-12" || ticket.Occurred != nil {
 		t.Fatalf("ticket date: %+v", ticket)
+	}
+	for _, d := range docs {
+		if strings.HasSuffix(d.Rel, "PRD.md") && (d.DateSource != "none" || d.Occurred != nil) {
+			t.Fatalf("a first_write without a matching content sha must not date the document: %+v", d)
+		}
 	}
 	_ = proj
 }
@@ -119,7 +147,9 @@ func TestImportIdempotentAndMetadata(t *testing.T) {
 	stamp := time.Now().UTC().Truncate(time.Millisecond)
 	prd := filepath.Join(ws, "features/FEAT-1/PRD.md")
 	idx := filepath.Join(t.TempDir(), "idx.json")
-	b, _ := json.Marshal(map[string]writeEntry{prd: {FirstWrite: stamp.Format(time.RFC3339Nano), Session: "synthetic-session"}})
+	early := stamp.Add(-time.Hour)
+	b, _ := json.Marshal(map[string]writeEntry{prd: {FirstWrite: early.Format(time.RFC3339Nano), LastWrite: stamp.Format(time.RFC3339Nano), Session: "synthetic-session",
+		WriteSHAs: map[string]string{shaOf(t, prd): stamp.Format(time.RFC3339Nano)}}})
 	write(t, idx, string(b))
 	data := filepath.Join(t.TempDir(), "store")
 
@@ -168,13 +198,26 @@ func TestImportIdempotentAndMetadata(t *testing.T) {
 	if ev.Kind != "document" || ev.Role != "other" || ev.OccurredAt == nil || !ev.OccurredAt.Equal(stamp) || ev.Parts[0].Text != "preamble synthetic\n" {
 		t.Fatalf("event: %+v", ev)
 	}
+	if st := ev.SourceTime; st == nil || st.Precision != "instant" || st.Source != "write_event" || model.CheckEventTime(ev.OccurredAt, st) != nil {
+		t.Fatalf("write_event source time: %+v", st)
+	}
+	var praw eventRaw
+	if json.Unmarshal(ev.Raw, &praw) != nil || praw.DateSource != "write_event_exact" || praw.HintFirstWrite == "" || praw.HintFileMtime == "" {
+		t.Fatalf("prd raw: %+v", praw)
+	}
+	// every section shares the document source time
+	ev2, err := repo.OpenEvent(ctx, owner, model.SourceRef{EventID: app.EventID("sp", "hivedocs", "hivedocs", prd, "s0001"), Revision: 1})
+	if err != nil || ev2.SourceTime == nil || *ev2.SourceTime != *ev.SourceTime || !ev2.OccurredAt.Equal(stamp) {
+		t.Fatalf("section 2: %+v %v", ev2, err)
+	}
 	ticket := filepath.Join(ws, "tickets/TICKET-aaaa1111/TICKET.md")
 	ev, err = repo.OpenEvent(ctx, owner, model.SourceRef{EventID: app.EventID("sp", "hivedocs", "hivedocs", ticket, "s0000"), Revision: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var raw eventRaw
-	if json.Unmarshal(ev.Raw, &raw) != nil || ev.OccurredAt != nil || raw.DateSource != "frontmatter_created" || raw.DatePrec != "day" ||
+	if json.Unmarshal(ev.Raw, &raw) != nil || ev.OccurredAt != nil || raw.DateSource != "frontmatter_day" || raw.DatePrec != "day" ||
+		ev.SourceTime == nil || *ev.SourceTime != (model.SourceTime{At: "2026-11-12", Precision: "day", Source: "frontmatter_created"}) ||
 		raw.Date != "2026-11-12" || raw.Frontmatter["status"] != "open" || !strings.HasPrefix(ev.Parts[0].Text, "---\nid:") {
 		t.Fatalf("ticket event: %+v raw=%+v", ev, raw)
 	}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"aluna/minerva/model"
 	"aluna/minerva/source"
@@ -58,19 +59,24 @@ func (a *hiveAdapter) Open(ctx context.Context, s source.Snapshot, cp source.Che
 }
 
 type eventRaw struct {
-	Path        string            `json:"path"`
-	Root        string            `json:"root"`
-	Rel         string            `json:"rel"`
-	Class       string            `json:"class"`
-	Heading     string            `json:"heading_path"`
-	ByteStart   int               `json:"byte_start"`
-	ByteEnd     int               `json:"byte_end"`
-	DateSource  string            `json:"date_source"`
-	DatePrec    string            `json:"date_precision,omitempty"`
-	Date        string            `json:"date,omitempty"`
-	Mtime       string            `json:"file_mtime,omitempty"`
-	Session     string            `json:"session,omitempty"`
-	Frontmatter map[string]string `json:"frontmatter,omitempty"`
+	Path       string `json:"path"`
+	Root       string `json:"root"`
+	Rel        string `json:"rel"`
+	Class      string `json:"class"`
+	Heading    string `json:"heading_path"`
+	ByteStart  int    `json:"byte_start"`
+	ByteEnd    int    `json:"byte_end"`
+	DateSource string `json:"date_source"`
+	DatePrec   string `json:"date_precision,omitempty"`
+	Date       string `json:"date,omitempty"`
+	// Hints: signed metadata, never the event time. The write-index first/last write cover any
+	// write-like event (Edit, patch too); the mtime does not prove when the bytes were authored.
+	HintFirstWrite string            `json:"hint_first_write,omitempty"`
+	HintLastWrite  string            `json:"hint_last_write,omitempty"`
+	HintFileMtime  string            `json:"hint_file_mtime,omitempty"`
+	WriteUnmatched bool              `json:"write_events_unmatched,omitempty"`
+	Session        string            `json:"session,omitempty"`
+	Frontmatter    map[string]string `json:"frontmatter,omitempty"`
 }
 
 func docRecords(d *docInfo, file, text string) []source.Record {
@@ -93,12 +99,18 @@ func docRecords(d *docInfo, file, text string) []source.Record {
 			meta[k] = v
 		}
 	}
-	base := eventRaw{Path: d.Abs, Root: d.Root, Rel: d.Rel, Class: d.Class, DateSource: d.DateSource, Session: d.Session, Frontmatter: meta}
+	base := eventRaw{Path: d.Abs, Root: d.Root, Rel: d.Rel, Class: d.Class, DateSource: d.DateSource, Session: d.Session, Frontmatter: meta,
+		HintFirstWrite: d.HintFirstWrite, HintLastWrite: d.HintLastWrite, WriteUnmatched: d.WriteUnmatched,
+		HintFileMtime: d.Mtime.Format("2006-01-02T15:04:05.000000000Z")}
+	// All sections are slices of the same bytes, so they share the document's source time.
+	var st *model.SourceTime
 	switch d.DateSource {
-	case "frontmatter_created":
-		base.DatePrec, base.Date = "day", d.Day
-	case "file_mtime":
-		base.Mtime = d.Mtime.Format("2006-01-02T15:04:05.000000000Z")
+	case "write_event_exact":
+		base.DatePrec, base.Date = model.SourceTimeInstant, d.Occurred.Format(time.RFC3339Nano)
+		st = model.InstantSourceTime(*d.Occurred, "write_event")
+	case "frontmatter_day":
+		base.DatePrec, base.Date = model.SourceTimeDay, d.Day
+		st = &model.SourceTime{At: d.Day, Precision: model.SourceTimeDay, Source: "frontmatter_created"}
 	}
 	for i, sec := range sections(text, strings.HasSuffix(strings.ToLower(d.Rel), ".md")) {
 		raw := base
@@ -106,7 +118,7 @@ func docRecords(d *docInfo, file, text string) []source.Record {
 		rb, _ := json.Marshal(raw)
 		recs = append(recs, source.Record{File: file, Locator: fmt.Sprintf("%d-%d:%s", sec.start, sec.end, sec.path), Event: &source.Event{
 			Key: fmt.Sprintf("s%04d", i), ConversationKey: d.Abs, Ordinal: int64(i), Role: "other", Kind: "document",
-			OccurredAt: d.Occurred, Parts: []model.Part{{Kind: "text", Text: text[sec.start:sec.end]}}, Raw: rb,
+			OccurredAt: d.Occurred, SourceTime: st, Parts: []model.Part{{Kind: "text", Text: text[sec.start:sec.end]}}, Raw: rb,
 		}})
 	}
 	return recs

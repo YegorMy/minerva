@@ -48,9 +48,14 @@ var dayRe = regexp.MustCompile(`^\s*["']?(\d{4}-\d{2}-\d{2})`)
 var ticketFields = []string{"id", "title", "status", "priority", "ticket_type", "created", "updated", "depends_on",
 	"parent_ticket", "feature_id", "assigned_project"}
 
+// writeEntry is one path of the write index (see write_index.py). FirstWrite/LastWrite cover every
+// write-like event and are hints only; WriteSHAs maps the sha256 of a full-content Write to its
+// latest timestamp and is the only part that can prove when the current bytes were written.
 type writeEntry struct {
-	FirstWrite string `json:"first_write"`
-	Session    string `json:"session"`
+	FirstWrite string            `json:"first_write"`
+	LastWrite  string            `json:"last_write,omitempty"`
+	Session    string            `json:"session"`
+	WriteSHAs  map[string]string `json:"write_shas,omitempty"`
 }
 
 type docInfo struct {
@@ -58,10 +63,13 @@ type docInfo struct {
 	Size                       int64
 	Mtime                      time.Time
 	FM                         map[string]string
-	DateSource                 string // write_index | frontmatter_created | file_mtime
-	Day                        string // frontmatter_created: YYYY-MM-DD
+	DateSource                 string // write_event_exact | frontmatter_day | none
+	Day                        string // frontmatter_day: YYYY-MM-DD
 	Occurred                   *time.Time
 	Session                    string
+	// Hints, never a source time: write-index first/last write of any kind (the file mtime is Mtime).
+	HintFirstWrite, HintLastWrite string
+	WriteUnmatched                bool // write events exist for the path but none wrote the current bytes
 }
 
 type counts struct {
@@ -73,6 +81,8 @@ type rootStats struct {
 	counts
 	ByClass     map[string]*counts `json:"by_class"`
 	DateSources map[string]int     `json:"date_sources"`
+	// WriteEventsUnmatched counts docs that have write events, none of which wrote the current bytes.
+	WriteEventsUnmatched int `json:"write_events_unmatched"`
 }
 
 type summary struct {
@@ -98,6 +108,9 @@ func (r *rootStats) add(d *docInfo) {
 	c.Files++
 	c.Bytes += d.Size
 	r.DateSources[d.DateSource]++
+	if d.WriteUnmatched {
+		r.WriteEventsUnmatched++
+	}
 }
 
 func readRoots(path string) ([]string, error) {
@@ -304,25 +317,33 @@ func collect(roots []string, idx map[string]writeEntry) ([]*docInfo, *summary, e
 	return docs, sum, nil
 }
 
-// assignDate decides the true "as written" date. The model has no event-time
-// precision field, so a frontmatter day is never put into OccurredAt: it stays
-// in raw metadata (date_source=frontmatter_created, precision=day). File mtime is
-// recorded as metadata only. Nothing is midnight-filled.
+// assignDate decides the true "as written" time of the document bytes.
+//   - write_event_exact: a Claude Write event whose content sha256 equals the current file bytes;
+//     the LATEST such event is an instant source time (source write_event).
+//   - frontmatter_day: frontmatter "created" day, a day source time (source frontmatter_created).
+//   - none: no source time. Nothing is midnight-filled.
+//
+// The first/last write of any kind in the index only proves the path existed or was touched, not
+// that these bytes were written then; they and the file mtime stay hints in raw.
 func assignDate(d *docInfo, idx map[string]writeEntry) {
 	if w, ok := idx[d.Abs]; ok {
-		if t, err := time.Parse(time.RFC3339Nano, w.FirstWrite); err == nil {
-			t = t.UTC()
-			d.Occurred, d.Session, d.DateSource = &t, w.Session, "write_index"
-			return
+		d.HintFirstWrite, d.HintLastWrite, d.Session = w.FirstWrite, w.LastWrite, w.Session
+		if at, ok := w.WriteSHAs[d.SHA]; ok {
+			if t, err := time.Parse(time.RFC3339Nano, at); err == nil {
+				t = t.UTC()
+				d.Occurred, d.DateSource = &t, "write_event_exact"
+				return
+			}
 		}
+		d.WriteUnmatched = true
 	}
 	if m := dayRe.FindStringSubmatch(d.FM["created"]); m != nil {
 		if _, err := time.Parse("2006-01-02", m[1]); err == nil {
-			d.Day, d.DateSource = m[1], "frontmatter_created"
+			d.Day, d.DateSource = m[1], "frontmatter_day"
 			return
 		}
 	}
-	d.DateSource = "file_mtime"
+	d.DateSource = "none"
 }
 
 // frontmatter returns the flat "key: value" lines of a leading --- block and the

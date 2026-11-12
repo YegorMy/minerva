@@ -33,7 +33,8 @@ Flags:
   --roots FILE        text file, one absolute .hive-workspace directory per line (# comments ok). Required.
   --data STORE        Minerva store directory (required unless --dry-run).
   --space NAME        target space (required unless --dry-run).
-  --write-index FILE  JSON {abs_path: {"first_write": RFC3339, "session": id}}, built by write_index.py.
+  --write-index FILE  JSON {abs_path: {"first_write", "last_write", "session", "write_shas": {sha256 of Write
+                      content: RFC3339}}}, built by write_index.py.
   --dry-run           print counts only (files/bytes by root and class, duplicates, skipped, date sources);
                       opens no store and writes nothing.
 
@@ -61,10 +62,15 @@ path); frontmatter and preamble form the first section. Ticket frontmatter field
 priority ticket_type created updated depends_on parent_ticket feature_id assigned_project) go into each
 event's raw JSON only (conversations have no metadata field). Flat "key: value" frontmatter only.
 
-Dates (never invented): OccurredAt = first write time of the exact path in --write-index
-(date_source=write_index). Otherwise OccurredAt stays unset: events have no precision field, so a
-frontmatter "created" day is kept in raw as date_source=frontmatter_created, date_precision=day; with
-neither, date_source=file_mtime and the mtime is kept in raw only. No midnight fill.
+Source time of a document (shared by all its sections; never invented, no midnight fill):
+  write_event_exact  a Claude Write event in --write-index whose content sha256 equals the current
+                     file bytes: instant, source write_event, the LATEST such event (sets OccurredAt)
+  frontmatter_day    frontmatter "created" day: precision day, source frontmatter_created (OccurredAt unset)
+  none               no source time
+The index first/last write of any kind (Edit/patch carry no full content) and the file mtime only
+prove the path existed or was touched; they are kept in raw as hint_first_write, hint_last_write,
+hint_file_mtime, never as the event time. Dry-run counts date_sources and write_events_unmatched
+(docs with write events, none of which wrote the current bytes).
 
 Output: JSON counts on stdout (dry-run: summary only; import: receipt + summary). No document
 content is ever printed. Re-running on unchanged files creates and revises nothing.
@@ -146,7 +152,7 @@ func importDocs(ctx context.Context, dataDir, space string, docs []*docInfo) (mo
 	sort.Slice(docs, func(i, j int) bool { return docs[i].Abs < docs[j].Abs })
 	for _, d := range docs {
 		snap.Files = append(snap.Files, source.File{Path: snapPath(d.Abs), SHA256: d.SHA, Size: d.Size})
-		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%v\n", d.Abs, d.SHA, d.DateSource, d.Occurred)
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%v\x00%s\n", d.Abs, d.SHA, d.DateSource, d.Occurred, d.Day)
 	}
 	if len(snap.Files) == 0 {
 		return zero, errors.New("no documents selected")

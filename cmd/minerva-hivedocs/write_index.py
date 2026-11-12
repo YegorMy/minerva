@@ -6,9 +6,13 @@ Reads Claude Code session JSONL (assistant tool_use Write/Edit/MultiEdit/Noteboo
 input.file_path, record timestamp) and Codex rollout JSONL (apply_patch headers
 "*** Add/Update/Delete File:" and "*** Move to:"; relative paths resolved against the session cwd).
 Only .md/.yaml/.yml paths below an --under prefix are kept. Output (mode 0600) holds only
-{abs_path: {"first_write": RFC3339 UTC, "session": id}} - the earliest write event per path.
-No message text is written. Help: -h.
+{abs_path: {"first_write": RFC3339 UTC, "last_write": RFC3339 UTC, "session": id of the first,
+"write_shas": {sha256 of a Claude Write input.content: latest RFC3339 UTC of a Write with that content}}}.
+first/last_write cover every event kind (Write, Edit, MultiEdit, NotebookEdit, apply_patch) and are
+hints only: Edit/patch events carry no full content. write_shas lets the importer prove that the
+CURRENT file bytes were written by a Write event. No message text is written. Help: -h.
 """
+import hashlib
 import json
 import os
 import re
@@ -52,8 +56,10 @@ def main(argv):
         print("need at least one --under and one session path", file=sys.stderr)
         return 2
     first = {}
+    last = {}
+    shas = {}
 
-    def add(path, ts, sess):
+    def add(path, ts, sess, content=None):
         if not isinstance(path, str) or not path.lower().endswith(EXT):
             return
         p = os.path.normpath(path)
@@ -62,6 +68,13 @@ def main(argv):
             return
         if p not in first or t < first[p][0]:
             first[p] = (t, sess)
+        if p not in last or t > last[p]:
+            last[p] = t
+        if isinstance(content, str):
+            h = hashlib.sha256(content.encode("utf-8")).hexdigest()
+            d = shas.setdefault(p, {})
+            if h not in d or t > d[h]:
+                d[h] = t
 
     for f in session_files(srcs):
         sub = "/subagents/" in f
@@ -86,7 +99,8 @@ def main(argv):
                     for x in cont if isinstance(cont, list) else []:
                         if isinstance(x, dict) and x.get("type") == "tool_use" and x.get("name") in CLAUDE_TOOLS:
                             inp = x.get("input") or {}
-                            add(inp.get("file_path") or inp.get("notebook_path"), ts, sess)
+                            add(inp.get("file_path") or inp.get("notebook_path"), ts, sess,
+                                inp.get("content") if x.get("name") == "Write" else None)
                 elif d.get("type") == "response_item":
                     text = None
                     if pl.get("type") == "custom_tool_call" and "apply_patch" in str(pl.get("input"))[:200000]:
@@ -100,7 +114,13 @@ def main(argv):
                                 continue
                             path = os.path.join(cwd, path)
                         add(path, ts, sess)
-    res = {p: {"first_write": t.isoformat().replace("+00:00", "Z"), "session": s} for p, (t, s) in sorted(first.items())}
+    def z(t):
+        return t.isoformat().replace("+00:00", "Z")
+
+    res = {}
+    for p, (t, s) in sorted(first.items()):
+        res[p] = {"first_write": z(t), "last_write": z(last[p]), "session": s,
+                  "write_shas": {h: z(w) for h, w in sorted(shas.get(p, {}).items())}}
     fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as fh:
         json.dump(res, fh, indent=1)
