@@ -511,7 +511,7 @@ func (t *stream) convert(file string, elem int, raw json.RawMessage) []source.Re
 		}
 		out = append(out, source.Record{Event: &source.Event{
 			Key: n.key, ConversationKey: key, ParentKey: parentKey, Ordinal: int64(i + 1),
-			Role: n.msg.Author.Role, Kind: ct, OccurredAt: at, Parts: parts,
+			Role: n.msg.Author.Role, Kind: ct, OccurredAt: at, SourceTime: source.RecordTime(at), Parts: parts,
 			Raw: append(json.RawMessage(nil), n.raw...),
 		}, File: file, Locator: loc})
 	}

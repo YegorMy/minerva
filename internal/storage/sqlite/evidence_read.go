@@ -216,6 +216,7 @@ type eventView struct {
 	event       model.Event
 	provider    string
 	contextID   string
+	workspace   *model.Workspace
 }
 
 type evidenceMaterializer struct {
@@ -276,6 +277,9 @@ func (m *evidenceMaterializer) loadEvent(ctx context.Context, id string, rev int
 	}
 	err = m.q.QueryRowContext(ctx, "SELECT id FROM contexts WHERE id=?", app.ConversationContextID(v.event.ConversationID)).Scan(&v.contextID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if v.workspace, err = conversationWorkspace(ctx, m.q, v.event.ConversationID); err != nil {
 		return nil, err
 	}
 	return v, nil
@@ -348,6 +352,7 @@ func (m *evidenceMaterializer) item(ctx context.Context, p planItem) (model.Evid
 	it.OccurredAt = v.event.OccurredAt
 	it.ConversationID = v.event.ConversationID
 	it.ContextID = v.contextID
+	it.Workspace = v.workspace
 	it.Provider = v.provider
 	return it, nil
 }

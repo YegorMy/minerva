@@ -75,5 +75,5 @@ func out(items ...ExtractionItem) ExtractionOutput {
 }
 
 func params() MapParams {
-	return MapParams{SpaceID: "sp", HomeContext: "ctx-conv1", WorkKey: sh("work"), Epoch: 1, Window: testWindow(), Read: testReader(testTexts())}
+	return MapParams{SpaceID: "sp", HomeContext: "ctx-conv1", WorkKey: sh("work"), Epoch: 1, Window: testWindow(), Read: testReader(testTexts()), Resolver: model.ResolverVersion}
 }

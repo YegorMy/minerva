@@ -151,7 +151,7 @@ func TestResolveEvidenceTable(t *testing.T) {
 		{"multibyte quote absent", []ItemEvidence{{"e1#1/0", "й"}}, model.ReasonQuoteNotFound, nil},
 	}
 	for _, c := range cases {
-		r, err := ResolveEvidence(w, c.ev, read)
+		r, err := ResolveEvidence(w, c.ev, read, model.ResolverExactVersion)
 		if err != nil {
 			t.Errorf("%s: %v", c.name, err)
 			continue
@@ -176,7 +176,7 @@ func TestResolveEvidenceTable(t *testing.T) {
 		}
 	}
 	// the absolute span extracts the quote from the WHOLE part
-	r, _ := ResolveEvidence(w, []ItemEvidence{{"e2#1/0@6-43", "called Mia"}}, read)
+	r, _ := ResolveEvidence(w, []ItemEvidence{{"e2#1/0@6-43", "called Mia"}}, read, model.ResolverExactVersion)
 	sp := *r.Refs[0].Span
 	sp.PartSHA256 = ""
 	got, err := sp.Extract([]model.Part{{Kind: "text", Text: partE2}})
@@ -194,18 +194,18 @@ func TestResolveEvidenceSourceChange(t *testing.T) {
 	other := func(model.WindowSlice) ([]byte, error) { return nil, errors.New("disk on fire") }
 	badutf := func(s model.WindowSlice) ([]byte, error) { return []byte(strings.Repeat("\xff", s.End-s.Start)), nil }
 	for name, rd := range map[string]SliceReader{"conflict": conflict, "wrong length": short, "invalid utf8": badutf} {
-		_, err := ResolveEvidence(w, []ItemEvidence{{"e1#1/0", "Berlin"}}, rd)
+		_, err := ResolveEvidence(w, []ItemEvidence{{"e1#1/0", "Berlin"}}, rd, model.ResolverExactVersion)
 		var se *model.StaleError
 		if !errors.As(err, &se) || se.Reason != model.ReasonGuardSourceChanged || !errors.Is(err, model.ErrStale) {
 			t.Errorf("%s: %v (must be guard_source_changed, not quote_not_found)", name, err)
 		}
 	}
-	if _, err := ResolveEvidence(w, []ItemEvidence{{"e1#1/0", "Berlin"}}, other); err == nil || errors.Is(err, model.ErrStale) {
+	if _, err := ResolveEvidence(w, []ItemEvidence{{"e1#1/0", "Berlin"}}, other, model.ResolverExactVersion); err == nil || errors.Is(err, model.ErrStale) {
 		t.Errorf("a plain read error must surface as is: %v", err)
 	}
 	// an unknown alias never calls the reader
 	called := false
-	if _, err := ResolveEvidence(w, []ItemEvidence{{"nope", "x"}}, func(model.WindowSlice) ([]byte, error) { called = true; return nil, nil }); err != nil || called {
+	if _, err := ResolveEvidence(w, []ItemEvidence{{"nope", "x"}}, func(model.WindowSlice) ([]byte, error) { called = true; return nil, nil }, model.ResolverExactVersion); err != nil || called {
 		t.Fatal("unknown alias read the source")
 	}
 }

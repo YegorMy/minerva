@@ -193,12 +193,15 @@ func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin,
 			if c.ActiveLeafKey != "" {
 				leaf = EventID(space, provider, origin, c.Key, c.ActiveLeafKey)
 			}
-			batch.Conversations = append(batch.Conversations, model.Conversation{ID: ConversationID(space, provider, origin, c.Key), SpaceID: space, Provider: provider, Origin: origin, ExternalID: c.Key, Title: c.Title, ParentID: parent, ActiveLeafEventID: leaf})
+			batch.Conversations = append(batch.Conversations, model.Conversation{ID: ConversationID(space, provider, origin, c.Key), SpaceID: space, Provider: provider, Origin: origin, ExternalID: c.Key, Title: c.Title, ParentID: parent, ActiveLeafEventID: leaf, Workspace: c.Workspace})
 		} else {
 			e := r.Event
 			artifact, ok := byFile[r.File]
 			if !ok || e.Key == "" || e.ConversationKey == "" || r.Locator == "" {
 				return receipt, fmt.Errorf("invalid source anchor: %w", model.ErrInvalid)
+			}
+			if err := model.CheckEventTime(e.OccurredAt, e.SourceTime); err != nil {
+				return receipt, err
 			}
 			size := len(e.Raw)
 			for _, p := range e.Parts {
@@ -216,7 +219,7 @@ func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin,
 			if e.ParentKey != "" {
 				parent = EventID(space, provider, origin, e.ConversationKey, e.ParentKey)
 			}
-			batch.Events = append(batch.Events, model.Event{ID: EventID(space, provider, origin, e.ConversationKey, e.Key), ConversationID: ConversationID(space, provider, origin, e.ConversationKey), ExternalID: e.Key, ParentID: parent, Ordinal: e.Ordinal, Role: e.Role, Kind: e.Kind, OccurredAt: e.OccurredAt, Parts: e.Parts, Raw: e.Raw, ArtifactID: artifact, Locator: r.File + "#" + r.Locator})
+			batch.Events = append(batch.Events, model.Event{ID: EventID(space, provider, origin, e.ConversationKey, e.Key), ConversationID: ConversationID(space, provider, origin, e.ConversationKey), ExternalID: e.Key, ParentID: parent, Ordinal: e.Ordinal, Role: e.Role, Kind: e.Kind, OccurredAt: e.OccurredAt, SourceTime: e.SourceTime, Parts: e.Parts, Raw: e.Raw, ArtifactID: artifact, Locator: r.File + "#" + r.Locator})
 			batchBytes += size
 		}
 		if len(batch.Events)+len(batch.Conversations) >= 100 {

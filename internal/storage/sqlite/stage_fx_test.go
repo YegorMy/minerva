@@ -287,7 +287,7 @@ func (f *sfx) cutFrom(a model.Auth, o model.Observation, seg int) cutResult {
 		if err != nil {
 			f.t.Fatalf("ReadSlice %s#%d: %v", p.EventID, p.PartIndex, err)
 		}
-		parts = append(parts, segment.Part{EventID: p.EventID, Revision: p.Revision, PartIndex: p.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireTime(ev.OccurredAt), Text: text})
+		parts = append(parts, segment.Part{EventID: p.EventID, Revision: p.Revision, PartIndex: p.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireEventTime(ev.OccurredAt, ev.SourceTime), Text: text})
 	}
 	res, err := segment.Build(m.ContextID, parts, seg)
 	if err != nil {
@@ -301,7 +301,7 @@ func (f *sfx) cutFrom(a model.Auth, o model.Observation, seg int) cutResult {
 			mp := m.Parts[e.PartPos]
 			ev := events[mp.EventID]
 			w.Slices = append(w.Slices, model.WindowSlice{Alias: e.Alias, EventID: mp.EventID, Role: ev.Role, EventRevision: mp.Revision, PartIndex: mp.PartIndex,
-				Start: e.Start, End: e.End, Sliced: e.Sliced, PartSHA256: mp.TextSHA256, OccurredAt: ev.OccurredAt, Zone: ev.Zone})
+				Start: e.Start, End: e.End, Sliced: e.Sliced, PartSHA256: mp.TextSHA256, OccurredAt: ev.OccurredAt, SourceTime: ev.SourceTime, Zone: ev.Zone})
 		}
 		w.Key = windowKeyOf(m, spec, seg, w)
 		out.Windows = append(out.Windows, w)

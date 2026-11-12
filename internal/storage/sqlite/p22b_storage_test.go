@@ -288,11 +288,11 @@ func (f *pfx) workState(we model.WorkEpoch) (model.WorkState, model.ReasonCode) 
 
 func TestP22b_B1_Migration008(t *testing.T) {
 	f := newPFX(t)
-	if migrations.Version != 10 || len(migrations.Ordered) != 10 {
+	if migrations.Version != 11 || len(migrations.Ordered) != 11 {
 		t.Fatalf("version %d, %d migrations: 008 must be registered", migrations.Version, len(migrations.Ordered))
 	}
 	var v int
-	if err := f.s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 10 {
+	if err := f.s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 11 {
 		t.Fatalf("user_version %d (%v)", v, err)
 	}
 	if f.count("SELECT count(*) FROM pragma_table_info('extraction_jobs') WHERE name='lease_term'") != 1 {
@@ -316,8 +316,8 @@ func TestP22b_B1_MapperIDDerivation(t *testing.T) {
 	}
 	for name, mod := range map[string]func(*model.ExtractionConfig){
 		"mapping_version":  func(c *model.ExtractionConfig) { c.MappingVersion = "extraction-mapping/2" },
-		"resolver_version": func(c *model.ExtractionConfig) { c.ResolverVersion = "quote-resolver/2" },
-		"time_policy":      func(c *model.ExtractionConfig) { c.TimePolicy = "time-policy/2" },
+		"resolver_version": func(c *model.ExtractionConfig) { c.ResolverVersion = "quote-resolver/3" },
+		"time_policy":      func(c *model.ExtractionConfig) { c.TimePolicy = "time-policy/9" },
 	} {
 		c := testConfig("")
 		mod(&c)
@@ -633,7 +633,7 @@ func TestP22b_E10_RecordMappingRefusals(t *testing.T) {
 	good := w.mapping("mapped", 1, 1, 0, body)
 
 	other := j.cfg
-	other.ResolverVersion = "quote-resolver/2"
+	other.ResolverVersion = "quote-resolver/3"
 	if other.MapperID() == j.cfg.MapperID() {
 		t.Fatal("fixture: the changed resolver version must change MapperID")
 	}

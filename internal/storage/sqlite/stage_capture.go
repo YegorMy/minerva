@@ -75,12 +75,16 @@ func renderWindow(rs srcRead, byID map[string]pathEvent, w model.WindowRef) ([]b
 		}
 		seen[alias] = true
 		me := zones[sl.EventID]
-		if (sl.OccurredAt == nil) != (pe.Event.OccurredAt == nil) || sl.OccurredAt != nil && !sl.OccurredAt.Equal(*pe.Event.OccurredAt) || sl.Zone != me.Zone {
+		if (sl.OccurredAt == nil) != (pe.Event.OccurredAt == nil) || sl.OccurredAt != nil && !sl.OccurredAt.Equal(*pe.Event.OccurredAt) || sl.Zone != me.Zone || !sameSourceTime(sl.SourceTime, pe.Event.SourceTime) {
 			return nil, capMismatch()
 		}
-		events = append(events, model.WireEvent{EventID: alias, Role: pe.Event.Role, Speaker: pe.speaker(), Time: model.WireTime(pe.Event.OccurredAt), Text: text[sl.Start:sl.End]})
+		events = append(events, model.WireEvent{EventID: alias, Role: pe.Event.Role, Speaker: pe.speaker(), Time: model.WireEventTime(pe.Event.OccurredAt, pe.Event.SourceTime), Text: text[sl.Start:sl.End]})
 	}
 	return model.RenderWire(model.WireConversation{ConversationID: rs.Manifest.ContextID, ContextID: rs.Manifest.ContextID, Events: events})
+}
+
+func sameSourceTime(a, b *model.SourceTime) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
 // verifyCapture re-derives the window, the whole window set and their digests from the source.

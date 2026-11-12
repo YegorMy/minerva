@@ -89,7 +89,7 @@ func TestE06MigrationOnPopulatedV6(t *testing.T) {
 	for round := 0; round < 3; round++ { // upgrade, then plain reopens
 		f.open()
 		var v int
-		if err := f.s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 10 || migrations.Version != 10 {
+		if err := f.s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 11 || migrations.Version != 11 {
 			t.Fatalf("round %d: version %d (%v)", round, v, err)
 		}
 		if counts() != before {
@@ -152,7 +152,7 @@ func TestE06MigrationsFiveAndSixAreUntouched(t *testing.T) {
 			t.Fatalf("%s was edited; a released migration is never rewritten", file)
 		}
 	}
-	if migrations.Version != 10 || len(migrations.Ordered) != 10 {
+	if migrations.Version != 11 || len(migrations.Ordered) != 11 {
 		t.Fatalf("version %d, %d migrations", migrations.Version, len(migrations.Ordered))
 	}
 	if _, err := os.Stat(filepath.Join("..", "..", "..", "migrations", "007_extraction_stage.sql")); err != nil {

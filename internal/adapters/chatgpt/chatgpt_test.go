@@ -137,6 +137,9 @@ func TestBranching(t *testing.T) {
 	if by["m1"].Role != "user" || by["m1"].Kind != "text" || by["m1"].OccurredAt == nil || by["m1"].OccurredAt.Unix() != 10 {
 		t.Fatalf("fields: %+v", by["m1"])
 	}
+	if st := by["m1"].SourceTime; st == nil || st.Precision != "instant" || st.Source != "source_record" || st.At != "1970-01-01T00:00:10Z" {
+		t.Fatalf("source time: %+v", st)
+	}
 }
 
 func TestActiveLeafNearestAncestorAndUnknown(t *testing.T) {
@@ -171,7 +174,7 @@ func TestNullRootSkippedAndMissingTime(t *testing.T) {
 	}
 	doc := `{"id":"c3","mapping":{` + node("a", "", nil, msg("ma", "user", nil, text("x"))) + `}}`
 	_, evs, _ = kinds(collect(t, snap(t, map[string]string{"conversations.json": "[" + doc + "]"})))
-	if evs[0].OccurredAt != nil {
+	if evs[0].OccurredAt != nil || evs[0].SourceTime != nil {
 		t.Fatal("fabricated time")
 	}
 }

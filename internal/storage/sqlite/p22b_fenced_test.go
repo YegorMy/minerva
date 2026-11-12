@@ -282,7 +282,7 @@ func TestP22b_Ref2_RecordMappingMetadataMustBeConsistent(t *testing.T) {
 	}
 	// MapperID is compared with the one computed from the STORED work config, not the caller's claim
 	other := j.cfg
-	other.TimePolicy = "time-policy/2"
+	other.TimePolicy = "time-policy/9"
 	r := good
 	r.MapperID = other.MapperID()
 	wantReason(t, f.s.RecordMapping(f.ctx, pa, r, body, j.fence), model.ErrConflict, model.ReasonConfigMismatch)

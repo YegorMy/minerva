@@ -1,4 +1,4 @@
-// A one-off, offline preparation tool for the owner's ChatGPT store.
+// A one-off, offline preparation tool for one provider/origin corpus of the owner store.
 package main
 
 import (
@@ -63,6 +63,11 @@ type plan struct {
 	BindingSHA            string             `json:"time_binding_sha256"`
 	Pins                  map[string]string  `json:"input_sha256"`
 	Conversations         []conversation     `json:"conversations"`
+	Provider              string             `json:"provider"`
+	Origin                string             `json:"origin"`
+	ConversationCount     int                `json:"conversation_count"`
+	VisibleBytes          int                `json:"visible_bytes"`
+	EventTimePrecision    map[string]int     `json:"event_time_precision"` // instant/day/not_after/none; the manifest keeps no excluded-by-reason counts
 	Windows               int                `json:"windows"`
 	TextBytes             int                `json:"text_bytes"`
 	WireBytes             int                `json:"input_wire_bytes"`
@@ -78,23 +83,32 @@ type plan struct {
 func execute(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("minerva-owner-plan", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
-	exportPath := f.String("export", "", "same explicit ChatGPT export path used for import; replays adapter for warning counts (required)")
-	data := f.String("data", "", "existing idle ChatGPT store (required)")
+	exportPath := f.String("export", "", "ChatGPT export path used for import; replays adapter for warning counts (required for provider chatgpt; ignored otherwise)")
+	provider := f.String("provider", "chatgpt", "corpus provider to select")
+	origin := f.String("origin", "chatgpt-web", "corpus origin to select")
+	data := f.String("data", "", "existing idle store (required)")
 	profilePath := f.String("runner-config", "", "pinned Luna high runner JSON (required; credentials never read)")
 	pricePath := f.String("price-table", "", "pinned Luna price-table JSON (required)")
 	promptPath := f.String("prompt", "", "P2 extraction prompt (required; same framing as devrun)")
 	outPath := f.String("out", "", "NEW output directory for PLAN.json, scope.txt and extract-config.json (required)")
 	if err := f.Parse(args); errors.Is(err, flag.ErrHelp) {
-		fmt.Fprintln(out, "Usage: minerva-owner-plan --data STORE --export EXPORT --runner-config FILE --price-table FILE --prompt FILE --out NEW_DIR\n\nOffline ChatGPT preparation: sets corpus time binding Europe/Moscow, counts exact segment.Build(16000) windows, writes private scope IDs and metadata only. No model calls, credentials, jobs, ledger or allocation. Replays the selected export adapter only to count warning codes; no records are reimported. Refuses other providers/origins and unreadable conversations. Estimates use bytes/4 + framing4096 and 2000 output tokens/window; ETA uses dev mean29.4s and ideal K scaling, excludes indexing, retries, rate limits and wave-tail latency. Output files mode0600; directory0700. --help/-h have no side effects. Both stdout and PLAN.json contain metadata, never source text.\n\nExample: minerva-owner-plan --data ./store --export ./chatgpt-export --runner-config ./luna.json --price-table ./price.json --prompt ./p2.md --out ./plan")
+		fmt.Fprintln(out, "Usage: minerva-owner-plan --data STORE [--provider chatgpt --origin chatgpt-web --export EXPORT] --runner-config FILE --price-table FILE --prompt FILE --out NEW_DIR\n\nOffline preparation of one provider/origin corpus (default chatgpt/chatgpt-web; ScopeID and source_namespace owner-<provider>): sets corpus time binding Europe/Moscow, counts exact segment.Build(16000) windows, writes private scope IDs and metadata only. No model calls, credentials, jobs, ledger or allocation. For provider chatgpt only, --export is required and its adapter is replayed to count warning codes; for other providers --export is optional and ignored (no warning counts). No records are reimported. Conversations of other providers/origins are skipped; unreadable ones are refused. Runner provider openai-compatible or openai-batch. Estimates use bytes/4 + framing4096 and 2000 output tokens/window; ETA uses dev mean29.4s and ideal K scaling, excludes indexing, retries, rate limits and wave-tail latency. Output files mode0600; directory0700. --help/-h have no side effects. Both stdout and PLAN.json contain metadata, never source text.\n\nExample: minerva-owner-plan --data ./store --export ./chatgpt-export --runner-config ./luna.json --price-table ./price.json --prompt ./p2.md --out ./plan")
 		f.SetOutput(out)
 		f.PrintDefaults()
 		return nil
 	} else if err != nil || f.NArg() != 0 {
 		return model.ErrInvalid
 	}
+	if *provider == "" || *origin == "" {
+		return model.ErrInvalid
+	}
+	chat := *provider == "chatgpt"
 	for _, p := range []*string{data, exportPath, profilePath, pricePath, promptPath, outPath} {
-		if *p == "" {
+		if *p == "" && (p != exportPath || chat) {
 			return model.ErrInvalid
+		}
+		if *p == "" {
+			continue
 		}
 		var err error
 		*p, err = filepath.Abs(*p)
@@ -112,7 +126,15 @@ func execute(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	settings, err := runnerconfig.Parse(rawProfile)
+	// One-off: "openai-batch" is the peer's batch adapter; trunk has no constant yet, so accept the
+	// literal and parse the profile as its openai-compatible twin (same fields).
+	const providerOpenAIBatch = "openai-batch"
+	parseRaw := rawProfile
+	var head struct{ Provider string }
+	if json.Unmarshal(rawProfile, &head) == nil && head.Provider == providerOpenAIBatch {
+		parseRaw = []byte(strings.Replace(string(rawProfile), `"`+providerOpenAIBatch+`"`, `"`+runnerconfig.ProviderOpenAICompatible+`"`, 1))
+	}
+	settings, err := runnerconfig.Parse(parseRaw)
 	if err != nil {
 		return err
 	}
@@ -139,7 +161,7 @@ func execute(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	instructions := []byte(lme.FramingText + "\n" + string(rawPrompt))
+	instructions := []byte(lme.FramingText + "\n" + string(rawPrompt) + "\n" + extraction.QuoteRules)
 	schema := extraction.OutputSchema()
 	limits := runner.Limits{MaxInputBytes: 24576, MaxOutputBytes: 1 << 20, MaxOutputTokens: 16000}
 	reserve, err := prices.Reserve(profile, runner.Request{Limits: limits})
@@ -148,10 +170,13 @@ func execute(args []string, out io.Writer) error {
 	}
 	ctx := context.Background()
 	auth := model.Auth{Principal: "local-owner", Owner: true, Writable: true}
-	warnings, err := countWarnings(ctx, *exportPath)
-	if err != nil {
-		return err
+	warnings := map[string]int{}
+	if chat {
+		if warnings, err = countWarnings(ctx, *exportPath); err != nil {
+			return err
+		}
 	}
+	scopeID := "owner-" + *provider
 	blobs, err := blobfs.New(filepath.Join(*data, "blobs"))
 	if err != nil {
 		return err
@@ -161,11 +186,11 @@ func execute(args []string, out io.Writer) error {
 		return err
 	}
 	defer st.Close()
-	binding, err := st.PutTimeBinding(ctx, auth, "owner", model.TimeBinding{Version: model.TimeBindingVersion, Provider: "chatgpt", Origin: "chatgpt-web", ScopeKind: "corpus", ScopeID: "owner-chatgpt", Zone: "Europe/Moscow"})
+	binding, err := st.PutTimeBinding(ctx, auth, "owner", model.TimeBinding{Version: model.TimeBindingVersion, Provider: *provider, Origin: *origin, ScopeKind: "corpus", ScopeID: scopeID, Zone: "Europe/Moscow"})
 	if err != nil {
 		return err
 	}
-	cfgDoc := map[string]any{"version": "extract-config/1", "runner_config": *profilePath, "prompt_file": filepath.Join(*outPath, "instructions.txt"), "schema_file": filepath.Join(*outPath, "schema.json"), "segment_bytes": 16000, "source_namespace": "owner-chatgpt", "time_zone": "Europe/Moscow", "time_binding_sha256": binding, "limits": limits, "budget": map[string]any{"mode": "metered", "max_calls_per_work": 2}}
+	cfgDoc := map[string]any{"version": "extract-config/1", "runner_config": *profilePath, "prompt_file": filepath.Join(*outPath, "instructions.txt"), "schema_file": filepath.Join(*outPath, "schema.json"), "segment_bytes": 16000, "source_namespace": scopeID, "time_zone": "Europe/Moscow", "time_binding_sha256": binding, "limits": limits, "budget": map[string]any{"mode": "metered", "max_calls_per_work": 2}}
 	cfgRaw, _ := json.MarshalIndent(cfgDoc, "", "  ")
 	parsed, err := extractcfg.Parse(cfgRaw, extractcfg.Env{ReadFile: func(path string) ([]byte, error) {
 		if path == filepath.Join(*outPath, "instructions.txt") {
@@ -179,7 +204,7 @@ func execute(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	p := plan{Version: "owner-ingest-plan/1", Store: *data, ConfigID: parsed.Config.ID(), ProfileID: model.RunnerProfileDigest(profile), PriceID: prices.PriceTableID(), BindingSHA: binding, Pins: map[string]string{"runner_config": digest(rawProfile), "price_table": digest(rawPrice), "prompt": digest(rawPrompt), "instructions": digest(instructions), "schema": digest(schema)}, Assumptions: "Heuristic, not measured usage: ceil((window wire + instructions + schema +4096)/4) input tokens; 2000 output tokens/window, reasoning included; uncached price. ETA: ceil(windows/K)*29.4s, optimistic model-only estimate from dev mean; excludes wave-tail latency, rate limits, retries, import and index compute. Sum of worst-case reserves is not the required allocation. No live calls or allocation; only corpus time binding is written to the store."}
+	p := plan{Version: "owner-ingest-plan/1", Provider: *provider, Origin: *origin, EventTimePrecision: map[string]int{}, Store: *data, ConfigID: parsed.Config.ID(), ProfileID: model.RunnerProfileDigest(profile), PriceID: prices.PriceTableID(), BindingSHA: binding, Pins: map[string]string{"runner_config": digest(rawProfile), "price_table": digest(rawPrice), "prompt": digest(rawPrompt), "instructions": digest(instructions), "schema": digest(schema)}, Assumptions: "Heuristic, not measured usage: ceil((window wire + instructions + schema +4096)/4) input tokens; 2000 output tokens/window, reasoning included; uncached price. ETA: ceil(windows/K)*29.4s, optimistic model-only estimate from dev mean; excludes wave-tail latency, rate limits, retries, import and index compute. Sum of worst-case reserves is not the required allocation. No live calls or allocation; only corpus time binding is written to the store."}
 	p.ImportWarnings = warnings
 	for _, n := range warnings {
 		p.ImportWarningTotal += n
@@ -201,13 +226,24 @@ func execute(args []string, out io.Writer) error {
 				return err
 			}
 			m := obs.Manifest
-			if obs.Status != model.ReadOK || m.Provider != "chatgpt" || m.Origin != "chatgpt-web" || m.TimeBindingSHA256 != binding {
+			if obs.Status != model.ReadOK {
+				return model.ErrInvalid
+			}
+			if m.Provider != *provider || m.Origin != *origin {
+				continue
+			}
+			if m.TimeBindingSHA256 != binding {
 				return model.ErrInvalid
 			}
 			c := conversation{ID: probe.ConversationID, SourceSHA: m.SourceDigest}
 			events := map[string]model.ManifestEvent{}
 			for _, ev := range m.Path {
 				events[ev.EventID] = ev
+				if ev.SourceTime == nil {
+					p.EventTimePrecision["none"]++
+				} else {
+					p.EventTimePrecision[ev.SourceTime.Precision]++
+				}
 			}
 			var parts []segment.Part
 			for _, mp := range m.Parts {
@@ -216,7 +252,7 @@ func execute(args []string, out io.Writer) error {
 				if err != nil {
 					return err
 				}
-				parts = append(parts, segment.Part{EventID: mp.EventID, Revision: mp.Revision, PartIndex: mp.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireTime(ev.OccurredAt), Text: text})
+				parts = append(parts, segment.Part{EventID: mp.EventID, Revision: mp.Revision, PartIndex: mp.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireEventTime(ev.OccurredAt, ev.SourceTime), Text: text})
 				c.TextBytes += len(text)
 			}
 			cut, err := segment.Build(m.ContextID, parts, 16000)
@@ -251,6 +287,7 @@ func execute(args []string, out io.Writer) error {
 		}
 		cursor = next
 	}
+	p.ConversationCount, p.VisibleBytes = len(p.Conversations), p.TextBytes
 	if p.Windows == 0 {
 		return model.ErrInvalid
 	}

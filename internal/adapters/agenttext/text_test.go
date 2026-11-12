@@ -21,6 +21,13 @@ func TestNormalizeMessageText(t *testing.T) {
 		{name: "runtime metadata", role: "user", text: "synthetic metadata", meta: true, excluded: "meta"},
 		{name: "subagent", role: "assistant", text: "synthetic child", reason: "subagent", excluded: "subagent"},
 		{name: "analysis", role: "assistant", text: "synthetic private", reason: "analysis", excluded: "analysis"},
+		{name: "trailing reminder", role: "user", text: "synthetic request\n<system-reminder>synthetic runtime</system-reminder>", visible: "synthetic request\n", excluded: "injected"},
+		{name: "middle reminder", role: "user", text: "before <local-command-stdout>x</local-command-stdout> after", visible: "before  after", excluded: "injected"},
+		{name: "unclosed not at start", role: "user", text: "synthetic request <system-reminder>incomplete", visible: "synthetic request <system-reminder>incomplete"},
+		{name: "bash output", role: "user", text: "<bash-input>ls</bash-input>\n<bash-stdout>synthetic out</bash-stdout><bash-stderr></bash-stderr>", visible: "<bash-input>ls</bash-input>\n", excluded: "injected"},
+		{name: "caveat line only", role: "user", text: "Caveat: synthetic runtime note\nreal request", visible: "\nreal request", excluded: "injected"},
+		{name: "interrupt marker only", role: "user", text: "[Request interrupted by user]continue please", visible: "continue please", excluded: "injected"},
+		{name: "caveat mid text is real", role: "user", text: "see Caveat: this is mine", visible: "see Caveat: this is mine"},
 		{name: "ordinary XML", role: "user", text: "<skillful>synthetic request</skillful>", visible: "<skillful>synthetic request</skillful>"},
 		{name: "assistant quote", role: "assistant", text: "<system-reminder>synthetic quoted example</system-reminder>", visible: "<system-reminder>synthetic quoted example</system-reminder>"},
 	} {

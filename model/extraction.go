@@ -66,6 +66,7 @@ const (
 // Item reasons (accepted with a caveat).
 const (
 	ReasonTimeAnchorUnknown ReasonCode = "time_anchor_unknown"
+	ReasonTimeAnchorBound   ReasonCode = "time_anchor_bound" // anchor is a not_after bound: relative dates cannot start from it
 	ReasonTimeZoneUnknown   ReasonCode = "time_zone_unknown"
 	ReasonLangDropped       ReasonCode = "lang_dropped"
 	ReasonForcedCandidate   ReasonCode = "forced_candidate"
@@ -135,9 +136,10 @@ const (
 	WireFormatVersion    = "e1-opus-input-format/1"
 	VisiblePartsVersion  = "visible-parts/2"
 	MappingVersion       = "extraction-mapping/1"
-	ResolverVersion      = "quote-resolver/1"
+	ResolverVersion      = "quote-resolver/2" // /2: whitespace, typography, markdown and case tolerant; /1 (ResolverExactVersion) was exact only
+	ResolverExactVersion = "quote-resolver/1"
 	ApplyPolicyVersion   = "apply-policy/1"
-	TimePolicyVersion    = "time-policy/1"
+	TimePolicyVersion    = "time-policy/2" // /2: day-precision source times reach the wire and NormalizeTime
 	MaxReplacementWrites = 512
 	MaxReplacementBytes  = 8 << 20
 )
@@ -352,7 +354,10 @@ type ManifestEvent struct {
 	Role          string     `json:"role"` // user|assistant|tool|system
 	OccurredAt    *time.Time `json:"occurred_at"`
 	Zone          string     `json:"zone"` // IANA; "" = unknown
-	Ordinal       int64      `json:"ordinal"`
+	// SourceTime carries precision and source of the event time (time-policy/2). Nil for events
+	// without one; an instant one equals OccurredAt, a day one leaves OccurredAt nil.
+	SourceTime *SourceTime `json:"source_time,omitempty"`
+	Ordinal    int64       `json:"ordinal"`
 	// Speaker is the author name of the source message, if any. It is wire metadata taken from the
 	// source revision (so covered by the revision) and stays out of SourceDigest.
 	Speaker *string `json:"-"`
@@ -370,17 +375,18 @@ type ManifestPart struct {
 
 // WindowSlice is one wire event of a window: a whole part or a rune-aligned slice of it.
 type WindowSlice struct {
-	Alias         string     `json:"alias"`
-	EventID       string     `json:"event_id"`
-	Role          string     `json:"role"`
-	EventRevision int64      `json:"event_revision"`
-	PartIndex     int        `json:"part_index"`
-	Start         int        `json:"start"` // bytes of Part.Text
-	End           int        `json:"end"`
-	Sliced        bool       `json:"sliced"`
-	PartSHA256    string     `json:"part_sha256"`
-	OccurredAt    *time.Time `json:"occurred_at"`
-	Zone          string     `json:"zone"` // IANA from ManifestEvent.Zone; not part of WindowKey
+	Alias         string      `json:"alias"`
+	EventID       string      `json:"event_id"`
+	Role          string      `json:"role"`
+	EventRevision int64       `json:"event_revision"`
+	PartIndex     int         `json:"part_index"`
+	Start         int         `json:"start"` // bytes of Part.Text
+	End           int         `json:"end"`
+	Sliced        bool        `json:"sliced"`
+	PartSHA256    string      `json:"part_sha256"`
+	OccurredAt    *time.Time  `json:"occurred_at"`
+	Zone          string      `json:"zone"`                  // IANA from ManifestEvent.Zone; not part of WindowKey
+	SourceTime    *SourceTime `json:"source_time,omitempty"` // from ManifestEvent; a day one has nil OccurredAt
 }
 
 // WindowRef is one extraction window of a manifest.

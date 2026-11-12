@@ -277,6 +277,11 @@ func (s *Store) readSourceTx(ctx context.Context, c querier, auth model.Auth, sp
 			me.OccurredAt = &t
 			me.Zone = sg.Binding.Zone
 		}
+		if ev.SourceTime != nil {
+			st := *ev.SourceTime
+			me.SourceTime = &st
+			me.Zone = sg.Binding.Zone
+		}
 		m.Path = append(m.Path, me)
 		for i, p := range ev.Parts {
 			if pe.visiblePart(i) {

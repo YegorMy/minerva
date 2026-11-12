@@ -41,6 +41,8 @@ func TestGoldenIdentityVectors(t *testing.T) {
 	cfg := testConfig()
 	// Stored v1 work keeps its identity after the current visibility version changes.
 	cfg.VisibleParts = "visible-parts/1"
+	cfg.TimePolicy = "time-policy/1"         // stored work keeps its identity after the time policy bump
+	cfg.ResolverVersion = "quote-resolver/1" // stored work keeps its identity after the resolver bump
 	wk := ComputeWindowKey(WindowKeyInput{SegmentationSpec: xh("spec"), SegmentBytes: 16384, WireFormat: WireFormatVersion, ConversationID: "c1", ContextID: "ctx1",
 		WireSHA256: xh("wire"), Slices: []WindowKeySlice{{"e1", 1, 0, 0, 10, xh("p")}}})
 	work := WorkKey("sp", "alice", "c1", wk, cfg.ID())
@@ -968,7 +970,7 @@ func TestStaleErrorAndReasonCodes(t *testing.T) {
 		ReasonSchemaInvalid, ReasonWindowEmptyOK, ReasonWindowFailed, ReasonWindowUnknown, ReasonWindowCancelled, ReasonConfigMismatch, ReasonFingerprintMismatch,
 		ReasonItemDuplicateID, ReasonItemUnknownAlias, ReasonQuoteNotFound, ReasonQuoteAmbiguous, ReasonEvidenceUnresolved, ReasonActorRoleMismatch,
 		ReasonStatementInvalid, ReasonScopeInvalid, ReasonTimeInvalid, ReasonSupersedesUnknownID, ReasonSupersedesForwardRef, ReasonSupersedesPredecessorRejected,
-		ReasonWriteValidateFailed, ReasonItemDenied, ReasonItemDeleted, ReasonTimeAnchorUnknown, ReasonTimeZoneUnknown, ReasonLangDropped, ReasonForcedCandidate,
+		ReasonWriteValidateFailed, ReasonItemDenied, ReasonItemDeleted, ReasonTimeAnchorUnknown, ReasonTimeAnchorBound, ReasonTimeZoneUnknown, ReasonLangDropped, ReasonForcedCandidate,
 		ReasonAllItemsRejected, ReasonEmptyApplied, ReasonGuardSourceChanged, ReasonGuardSourceDenied, ReasonGuardPathChanged, ReasonGuardCorrectionNew,
 		ReasonGuardTargetMoved, ReasonGuardQuarantined, ReasonGuardAuthRevoked, ReasonGuardSetChanged, ReasonFenceLost, ReasonApplyFenceLost,
 		ReasonHeldReplacementIncomplete, ReasonHeldMappingFailures, ReasonHeldProtectedOwned, ReasonHeldPolicyDisabled, ReasonHeldTooLarge, ReasonHeldGuardIncompatible,
@@ -982,8 +984,8 @@ func TestStaleErrorAndReasonCodes(t *testing.T) {
 		}
 		seen[r] = true
 	}
-	if len(seen) != 65 {
-		t.Fatalf("reason code count %d, want the 65 of RFC-014 §10", len(seen))
+	if len(seen) != 66 {
+		t.Fatalf("reason code count %d, want the 66 of RFC-014 §10", len(seen))
 	}
 }
 

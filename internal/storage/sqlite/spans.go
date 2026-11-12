@@ -80,6 +80,9 @@ func (s *Store) OpenSpan(ctx context.Context, auth model.Auth, ref model.SpanRef
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return model.SpanQuote{}, err
 	}
+	if q.Workspace, err = conversationWorkspace(ctx, s.db, e.ConversationID); err != nil {
+		return model.SpanQuote{}, err
+	}
 	return q, nil
 }
 
@@ -290,6 +293,9 @@ func (s *Store) OpenConversation(ctx context.Context, auth model.Auth, id string
 	}
 	if deleted != 0 {
 		return model.Conversation{}, model.ErrDeleted
+	}
+	if c.Workspace, err = conversationWorkspace(ctx, s.db, id); err != nil {
+		return model.Conversation{}, err
 	}
 	return c, nil
 }

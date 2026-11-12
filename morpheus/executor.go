@@ -476,7 +476,7 @@ func holeResult(err error) (RunResult, error) {
 // the mapping would otherwise be recorded under a MapperID/ConfigID it was not produced by.
 // It reads only the stored config: no live dependency is needed.
 func checkSemantic(cfg model.ExtractionConfig) error {
-	if cfg.MappingVersion != model.MappingVersion || cfg.ResolverVersion != model.ResolverVersion || cfg.TimePolicy != model.TimePolicyVersion ||
+	if cfg.MappingVersion != model.MappingVersion || (cfg.ResolverVersion != model.ResolverVersion && cfg.ResolverVersion != model.ResolverExactVersion) || cfg.TimePolicy != model.TimePolicyVersion ||
 		cfg.OutputSchemaVer != extraction.OutputSchemaVersion || cfg.VisibleParts != model.VisiblePartsVersion {
 		return model.Reasoned(model.ErrInvalid, model.ReasonUnsupportedMode)
 	}
@@ -568,7 +568,7 @@ func (e *Executor) mapAndRecord(ctx context.Context, s *session, job model.JobRe
 	if err != nil {
 		return refusedBy(err, "")
 	}
-	mo, err := extraction.MapOutput(out, extraction.MapParams{SpaceID: job.SpaceID, HomeContext: home, WorkKey: we.WorkKey, Epoch: we.Epoch, Window: w,
+	mo, err := extraction.MapOutput(out, extraction.MapParams{SpaceID: job.SpaceID, HomeContext: home, WorkKey: we.WorkKey, Epoch: we.Epoch, Window: w, Resolver: job.Config.ResolverVersion,
 		Read: func(sl model.WindowSlice) ([]byte, error) { return e.st.ReadSlice(ctx, e.auth, sl) }})
 	if err != nil {
 		var se *model.StaleError
@@ -889,7 +889,7 @@ func (e *Executor) buildWindow(ctx context.Context, jw jobWork, we model.WorkEpo
 		if err != nil {
 			return model.WindowCapture{}, err
 		}
-		parts = append(parts, segment.Part{EventID: p.EventID, Revision: p.Revision, PartIndex: p.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireTime(ev.OccurredAt), Text: text})
+		parts = append(parts, segment.Part{EventID: p.EventID, Revision: p.Revision, PartIndex: p.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireEventTime(ev.OccurredAt, ev.SourceTime), Text: text})
 	}
 	res, err := segment.Build(m.ContextID, parts, cfg.SegmentBytes)
 	if err != nil {
@@ -903,7 +903,7 @@ func (e *Executor) buildWindow(ctx context.Context, jw jobWork, we model.WorkEpo
 			mp := m.Parts[ev.PartPos]
 			me := events[mp.EventID]
 			w.Slices = append(w.Slices, model.WindowSlice{Alias: ev.Alias, EventID: mp.EventID, Role: me.Role, EventRevision: mp.Revision, PartIndex: mp.PartIndex,
-				Start: ev.Start, End: ev.End, Sliced: ev.Sliced, PartSHA256: mp.TextSHA256, OccurredAt: me.OccurredAt, Zone: me.Zone})
+				Start: ev.Start, End: ev.End, Sliced: ev.Sliced, PartSHA256: mp.TextSHA256, OccurredAt: me.OccurredAt, SourceTime: me.SourceTime, Zone: me.Zone})
 		}
 		w.Key = model.ComputeWindowKey(model.WindowKeyInput{SegmentationSpec: cfg.SegmentationSpec, SegmentBytes: cfg.SegmentBytes, WireFormat: cfg.WireFormat,
 			ConversationID: m.ConversationID, ContextID: m.ContextID, WireSHA256: w.WireSHA256, Slices: w.KeySlices()})

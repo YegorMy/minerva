@@ -174,6 +174,13 @@ func (s *Store) CommitBatch(ctx context.Context, auth model.Auth, run, space str
 		if err := ensureConversationContext(ctx, tx, c); err != nil {
 			return r, err
 		}
+		// A record without a workspace keeps the stored one.
+		if w := workspaceJSON(c.Workspace); w != "" {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO conversation_workspace(conversation_id,workspace) VALUES(?,?)
+ ON CONFLICT(conversation_id) DO UPDATE SET workspace=excluded.workspace`, c.ID, w); err != nil {
+				return r, err
+			}
+		}
 	}
 	for _, e := range batch.Events {
 		var eventSpace string
@@ -325,4 +332,30 @@ func (s *Store) OpenEvent(ctx context.Context, auth model.Auth, ref model.Source
 		return model.Event{}, err
 	}
 	return decodeEvent(body, raw, partRaw, ref.Revision, artifact, locator)
+}
+
+func workspaceJSON(w *model.Workspace) string {
+	if w == nil || w.CWD == "" {
+		return ""
+	}
+	b, _ := json.Marshal(w)
+	return string(b)
+}
+
+func parseWorkspace(s string) *model.Workspace {
+	var w model.Workspace
+	if s == "" || json.Unmarshal([]byte(s), &w) != nil || w.CWD == "" {
+		return nil
+	}
+	return &w
+}
+
+// conversationWorkspace reads the stored workspace of one conversation; nil when unknown.
+func conversationWorkspace(ctx context.Context, q querier, conversationID string) (*model.Workspace, error) {
+	var s string
+	err := q.QueryRowContext(ctx, "SELECT workspace FROM conversation_workspace WHERE conversation_id=?", conversationID).Scan(&s)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	return parseWorkspace(s), nil
 }

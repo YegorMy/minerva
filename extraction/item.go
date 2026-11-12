@@ -441,3 +441,7 @@ func parseDate(s string) (time.Time, error) {
 	}
 	return d, nil
 }
+
+// QuoteRules is the evidence-quote instruction appended to a P2 prompt (quote-resolver/2).
+// Using it changes the prompt hash, so the config ID.
+const QuoteRules = `Evidence quotes: copy a short, contiguous passage from one message, verbatim, keeping all of its original markup (asterisks, backticks, brackets, list marks) and punctuation. Never use ellipses, never join separate passages, never paraphrase or translate.`
