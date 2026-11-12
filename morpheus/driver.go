@@ -1,6 +1,6 @@
 package morpheus
 
-// RFC-014 P2.4a: the Driver walks a job's scope sequentially (concurrency 1): source catch-up,
+// RFC-014 P2.4a: the Driver walks a job's scope: source catch-up,
 // EnsureWork per window, then Executor.RunWindow / Resume / ApplyWindow. It owns no storage
 // logic and no model call of its own. The processing lease is the Executor's per-job session
 // (one AcquireProcessingLease per job, renewed before every publication and by heartbeat); the
@@ -39,7 +39,7 @@ type DriverConfig struct {
 	JobID       string // "" with Spec: create a new job
 	Scope       []string
 	Spec        *model.JobSpec
-	Concurrency int // only 1 is supported
+	Concurrency int // 1 (default) through 32; generation only, apply stays ordered
 	Timeout     time.Duration
 	// Eval opt-in: repeat a first transport-unknown once, keeping its reserve held.
 	// The job must pin a metered Budget with MaxCallsPerWork=2.
@@ -85,7 +85,7 @@ func NewDriver(ex *Executor, st DriverStore, c DriverConfig) (*Driver, error) {
 	if c.Concurrency == 0 {
 		c.Concurrency = 1
 	}
-	if c.Concurrency != 1 {
+	if c.Concurrency < 1 || c.Concurrency > 32 {
 		return nil, model.Reasoned(model.ErrInvalid, model.ReasonUnsupportedMode)
 	}
 	if c.Auth.Principal == "" || c.Space == "" {
@@ -213,6 +213,7 @@ func (d *Driver) drive(ctx context.Context, run bool) (JobSummary, error) {
 	if err != nil {
 		return sum, err
 	}
+	var queued []windowTask
 	handled := map[string]bool{}
 	seen := map[string]bool{}
 	see := func(k string) {
@@ -231,6 +232,11 @@ func (d *Driver) drive(ctx context.Context, run bool) (JobSummary, error) {
 		if stop {
 			return sum, err
 		}
+		if d.c.Concurrency > 1 {
+			queued = append(queued, windowTask{we: model.WorkEpoch{WorkKey: w.WorkKey, Epoch: w.CurrentEpoch}, conversation: w.ConversationID, ordinal: w.Ordinal, run: run})
+			handled[w.WorkKey] = true
+			continue
+		}
 		done, err := d.window(ctx, job.ID, model.WorkEpoch{WorkKey: w.WorkKey, Epoch: w.CurrentEpoch}, false, &sum)
 		if err != nil {
 			return sum, d.interrupted(ctx, &sum, err)
@@ -240,7 +246,8 @@ func (d *Driver) drive(ctx context.Context, run bool) (JobSummary, error) {
 		}
 	}
 	if !run {
-		return sum, nil
+		err = d.parallel(ctx, js, job.ID, queued, &sum)
+		return sum, err
 	}
 
 	// Pass 2 (run only): the current source of each readable conversation. The full window plan
@@ -286,12 +293,17 @@ func (d *Driver) drive(ctx context.Context, run bool) (JobSummary, error) {
 			if handled[rec.WorkKey] {
 				continue
 			}
+			if d.c.Concurrency > 1 {
+				queued = append(queued, windowTask{we: model.WorkEpoch{WorkKey: rec.WorkKey, Epoch: rec.CurrentEpoch}, conversation: conv, ordinal: rec.Ordinal, run: true})
+				continue
+			}
 			if _, err := d.window(ctx, job.ID, model.WorkEpoch{WorkKey: rec.WorkKey, Epoch: rec.CurrentEpoch}, true, &sum); err != nil {
 				return sum, d.interrupted(ctx, &sum, err)
 			}
 		}
 	}
-	return sum, nil
+	err = d.parallel(ctx, js, job.ID, queued, &sum)
+	return sum, err
 }
 
 // installedUnderOtherSource: some window of this conversation was installed (under any job or
@@ -351,9 +363,21 @@ func isStaleObservation(err error) bool {
 // the window, and the next window continues; a preflight refusal (config/unsupported) or a
 // cancelled context aborts.
 func (d *Driver) window(ctx context.Context, jobID string, we model.WorkEpoch, run bool, sum *JobSummary) (bool, error) {
+	o, durable, err := d.generateWindow(ctx, jobID, we, run, sum)
+	if model.ReasonOf(err) == model.ReasonBudgetExhausted && ctx.Err() == nil {
+		sum.Refusals[model.ReasonBudgetExhausted]++
+		return durable, d.note(ctx, we, model.ReasonBudgetExhausted)
+	}
+	if err != nil {
+		return durable, err
+	}
+	return d.applyWindow(ctx, jobID, we, o, durable, sum)
+}
+
+func (d *Driver) generateWindow(ctx context.Context, jobID string, we model.WorkEpoch, run bool, sum *JobSummary) (model.WindowOutcome, bool, error) {
 	o, err := d.st.LoadOutcome(ctx, d.c.Auth, we)
 	if err != nil {
-		return false, err
+		return model.WindowOutcome{}, false, err
 	}
 	durable := o.Class != model.OutcomeNone
 	switch o.Class {
@@ -363,12 +387,12 @@ func (d *Driver) window(ctx context.Context, jobID string, we model.WorkEpoch, r
 		switch {
 		case o.Class == model.OutcomeUnknown:
 			if !d.c.RetryUnknownTransportOnce {
-				return true, nil
+				return model.WindowOutcome{}, true, nil
 			}
 			res, err = d.ex.retryUnknownTransport(ctx, jobID, we)
 			retried = true
 		case o.Class == model.OutcomeNone && !run:
-			return false, nil // never dispatched, no live dispatch here: stays a hole
+			return model.WindowOutcome{}, false, nil // never dispatched, no live dispatch here: stays a hole
 		case o.Class == model.OutcomeNone:
 			sum.Dispatch++
 			res, err = d.ex.RunWindow(ctx, jobID, we)
@@ -383,13 +407,13 @@ func (d *Driver) window(ctx context.Context, jobID string, we model.WorkEpoch, r
 				switch {
 				case ferr != nil:
 					sum.Refusals[reasonOf(ferr, fres.Reason)]++
-					return durable, d.fold(ctx, we, reasonOf(ferr, fres.Reason), ctx.Err())
+					return model.WindowOutcome{}, durable, d.fold(ctx, we, reasonOf(ferr, fres.Reason), ctx.Err())
 				case fres.Pending != nil:
 					sum.Unconfirmed++
-					return true, d.fold(ctx, we, model.ReasonFinalizeUnconfirmed, ctx.Err())
+					return model.WindowOutcome{}, true, d.fold(ctx, we, model.ReasonFinalizeUnconfirmed, ctx.Err())
 				}
 				if ctx.Err() != nil {
-					return true, ctx.Err()
+					return model.WindowOutcome{}, true, ctx.Err()
 				}
 				res, err = fres, nil
 				if fres.Disposition != DispDone {
@@ -398,11 +422,14 @@ func (d *Driver) window(ctx context.Context, jobID string, we model.WorkEpoch, r
 			}
 			if err != nil {
 				if ctx.Err() != nil || fatalForJob(err) {
-					return durable, err
+					return model.WindowOutcome{}, durable, err
+				}
+				if model.ReasonOf(err) == model.ReasonBudgetExhausted {
+					return model.WindowOutcome{}, durable, err // coordinator waits for active reserves
 				}
 				r := reasonOf(err, res.Reason)
 				sum.Refusals[r]++
-				return durable, d.note(ctx, we, r)
+				return model.WindowOutcome{}, durable, d.note(ctx, we, r)
 			}
 			if res.Outcome.Class == model.OutcomeUnknown && d.c.RetryUnknownTransportOnce && !retried {
 				res, err = d.ex.retryUnknownTransport(ctx, jobID, we)
@@ -417,12 +444,16 @@ func (d *Driver) window(ctx context.Context, jobID string, we model.WorkEpoch, r
 				if r != "" {
 					sum.Refusals[r]++
 				}
-				return durable, d.note(ctx, we, r)
+				return model.WindowOutcome{}, durable, d.note(ctx, we, r)
 			}
 			o = res.Outcome
 			break
 		}
 	}
+	return o, true, nil
+}
+
+func (d *Driver) applyWindow(ctx context.Context, jobID string, we model.WorkEpoch, o model.WindowOutcome, durable bool, sum *JobSummary) (bool, error) {
 	switch o.Class {
 	case model.OutcomeMapped, model.OutcomePartial, model.OutcomeEmpty, model.OutcomeStale:
 		res, err := d.ex.ApplyWindow(ctx, jobID, we)
@@ -445,7 +476,7 @@ func (d *Driver) window(ctx context.Context, jobID string, we model.WorkEpoch, r
 		sum.Refusals[r]++
 		return true, d.note(ctx, we, r)
 	}
-	return true, nil
+	return durable, nil
 }
 
 // fold stores the reason and keeps a pending cancellation error.

@@ -120,7 +120,7 @@ func extractFlags(name string, f *flag.FlagSet, o *commandOptions) {
 	f.StringVar(&o.maxUSD, "max-usd", "", "USD cap as a decimal string, at most 12 fractional digits (metered budgets only)")
 	f.BoolVar(&o.allowHosted, "allow-hosted", false, "permit a non-loopback runner endpoint; sends conversation text to a remote service")
 	f.DurationVar(&o.timeout, "timeout", 0, "overall deadline, e.g. 2h (0: none)")
-	f.IntVar(&o.concurrency, "concurrency", 1, "parallel windows; only 1 is supported (2..8 are refused as unsupported_mode)")
+	f.IntVar(&o.concurrency, "concurrency", 1, "parallel model generation windows, from 1 to 32 (default 1); apply stays in window order")
 	f.BoolVar(&o.retry, "retry", false, "paid retry of failed windows (unsupported: refused)")
 	f.BoolVar(&o.retryStale, "retry-stale", false, "paid retry of stale windows (unsupported: refused)")
 	f.BoolVar(&o.enableReplacement, "enable-replacement", false, "replacement of installed memory (unsupported: refused)")
@@ -350,11 +350,8 @@ func runExtract(args []string, data string, out, errOut io.Writer, d extractDeps
 		return refuse(out, "unsupported", model.ReasonUnsupportedMode, "--retry, --retry-stale and --enable-replacement are not supported")
 	}
 	if sub != "status" {
-		if o.concurrency > 1 && o.concurrency <= 8 {
-			return refuse(out, "unsupported", model.ReasonUnsupportedMode, "--concurrency above 1 is not supported in this release")
-		}
-		if o.concurrency < 1 || o.concurrency > 8 {
-			return refuse(out, "invalid", "", "--concurrency must be between 1 and 8")
+		if o.concurrency < 1 || o.concurrency > 32 {
+			return refuse(out, "invalid", "", "--concurrency must be between 1 and 32")
 		}
 		if o.timeout < 0 {
 			return refuse(out, "invalid", "", "--timeout must not be negative")

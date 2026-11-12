@@ -10,17 +10,24 @@ import (
 
 var _ DriverStore = (*sqlite.Store)(nil)
 
-func TestNewDriverRefusesConcurrencyAboveOneAndMissingInputs(t *testing.T) {
+func TestNewDriverBoundsConcurrencyAndRequiresInputs(t *testing.T) {
 	e := newEnv(t, false)
 	ex := e.exec(e.st, "drv", false)
 	good := DriverConfig{Auth: pa, Space: "a", JobID: "j"}
 	if _, err := NewDriver(ex, e.st, good); err != nil {
 		t.Fatal(err)
 	}
+	for _, k := range []int{1, 8, 16, 32} {
+		c := good
+		c.Concurrency = k
+		if _, err := NewDriver(ex, e.st, c); err != nil {
+			t.Fatalf("concurrency %d: %v", k, err)
+		}
+	}
 	bad := good
-	bad.Concurrency = 2
+	bad.Concurrency = 33
 	if _, err := NewDriver(ex, e.st, bad); model.ReasonOf(err) != model.ReasonUnsupportedMode || !errors.Is(err, model.ErrInvalid) {
-		t.Fatalf("concurrency 2: %v", err)
+		t.Fatalf("concurrency 33: %v", err)
 	}
 	for name, c := range map[string]DriverConfig{"no auth": {Space: "a", JobID: "j"}, "no space": {Auth: pa, JobID: "j"}, "no job or spec": {Auth: pa, Space: "a"}} {
 		if _, err := NewDriver(ex, e.st, c); err == nil {
