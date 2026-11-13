@@ -89,5 +89,3 @@ embedder; it checks contracts only and reports no retrieval-quality metrics).
 
 The destination must not exist. See [`testdata/eval/m0a/README.md`](../testdata/eval/m0a/README.md) for the fixture
 format, limits and what the report does and does not measure.
-
-
