@@ -246,7 +246,7 @@ func (s *Store) CommitBatch(ctx context.Context, auth model.Auth, run, space str
 			if _, err := tx.ExecContext(ctx, "INSERT INTO event_revisions(event_id,revision,artifact_id,digest,body,raw,part_raw) VALUES(?,?,?,?,?,?,?)", e.ID, current, e.ArtifactID, digest, string(body), raw, string(partRaw)); err != nil {
 				return r, err
 			}
-			if err := indexEvent(ctx, tx, space, e); err != nil {
+			if err := indexEvent(ctx, tx, space, e, current > 1); err != nil {
 				return r, err
 			}
 		}

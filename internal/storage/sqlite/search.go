@@ -22,9 +22,14 @@ func searchable(e model.Event) string {
 	return b.String()
 }
 
-func indexEvent(ctx context.Context, tx execer, space string, e model.Event) error {
-	if _, err := tx.ExecContext(ctx, "DELETE FROM event_fts WHERE event_id=?", e.ID); err != nil {
-		return err
+// indexEvent writes the event's FTS row. replace is true only when the event may
+// already have an FTS row (a new revision of an existing event); the DELETE scans
+// the whole FTS table, so callers must not set it for new events or after a full clear.
+func indexEvent(ctx context.Context, tx execer, space string, e model.Event, replace bool) error {
+	if replace {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM event_fts WHERE event_id=?", e.ID); err != nil {
+			return err
+		}
 	}
 	text := searchable(e)
 	if strings.TrimSpace(text) == "" {
@@ -171,7 +176,7 @@ func (s *Store) Rebuild(ctx context.Context, auth model.Auth) error {
 			rows.Close()
 			return err
 		}
-		if err := indexEvent(ctx, tx, space, e); err != nil {
+		if err := indexEvent(ctx, tx, space, e, false); err != nil {
 			rows.Close()
 			return err
 		}
