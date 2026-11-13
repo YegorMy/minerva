@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -122,7 +123,7 @@ func runExtractBatch(args []string, data string, out io.Writer) error {
 	if phase == "poll" {
 		sum, err := morpheus.PollBatch(ctx, client, o.batchDir, cfg.Config.ID(), price.PriceTableID())
 		if err != nil {
-			return failure(out, err)
+			return batchFetchFailure(ctx, out, err)
 		}
 		return json.NewEncoder(out).Encode(sum)
 	}
@@ -150,7 +151,22 @@ func runExtractBatch(args []string, data string, out io.Writer) error {
 		sum, err = b.Collect(ctx)
 	}
 	if err != nil {
+		if phase == "collect" {
+			return batchFetchFailure(ctx, out, err)
+		}
 		return failure(out, err)
 	}
 	return json.NewEncoder(out).Encode(sum)
+}
+
+// Only fetches may be retried by the host. Never label an uncertain paid submit
+// as retryable: that path must retain its intent and resolve through Find.
+func batchFetchFailure(ctx context.Context, out io.Writer, err error) error {
+	var be *openaicompat.BatchError
+	var ne net.Error
+	if ctx.Err() == nil && errors.As(err, &be) && (be.HTTPStatus == 0 || be.HTTPStatus == 408 || be.HTTPStatus == 429 || be.HTTPStatus >= 500 || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) || errors.As(err, &ne)) {
+		writeErrorBody(out, "batch_fetch_retryable", "", "temporary batch fetch failure; retry the same poll/collect")
+		return &exitError{Code: 1, Msg: "temporary batch fetch failure"}
+	}
+	return failure(out, err)
 }

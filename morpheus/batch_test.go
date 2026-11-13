@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -68,11 +69,23 @@ func TestBatchDurableLifecycleLostSubmitPartialAndReplay(t *testing.T) {
 		case "GET /v1/batches/batch_1":
 			json.NewEncoder(w).Encode(remote())
 		case "GET /v1/files/file_out/content":
-			downloads.Add(1)
+			n := downloads.Add(1)
 			body := map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]string{"content": string(outputFor(plan.Entries[0].Request, "good"))}}}, "usage": map[string]int{"prompt_tokens": 20, "completion_tokens": 10}}
 			row := map[string]any{"custom_id": plan.Entries[0].Request.AttemptID, "response": map[string]any{"status_code": 200, "body": body}}
-			json.NewEncoder(w).Encode(row)
-			json.NewEncoder(w).Encode(row) // identical duplicate is replay, not double spend
+			raw, _ := json.Marshal(row)
+			raw = append(raw, '\n')
+			raw = append(raw, raw...) // identical duplicate is replay, not double spend
+			if n == 1 {
+				// A valid first row followed by a dropped connection must not be
+				// published as a complete file or applied before a successful retry.
+				w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
+				w.Write(raw[:len(raw)/2])
+				w.(http.Flusher).Flush()
+				conn, _, _ := w.(http.Hijacker).Hijack()
+				conn.Close()
+				return
+			}
+			w.Write(raw)
 		case "GET /v1/files/file_err/content":
 			downloads.Add(1)
 			json.NewEncoder(w).Encode(map[string]any{"custom_id": plan.Entries[1].Request.AttemptID, "error": map[string]string{"code": "batch_expired"}})
@@ -158,6 +171,16 @@ func TestBatchDurableLifecycleLostSubmitPartialAndReplay(t *testing.T) {
 	lost := &batchLostAccept{DriverStore: e.st, once: true}
 	b.st, b.ex.st = lost, lost
 	if _, err = b.Collect(e.ctx); err == nil {
+		t.Fatal("dropped download did not interrupt collect")
+	}
+	if _, err = os.Stat(filepath.Join(b.dir, "output.jsonl")); !os.IsNotExist(err) {
+		t.Fatal("partial download was published")
+	}
+	held, err := e.st.LedgerTotals(e.ctx, pa, e.job.LedgerID)
+	if err != nil || held.OpenReservedPico != 3000 || held.MeteredPicoUSD != 0 || held.UnknownAttempts != 0 {
+		t.Fatal("failed fetch altered accounting", held, err)
+	}
+	if _, err = b.Collect(e.ctx); err == nil {
 		t.Fatal("injected lost accounting reply did not interrupt collect")
 	}
 	sum, err = b.Collect(e.ctx)
@@ -172,7 +195,7 @@ func TestBatchDurableLifecycleLostSubmitPartialAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	again, _ := e.st.LedgerTotals(e.ctx, pa, e.job.LedgerID)
-	if again != totals || creates.Load() != 1 || downloads.Load() != 2 {
+	if again != totals || creates.Load() != 1 || downloads.Load() != 3 {
 		t.Fatal("replay changed money or resent/downloaded", again)
 	}
 	for _, name := range []string{"PLAN.json", "STATE.json", "input.jsonl", "output.jsonl", "errors.jsonl"} {

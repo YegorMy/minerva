@@ -86,6 +86,9 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 						t.Fatal("help omitted message text coverage")
 					}
 				}
+				if (name == "extract batch poll" || name == "extract batch collect") && !strings.Contains(out.String(), "batch_fetch_retryable") {
+					t.Fatal("help omitted fetch retry contract")
+				}
 				if _, e := os.Stat(data); !os.IsNotExist(e) {
 					t.Fatalf("help touched data dir: %v", e)
 				}

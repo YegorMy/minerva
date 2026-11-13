@@ -463,3 +463,9 @@ snapshot fingerprint, including adapter version. It marks the original run
 Events and deletion state are preserved; repeating recovery is a no-op.
 An unrelated successful import does not clear a broken run. Pause long imports
 between source files when another command needs the store writer.
+
+Temporary Batch poll/collect transport failures and HTTP 408/429/5xx responses
+return `error.code=batch_fetch_retryable`. Hosts may retry that same fetch after
+backoff; partial downloads remain temporary and no results are applied until
+both files have downloaded successfully. An uncertain submit is resolved through
+its saved intent and `Find`, never a new automatic generation.

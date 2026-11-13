@@ -23,6 +23,7 @@ import (
 func TestBatchCLIEndToEndAndOfflinePrepare(t *testing.T) {
 	x := newE2E(t, time.Now().UTC())
 	var hits atomic.Int64
+	var failPoll atomic.Int64
 	var planID, inputID string
 	var requests []runner.Request
 	remote := func() map[string]any {
@@ -72,6 +73,10 @@ func TestBatchCLIEndToEndAndOfflinePrepare(t *testing.T) {
 			planID, inputID = v.Metadata["minerva_plan"], v.Input
 			json.NewEncoder(w).Encode(remote())
 		case "GET /v1/batches/batch_cli":
+			if code := failPoll.Swap(0); code != 0 {
+				w.WriteHeader(int(code))
+				return
+			}
 			json.NewEncoder(w).Encode(remote())
 		case "GET /v1/files/file_result/content":
 			for i := len(requests) - 1; i >= 0; i-- {
@@ -118,6 +123,18 @@ func TestBatchCLIEndToEndAndOfflinePrepare(t *testing.T) {
 	do(append([]string{"submit"}, common...)...)
 	if inputID != "file_cli" || planID != prepared.PlanID {
 		t.Fatal("submit binding")
+	}
+	failPoll.Store(http.StatusServiceUnavailable)
+	var transient, transientErr bytes.Buffer
+	err = execute(append([]string{"--data", x.data, "extract", "batch", "poll"}, common...), &transient, &transientErr)
+	if err == nil || !bytes.Contains(transient.Bytes(), []byte(`"code":"batch_fetch_retryable"`)) {
+		t.Fatalf("fetch retry classification %v %s", err, transient.String())
+	}
+	failPoll.Store(http.StatusUnauthorized)
+	transient.Reset()
+	err = execute(append([]string{"--data", x.data, "extract", "batch", "poll"}, common...), &transient, &transientErr)
+	if err == nil || bytes.Contains(transient.Bytes(), []byte(`"code":"batch_fetch_retryable"`)) {
+		t.Fatal("permanent fetch failure was marked retryable")
 	}
 	writer, err := openExtractStore(context.Background(), x.data)
 	if err != nil {
