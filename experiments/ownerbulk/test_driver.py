@@ -18,6 +18,7 @@ def out(v):print(json.dumps(v))
 db=r/'fake.json';d=json.loads(db.read_text());mode=d['mode']
 def save():put(db,d)
 if 'batch' not in a:
+ with (r/'status_jobs.jsonl').open('a') as f:f.write(json.dumps([arg('--job'),pathlib.Path(arg('--report')).name])+'\n')
  remaining=1 if mode=='no_work_remaining' else (0 if d['submits']>=2 else 2)
  report={'counts':{'by_class':{'not_started':remaining},'items':{'accepted':20,'rejected':0}},'ledger':{'open_reserve_pico':100 if remaining else 0}}
  if remaining==0:report['counts']['by_class']={} # native reports omit zero classes
@@ -28,14 +29,16 @@ phase=a[a.index('batch')+1];p=pathlib.Path(arg('--batch-dir'));s=p.name
 with (r/'events.jsonl').open('a') as f:f.write(json.dumps([phase,s])+'\n')
 if phase=='prepare':
  n=int(s.split('-')[-1])
+ with (r/'prepare_args.jsonl').open('a') as f:f.write(json.dumps([arg('--ledger'),arg('--max-usd'),s])+'\n')
  if mode=='lease':
   out({'error':{'reason':'lease_lost'}});sys.exit(4)
  if n>3 or (mode=='budget' and n==3 and not d.get('freed')):
   reason='no_work' if mode.startswith('no_work') else 'budget_exhausted'
   d['blocked']=True;save();out({'error':{'reason':reason}});sys.exit(4)
- p.mkdir(exist_ok=True);put(p/'PLAN.json',{'JobID':'job-test'})
+ job='job-topup' if arg('--ledger')=='big-p2-night-b' else 'job-test'
+ p.mkdir(exist_ok=True);put(p/'PLAN.json',{'JobID':job})
  put(p/'STATE.json',{'Remote':None,'Collected':False})
- out({'JobID':'job-test','Requests':2});sys.exit()
+ out({'JobID':job,'Requests':2});sys.exit()
 st=json.loads((p/'STATE.json').read_text())
 if phase=='submit':
  d['submits']+=1;save();st['Remote']={'id':'batch-'+s,'status':'in_progress'}
@@ -73,13 +76,13 @@ class DriverTest(unittest.TestCase):
         self.exe.write_text(FAKE)
         self.exe.chmod(0o700)
 
-    def run_driver(self, mode="normal", restart=False):
+    def run_driver(self, mode="normal", restart=False, topup=False):
         if not restart:
             (self.root / "fake.json").write_text(json.dumps({"mode": mode, "submits": 0}))
         env = dict(os.environ, BIG_MEMORY_DIR=str(self.root),
                    MINERVA_BATCH_BIN=str(self.exe), POLL_SECONDS="0",
                    FETCH_RETRY_SECONDS="0", READY_SECONDS="0")
-        return subprocess.run(["zsh", str(DRIVER), "docs", "synthetic", "ready",
+        return subprocess.run(["zsh", str(DRIVER), *(["--topup"] if topup else []), "docs", "synthetic", "ready",
                                "docs-001", "explicit-approved-probe"], env=env,
                               capture_output=True, text=True, timeout=30)
 
@@ -138,6 +141,30 @@ class DriverTest(unittest.TestCase):
         self.assertFalse((self.root / "writer.mutex").exists())
         self.assertFalse((self.root / "pause").exists())
 
+    def test_topup_prepares_only_b_and_collects_a_under_its_own_job(self):
+        result = self.run_driver(topup=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.root / "docs-b.p2done").exists())
+        self.assertFalse((self.root / "docs.p2done").exists())
+        events = self.events()
+        self.assertNotIn(["submit", "docs-001"], events)
+        self.assertIn(["collect", "docs-001"], events)
+        args = [json.loads(s) for s in (self.root / "prepare_args.jsonl").read_text().splitlines()]
+        self.assertTrue(all(a[:2] == ["big-p2-night-b", "40"] and a[2].startswith("docs-b-") for a in args))
+        jobs = [json.loads(s) for s in (self.root / "status_jobs.jsonl").read_text().splitlines()]
+        self.assertIn(["job-test", "docs-001.status.json"], jobs)
+        self.assertTrue(all(j[0] == "job-topup" for j in jobs if j[1].startswith("docs-b-")))
+        submits = [e for e in events if e[0] == "submit"]
+        self.assertEqual(self.run_driver(restart=True, topup=True).returncode, 0)
+        self.assertEqual([e for e in self.events() if e[0] == "submit"], submits)
+
+    def test_topup_refuses_unresolved_old_shard_before_new_dispatch(self):
+        (self.pilot / "STATE.json").write_text('{"Remote":null,"SubmitIntent":true}')
+        result = self.run_driver(topup=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.events(), [])
+        self.assertFalse((self.root / "docs-b.p2done").exists())
+
     def test_unknown_existing_submit_stops_without_dispatch(self):
         (self.pilot / "STATE.json").write_text('{"Remote":null,"SubmitIntent":true}')
         result = self.run_driver()
@@ -162,6 +189,7 @@ class DriverTest(unittest.TestCase):
             self.assertEqual(result.stderr, "")
         self.assertFalse((self.root / "driver-docs.log").exists())
 
+
     def test_dry_run_counts_unknown_reserve_without_dispatch(self):
         store = self.root / "store-big"
         store.mkdir()
@@ -182,6 +210,16 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(self.events(), [])
         self.assertFalse((self.root / "writer.mutex").exists())
         self.assertFalse((self.root / "driver-docs.log").exists())
+
+        topup = subprocess.run(["zsh", str(DRIVER), "--dry-run", "--topup", "docs", "synthetic",
+                                "ready", "docs-001"], capture_output=True, text=True,
+                               env=dict(os.environ, BIG_MEMORY_DIR=str(self.root)), check=True)
+        planned = json.loads(topup.stdout)
+        self.assertEqual(planned["available_usd"], "40")
+        self.assertEqual(planned["old_ledger_exposure_usd"], "11")
+        self.assertFalse(planned["ledger_exists"])
+        self.assertIsNone(planned["job_id"])
+        self.assertEqual(self.events(), [])
 
 
 if __name__ == "__main__":

@@ -202,7 +202,7 @@ func TestHelpIsSideEffectFreeAndBadInvocationsFail(t *testing.T) {
 	for _, help := range []string{"--help", "-h"} {
 		dir := x.runDir("help" + help)
 		var out bytes.Buffer
-		if err := execute(context.Background(), []string{help, "--run-dir", dir}, &out); err != nil || !strings.Contains(out.String(), "--phase allocate") || !strings.Contains(out.String(), "Example:") {
+		if err := execute(context.Background(), []string{help, "--run-dir", dir}, &out); err != nil || !strings.Contains(out.String(), "--phase allocate") || !strings.Contains(out.String(), "--product-ledger") || !strings.Contains(out.String(), "Example:") {
 			t.Fatalf("%s: %v", help, err)
 		}
 		if _, err := os.Stat(dir); !os.IsNotExist(err) || len(x.lines("allocation")) != 0 {

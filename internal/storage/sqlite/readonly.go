@@ -129,6 +129,10 @@ func (s *ReadStore) SpaceLedgerTotals(ctx context.Context, auth model.Auth, spac
 	return s.st.SpaceLedgerTotals(ctx, auth, space)
 }
 
+func (s *ReadStore) LedgerTotalsInSpace(ctx context.Context, auth model.Auth, space, ledgerID string) (model.LedgerTotals, error) {
+	return s.st.LedgerTotalsInSpace(ctx, auth, space, ledgerID)
+}
+
 // SchemaVersion is the user_version seen at open.
 func (s *ReadStore) SchemaVersion() int { return s.version }
 

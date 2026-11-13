@@ -81,6 +81,50 @@ Do not raise only the script's number to $80: both the native ledger/jobs and
 the funding allocation currently pin $40. Raising those caps is a separate
 reviewed change; outstanding reserves must not be reset or counted twice.
 
+## Additional $40 without changing sent jobs
+
+After explicit owner approval, `--topup` uses a second native ledger
+`big-p2-night-b` capped at $40. Ledger A and all sent job budgets stay at $40.
+Together their maximum exposure is $80. The original scope/config is reused:
+native Prepare skips work with any existing attempt or selected result, including
+queued and unknown A attempts. An unused capture alone may be reused on B.
+
+The operator first stops the previous controller for this corpus at an idle
+boundary and verifies its exit and released locks. Then one controller handles
+both queues; it collects each shard under the JobID from its own PLAN.json.
+It prepares only new `PROVIDER-b-NNN` directories, requires the original approved
+probe, and writes `PROVIDER-b.p2done` after draining A and B. No pilot is sent
+again. Other corpora may continue using ledger A.
+
+Use a reviewed new laboratory executable for funding. Before starting B:
+
+```sh
+LAB=/abs/reviewed/minerva-lab
+"$LAB" owner funding --phase allocate --data "$BM/store-big" --space owner \
+  --stage p2-night-b --cap-usd 40 --product-ledger big-p2-night-b \
+  --ledger "$BM/ledger.jsonl" --run-dir "$BM/funding/p2-night-b"
+zsh "$DRIVER" --dry-run --topup hivedocs hivedocs hivedocs.done hivedocs-001 "$W"
+zsh "$DRIVER" --topup hivedocs hivedocs hivedocs.done hivedocs-001 "$W"
+```
+
+The B funding selector is frozen in run.db; B must have zero exposure when
+allocated. The old A allocation can select its own product ledger only if its
+original baseline was zero. After both queues finish, settle them separately
+with the same new funding executable (never use the old whole-space settlement):
+
+```sh
+"$LAB" owner funding --phase settle --data "$BM/store-big" --space owner \
+  --stage p2-night --product-ledger big-p2-night \
+  --ledger "$BM/ledger.jsonl" --run-dir "$BM/funding/p2-night"
+"$LAB" owner funding --phase settle --data "$BM/store-big" --space owner \
+  --stage p2-night-b --product-ledger big-p2-night-b \
+  --ledger "$BM/ledger.jsonl" --run-dir "$BM/funding/p2-night-b"
+```
+
+Rollback stops new B submissions and drains sent B shards before settlement.
+An allocation cancelled before the first B job can settle as zero because its
+frozen ledger does not exist. No A receipt, budget or funding identity is rewritten.
+
 ## Local proof
 
 ```sh

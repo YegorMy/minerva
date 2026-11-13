@@ -29,7 +29,7 @@ It makes no model calls and no network calls.
 
   --phase allocate  Create (idempotently) one allocation for the stage with cap --cap-usd (decimal USD,
                     at most 12 fractional digits) in the big-memory ledger, and write run.db in --run-dir.
-                    The product-store ledger aggregate of the space is recorded in run.db as the stage
+                    The product-ledger aggregate (whole space by default) is recorded in run.db as the stage
                     baseline. Refused if the cap does not fit under $100 minus what is already allocated or
                     settled. Repeating the same call is a no-op; another cap for the same stage is an error.
                     Prints JSON: allocation_id, cap_usd, funding_remaining_usd.
@@ -47,9 +47,13 @@ Flags:
   --ledger    absolute clean path of the big-memory ledger.jsonl (required)
   --run-dir   directory for run.db and SETTLEMENT.json, one per stage (required)
   --cap-usd   stage cap in USD (allocate only)
+  --product-ledger  Count only this product ledger (default: whole space). Frozen at allocation.
+                    Allocate requires zero exposure on that ledger.
+                    A legacy allocation may select a ledger at settlement only with a zero baseline.
+                    A frozen scoped ledger may be absent (zero spend, including rollback before any job).
 
-Run stages one after another: a stage's spend is the store delta since its own allocation, so
-settle a stage before allocating the next one. JSON stdout and the files hold ids and counts only.
+Whole-space stages run sequentially. Concurrent stages must select disjoint product ledgers;
+stop old whole-space settlement commands before starting them. JSON and files hold ids and counts only.
 --help/-h are side-effect-free. Errors exit nonzero.
 
 Example: minerva-lab owner funding --phase allocate --data ./store --space owner --stage pilot --cap-usd 5 --ledger /abs/big-memory/ledger.jsonl --run-dir ./pilot-funding`
@@ -79,17 +83,25 @@ func (s spend) exposure() rundb.Exposure {
 }
 
 type settlement struct {
-	AllocationID string
-	Baseline     spend
-	Current      spend
-	Result       rundb.SettleResult
-	ReportSHA    string
+	AllocationID  string
+	ProductLedger string `json:",omitempty"`
+	Baseline      spend
+	Current       spend
+	Result        rundb.SettleResult
+	ReportSHA     string
 }
 
 type job struct {
 	data, space, stage, runDir string
+	productLedger              string
+	ledgerBound                bool // selector was frozen in this allocation, rather than a legacy override
 	funding                    rundb.Funding
 	planID                     ident.SHA256
+}
+
+type baseline struct {
+	spend
+	ProductLedger string `json:"product_ledger,omitempty"`
 }
 
 func (j *job) scope() string { return "bigmem:" + j.space + ":" + j.stage }
@@ -113,6 +125,7 @@ func execute(ctx context.Context, args []string, out io.Writer) error {
 	ledger := f.String("ledger", "", "")
 	runDir := f.String("run-dir", "", "")
 	capUSD := f.String("cap-usd", "", "")
+	productLedger := f.String("product-ledger", "", "")
 	if err := f.Parse(args); errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(out, help)
 		return nil
@@ -130,7 +143,8 @@ func execute(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	j := &job{data: *data, space: *space, stage: *stage, runDir: *runDir,
-		funding: rundb.Funding{Source: rundb.FundingBigMemory, LedgerPath: *ledger, TotalCapPico: rundb.BigMemoryTotalCapPico}}
+		productLedger: *productLedger,
+		funding:       rundb.Funding{Source: rundb.FundingBigMemory, LedgerPath: *ledger, TotalCapPico: rundb.BigMemoryTotalCapPico}}
 	if _, err = j.funding.Resolve(); err != nil {
 		return err
 	}
@@ -165,7 +179,15 @@ func (j *job) current(ctx context.Context) (spend, error) {
 		return spend{}, err
 	}
 	defer ro.Close()
-	t, err := ro.SpaceLedgerTotals(ctx, auth, j.space)
+	var t model.LedgerTotals
+	if j.productLedger == "" {
+		t, err = ro.SpaceLedgerTotals(ctx, auth, j.space)
+	} else {
+		t, err = ro.LedgerTotalsInSpace(ctx, auth, j.space, j.productLedger)
+		if errors.Is(err, model.ErrNotFound) { // allocate may precede the first job on this ledger
+			return spend{}, nil
+		}
+	}
 	return totalsSpend(t), err
 }
 
@@ -190,6 +212,11 @@ func (j *job) allocate(ctx context.Context, capPico int64) (map[string]any, erro
 	extra := ""
 	if row, e := db.Run(j.scope()); e == nil {
 		extra = row.Extra
+		var saved baseline
+		if json.Unmarshal([]byte(extra), &saved) != nil || (j.productLedger != "" && j.productLedger != saved.ProductLedger) {
+			return nil, model.ErrConflict
+		}
+		j.productLedger = saved.ProductLedger
 	} else {
 		left, e := j.remaining()
 		if e != nil {
@@ -202,7 +229,10 @@ func (j *job) allocate(ctx context.Context, capPico int64) (map[string]any, erro
 		if e != nil {
 			return nil, e
 		}
-		b, _ := json.Marshal(base)
+		if j.productLedger != "" && base != (spend{}) {
+			return nil, fmt.Errorf("allocate a scoped ledger before paid work: %w", model.ErrConflict)
+		}
+		b, _ := json.Marshal(baseline{spend: base, ProductLedger: j.productLedger})
 		extra = string(b)
 	}
 	a, err := j.alloc(capPico, "")
@@ -240,8 +270,19 @@ func (j *job) loadRun() (rundb.Allocation, spend, error) {
 	if err != nil {
 		return rundb.Allocation{}, base, err
 	}
-	if json.Unmarshal([]byte(row.Extra), &base) != nil {
+	var saved baseline
+	if json.Unmarshal([]byte(row.Extra), &saved) != nil {
 		return rundb.Allocation{}, base, model.ErrInvalid
+	}
+	base = saved.spend
+	j.ledgerBound = saved.ProductLedger != ""
+	if saved.ProductLedger != "" {
+		if j.productLedger != "" && j.productLedger != saved.ProductLedger {
+			return rundb.Allocation{}, base, model.ErrConflict
+		}
+		j.productLedger = saved.ProductLedger
+	} else if j.productLedger != "" && base != (spend{}) {
+		return rundb.Allocation{}, base, fmt.Errorf("scoped legacy settlement needs a zero baseline: %w", model.ErrConflict)
 	}
 	a, err := j.alloc(row.StageCapPico, row.InstanceID)
 	if err != nil {
@@ -271,7 +312,7 @@ func (j *job) settle(ctx context.Context) (settlement, error) {
 	path := filepath.Join(j.runDir, "SETTLEMENT.json")
 	var s settlement
 	if b, e := os.ReadFile(path); e == nil {
-		if json.Unmarshal(b, &s) != nil || s.AllocationID != a.ID() || s.Result.Funding != rf {
+		if json.Unmarshal(b, &s) != nil || s.AllocationID != a.ID() || s.Result.Funding != rf || s.ProductLedger != j.productLedger {
 			return s, model.ErrConflict
 		}
 	} else if !os.IsNotExist(e) {
@@ -280,7 +321,16 @@ func (j *job) settle(ctx context.Context) (settlement, error) {
 		if err = rundb.VerifyAllocation(j.funding.LedgerPath, a); err != nil {
 			return s, err
 		}
-		t, e := st.SpaceLedgerTotals(ctx, auth, j.space)
+		var t model.LedgerTotals
+		var e error
+		if j.productLedger == "" {
+			t, e = st.SpaceLedgerTotals(ctx, auth, j.space)
+		} else {
+			t, e = st.LedgerTotalsInSpace(ctx, auth, j.space, j.productLedger)
+			if errors.Is(e, model.ErrNotFound) && j.ledgerBound {
+				t, e = model.LedgerTotals{}, nil // allocation cancelled before its first native job
+			}
+		}
 		if e != nil {
 			return s, e
 		}
@@ -290,7 +340,7 @@ func (j *job) settle(ctx context.Context) (settlement, error) {
 		if delta.SettledPico < 0 || delta.UnknownReservePico < 0 || delta.OpenReservePico < 0 || ex.Total() > a.CapPico {
 			return s, fmt.Errorf("stage spend %s USD is outside 0..cap %s USD: %w", rundb.USD(ex.Total()), rundb.USD(a.CapPico), model.ErrConflict)
 		}
-		s = settlement{AllocationID: a.ID(), Baseline: base, Current: cur,
+		s = settlement{AllocationID: a.ID(), ProductLedger: j.productLedger, Baseline: base, Current: cur,
 			Result: rundb.SettleResult{AllocationID: a.ID(), Exposure: ex, ReleasedPico: a.CapPico - ex.Total(), Funding: rf}}
 		b, _ := json.Marshal(s.Result)
 		s.ReportSHA = string(ident.HashBytes(b))
@@ -310,6 +360,9 @@ func (j *job) status(ctx context.Context) (map[string]any, error) {
 	res := map[string]any{"funding_remaining_usd": rundb.USD(left), "allocated": false}
 	a, base, err := j.loadRun()
 	if err != nil {
+		if errors.Is(err, model.ErrConflict) {
+			return nil, err
+		}
 		return res, nil // no allocation for this stage yet
 	}
 	cur, err := j.current(ctx)
@@ -319,5 +372,6 @@ func (j *job) status(ctx context.Context) (map[string]any, error) {
 	_, e := os.Stat(filepath.Join(j.runDir, "SETTLEMENT.json"))
 	res["allocated"], res["allocation_id"], res["cap_usd"], res["settlement_saved"] = true, a.ID(), rundb.USD(a.CapPico), e == nil
 	res["stage_spend_so_far"] = cur.minus(base)
+	res["product_ledger"] = j.productLedger
 	return res, nil
 }

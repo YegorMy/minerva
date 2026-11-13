@@ -181,6 +181,26 @@ func (s *Store) LedgerTotals(ctx context.Context, auth model.Auth, ledgerID stri
 	return t, err
 }
 
+// LedgerTotalsInSpace selects one ledger without including other paid stages.
+func (s *Store) LedgerTotalsInSpace(ctx context.Context, auth model.Auth, space, ledgerID string) (model.LedgerTotals, error) {
+	var t model.LedgerTotals
+	if err := s.authorizeSpace(ctx, auth, space, false, ledgerID); err != nil {
+		return t, err
+	}
+	err := s.snapshot(ctx, func(c querier) error {
+		lg, err := loadLedger(ctx, c, ledgerID)
+		if err != nil {
+			return err
+		}
+		if lg.Space != space || lg.Principal != auth.Principal {
+			return model.ErrDenied
+		}
+		t, err = sumTotals(ctx, c, ledgerID)
+		return err
+	})
+	return t, err
+}
+
 // SpaceLedgerTotals sums every extraction ledger of one space (a store may hold several paid stages).
 func (s *Store) SpaceLedgerTotals(ctx context.Context, auth model.Auth, space string) (model.LedgerTotals, error) {
 	var t model.LedgerTotals
