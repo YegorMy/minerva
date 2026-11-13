@@ -85,6 +85,7 @@ class DriverTest(unittest.TestCase):
         self.assertTrue((self.root / "docs.p2done").exists())
         self.assertFalse((self.root / "writer.mutex").exists())
         self.assertFalse((self.root / "pause").exists())
+        self.assertFalse((self.root / "controller-docs.mutex").exists())
         for n in range(1, 4):
             st = json.loads((self.root / f"shards/docs-{n:03d}/STATE.json").read_text())
             self.assertTrue(st["Collected"])
@@ -113,6 +114,15 @@ class DriverTest(unittest.TestCase):
         (self.pilot / "STATE.json").write_text('{"Remote":null,"SubmitIntent":true}')
         result = self.run_driver()
         self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.events(), [])
+        self.assertFalse((self.root / "docs.p2done").exists())
+
+    def test_existing_controller_lock_refuses_second_driver(self):
+        lock = self.root / "controller-docs.mutex"
+        lock.mkdir()
+        result = self.run_driver()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(lock.exists())
         self.assertEqual(self.events(), [])
         self.assertFalse((self.root / "docs.p2done").exists())
 

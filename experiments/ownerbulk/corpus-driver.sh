@@ -4,7 +4,7 @@ set -u
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
   print -r -- 'Usage: corpus-driver.sh [--dry-run] PROVIDER ORIGIN READY_FILE [PILOT_SHARD] [APPROVED_PROBE]
 --dry-run prints read-only ledger/queue/probe metadata, without credentials, calls or writes.
-One local driver per corpus. Uses existing big-memory funding and native $40 cap.
+One local driver per corpus, guarded by controller-PROVIDER.mutex (no takeover). Uses existing big-memory funding and native $40 cap.
 Submits full shards without waiting for earlier batches; polls/collects ready shards
 on each pass and while the shared budget is full. Pending pilots remain in the queue.
 APPROVED_PROBE explicitly selects a reviewed sync10 snapshot matching the pilot.
@@ -43,7 +43,9 @@ except Exception: print("")' "$1" "$2" }
 lock(){ until mkdir "$BM/writer.mutex" 2>/dev/null; do sleep 5; done; LOCKED=1; touch "$BM/pause"
  while pgrep -f -- "--data ($D|${D#$PWD/}) import|[m]inerva-hivedocs[^ ]* --roots" >/dev/null; do sleep 5; done }
 unlock(){ if [ $LOCKED -eq 1 ]; then rm -f "$BM/pause"; rmdir "$BM/writer.mutex"; LOCKED=0; fi }
-trap 'unlock' EXIT
+CORPUS_LOCK=$BM/controller-$PROV.mutex
+mkdir "$CORPUS_LOCK" 2>/dev/null || { print -u2 -- "Cannot own $PROV controller; inspect existing $CORPUS_LOCK (no takeover)"; exit 2; }
+trap 'unlock; rmdir "$CORPUS_LOCK"' EXIT
 trap 'exit 130' INT TERM
 status_report(){ local report_file=$1 rc
  lock; "$M" --data "$D" extract status --space owner --job "$JOB" --report "$report_file" >/dev/null 2>&1; rc=$?; unlock

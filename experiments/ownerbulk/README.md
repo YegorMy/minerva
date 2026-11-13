@@ -21,7 +21,11 @@ same bounded backoff as the earlier driver. No paid generation is repeated.
 
 Run from the Aluna workspace root, in the operator's interactive shell containing
 the configured API environment. Stop the previous driver for this same corpus at
-an idle boundary first. Do not run two drivers over the same shard directories or
+an idle boundary first. V3 also takes `controller-PROVIDER.mutex` for its lifetime and refuses a second
+v3 controller. It never takes over an existing lock; inspect a stopped process
+before manually clearing a stale lock. V2 does not participate in this guard,
+so the initial operator handover is still required. Do not run two drivers over
+the same shard directories or
 replace executables pinned in an existing process. Keep other active drivers and
 their pinned binaries intact. No source, receipt or ledger files need rewriting.
 
