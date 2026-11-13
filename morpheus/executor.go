@@ -568,8 +568,12 @@ func (e *Executor) mapAndRecord(ctx context.Context, s *session, job model.JobRe
 	if err != nil {
 		return refusedBy(err, "")
 	}
-	mo, err := extraction.MapOutput(out, extraction.MapParams{SpaceID: job.SpaceID, HomeContext: home, WorkKey: we.WorkKey, Epoch: we.Epoch, Window: w, Resolver: job.Config.ResolverVersion,
-		Read: func(sl model.WindowSlice) ([]byte, error) { return e.st.ReadSlice(ctx, e.auth, sl) }})
+	var mo extraction.MappedOutput
+	err = storage.WithSliceReader(ctx, e.st, e.auth, func(read storage.SliceReader) error {
+		var mapErr error
+		mo, mapErr = extraction.MapOutput(out, extraction.MapParams{SpaceID: job.SpaceID, HomeContext: home, WorkKey: we.WorkKey, Epoch: we.Epoch, Window: w, Resolver: job.Config.ResolverVersion, Read: extraction.SliceReader(read)})
+		return mapErr
+	})
 	if err != nil {
 		var se *model.StaleError
 		if errors.As(err, &se) {
@@ -883,13 +887,19 @@ func (e *Executor) buildWindow(ctx context.Context, jw jobWork, we model.WorkEpo
 		events[ev.EventID] = ev
 	}
 	var parts []segment.Part
-	for _, p := range m.Parts {
-		ev := events[p.EventID]
-		text, err := e.st.ReadSlice(ctx, e.auth, model.WindowSlice{EventID: p.EventID, Role: ev.Role, EventRevision: p.Revision, PartIndex: p.PartIndex, End: p.TextBytes, PartSHA256: p.TextSHA256})
-		if err != nil {
-			return model.WindowCapture{}, err
+	err = storage.WithSliceReader(ctx, e.st, e.auth, func(read storage.SliceReader) error {
+		for _, p := range m.Parts {
+			ev := events[p.EventID]
+			text, err := read(model.WindowSlice{EventID: p.EventID, Role: ev.Role, EventRevision: p.Revision, PartIndex: p.PartIndex, End: p.TextBytes, PartSHA256: p.TextSHA256})
+			if err != nil {
+				return err
+			}
+			parts = append(parts, segment.Part{EventID: p.EventID, Revision: p.Revision, PartIndex: p.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireEventTime(ev.OccurredAt, ev.SourceTime), Text: text})
 		}
-		parts = append(parts, segment.Part{EventID: p.EventID, Revision: p.Revision, PartIndex: p.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireEventTime(ev.OccurredAt, ev.SourceTime), Text: text})
+		return nil
+	})
+	if err != nil {
+		return model.WindowCapture{}, err
 	}
 	res, err := segment.Build(m.ContextID, parts, cfg.SegmentBytes)
 	if err != nil {

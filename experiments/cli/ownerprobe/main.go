@@ -27,6 +27,7 @@ import (
 	"aluna/minerva/pricetable"
 	"aluna/minerva/runner"
 	runnerconfig "aluna/minerva/runner/config"
+	"aluna/minerva/storage"
 )
 
 const help = `minerva-lab owner probe: ten frozen windows, isolated extraction and replayable semantic judge.
@@ -208,12 +209,17 @@ func prepare(ctx context.Context, o options) (snapshot, error) {
 			return s, e
 		}
 		it := item{Index: idx, Work: en.Work, Request: en.Request, Window: cp.Window, Home: wire.ContextID}
-		for _, sl := range cp.Window.Slices {
-			b, e := st.ReadSlice(ctx, auth, sl)
-			if e != nil {
-				return s, e
+		if e = storage.WithSliceReader(ctx, st, auth, func(read storage.SliceReader) error {
+			for _, sl := range cp.Window.Slices {
+				b, e := read(sl)
+				if e != nil {
+					return e
+				}
+				it.Texts = append(it.Texts, string(b))
 			}
-			it.Texts = append(it.Texts, string(b))
+			return nil
+		}); e != nil {
+			return s, e
 		}
 		s.Items = append(s.Items, it)
 	}

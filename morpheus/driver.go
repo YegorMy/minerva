@@ -525,13 +525,19 @@ func (d *Driver) cut(ctx context.Context, cfg model.ExtractionConfig, m model.So
 		events[ev.EventID] = ev
 	}
 	var parts []segment.Part
-	for _, p := range m.Parts {
-		ev := events[p.EventID]
-		text, err := d.st.ReadSlice(ctx, d.c.Auth, model.WindowSlice{EventID: p.EventID, Role: ev.Role, EventRevision: p.Revision, PartIndex: p.PartIndex, End: p.TextBytes, PartSHA256: p.TextSHA256})
-		if err != nil {
-			return nil, err
+	err := storage.WithSliceReader(ctx, d.st, d.c.Auth, func(read storage.SliceReader) error {
+		for _, p := range m.Parts {
+			ev := events[p.EventID]
+			text, err := read(model.WindowSlice{EventID: p.EventID, Role: ev.Role, EventRevision: p.Revision, PartIndex: p.PartIndex, End: p.TextBytes, PartSHA256: p.TextSHA256})
+			if err != nil {
+				return err
+			}
+			parts = append(parts, segment.Part{EventID: p.EventID, Revision: p.Revision, PartIndex: p.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireEventTime(ev.OccurredAt, ev.SourceTime), Text: text})
 		}
-		parts = append(parts, segment.Part{EventID: p.EventID, Revision: p.Revision, PartIndex: p.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireEventTime(ev.OccurredAt, ev.SourceTime), Text: text})
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	res, err := segment.Build(m.ContextID, parts, cfg.SegmentBytes)
 	if err != nil {

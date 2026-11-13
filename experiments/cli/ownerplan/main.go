@@ -28,6 +28,7 @@ import (
 	"aluna/minerva/runner"
 	runnerconfig "aluna/minerva/runner/config"
 	"aluna/minerva/source"
+	"aluna/minerva/storage"
 )
 
 // RunCLI preserves the standalone command contract for the laboratory entry point.
@@ -260,14 +261,19 @@ func execute(args []string, out io.Writer) error {
 				}
 			}
 			var parts []segment.Part
-			for _, mp := range m.Parts {
-				ev := events[mp.EventID]
-				text, err := st.ReadSlice(ctx, auth, model.WindowSlice{EventID: mp.EventID, Role: ev.Role, EventRevision: mp.Revision, PartIndex: mp.PartIndex, End: mp.TextBytes, PartSHA256: mp.TextSHA256})
-				if err != nil {
-					return err
+			if err := storage.WithSliceReader(ctx, st, auth, func(read storage.SliceReader) error {
+				for _, mp := range m.Parts {
+					ev := events[mp.EventID]
+					text, err := read(model.WindowSlice{EventID: mp.EventID, Role: ev.Role, EventRevision: mp.Revision, PartIndex: mp.PartIndex, End: mp.TextBytes, PartSHA256: mp.TextSHA256})
+					if err != nil {
+						return err
+					}
+					parts = append(parts, segment.Part{EventID: mp.EventID, Revision: mp.Revision, PartIndex: mp.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireEventTime(ev.OccurredAt, ev.SourceTime), Text: text})
+					c.TextBytes += len(text)
 				}
-				parts = append(parts, segment.Part{EventID: mp.EventID, Revision: mp.Revision, PartIndex: mp.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireEventTime(ev.OccurredAt, ev.SourceTime), Text: text})
-				c.TextBytes += len(text)
+				return nil
+			}); err != nil {
+				return err
 			}
 			cut, err := segment.Build(m.ContextID, parts, 16000)
 			if err != nil {

@@ -380,94 +380,130 @@ func (s *Store) ReadSlice(ctx context.Context, auth model.Auth, sl model.WindowS
 		return nil, model.ErrInvalid
 	}
 	var out []byte
-	err := s.snapshot(ctx, func(c querier) error {
+	err := s.WithSliceReader(ctx, auth, func(read storage.SliceReader) error {
+		var err error
+		out, err = read(sl)
+		return err
+	})
+	return out, err
+}
+
+// WithSliceReader shares one read snapshot and one active-path walk per
+// conversation. Only path membership is reused; every slice checks its own
+// authorization, current revision, body hash and byte boundaries.
+func (s *Store) WithSliceReader(ctx context.Context, auth model.Auth, fn func(storage.SliceReader) error) error {
+	return s.snapshot(ctx, func(c querier) error {
+		return fn(s.sliceReader(ctx, c, auth))
+	})
+}
+
+func (s *Store) sliceReader(ctx context.Context, c querier, auth model.Auth) storage.SliceReader {
+	paths := map[string]*slicePath{}
+	return func(sl model.WindowSlice) ([]byte, error) {
+		if sl.EventID == "" || sl.PartIndex < 0 || sl.Start < 0 || sl.End <= sl.Start {
+			return nil, model.ErrInvalid
+		}
 		var space, convID string
 		var cur int64
 		var del int
 		err := c.QueryRowContext(ctx, "SELECT c.space_id,c.id,e.current_revision,e.deleted FROM events e JOIN conversations c ON c.id=e.conversation_id WHERE e.id=?", sl.EventID).Scan(&space, &convID, &cur, &del)
 		if errors.Is(err, sql.ErrNoRows) {
-			return missingFor(auth)
+			return nil, missingFor(auth)
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := s.authorize(ctx, auth, space, policy.SourceRead, convID); err != nil {
-			return err
+			return nil, err
 		}
 		if err := s.authorize(ctx, auth, space, policy.SourceRead, sl.EventID); err != nil {
-			return err
+			return nil, err
 		}
 		if del != 0 {
-			return model.ErrDeleted
+			return nil, model.ErrDeleted
 		}
 		if sl.EventRevision != cur {
-			return reasoned(model.ErrConflict, model.ReasonGuardSourceChanged)
+			return nil, reasoned(model.ErrConflict, model.ReasonGuardSourceChanged)
 		}
-		conv, err := loadConvRow(ctx, c, convID)
-		if err != nil {
-			return err
+		path, ok := paths[convID]
+		if !ok {
+			conv, err := loadConvRow(ctx, c, convID)
+			if err != nil {
+				return nil, err
+			}
+			path = &slicePath{conversation: conv.ID, next: conv.Leaf, ids: map[string]bool{}}
+			paths[convID] = path
 		}
-		on, err := onActivePath(ctx, c, conv, sl.EventID)
+		on, err := path.contains(ctx, c, sl.EventID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !on {
-			return reasoned(model.ErrConflict, model.ReasonGuardPathChanged)
+			return nil, reasoned(model.ErrConflict, model.ReasonGuardPathChanged)
 		}
 		var body, raw []byte
 		if err := c.QueryRowContext(ctx, "SELECT body,raw FROM event_revisions WHERE event_id=? AND revision=?", sl.EventID, cur).Scan(&body, &raw); err != nil {
-			return reasoned(model.ErrConflict, model.ReasonGuardSourceChanged)
+			return nil, reasoned(model.ErrConflict, model.ReasonGuardSourceChanged)
 		}
 		var ev model.Event
 		if json.Unmarshal(body, &ev) != nil {
-			return reasoned(model.ErrConflict, model.ReasonGuardSourceChanged)
+			return nil, reasoned(model.ErrConflict, model.ReasonGuardSourceChanged)
 		}
 		pe := pathEvent{ID: sl.EventID, Revision: cur, Event: ev, Raw: raw}
 		if ev.Role != sl.Role || !pe.visiblePart(sl.PartIndex) {
-			return reasoned(model.ErrConflict, model.ReasonGuardSourceChanged)
+			return nil, reasoned(model.ErrConflict, model.ReasonGuardSourceChanged)
 		}
 		text := ev.Parts[sl.PartIndex].Text
 		if shaHex([]byte(text)) != sl.PartSHA256 {
-			return reasoned(model.ErrConflict, model.ReasonGuardSourceChanged)
+			return nil, reasoned(model.ErrConflict, model.ReasonGuardSourceChanged)
 		}
 		if sl.End > len(text) || !runeBoundary(text, sl.Start) || !runeBoundary(text, sl.End) {
-			return model.ErrInvalid
+			return nil, model.ErrInvalid
 		}
-		out = []byte(text[sl.Start:sl.End])
-		return nil
-	})
-	if err != nil {
-		return nil, err
+		return []byte(text[sl.Start:sl.End]), nil
 	}
-	return out, nil
 }
 
 func runeBoundary(text string, i int) bool {
 	return i == 0 || i == len(text) || utf8.RuneStart(text[i])
 }
 
-// onActivePath reports whether event id lies on the path from the conversation's active leaf.
-func onActivePath(ctx context.Context, c querier, conv convRow, id string) (bool, error) {
-	seen := map[string]bool{}
-	for cur := conv.Leaf; cur != ""; {
+// Advance from leaf to root only as far as requested, retaining visited IDs
+// inside this snapshot. Even out-of-order reads visit each parent at most once.
+type slicePath struct {
+	conversation, next string
+	ids                map[string]bool
+	err                error
+}
+
+func (p *slicePath) contains(ctx context.Context, c querier, id string) (bool, error) {
+	if p.ids[id] {
+		return true, nil
+	}
+	for p.next != "" {
+		cur := p.next
 		if cur == id {
 			return true, nil
 		}
-		if seen[cur] {
-			return false, nil
+		if p.ids[cur] {
+			p.next = ""
+			break
 		}
-		seen[cur] = true
+		p.ids[cur] = true
 		var parent sql.NullString
-		err := c.QueryRowContext(ctx, `SELECT json_extract(r.body,'$.parent_id') FROM events e JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision WHERE e.id=? AND e.conversation_id=?`, cur, conv.ID).Scan(&parent)
+		err := c.QueryRowContext(ctx, `SELECT json_extract(r.body,'$.parent_id') FROM events e JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision WHERE e.id=? AND e.conversation_id=?`, cur, p.conversation).Scan(&parent)
 		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
+			p.next = ""
+			break
 		}
 		if err != nil {
-			return false, err
+			p.err = err
+			p.next = ""
+			break
 		}
-		cur = parent.String
+		p.next = parent.String
 	}
-	return false, nil
+	return false, p.err
 }
 
 // ---------------------------------------------------------------- scans
