@@ -3,8 +3,8 @@
 From `minerva/`, build and estimate without a model or local server call:
 
 ```sh
-go build -o /tmp/minerva-lme ./cmd/minerva-lme
-/tmp/minerva-lme dev --config /absolute/path/m4b-dev.json --dry-run
+go build -o /tmp/minerva-lab ./cmd/minerva-lab
+/tmp/minerva-lab lme dev --config /absolute/path/m4b-dev.json --dry-run
 ```
 
 After a separate owner GO, the same command with `--allow-hosted` instead of

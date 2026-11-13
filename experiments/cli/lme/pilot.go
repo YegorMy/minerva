@@ -18,17 +18,17 @@ const usagePilot = `Pilot commands (LongMemEval pilot, PILOT-DESIGN.md). Model-b
 through the pinned runner settings, verify the binary sha256 and clean VCS revision against the
 manifest build pin, and take no key value (backends read their key variable by name).
 
-  minerva-lme pilot-manifest --inputs FILE --out FILE
+  minerva-lab lme pilot-manifest --inputs FILE --out FILE
       Build and validate lme-pilot/1 from pins (no model call); writes FILE and FILE.sha256.
-  minerva-lme pilot-validate --manifest FILE
+  minerva-lab lme pilot-validate --manifest FILE
       Validate a manifest offline.
-  minerva-lme dev-check  --config FILE
+  minerva-lab lme dev-check  --config FILE
       Framed dev check on the single dev case: 232 extraction tasks, 5 answers, 5 judge tasks.
       Writes <run_root>/devcheck/measurements.jsonl; prints counts only, no verdicts.
-  minerva-lme pilot-run  --config FILE
+  minerva-lab lme pilot-run  --config FILE
       Launch/resume the pilot: raw, then the two extractor lanes in parallel (A then B), answers,
       Haiku judge, then report. Safe to re-run: every stage resumes from its journal.
-  minerva-lme pilot-report --config FILE [--dev]
+  minerva-lab lme pilot-report --config FILE [--dev]
       Rebuild report.json and report.md from the journals (no model call, no build check).
 
 The --config file is lme-pilot-run config (paths only): manifest, public_root, private_map, run_root,

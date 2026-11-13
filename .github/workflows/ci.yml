@@ -28,6 +28,8 @@ jobs:
         run: go test -race ./...
       - name: Build
         run: go build ./...
+      - name: Product and laboratory artifacts
+        run: make build
       - name: CGO-disabled portability build
         env:
           CGO_ENABLED: '0'

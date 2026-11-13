@@ -1,4 +1,4 @@
-// Command minerva-g3 runs the G3 cal answer harness, slice 1: index, retrieve, preflight, plan.
+// Command minerva-lab g3 runs the G3 cal answer harness, slice 1: index, retrieve, preflight, plan.
 package g3
 
 import (
@@ -29,7 +29,7 @@ import (
 
 func isHelp(a string) bool { return a == "-h" || a == "--help" }
 
-// RunCLI preserves the standalone command contract for both entry points.
+// RunCLI preserves the standalone command contract for the laboratory entry point.
 func RunCLI(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()

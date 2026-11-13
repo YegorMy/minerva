@@ -1,24 +1,24 @@
 package g3
 
-const rootHelp = `minerva-g3 - G3 cal answer harness, slices 1-3: index, retrieve, preflight, plan, answer, judge, o2, calibrate, compare, report.
+const rootHelp = `minerva-lab g3 - G3 cal answer harness, slices 1-3: index, retrieve, preflight, plan, answer, judge, o2, calibrate, compare, report.
 
 Usage:
-  minerva-g3 index     --root DIR --split S --freeze-sha SHA --store DIR --space ID --cell CELL
+  minerva-lab g3 index     --root DIR --split S --freeze-sha SHA --store DIR --space ID --cell CELL
                        --embedding FILE --reranker FILE [--extraction FILE] --out FILE [--quiet]
-  minerva-g3 retrieve  (same flags as index, minus --out/--extraction) --identity FILE --run DIR
-  minerva-g3 preflight --root DIR --split S --freeze-sha SHA --identity FILE[,FILE...]
-  minerva-g3 plan      (same as preflight) --out FILE
-  minerva-g3 answer plan|seal|run|resume|status    answer stage (slice 2): C1 envelope, sealed plan, run.db
-  minerva-g3 judge export-blind                    blind packets for the judge
-  minerva-g3 judge run|resume|status               judge stage (slice 3): durable, 3 attempts, 705 calls in total
-  minerva-g3 judge synthetic                       G12 synthetic cases on the real API judge (metered, own scope)
-  minerva-g3 price-table anthropic                 price-table/2 for an API judge profile
-  minerva-g3 o2 export                             sealed O2 sample with fixed gold support
-  minerva-g3 scope check                           offline: the reader scope equals the canonical split manifest
-  minerva-g3 calibrate                             owner-gated calibration of the final judge (slice 3)
-  minerva-g3 compare                               S1 comparison of the five cells (slice 3, read-only)
-  minerva-g3 report [--settle]                     run report; --settle closes the allocations (slice 3)
-  minerva-g3 --help | -h        print this help (every command also accepts --help and -h)
+  minerva-lab g3 retrieve  (same flags as index, minus --out/--extraction) --identity FILE --run DIR
+  minerva-lab g3 preflight --root DIR --split S --freeze-sha SHA --identity FILE[,FILE...]
+  minerva-lab g3 plan      (same as preflight) --out FILE
+  minerva-lab g3 answer plan|seal|run|resume|status    answer stage (slice 2): C1 envelope, sealed plan, run.db
+  minerva-lab g3 judge export-blind                    blind packets for the judge
+  minerva-lab g3 judge run|resume|status               judge stage (slice 3): durable, 3 attempts, 705 calls in total
+  minerva-lab g3 judge synthetic                       G12 synthetic cases on the real API judge (metered, own scope)
+  minerva-lab g3 price-table anthropic                 price-table/2 for an API judge profile
+  minerva-lab g3 o2 export                             sealed O2 sample with fixed gold support
+  minerva-lab g3 scope check                           offline: the reader scope equals the canonical split manifest
+  minerva-lab g3 calibrate                             owner-gated calibration of the final judge (slice 3)
+  minerva-lab g3 compare                               S1 comparison of the five cells (slice 3, read-only)
+  minerva-lab g3 report [--settle]                     run report; --settle closes the allocations (slice 3)
+  minerva-lab g3 --help | -h        print this help (every command also accepts --help and -h)
 
 CELL is raw, memory:terra, memory:luna, hybrid:terra or hybrid:luna. Retrieval uses only the
 product APIs (SearchEvidence, Recall, Evidence, OpenSpan) under the frozen H1 policy. The answer
@@ -35,10 +35,10 @@ are rejected.
 Exit status: 0 on success, 1 on any error (including retrieval failures).
 `
 
-const indexHelp = `minerva-g3 index - verify a store against the frozen split scope and build its indexes.
+const indexHelp = `minerva-lab g3 index - verify a store against the frozen split scope and build its indexes.
 
 Usage:
-  minerva-g3 index --root DIR --split cal|eval --freeze-sha SHA --store DIR --space ID --cell CELL
+  minerva-lab g3 index --root DIR --split cal|eval --freeze-sha SHA --store DIR --space ID --cell CELL
                    --embedding FILE --reranker FILE [--extraction FILE] --out FILE [--quiet]
 
 Flags:
@@ -65,16 +65,16 @@ loopback endpoints only.
 Output: the identity file (mode 0444) and, on stdout, JSON with the cell, store id, logical
 source and snapshot hashes, generation ids, holes and plan_unknown. Progress goes to stderr.
 Example:
-  minerva-g3 index --root ./g3 --split cal --freeze-sha "$SHA" --store ./stores/raw --space g3 \
+  minerva-lab g3 index --root ./g3 --split cal --freeze-sha "$SHA" --store ./stores/raw --space g3 \
     --cell raw --embedding emb.json --reranker rr.json --out ./out/raw.identity.json
 Privacy: no question or conversation text is printed. The store is modified (index generations
 are added); the identity file is sealed.
 `
 
-const retrieveHelp = `minerva-g3 retrieve - run the frozen H1 retrieval for every question of the split and save the results.
+const retrieveHelp = `minerva-lab g3 retrieve - run the frozen H1 retrieval for every question of the split and save the results.
 
 Usage:
-  minerva-g3 retrieve --root DIR --split S --freeze-sha SHA --store DIR --space ID --cell CELL
+  minerva-lab g3 retrieve --root DIR --split S --freeze-sha SHA --store DIR --space ID --cell CELL
                       --embedding FILE --reranker FILE --identity FILE --run DIR [--quiet]
 
 Flags:
@@ -94,15 +94,15 @@ Existing records are never overwritten. Stage files are created with mode 0600 i
 Output (stdout, JSON): questions, saved, failed, failures by code, empty reasons by name,
 delivered items, policy and store ids. Exit status 1 if any question failed.
 Example:
-  minerva-g3 retrieve --root ./g3 --split cal --freeze-sha "$SHA" --store ./stores/raw --space g3 \
+  minerva-lab g3 retrieve --root ./g3 --split cal --freeze-sha "$SHA" --store ./stores/raw --space g3 \
     --cell raw --embedding emb.json --reranker rr.json --identity ./out/raw.identity.json --run ./run
 Privacy: payloads and citation maps stay in the private run directory; stdout has counts only.
 `
 
-const preflightHelp = `minerva-g3 preflight - check the suite and the store identities of all cells; writes nothing.
+const preflightHelp = `minerva-lab g3 preflight - check the suite and the store identities of all cells; writes nothing.
 
 Usage:
-  minerva-g3 preflight --root DIR --split S --freeze-sha SHA --identity FILE[,FILE...]
+  minerva-lab g3 preflight --root DIR --split S --freeze-sha SHA --identity FILE[,FILE...]
 
 Flags:
   --root, --split, --freeze-sha   as in index
@@ -114,13 +114,13 @@ Terra and Luna stores.
 Output (stdout, JSON): suite pin hashes, number of cells, tasks (denominator x cells), policy id
 and the per-cell store ids. It writes nothing and opens no store.
 Example:
-  minerva-g3 preflight --root ./g3 --split cal --freeze-sha "$SHA" --identity a.json,b.json
+  minerva-lab g3 preflight --root ./g3 --split cal --freeze-sha "$SHA" --identity a.json,b.json
 `
 
-const planHelp = `minerva-g3 plan - preflight, then seal the retrieval plan.
+const planHelp = `minerva-lab g3 plan - preflight, then seal the retrieval plan.
 
 Usage:
-  minerva-g3 plan --root DIR --split S --freeze-sha SHA --identity FILE[,FILE...] --out FILE
+  minerva-lab g3 plan --root DIR --split S --freeze-sha SHA --identity FILE[,FILE...] --out FILE
 
 Flags:
   --root, --split, --freeze-sha, --identity   as in preflight
@@ -130,17 +130,17 @@ The plan lists every task (cell x question, opaque ids only) with the suite pin,
 and the per-cell store ids. It carries no query, category or gold.
 Output (stdout, JSON): the same summary as preflight plus the plan file hash.
 Example:
-  minerva-g3 plan --root ./g3 --split cal --freeze-sha "$SHA" --identity a.json,b.json --out ./out/PLAN-RETRIEVAL.json
+  minerva-lab g3 plan --root ./g3 --split cal --freeze-sha "$SHA" --identity a.json,b.json --out ./out/PLAN-RETRIEVAL.json
 `
 
-const answerHelp = `minerva-g3 answer - the cal answer stage: plan, seal, run, resume, status.
+const answerHelp = `minerva-lab g3 answer - the cal answer stage: plan, seal, run, resume, status.
 
 Usage:
-  minerva-g3 answer plan   SUITE --identity FILE[,FILE...] --run DIR --profile FILE [--reserve FILE] [BUDGET]
-  minerva-g3 answer seal   SUITE --identity FILE[,FILE...] --run DIR --profile FILE [--reserve FILE] [BUDGET] [--ledger FILE]
-  minerva-g3 answer run    SUITE --run DIR --profile FILE [--reserve FILE] --ledger FILE [--allow-hosted] [--concurrency N] [--quiet]
-  minerva-g3 answer resume (same as run)
-  minerva-g3 answer status --run DIR
+  minerva-lab g3 answer plan   SUITE --identity FILE[,FILE...] --run DIR --profile FILE [--reserve FILE] [BUDGET]
+  minerva-lab g3 answer seal   SUITE --identity FILE[,FILE...] --run DIR --profile FILE [--reserve FILE] [BUDGET] [--ledger FILE]
+  minerva-lab g3 answer run    SUITE --run DIR --profile FILE [--reserve FILE] --ledger FILE [--allow-hosted] [--concurrency N] [--quiet]
+  minerva-lab g3 answer resume (same as run)
+  minerva-lab g3 answer status --run DIR
 
 SUITE is --root DIR --split S --freeze-sha SHA. BUDGET is [--billing metered|subscription]
 [--cap-usd 3] [--total-cap-usd 40] [--calls-cap 470].
@@ -175,26 +175,26 @@ status reads run.db and prints counts; it needs no network and no key.
 Output (stdout, JSON): counts by task state, calls and exposure in pico-USD. Progress goes to
 stderr. Exit status 1 if any task is not accepted.
 Example:
-  minerva-g3 answer seal --root ./g3 --split cal --freeze-sha "$SHA" --identity raw.json,hybrid.json \
+  minerva-lab g3 answer seal --root ./g3 --split cal --freeze-sha "$SHA" --identity raw.json,hybrid.json \
     --run ./run --profile luna-high.json --reserve answer-reserve.json --ledger ./g3-budget/ledger.jsonl
-  minerva-g3 answer run --root ./g3 --split cal --freeze-sha "$SHA" --run ./run --profile luna-high.json \
+  minerva-lab g3 answer run --root ./g3 --split cal --freeze-sha "$SHA" --run ./run --profile luna-high.json \
     --reserve answer-reserve.json --allow-hosted
 Privacy: stdout has counts and hashes only; questions, answers and payloads stay in run.db and the
 private run directory.
 `
 
-const judgeHelp = `minerva-g3 judge - judge inputs and the judge stage.
+const judgeHelp = `minerva-lab g3 judge - judge inputs and the judge stage.
 
 Usage:
-  minerva-g3 judge export-blind --root DIR --split S --freeze-sha SHA --run DIR --judge-profile FILE
+  minerva-lab g3 judge export-blind --root DIR --split S --freeze-sha SHA --run DIR --judge-profile FILE
                                 --key-file FILE [--create-key] [--price-table FILE] --out DIR [--quiet]
-  minerva-g3 judge run          --root DIR --split S --freeze-sha SHA --run DIR --judge-profile FILE
+  minerva-lab g3 judge run          --root DIR --split S --freeze-sha SHA --run DIR --judge-profile FILE
                                 --key-file FILE --ledger FILE [--concurrency N] [--allow-hosted] [--quiet]
-  minerva-g3 judge run          ... --judge-profile API.json --price-table FILE --funding anthropic
+  minerva-lab g3 judge run          ... --judge-profile API.json --price-table FILE --funding anthropic
                                 --anthropic-ledger FILE --max-usd USD [--concurrency N] --allow-hosted
-  minerva-g3 judge resume       (same flags as run; registers nothing new)
-  minerva-g3 judge status       --run DIR --judge-plan FILE
-  minerva-g3 judge synthetic    --run DIR --judge-profile API.json --price-table FILE --funding anthropic
+  minerva-lab g3 judge resume       (same flags as run; registers nothing new)
+  minerva-lab g3 judge status       --run DIR --judge-plan FILE
+  minerva-lab g3 judge synthetic    --run DIR --judge-profile API.json --price-table FILE --funding anthropic
                                 --anthropic-ledger FILE --max-usd USD --allow-hosted [--concurrency N] [--round temporal-v3] --out FILE
 
 Flags:
@@ -261,18 +261,18 @@ backend, after all local checks, and is never printed, logged or stored. The jud
 bytes; an API profile is a new judge identity, and the CLI judge's calibration is not transferred.
 Output (stdout, JSON): counts of yes, no, unparsed, failed, unknown, unrun, budget_blocked, calls.
 Example:
-  minerva-g3 judge run --root ./g3 --split cal --freeze-sha "$SHA" --run ./run \
+  minerva-lab g3 judge run --root ./g3 --split cal --freeze-sha "$SHA" --run ./run \
     --judge-profile haiku-cli.json --key-file ./private/blind.key --ledger ./g3-budget/ledger.jsonl
-  minerva-g3 judge run --root ./g3 --split cal --freeze-sha "$SHA" --run ./run \
+  minerva-lab g3 judge run --root ./g3 --split cal --freeze-sha "$SHA" --run ./run \
     --judge-profile haiku-api.json --price-table ./price-table.json --key-file ./private/blind.key \
     --allow-hosted --funding anthropic --anthropic-ledger "$PWD/.hive-workspace/anthropic-budget/ledger.jsonl" --max-usd 5
 Privacy: the blind export carries gold claims for the judge; keep the private directory private.
 `
 
-const calibrateHelp = `minerva-g3 calibrate - owner-gated calibration of the final judge on the sealed O2 sample.
+const calibrateHelp = `minerva-lab g3 calibrate - owner-gated calibration of the final judge on the sealed O2 sample.
 
 Usage:
-  minerva-g3 calibrate --root DIR --split S --freeze-sha SHA --run DIR --judge-plan FILE
+  minerva-lab g3 calibrate --root DIR --split S --freeze-sha SHA --run DIR --judge-plan FILE
                        --owner-labels FILE --synthetic FILE [--sonnet-labels FILE] [--defects FILE]
                        [--out FILE] [--quiet]
 
@@ -293,15 +293,15 @@ Output (stdout, JSON): status, confusion counts (fp, fn, agree, unparsed, uncert
 sample it also carries fp_coverage: how many substantive (non-abstained, non-empty) entries have a human 'no' with a
 current judge verdict; with none the note says "FP on substantive errors not tested" (never "FP rate 0").
 Example:
-  minerva-g3 calibrate --root ./g3 --split cal --freeze-sha "$SHA" --run ./run \
+  minerva-lab g3 calibrate --root ./g3 --split cal --freeze-sha "$SHA" --run ./run \
     --judge-plan ./out/o2/private/JUDGE-PLAN.json --owner-labels owner.jsonl --synthetic synthetic.json
 Privacy: output holds counts, hashes and blind ids; never questions, gold or answers.
 `
 
-const compareHelp = `minerva-g3 compare - the S1 comparison of the cells; read-only.
+const compareHelp = `minerva-lab g3 compare - the S1 comparison of the cells; read-only.
 
 Usage:
-  minerva-g3 compare --run DIR --judge-plan FILE [--calibration FILE] [--stages FILE]
+  minerva-lab g3 compare --run DIR --judge-plan FILE [--calibration FILE] [--stages FILE]
                      [--guardrails FILE] [--root DIR --split S --freeze-sha SHA] [--quiet]
 
 Flags:
@@ -318,15 +318,15 @@ measured full cost, then latency; unknown cost or latency never wins a tie. Open
 conditional. A calibration or outcomes of a different final judge are refused.
 Output (stdout, JSON): the report; counts, hashes and codes only.
 Example:
-  minerva-g3 compare --run ./run --judge-plan ./out/o2/private/JUDGE-PLAN.json --calibration cal.json
+  minerva-lab g3 compare --run ./run --judge-plan ./out/o2/private/JUDGE-PLAN.json --calibration cal.json
 Privacy: no questions, gold, answers or conversation text are printed.
 `
 
-const reportHelp = `minerva-g3 report - the run report; --settle closes the allocations.
+const reportHelp = `minerva-lab g3 report - the run report; --settle closes the allocations.
 
 Usage:
-  minerva-g3 report --run DIR [--judge-plan FILE] [same flags as compare] [--quiet]
-  minerva-g3 report --run DIR ... --settle --ledger FILE [--anthropic-ledger FILE]
+  minerva-lab g3 report --run DIR [--judge-plan FILE] [same flags as compare] [--quiet]
+  minerva-lab g3 report --run DIR ... --settle --ledger FILE [--anthropic-ledger FILE]
 
 Without --judge-plan the report is answer-side only. Read-only unless --settle is given.
 --settle closes the allocation of the answer scope and of the judge scope under the run lease
@@ -348,14 +348,14 @@ the sum of all metered stages, charged_to_g3_budget_pico only the g3-openai part
 part is its own line in by_funding (attributed to this run, paid from the Anthropic credit). A
 subscription stage stays unpriced: its USD is unknown, never zero and never API dollars.
 Example:
-  minerva-g3 report --run ./run --judge-plan ./out/o2/private/JUDGE-PLAN.json --settle --ledger ./g3-budget/ledger.jsonl
+  minerva-lab g3 report --run ./run --judge-plan ./out/o2/private/JUDGE-PLAN.json --settle --ledger ./g3-budget/ledger.jsonl
 Privacy: no questions, gold, answers or conversation text are printed.
 `
 
-const o2Help = `minerva-g3 o2 - the human reference sample (O2).
+const o2Help = `minerva-lab g3 o2 - the human reference sample (O2).
 
 Usage:
-  minerva-g3 o2 export --root DIR --split S --freeze-sha SHA --run DIR --judge-profile FILE --key-file FILE
+  minerva-lab g3 o2 export --root DIR --split S --freeze-sha SHA --run DIR --judge-profile FILE --key-file FILE
                        --store DIR --space ID [--n 30] [--price-table FILE] --out DIR [--quiet]
                        [--policy cell-quota --per-cell K --core-per-cell C [--cells a,b,...]]
 
@@ -382,14 +382,14 @@ reported separately. The policy and its numbers are part of the sample identity.
 Output (stdout, JSON): packets, requested, available, sample id, judge plan id (cell-quota adds policy_version,
 core_selected, core_target, shortage, core_shortfall).
 Example:
-  minerva-g3 o2 export --root ./g3 --split cal --freeze-sha "$SHA" --run ./run --judge-profile haiku-cli.json \
+  minerva-lab g3 o2 export --root ./g3 --split cal --freeze-sha "$SHA" --run ./run --judge-profile haiku-cli.json \
     --key-file ./private/blind.key --store ./stores/raw --space g3 --n 30 --out ./out/o2
 `
 
-const scopeHelp = `minerva-g3 scope - offline scope gates; writes nothing.
+const scopeHelp = `minerva-lab g3 scope - offline scope gates; writes nothing.
 
 Usage:
-  minerva-g3 scope check --root DIR --split S --freeze-sha SHA --split-manifest FILE
+  minerva-lab g3 scope check --root DIR --split S --freeze-sha SHA --split-manifest FILE
 
 Flags:
   --root, --split, --freeze-sha  the frozen suite, as in preflight
@@ -403,14 +403,14 @@ Output (stdout, JSON): split, conversations, denominator, split_manifest_sha256,
 the number of matched sealed arbiter (A) accept decisions, which is not necessarily the number of needs_review
 overrides (an accept on an already accepted verdict counts too).
 Example:
-  minerva-g3 scope check --root ./g3 --split eval --freeze-sha "$SHA" --split-manifest ./g3/private/split-manifest.json
+  minerva-lab g3 scope check --root ./g3 --split eval --freeze-sha "$SHA" --split-manifest ./g3/private/split-manifest.json
 Privacy: counts and hashes only; never a conversation id, question or gold.
 `
 
-const priceTableHelp = `minerva-g3 price-table - the price table of an API judge profile.
+const priceTableHelp = `minerva-lab g3 price-table - the price table of an API judge profile.
 
 Usage:
-  minerva-g3 price-table anthropic --profile FILE --model MODEL [--profile FILE --model MODEL ...]
+  minerva-lab g3 price-table anthropic --profile FILE --model MODEL [--profile FILE --model MODEL ...]
                                    [--max-output-tokens N] [--max-input-bytes N] --out FILE
 
 Flags:
@@ -430,7 +430,7 @@ the hard reserve (1M-token context cap as the prompt bound plus max output token
 The result is checked with Parse and Reserve for each profile before it is written.
 Output (stdout, JSON): sha256 of the file, price_table_id, and per entry the model and reserve_pico.
 Example:
-  minerva-g3 price-table anthropic --profile haiku-api.json --model claude-haiku-5-5 \
+  minerva-lab g3 price-table anthropic --profile haiku-api.json --model claude-haiku-5-5 \
     --profile sonnet-api.json --model claude-sonnet-5-5 --out price-table.json
 Privacy: no key is read; the profile holds only the name of the key variable.
 `

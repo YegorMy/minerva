@@ -1,4 +1,4 @@
-// minerva-eval runs pinned synthetic checks in temporary Minerva instances.
+// minerva-lab eval runs pinned synthetic checks in temporary Minerva instances.
 package eval
 
 import (
@@ -15,13 +15,13 @@ import (
 	"aluna/minerva/model"
 )
 
-const help = `Usage: minerva-eval --suite MANIFEST --output NEW_DIRECTORY [--profile B0|B1|B3-contract] [--revision SHA] [--silent]
+const help = `Usage: minerva-lab eval --suite MANIFEST --output NEW_DIRECTORY [--profile B0|B1|B3-contract] [--revision SHA] [--silent]
 
 Run synthetic source contracts or a paired retrieval experiment.
 
 Retrieval syntax:
-  minerva-eval --retrieval --suite MANIFEST --profile B1 --output NEW_DIRECTORY
-  minerva-eval --retrieval --suite MANIFEST --profile B3-bge|B3-qwen|B3-voyage
+  minerva-lab eval --retrieval --suite MANIFEST --profile B1 --output NEW_DIRECTORY
+  minerva-lab eval --retrieval --suite MANIFEST --profile B3-bge|B3-qwen|B3-voyage
     --embedding-config SETTINGS.json --chunks BASELINE/indexes.json --output NEW_DIRECTORY
     [--strategy rerank-v1|dense-rerank-v1 --reranker-config RERANKER.json]
 
@@ -65,9 +65,9 @@ Flags:
   --help, -h        Show this help without opening inputs or creating files.
 
 Example (from the minerva module):
-  go run ./cmd/minerva-eval --suite testdata/eval/m0a/manifest.json --output /tmp/minerva-m0a-run
-  go run ./cmd/minerva-eval --retrieval --profile B3-contract --strategy dense-only-v1 --suite testdata/eval/m0c/manifest.json --output /tmp/minerva-dense-contract
-  go run ./cmd/minerva-eval --retrieval --profile B3-contract --strategy rerank-v1 --suite testdata/eval/m0c/manifest.json --output /tmp/minerva-rerank-contract
+  go run ./cmd/minerva-lab eval --suite testdata/eval/m0a/manifest.json --output /tmp/minerva-m0a-run
+  go run ./cmd/minerva-lab eval --retrieval --profile B3-contract --strategy dense-only-v1 --suite testdata/eval/m0c/manifest.json --output /tmp/minerva-dense-contract
+  go run ./cmd/minerva-lab eval --retrieval --profile B3-contract --strategy rerank-v1 --suite testdata/eval/m0c/manifest.json --output /tmp/minerva-rerank-contract
 
 Outputs: manifest.json, cases.jsonl, report.md in the new private directory;
 one JSON summary on stdout, progress/errors on stderr. A write failure may leave
@@ -112,7 +112,7 @@ explicit --retrieval, a provider config and matching baseline --chunks.
 See testdata/eval/m0c/README.md for executable examples.
 `
 
-// RunCLI preserves the standalone command contract for both entry points.
+// RunCLI preserves the standalone command contract for the laboratory entry point.
 func RunCLI(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	code := run(ctx, args, stdout, stderr)
@@ -141,7 +141,7 @@ func buildRevision() string {
 }
 
 func run(ctx context.Context, args []string, out, errOut io.Writer) int {
-	fs := flag.NewFlagSet("minerva-eval", flag.ContinueOnError)
+	fs := flag.NewFlagSet("minerva-lab eval", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	suitePath := fs.String("suite", "", "")
 	output := fs.String("output", "", "")

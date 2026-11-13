@@ -20,10 +20,10 @@ func TestHelpSucceedsWithoutIO(t *testing.T) {
 	t.Chdir(t.TempDir())
 	forms := map[string]string{
 		"--help": "Usage", "-h": "Usage", "help": "Usage",
-		"audit --help": "minerva-lme audit", "audit -h": "minerva-lme audit",
-		"select --help": "minerva-lme select", "select -h": "minerva-lme select",
-		"import --help": "minerva-lme import", "import -h": "minerva-lme import",
-		"import --dataset x --help": "minerva-lme import",
+		"audit --help": "minerva-lab lme audit", "audit -h": "minerva-lab lme audit",
+		"select --help": "minerva-lab lme select", "select -h": "minerva-lab lme select",
+		"import --help": "minerva-lab lme import", "import -h": "minerva-lab lme import",
+		"import --dataset x --help": "minerva-lab lme import",
 	}
 	for form, want := range forms {
 		var out bytes.Buffer

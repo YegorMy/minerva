@@ -1,4 +1,4 @@
-// Command minerva-e1 runs experiment E1 tooling: export-json, extract and summary.
+// Command minerva-lab e1 runs experiment E1 tooling: export-json, extract and summary.
 package e1
 
 import (
@@ -18,18 +18,18 @@ import (
 	"aluna/minerva/experiments/e1/segment"
 )
 
-const usage = `usage: minerva-e1 <command> [flags]   (try: minerva-e1 --help)
+const usage = `usage: minerva-lab e1 <command> [flags]   (try: minerva-lab e1 --help)
 `
 
-const rootHelp = `minerva-e1 - tooling for experiment E1 (memory record format): export, extraction, summary.
+const rootHelp = `minerva-lab e1 - tooling for experiment E1 (memory record format): export, extraction, summary.
 
 Usage:
-  minerva-e1 export-json --in FILE --out DIR --snapshot-id ID [--suite e1-synth|e1-real]
-  minerva-e1 export-minerva --data DIR --conversations LIST.json --out DIR --snapshot-id ID [--segment-bytes N]
-  minerva-e1 extract --export DIR --run DIR --freeze FILE --arm A|B [flags]
-  minerva-e1 summary --run DIR
-  minerva-e1 eval-inspect|eval-prepare|eval-answer|eval-blind|eval-score --help
-  minerva-e1 --help | -h        print this help (every command also accepts --help and -h)
+  minerva-lab e1 export-json --in FILE --out DIR --snapshot-id ID [--suite e1-synth|e1-real]
+  minerva-lab e1 export-minerva --data DIR --conversations LIST.json --out DIR --snapshot-id ID [--segment-bytes N]
+  minerva-lab e1 extract --export DIR --run DIR --freeze FILE --arm A|B [flags]
+  minerva-lab e1 summary --run DIR
+  minerva-lab e1 eval-inspect|eval-prepare|eval-answer|eval-blind|eval-score --help
+  minerva-lab e1 --help | -h        print this help (every command also accepts --help and -h)
 
 Privacy: commands print counts, hashes and identifiers only, never conversation or record
 text. 'extract' and 'eval-answer' contact hosted model services only with --allow-hosted;
@@ -38,10 +38,10 @@ Unknown flags and extra positional arguments are errors and nothing is read or w
 before they are rejected. Exit status is 0 on success and 1 on any error.
 `
 
-const exportHelp = `minerva-e1 export-json - build an e1-export/1 directory from a JSON conversation file.
+const exportHelp = `minerva-lab e1 export-json - build an e1-export/1 directory from a JSON conversation file.
 
 Usage:
-  minerva-e1 export-json --in FILE --out DIR --snapshot-id ID [--suite e1-synth|e1-real]
+  minerva-lab e1 export-json --in FILE --out DIR --snapshot-id ID [--suite e1-synth|e1-real]
 
 Flags:
   --in FILE         one conversation object or a JSON list; each has conversation_id, context_id,
@@ -54,13 +54,13 @@ Flags:
 One segment is written per conversation; its wire input follows the frozen input format.
 Files are created with mode 0600 and directories 0700. Output (stdout): a JSON object with
 the numbers of contexts and segments and the source snapshot hash. Example:
-  minerva-e1 export-json --in conv-02.json --out /tmp/ex --snapshot-id synth-1
+  minerva-lab e1 export-json --in conv-02.json --out /tmp/ex --snapshot-id synth-1
 `
 
-const exportMinervaHelp = `minerva-e1 export-minerva - build an e1-real export (segmentation/1) from an imported Minerva store.
+const exportMinervaHelp = `minerva-lab e1 export-minerva - build an e1-real export (segmentation/1) from an imported Minerva store.
 
 Usage:
-  minerva-e1 export-minerva --data DIR --conversations LIST.json --out DIR --snapshot-id ID [--segment-bytes 16384]
+  minerva-lab e1 export-minerva --data DIR --conversations LIST.json --out DIR --snapshot-id ID [--segment-bytes 16384]
 
 Flags:
   --data DIR            explicit Minerva data directory with imported ChatGPT conversations (required;
@@ -85,10 +85,10 @@ Privacy: stdout carries counts and hashes only, never conversation text or title
 Stray arguments and unknown flags are rejected before any file is opened. No network, no model.
 `
 
-const extractHelp = `minerva-e1 extract - run or resume extraction of one arm over an export.
+const extractHelp = `minerva-lab e1 extract - run or resume extraction of one arm over an export.
 
 Usage:
-  minerva-e1 extract --export DIR --run DIR --freeze FILE --arm A|B
+  minerva-lab e1 extract --export DIR --run DIR --freeze FILE --arm A|B
                      [--allow-hosted] [--concurrency N] [--run-id ID] [--retry-nonretryable]
 
 Flags:
@@ -117,10 +117,10 @@ Output (stdout): JSON counts of tasks, attempts and outcomes. No record text is 
 Exit status 1 if the run stopped early (error, budget, cancellation).
 `
 
-const summaryHelp = `minerva-e1 summary - describe a run directory (read-only).
+const summaryHelp = `minerva-lab e1 summary - describe a run directory (read-only).
 
 Usage:
-  minerva-e1 summary --run DIR
+  minerva-lab e1 summary --run DIR
 
 Flags:
   --run DIR   run directory containing RUN.json and journal.jsonl (required)
@@ -134,12 +134,12 @@ record text and writes nothing.
 
 func isHelp(a string) bool { return a == "-h" || a == "--help" }
 
-// RunCLI preserves the standalone command contract for both entry points.
+// RunCLI preserves the standalone command contract for the laboratory entry point.
 func RunCLI(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if err := run(ctx, args, stdout); err != nil {
-		fmt.Fprintln(stderr, "minerva-e1:", err)
+		fmt.Fprintln(stderr, "minerva-lab e1:", err)
 		return 1
 	}
 	return 0

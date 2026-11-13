@@ -2,8 +2,9 @@
 package main
 
 import (
-	"aluna/minerva/experiments/cli"
 	"os"
+
+	"aluna/minerva/experiments/cli"
 )
 
 func main() { os.Exit(cli.RunCLI(os.Args[1:], os.Stdout, os.Stderr)) }

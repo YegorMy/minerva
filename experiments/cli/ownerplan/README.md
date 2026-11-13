@@ -8,7 +8,7 @@ codes (the store retains only their total); no records are reimported. No model 
 credentials, extraction jobs, ledger entries or aggregate allocation.
 
 ```sh
-go run ./cmd/minerva-owner-plan --data ./owner-store --export ./chatgpt-export \
+go run ./cmd/minerva-lab owner plan --data ./owner-store --export ./chatgpt-export \
   --runner-config ./runner-luna-high.json --price-table ./luna-price.json \
   --prompt ./extraction-prompt-p2-v2.md --out ./new-ingest-plan
 ```

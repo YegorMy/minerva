@@ -11,7 +11,7 @@ import (
 	"aluna/minerva/experiments/longmemeval/devrun"
 )
 
-const usageDev = `minerva-lme dev --config FILE [--dry-run] [--allow-hosted] [--quiet]
+const usageDev = `minerva-lab lme dev --config FILE [--dry-run] [--allow-hosted] [--quiet]
 
 Run the M4b development pipeline: persistent per-case import, P2 Luna extraction,
 local evidence/belief indexes, static raw and c20_evraw (49152 bytes), blinded LME
@@ -56,10 +56,10 @@ Haiku-judged LME is not an official LongMemEval score.
 
 Config fields and a runnable setup example: experiments/longmemeval/devrun/README.md.
 Examples:
-  minerva-lme dev --config m4b-dev.json --dry-run
-  minerva-lme dev --config m4b-dev.json --allow-hosted --quiet
-  minerva-lme dev --config m4b-agents.json --dry-run
-  minerva-lme dev --config m4b-judge-recovery.json --dry-run
+  minerva-lab lme dev --config m4b-dev.json --dry-run
+  minerva-lab lme dev --config m4b-dev.json --allow-hosted --quiet
+  minerva-lab lme dev --config m4b-agents.json --dry-run
+  minerva-lab lme dev --config m4b-judge-recovery.json --dry-run
 `
 
 func runDev(ctx context.Context, args []string, out, errOut io.Writer) error {
@@ -76,7 +76,7 @@ func runDev(ctx context.Context, args []string, out, errOut io.Writer) error {
 	hosted := fs.Bool("allow-hosted", false, "")
 	quiet := fs.Bool("quiet", false, "")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *config == "" {
-		return errors.New("dev: --config FILE required; run minerva-lme dev --help")
+		return errors.New("dev: --config FILE required; run minerva-lab lme dev --help")
 	}
 	if !*dry && !*hosted {
 		return errors.New("dev: execution requires --allow-hosted; use --dry-run for an offline estimate")

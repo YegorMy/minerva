@@ -1,6 +1,6 @@
 # Frozen E1 evaluation
 
-`minerva-e1 eval-*` connects completed extraction runs, deterministic retrieval,
+`minerva-lab e1 eval-*` connects completed extraction runs, deterministic retrieval,
 durable answer attempts, blind packets and explicit manual ratings. This is an
 experiment harness using the public Runner and adapter contracts. It does not
 provide production memory jobs or an automatic semantic judge.
@@ -20,11 +20,11 @@ or server readiness. `evaluation.ValidateGold` is a separate private offline che
 Example (explicit paths; substitute the frozen files and the receipt digest printed by eval-prepare):
 
 ```sh
-minerva-e1 eval-inspect --manifest /private/e1/G2.json
-minerva-e1 eval-prepare --manifest /private/e1/G2.json --run /private/e1/retrieval --extract-a /private/e1/A --extract-b /private/e1/B
-minerva-e1 eval-answer --manifest /private/e1/G2.json --run /private/e1/retrieval --receipt-sha256 RETAINED_SHA256 --allow-hosted
-minerva-e1 eval-blind --manifest /private/e1/G2.json --run /private/e1/retrieval --receipt-sha256 RETAINED_SHA256 --gold /private/e1/gold.json --seed /private/e1/seed --out /private/e1/blind
-minerva-e1 eval-score --manifest /private/e1/G2.json --blind /private/e1/blind --gold /private/e1/gold.json --ratings /private/e1/ratings.json --out /private/e1/scores.json
+minerva-lab e1 eval-inspect --manifest /private/e1/G2.json
+minerva-lab e1 eval-prepare --manifest /private/e1/G2.json --run /private/e1/retrieval --extract-a /private/e1/A --extract-b /private/e1/B
+minerva-lab e1 eval-answer --manifest /private/e1/G2.json --run /private/e1/retrieval --receipt-sha256 RETAINED_SHA256 --allow-hosted
+minerva-lab e1 eval-blind --manifest /private/e1/G2.json --run /private/e1/retrieval --receipt-sha256 RETAINED_SHA256 --gold /private/e1/gold.json --seed /private/e1/seed --out /private/e1/blind
+minerva-lab e1 eval-score --manifest /private/e1/G2.json --blind /private/e1/blind --gold /private/e1/gold.json --ratings /private/e1/ratings.json --out /private/e1/scores.json
 ```
 
 Retrieval embeds only unit text with the pinned query/document preprocessing. Exact

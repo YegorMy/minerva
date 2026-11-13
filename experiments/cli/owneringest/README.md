@@ -9,9 +9,9 @@ embedding or index work is performed.
 From the Minerva module directory:
 
 ```sh
-go build -o /private/tmp/minerva-owner-ingest ./cmd/minerva-owner-ingest
+go build -o /private/tmp/minerva-lab ./cmd/minerva-lab
 owner_ingest() {
-  /private/tmp/minerva-owner-ingest \
+  /private/tmp/minerva-lab owner ingest \
     --plan-dir ../.hive-workspace/owner-bench/dry-run-v1 \
     --run-dir ../.hive-workspace/owner-bench/ingest \
     --lme-ledger ../.hive-workspace/lme-openai/ledger.jsonl \

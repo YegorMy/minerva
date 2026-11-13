@@ -13,14 +13,14 @@ import (
 	"aluna/minerva/experiments/e1/evaluation"
 )
 
-const evalHelp = `minerva-e1 eval-* - frozen E1 retrieval, answers and blinded manual evaluation.
+const evalHelp = `minerva-lab e1 eval-* - frozen E1 retrieval, answers and blinded manual evaluation.
 
 Usage:
-  minerva-e1 eval-inspect --manifest FILE
-  minerva-e1 eval-prepare --manifest FILE --run DIR --extract-a DIR --extract-b DIR [--quiet]
-  minerva-e1 eval-answer --manifest FILE --run DIR --receipt-sha256 SHA256 [--allow-hosted] [--quiet]
-  minerva-e1 eval-blind --manifest FILE --run DIR --receipt-sha256 SHA256 --gold FILE --seed FILE --out NEW_DIR
-  minerva-e1 eval-score --manifest FILE --blind DIR --gold FILE --ratings FILE --out NEW_FILE
+  minerva-lab e1 eval-inspect --manifest FILE
+  minerva-lab e1 eval-prepare --manifest FILE --run DIR --extract-a DIR --extract-b DIR [--quiet]
+  minerva-lab e1 eval-answer --manifest FILE --run DIR --receipt-sha256 SHA256 [--allow-hosted] [--quiet]
+  minerva-lab e1 eval-blind --manifest FILE --run DIR --receipt-sha256 SHA256 --gold FILE --seed FILE --out NEW_DIR
+  minerva-lab e1 eval-score --manifest FILE --blind DIR --gold FILE --ratings FILE --out NEW_FILE
 
 All commands accept --help and -h without IO. Paths are explicit; no default data directory.
 --manifest pins snapshots, questions, models/settings, executable, schedule and shared budget.
@@ -54,7 +54,7 @@ Reports print counts/hashes only;
   private answer and gold text go to mode-0600 files. Progress uses stderr; --quiet silences it.
 Unknown flags/extra arguments fail before IO. Exit 1 on operational errors; a completed plan
   can contain evaluation errors, reported explicitly in counts. No automatic semantic judge.
-Example: minerva-e1 eval-inspect --manifest /private/e1/G2.json
+Example: minerva-lab e1 eval-inspect --manifest /private/e1/G2.json
 `
 
 func runEvaluation(ctx context.Context, args []string, out io.Writer) error {

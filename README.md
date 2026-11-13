@@ -1,10 +1,12 @@
 # Minerva
 
-Minerva is a standalone, local store for conversation evidence and curated knowledge. It provides a Go API and a small local CLI and depends on no other Aluna component. It runs no server. Network calls happen only through an embedding adapter you configure explicitly; non-loopback endpoints and hosted providers additionally require `--allow-hosted`. Morpheus, the planned sleep/consolidation part of Minerva, and an MCP entry point are not implemented yet.
+Minerva is a standalone, local store for conversation evidence and curated knowledge. It provides a Go API and a local CLI and depends on no other Aluna component. Morpheus handles memory extraction, including asynchronous OpenAI Batch jobs, through explicit runner adapters. Storage works without model calls; there is no network listener. Hosted generation or embedding endpoints require explicit opt-in. An MCP entry point is not implemented yet.
+
+The module builds two binaries: `minerva` for memory operations and `minerva-lab` for experiments, benchmarks, judges and owner-specific tools. Both use the same product packages. The product does not import the laboratory; unit and integration tests stay beside the code they verify. See [the laboratory guide](experiments/README.md) for experiment commands and the old-to-new command map.
 
 ## Quick start
 
-Requires Go 1.26 or newer. The demo transcript is synthetic and contains no private data.
+Requires Go 1.26 or newer. `make build` writes `out/minerva` and `out/minerva-lab`; `make build-product` builds only the product. Override the output directory with `OUT=/path/to/new-build`. The demo transcript is synthetic and contains no private data.
 
 From the Aluna workspace root, enter the standalone module first:
 
@@ -289,37 +291,24 @@ There is no standalone rerank command. Voyage reranking is not implemented (the 
 ## Development
 
 ```sh
-make fmt vet test race build portability vuln
+make fmt vet test race build build-check portability vuln
 ```
 
 The workflow under `.github/workflows` is for this module as a standalone checkout.
 If the enclosing Aluna directory becomes the repository root, its root workflow
 must invoke these checks with `minerva` as the working directory.
 
-## Evaluation
-
-`cmd/minerva-eval` runs versioned synthetic suites through the public Go API only,
-each case in a fresh temporary store; gold answers are never imported. The M0a
-suite covers ChatGPT branches, exact UTF-8 spans, delete/restore lifecycle,
-instance isolation and the B0 literal-search baseline:
-
-```sh
-go run ./cmd/minerva-eval --help
-go run ./cmd/minerva-eval --suite testdata/eval/m0a/manifest.json --output /tmp/minerva-m0a-run
-go run ./cmd/minerva-eval --suite testdata/eval/m0a/manifest.json --profile B1 --output /tmp/minerva-b1-run
-```
-
-Profiles: `B0` (default, legacy literal FTS), `B1` (evidence index: exact + normalized
-RU/EN lexical routes) and `B3-contract` (adds a vector route with the deterministic fake
-embedder; it checks contracts only and reports no retrieval-quality metrics).
-
-The destination must not exist. See `testdata/eval/m0a/README.md` for the fixture
-format, limits and what the report does and does not measure.
-
-
 ## Belief index and Recall
 
 Canonical `Remember`/`Revise` writes do not automatically rebuild projections.
+The CLI builds the belief vector index through the same native API:
+
+```sh
+go run ./cmd/minerva --data ./data memory index build --space personal --embedding-config local.json
+```
+
+This command requires an explicit loopback embedding profile and sends active belief text to that local service. It replaces the active derived generation, preserving canonical beliefs and evidence; hosted endpoints are refused before opening the store. Output contains generation/profile IDs, kind/state, document/vector counts and elapsed milliseconds.
+
 Build a separate belief generation, then recall current canonical Statements:
 
 ```go

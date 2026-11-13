@@ -26,7 +26,7 @@ func TestG02RetrievalSideNeverImportsGold(t *testing.T) {
 			}
 		}
 	}
-	out, err := exec.Command("go", "list", "-deps", "aluna/minerva/cmd/minerva-g3").CombinedOutput()
+	out, err := exec.Command("go", "list", "-deps", "aluna/minerva/experiments/cli/g3").CombinedOutput()
 	if err != nil || !strings.Contains(string(out), suitePkg) {
 		t.Fatalf("composition root must read both sides: %v", err)
 	}

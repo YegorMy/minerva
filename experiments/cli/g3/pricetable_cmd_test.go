@@ -15,7 +15,7 @@ import (
 	"aluna/minerva/runner"
 )
 
-// Follow-up delta c: `minerva-g3 price-table anthropic` writes the price-table/2 of an API judge
+// Follow-up delta c: `minerva-lab g3 price-table anthropic` writes the price-table/2 of an API judge
 // from the exact profile bytes. Delta d: `judge synthetic` runs the G12 cases on the real judge
 // through the metered admission. No network: the Messages API is an httptest server.
 

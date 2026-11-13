@@ -1,4 +1,4 @@
-// Command minerva-hivedocs is a one-off importer of agent-authored documents
+// Command minerva-lab owner hivedocs is a one-off importer of agent-authored documents
 // from .hive-workspace directories into a Minerva store.
 package hivedocs
 
@@ -24,11 +24,11 @@ import (
 	"aluna/minerva/source"
 )
 
-const help = `minerva-hivedocs: one-off import of agent-authored documents (.md/.yaml/.yml) from .hive-workspace roots.
+const help = `minerva-lab owner hivedocs: one-off import of agent-authored documents (.md/.yaml/.yml) from .hive-workspace roots.
 
-Usage: minerva-hivedocs --roots FILE [--dry-run] [--write-index FILE] [--exclude FILE] --data STORE --space NAME
-       minerva-hivedocs --repair-paths --data STORE --space NAME
-       minerva-hivedocs --help | -h
+Usage: minerva-lab owner hivedocs --roots FILE [--dry-run] [--write-index FILE] [--exclude FILE] --data STORE --space NAME
+       minerva-lab owner hivedocs --repair-paths --data STORE --space NAME
+       minerva-lab owner hivedocs --help | -h
 
 Flags:
   --roots FILE        text file, one absolute .hive-workspace directory per line (# comments ok). Required.
@@ -88,12 +88,12 @@ Output: JSON counts on stdout (dry-run: summary only; import: receipt + summary)
 content is ever printed. Re-running on unchanged files creates and revises nothing.
 Destructive/privacy: reads the listed roots, writes only to --data; no network or model calls.
 
-Example: minerva-hivedocs --roots roots.txt --dry-run`
+Example: minerva-lab owner hivedocs --roots roots.txt --dry-run`
 
-// RunCLI preserves the standalone command contract for both entry points.
+// RunCLI preserves the standalone command contract for the laboratory entry point.
 func RunCLI(args []string, stdout, stderr io.Writer) int {
 	if err := run(args, stdout, stderr); err != nil {
-		fmt.Fprintln(stderr, "minerva-hivedocs:", err)
+		fmt.Fprintln(stderr, "minerva-lab owner hivedocs:", err)
 		return 1
 	}
 	return 0
@@ -106,7 +106,7 @@ func run(args []string, out, errOut io.Writer) error {
 			return nil
 		}
 	}
-	fs := flag.NewFlagSet("minerva-hivedocs", flag.ContinueOnError)
+	fs := flag.NewFlagSet("minerva-lab owner hivedocs", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	rootsFile := fs.String("roots", "", "")
 	data := fs.String("data", "", "")

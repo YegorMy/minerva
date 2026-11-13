@@ -1,6 +1,6 @@
 # Ten-window extraction probe
 
-`minerva-owner-probe` samples ten windows evenly from an existing frozen Batch plan. `prepare` reads canonical captures and slices through the immutable read-only content API. The snapshot is self-contained; later phases never open the source store or apply beliefs. Source text and all model results stay in private local artifacts.
+`minerva-lab owner probe` samples ten windows evenly from an existing frozen Batch plan. `prepare` reads canonical captures and slices through the immutable read-only content API. The snapshot is self-contained; later phases never open the source store or apply beliefs. Source text and all model results stay in private local artifacts.
 
 `extract` calls the same model/prompt/schema synchronously, then uses the product mapper to check item structure, dates and source quotes. `judge` evaluates the raw proposed facts against that same frozen window, including speaker attribution, temporal meaning, usefulness and possible omissions. Judge quotes and fact-ID coverage are checked locally. Suggested omissions are not a gold recall score. A model judge's assessment is evidence for review, not ground truth.
 

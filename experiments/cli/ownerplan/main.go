@@ -30,7 +30,7 @@ import (
 	"aluna/minerva/source"
 )
 
-// RunCLI preserves the standalone command contract for both entry points.
+// RunCLI preserves the standalone command contract for the laboratory entry point.
 func RunCLI(args []string, stdout, stderr io.Writer) int {
 	if err := execute(args, stdout); err != nil {
 		fmt.Fprintln(stderr, "owner-plan: preparation failed; check store/config paths and close its writer")
@@ -92,7 +92,7 @@ type skippedSource struct {
 }
 
 func execute(args []string, out io.Writer) error {
-	f := flag.NewFlagSet("minerva-owner-plan", flag.ContinueOnError)
+	f := flag.NewFlagSet("minerva-lab owner plan", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	exportPath := f.String("export", "", "ChatGPT export path used for import; replays adapter for warning counts (required for provider chatgpt; ignored otherwise)")
 	provider := f.String("provider", "chatgpt", "corpus provider to select")
@@ -104,7 +104,7 @@ func execute(args []string, out io.Writer) error {
 	framing := f.String("framing", "lme", "prompt framing: lme prepends the LongMemEval floating-clock text; none uses the prompt file as is (big owner import)")
 	outPath := f.String("out", "", "NEW output directory for PLAN.json, scope.txt and extract-config.json (required)")
 	if err := f.Parse(args); errors.Is(err, flag.ErrHelp) {
-		fmt.Fprintln(out, "Usage: minerva-owner-plan --data STORE [--provider chatgpt --origin chatgpt-web --export EXPORT] --runner-config FILE --price-table FILE --prompt FILE [--framing lme|none] --out NEW_DIR\n\nOffline preparation of one provider/origin corpus (default chatgpt/chatgpt-web; ScopeID and source_namespace owner-<provider>): sets corpus time binding Europe/Moscow, counts exact segment.Build(16000) windows, writes private scope IDs and metadata only. No model calls, credentials, jobs, ledger or allocation. For provider chatgpt only, --export is required and its adapter is replayed to count warning codes; for other providers --export is optional and ignored (no warning counts). No records are reimported. Conversations of other providers/origins are skipped; unreadable conversations are excluded from scope with IDs/status/reason in skipped_sources. A plan with no readable nonempty windows is refused. Runner provider openai-compatible or openai-batch. Estimates use bytes/4 + framing4096 and 2000 output tokens/window; ETA uses dev mean29.4s and ideal K scaling, excludes indexing, retries, rate limits and wave-tail latency. Output files mode0600; directory0700. --help/-h have no side effects. Both stdout and PLAN.json contain metadata, never source text.\n\nExample: minerva-owner-plan --data ./store --export ./chatgpt-export --runner-config ./luna.json --price-table ./price.json --prompt ./p2.md --out ./plan")
+		fmt.Fprintln(out, "Usage: minerva-lab owner plan --data STORE [--provider chatgpt --origin chatgpt-web --export EXPORT] --runner-config FILE --price-table FILE --prompt FILE [--framing lme|none] --out NEW_DIR\n\nOffline preparation of one provider/origin corpus (default chatgpt/chatgpt-web; ScopeID and source_namespace owner-<provider>): sets corpus time binding Europe/Moscow, counts exact segment.Build(16000) windows, writes private scope IDs and metadata only. No model calls, credentials, jobs, ledger or allocation. For provider chatgpt only, --export is required and its adapter is replayed to count warning codes; for other providers --export is optional and ignored (no warning counts). No records are reimported. Conversations of other providers/origins are skipped; unreadable conversations are excluded from scope with IDs/status/reason in skipped_sources. A plan with no readable nonempty windows is refused. Runner provider openai-compatible or openai-batch. Estimates use bytes/4 + framing4096 and 2000 output tokens/window; ETA uses dev mean29.4s and ideal K scaling, excludes indexing, retries, rate limits and wave-tail latency. Output files mode0600; directory0700. --help/-h have no side effects. Both stdout and PLAN.json contain metadata, never source text.\n\nExample: minerva-lab owner plan --data ./store --export ./chatgpt-export --runner-config ./luna.json --price-table ./price.json --prompt ./p2.md --out ./plan")
 		f.SetOutput(out)
 		f.PrintDefaults()
 		return nil

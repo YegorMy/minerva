@@ -1,4 +1,4 @@
-// Command minerva-lme is the no-model LongMemEval-S importer: audit, select and import.
+// Command minerva-lab lme is the no-model LongMemEval-S importer: audit, select and import.
 // It prints counts and hashes only, never dataset text, ids, labels or answers.
 package lme
 
@@ -20,18 +20,18 @@ import (
 	"aluna/minerva/experiments/longmemeval"
 )
 
-const usageRoot = `minerva-lme - no-model LongMemEval-S (cleaned) importer.
+const usageRoot = `minerva-lab lme - no-model LongMemEval-S (cleaned) importer.
 
 Usage:
-  minerva-lme audit  --dataset FILE --root DIR
-  minerva-lme select --dataset FILE --root DIR [--seed SEED]
-  minerva-lme import --dataset FILE --root DIR [--secret-file PATH] [--allow-empty-turns] [--recover]
-  minerva-lme pilot-manifest | pilot-validate | dev-check | pilot-run | pilot-report   (pilot; see "minerva-lme pilot-run --help")
-  minerva-lme judge-v2 snapshot | preflight | run | report   (judge v2 rescore; see "minerva-lme judge-v2 --help")
-  minerva-lme dev --config FILE --dry-run | --allow-hosted   (M4b development; see "minerva-lme dev --help")
-  minerva-lme help | -h | --help
+  minerva-lab lme audit  --dataset FILE --root DIR
+  minerva-lab lme select --dataset FILE --root DIR [--seed SEED]
+  minerva-lab lme import --dataset FILE --root DIR [--secret-file PATH] [--allow-empty-turns] [--recover]
+  minerva-lab lme pilot-manifest | pilot-validate | dev-check | pilot-run | pilot-report   (pilot; see "minerva-lab lme pilot-run --help")
+  minerva-lab lme judge-v2 snapshot | preflight | run | report   (judge v2 rescore; see "minerva-lab lme judge-v2 --help")
+  minerva-lab lme dev --config FILE --dry-run | --allow-hosted   (M4b development; see "minerva-lab lme dev --help")
+  minerva-lab lme help | -h | --help
 
-Run "minerva-lme <command> --help" for one command. Audit/select/import are offline.
+Run "minerva-lab lme <command> --help" for one command. Audit/select/import are offline.
 Model execution requires an explicit opt-in. Help does no file IO.
 
 Pinned dataset: ` + "xiaowu0162/longmemeval-cleaned" + ` revision 98d7416c24c778c2fee6e6f3006e7a073259d48f,
@@ -43,23 +43,23 @@ audit.json) is model-visible; DIR/private (id-secret.hex, private-map.jsonl, sam
 audit-private.json) is evaluator-only. Outputs are immutable: existing files are never overwritten.
 `
 
-const usageAudit = `minerva-lme audit --dataset FILE --root DIR
+const usageAudit = `minerva-lab lme audit --dataset FILE --root DIR
 
 Streams the dataset and writes DIR/public/audit.json (counts only, no labels) and
 DIR/private/audit-private.json (adds type/abstention/answer-type distributions, evidence counts and
 anomaly messages). Prints the public audit. Exits non-zero when blocking anomalies exist.
-Example: minerva-lme audit --dataset raw/longmemeval_s_cleaned.json --root lme-v1
+Example: minerva-lab lme audit --dataset raw/longmemeval_s_cleaned.json --root lme-v1
 `
 
-const usageSelect = `minerva-lme select --dataset FILE --root DIR [--seed SEED]
+const usageSelect = `minerva-lab lme select --dataset FILE --root DIR [--seed SEED]
 
 Selects pilot50 (44 answerable + 6 abstention) and dev3 from question id, type and abstention flag
 only, and writes DIR/private/sample-plan.json. Default seed ` + longmemeval.PilotSeed + ` (import accepts only
 this seed). Prints seed and list hashes.
-Example: minerva-lme select --dataset raw/longmemeval_s_cleaned.json --root lme-v1
+Example: minerva-lab lme select --dataset raw/longmemeval_s_cleaned.json --root lme-v1
 `
 
-const usageImport = `minerva-lme import --dataset FILE --root DIR [--secret-file PATH] [--allow-empty-turns] [--recover]
+const usageImport = `minerva-lab lme import --dataset FILE --root DIR [--secret-file PATH] [--allow-empty-turns] [--recover]
 
 Verifies DIR/private/sample-plan.json against the dataset (schema, hashes, recomputed selection),
 imports exactly its pilot and dev questions into per-case Minerva stores, builds per-case
@@ -69,12 +69,12 @@ DIR/private/id-secret.hex and is created on first use, never overwritten.
   --allow-empty-turns  keep content=="" turns in sources/private map and omit them from the store
                        (default: error). Whitespace is never trimmed.
   --recover            remove leftovers of an interrupted publication (entries without manifest)
-Example: minerva-lme import --dataset raw/longmemeval_s_cleaned.json --root lme-v1 --allow-empty-turns
+Example: minerva-lab lme import --dataset raw/longmemeval_s_cleaned.json --root lme-v1 --allow-empty-turns
 `
 
-var errUsage = errors.New("invalid arguments; run \"minerva-lme --help\"")
+var errUsage = errors.New("invalid arguments; run \"minerva-lab lme --help\"")
 
-// RunCLI preserves the standalone command contract for both entry points.
+// RunCLI preserves the standalone command contract for the laboratory entry point.
 func RunCLI(args []string, stdout, stderr io.Writer) int {
 	if err := run(context.Background(), args, stdout); err != nil {
 		fmt.Fprintln(stderr, "error:", err)
@@ -105,7 +105,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	helps := map[string]string{"audit": usageAudit, "select": usageSelect, "import": usageImport}
 	h, known := helps[args[0]]
 	if !known {
-		return fmt.Errorf("unknown command %q; run \"minerva-lme --help\"", args[0])
+		return fmt.Errorf("unknown command %q; run \"minerva-lab lme --help\"", args[0])
 	}
 	for _, a := range args[1:] {
 		if a == "-h" || a == "--help" || a == "-help" {

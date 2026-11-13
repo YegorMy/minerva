@@ -1,4 +1,4 @@
-// Command minerva-owner-probe samples frozen Batch inputs into a private sandbox.
+// Command minerva-lab owner probe samples frozen Batch inputs into a private sandbox.
 // It never writes canonical sources or beliefs. Paid calls use the existing rundb.
 package ownerprobe
 
@@ -29,14 +29,14 @@ import (
 	runnerconfig "aluna/minerva/runner/config"
 )
 
-const help = `minerva-owner-probe: ten frozen windows, isolated extraction and replayable semantic judge.
+const help = `minerva-lab owner probe: ten frozen windows, isolated extraction and replayable semantic judge.
 
 Usage:
-  minerva-owner-probe --phase prepare --batch-plan FILE --data STORE --workspace NEW_DIR
-  minerva-owner-probe --phase extract|judge --workspace DIR --run-dir NEW_OR_SAME_DIR
+  minerva-lab owner probe --phase prepare --batch-plan FILE --data STORE --workspace NEW_DIR
+  minerva-lab owner probe --phase extract|judge --workspace DIR --run-dir NEW_OR_SAME_DIR
     --runner-config FILE --price-table FILE --ledger FILE --max-usd DECIMAL
     [--prompt FILE --schema FILE] [--concurrency 4] [--dry-run] [--allow-hosted]
-  minerva-owner-probe --help | -h
+  minerva-lab owner probe --help | -h
 
 prepare reads canonical captures/slices through an immutable read-only store, selects ten
 indices evenly across the frozen Batch plan, verifies exact wire inputs, and writes snapshot.json
@@ -55,7 +55,7 @@ DB/ledger writes or calls. --allow-hosted explicitly allows sending private sour
 configured remote service. Live extraction runner must be openai-compatible, not Batch. Reports
 contain private text and must stay local; stdout prints metadata only. No main-store writes.
 
-Example: minerva-owner-probe --phase prepare --batch-plan ./batch/PLAN.json --data ./store --workspace ./probe
+Example: minerva-lab owner probe --phase prepare --batch-plan ./batch/PLAN.json --data ./store --workspace ./probe
 `
 
 type item struct {
@@ -100,18 +100,18 @@ func readJSON(p string, v any) error {
 	return json.Unmarshal(b, v)
 }
 
-// RunCLI preserves the standalone command contract for both entry points.
+// RunCLI preserves the standalone command contract for the laboratory entry point.
 func RunCLI(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if e := execute(ctx, args, stdout); e != nil {
-		fmt.Fprintln(stderr, "minerva-owner-probe:", e)
+		fmt.Fprintln(stderr, "minerva-lab owner probe:", e)
 		return 1
 	}
 	return 0
 }
 func execute(ctx context.Context, args []string, out io.Writer) error {
-	f := flag.NewFlagSet("minerva-owner-probe", flag.ContinueOnError)
+	f := flag.NewFlagSet("minerva-lab owner probe", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	var o options
 	f.StringVar(&o.phase, "phase", "", "")

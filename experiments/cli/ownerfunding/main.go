@@ -22,7 +22,7 @@ import (
 	"aluna/minerva/pricetable"
 )
 
-const help = `Usage: minerva-bigmem-funding --phase allocate|settle|status --data STORE --space NAME --stage NAME --ledger FILE --run-dir DIR [--cap-usd X]
+const help = `Usage: minerva-lab owner funding --phase allocate|settle|status --data STORE --space NAME --stage NAME --ledger FILE --run-dir DIR [--cap-usd X]
 
 One-off bridge between a Minerva product store and the big-memory rundb funding ($100 total, OpenAI).
 It makes no model calls and no network calls.
@@ -52,7 +52,7 @@ Run stages one after another: a stage's spend is the store delta since its own a
 settle a stage before allocating the next one. JSON stdout and the files hold ids and counts only.
 --help/-h are side-effect-free. Errors exit nonzero.
 
-Example: minerva-bigmem-funding --phase allocate --data ./store --space owner --stage pilot --cap-usd 5 --ledger /abs/big-memory/ledger.jsonl --run-dir ./pilot-funding`
+Example: minerva-lab owner funding --phase allocate --data ./store --space owner --stage pilot --cap-usd 5 --ledger /abs/big-memory/ledger.jsonl --run-dir ./pilot-funding`
 
 // The product ledger carries the calls; the funding ledger only needs a positive calls cap.
 const callsCap = 1
@@ -94,17 +94,17 @@ type job struct {
 
 func (j *job) scope() string { return "bigmem:" + j.space + ":" + j.stage }
 
-// RunCLI preserves the standalone command contract for both entry points.
+// RunCLI preserves the standalone command contract for the laboratory entry point.
 func RunCLI(args []string, stdout, stderr io.Writer) int {
 	if err := execute(context.Background(), args, stdout); err != nil {
-		fmt.Fprintln(stderr, "minerva-bigmem-funding:", err)
+		fmt.Fprintln(stderr, "minerva-lab owner funding:", err)
 		return 1
 	}
 	return 0
 }
 
 func execute(ctx context.Context, args []string, out io.Writer) error {
-	f := flag.NewFlagSet("minerva-bigmem-funding", flag.ContinueOnError)
+	f := flag.NewFlagSet("minerva-lab owner funding", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	phase := f.String("phase", "", "")
 	data := f.String("data", "", "")

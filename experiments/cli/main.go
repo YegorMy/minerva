@@ -2,6 +2,9 @@
 package cli
 
 import (
+	"fmt"
+	"io"
+
 	"aluna/minerva/experiments/cli/e1"
 	evalcli "aluna/minerva/experiments/cli/eval"
 	"aluna/minerva/experiments/cli/g3"
@@ -11,8 +14,6 @@ import (
 	"aluna/minerva/experiments/cli/owneringest"
 	"aluna/minerva/experiments/cli/ownerplan"
 	"aluna/minerva/experiments/cli/ownerprobe"
-	"fmt"
-	"io"
 )
 
 const help = `Usage: minerva-lab COMMAND [OPTIONS]

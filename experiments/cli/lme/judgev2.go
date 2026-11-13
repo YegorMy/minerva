@@ -18,23 +18,23 @@ import (
 const usageJudgeV2 = `Judge v2 commands (LME judge v2 rescore of the finished pilot, RFC-013). They never touch the parent
 run: its journals, report and ledger entries are only read. Output is counts and hashes only.
 
-  minerva-lme judge-v2 snapshot  --config FILE --parent DIR --root DIR
+  minerva-lab lme judge-v2 snapshot  --config FILE --parent DIR --root DIR
       Offline, no model call. Builds the parent snapshot (every scheduled key once: accepted
       answers eligible, the rest explicit unrun; parent manifest and report pins, answer-journal
       hashes, accepted task/attempt linkage, question/gold/hypothesis hashes) and the v2 manifest
       (pinned to the running binary) and writes manifest, snapshot and input record into the new
       root. Refuses a root bound to a different manifest, snapshot or input. --config is the pilot
       run config; --parent must be its run_root.
-  minerva-lme judge-v2 preflight --root DIR
+  minerva-lab lme judge-v2 preflight --root DIR
       Offline, no model call. Verifies manifest, snapshot against the parent evidence, identity of
       prompts/template/schema/parser, judge profile and subscription backend, ledger and caps, root
       separation and the running binary; prints the summary and writes the preflight receipt.
-  minerva-lme judge-v2 run       --root DIR [--resume]
+  minerva-lab lme judge-v2 run       --root DIR [--resume]
       LIVE: judge calls through the parent's pinned Haiku subscription lane (stage "judge-v2" in
       the single LME ledger, at most 300 calls, concurrency 2, at most 3 attempts per task).
       Refuses without a matching preflight receipt and re-runs the full preflight first. A root
       that already holds a v2 journal requires --resume.
-  minerva-lme judge-v2 report    --root DIR
+  minerva-lab lme judge-v2 report    --root DIR
       Offline, needs no credentials and stays available after the call cap is reached. Validates
       the stored manifest, snapshot, parent report/baseline pins, ledger and journal tasks first,
       then writes DIR/report/report.json and report.md from the journals: denominator 250, old
