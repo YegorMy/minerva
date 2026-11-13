@@ -65,6 +65,9 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 	f := flag.NewFlagSet(name, flag.ContinueOnError)
 	f.SetOutput(io.Discard) // flag errors can contain user-provided secret values.
 	switch name {
+	case "memory index build":
+		f.StringVar(&o.space, "space", "", "namespace to index (required)")
+		f.StringVar(&o.embeddingConfig, "embedding-config", "", "loopback embedding profile JSON, at most 64 KiB (required)")
 	case "import recover":
 		f.StringVar(&o.space, "space", "", "namespace of both import runs (required)")
 		f.StringVar(&o.importRun, "run", "", "interrupted running/failed import run ID (required)")
@@ -202,6 +205,10 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 			name += " verify"
 			rest = rest[1:]
 		}
+		if name == "memory index" && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+			name += " " + rest[0]
+			rest = rest[1:]
+		}
 	}
 	if _, ok := commandHelp[name]; !ok {
 		return errors.New("unknown command; run minerva --help")
@@ -213,7 +220,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	} else if parseErr != nil || fs.NArg() != 0 {
 		return errors.New("invalid command arguments; run command --help")
 	}
-	if name == "memory" || name == "index" || name == "evidence" || name == "runner" || name == "source" {
+	if name == "memory" || name == "memory index" || name == "index" || name == "evidence" || name == "runner" || name == "source" {
 		return writeHelp(out, name)
 	}
 	if err := validate(name, o); err != nil {
@@ -238,6 +245,11 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		return errors.New("restore requires an explicit --data NEW_DIRECTORY before the command")
 	}
 	var emb embed.Embedder
+	if name == "memory index build" {
+		if emb, err = loadBeliefEmbedder(o.embeddingConfig); err != nil {
+			return err
+		}
+	}
 	if (name == "evidence build" || name == "evidence search" || name == "memory recall") && o.embeddingConfig != "" {
 		purpose := "search"
 		if name == "evidence build" {
@@ -305,6 +317,8 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		}
 	}()
 	switch name {
+	case "memory index build":
+		return runBeliefIndexBuild(ctx, svc, auth, o.space, out)
 	case "import recover":
 		r, err := svc.RecoverImport(ctx, auth, o.space, o.importRun, o.completedRun)
 		if err != nil {
@@ -388,6 +402,8 @@ func validate(name string, o commandOptions) error {
 	}
 	var pairs [][2]string
 	switch name {
+	case "memory index build":
+		pairs = append(pairs, [2]string{o.space, "space"}, [2]string{o.embeddingConfig, "embedding-config"})
 	case "import recover":
 		pairs = append(pairs, [2]string{o.space, "space"}, [2]string{o.importRun, "run"}, [2]string{o.completedRun, "completed-run"})
 		if o.importRun != "" && o.importRun == o.completedRun {
