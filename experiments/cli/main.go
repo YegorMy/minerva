@@ -5,6 +5,7 @@ import (
 	"aluna/minerva/experiments/cli/e1"
 	evalcli "aluna/minerva/experiments/cli/eval"
 	"aluna/minerva/experiments/cli/g3"
+	"aluna/minerva/experiments/cli/lme"
 	"aluna/minerva/experiments/cli/ownerprobe"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ own inputs, output and model/storage side effects. No command uses an implicit
 production store. Help opens no data and contacts no service.
 
 Commands:
+  lme           LongMemEval import, extraction and evaluation
   g3            G3 plans, answers, judges and reports
   e1            Frozen E1 extraction and evaluation
   eval          Synthetic and retrieval evaluation
@@ -30,6 +32,9 @@ func RunCLI(args []string, out, errOut io.Writer) int {
 	if len(args) == 0 || (len(args) == 1 && isHelp(args[0])) {
 		fmt.Fprint(out, help)
 		return 0
+	}
+	if args[0] == "lme" {
+		return lme.RunCLI(args[1:], out, errOut)
 	}
 	if args[0] == "eval" {
 		return evalcli.RunCLI(args[1:], out, errOut)
