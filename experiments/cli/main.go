@@ -5,7 +5,11 @@ import (
 	"aluna/minerva/experiments/cli/e1"
 	evalcli "aluna/minerva/experiments/cli/eval"
 	"aluna/minerva/experiments/cli/g3"
+	"aluna/minerva/experiments/cli/hivedocs"
 	"aluna/minerva/experiments/cli/lme"
+	"aluna/minerva/experiments/cli/ownerfunding"
+	"aluna/minerva/experiments/cli/owneringest"
+	"aluna/minerva/experiments/cli/ownerplan"
 	"aluna/minerva/experiments/cli/ownerprobe"
 	"fmt"
 	"io"
@@ -22,6 +26,10 @@ Commands:
   g3            G3 plans, answers, judges and reports
   e1            Frozen E1 extraction and evaluation
   eval          Synthetic and retrieval evaluation
+  owner plan    Offline owner corpus preparation and estimates
+  owner ingest  Frozen pilot/full ingestion and funding settlement
+  owner funding One-off bridge between native and experiment ledgers
+  owner hivedocs One-off local Hive document import and repair
   owner probe   Ten frozen windows, isolated extraction and replayable judge
 
 Run minerva-lab owner probe --help for syntax and privacy details.
@@ -47,11 +55,20 @@ func RunCLI(args []string, out, errOut io.Writer) int {
 	}
 	if args[0] == "owner" {
 		if len(args) == 1 || (len(args) == 2 && isHelp(args[1])) {
-			fmt.Fprint(out, "Usage: minerva-lab owner probe [OPTIONS]\n\n", help)
+			fmt.Fprint(out, "Usage: minerva-lab owner COMMAND [OPTIONS]\n\n", help)
 			return 0
 		}
-		if args[1] == "probe" {
+		switch args[1] {
+		case "probe":
 			return ownerprobe.RunCLI(args[2:], out, errOut)
+		case "plan":
+			return ownerplan.RunCLI(args[2:], out, errOut)
+		case "ingest":
+			return owneringest.RunCLI(args[2:], out, errOut)
+		case "funding":
+			return ownerfunding.RunCLI(args[2:], out, errOut)
+		case "hivedocs":
+			return hivedocs.RunCLI(args[2:], out, errOut)
 		}
 	}
 	fmt.Fprintln(errOut, "unknown laboratory command; run minerva-lab --help")
