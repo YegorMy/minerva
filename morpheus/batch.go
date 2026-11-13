@@ -19,6 +19,7 @@ import (
 	"aluna/minerva/model"
 	"aluna/minerva/runner"
 	"aluna/minerva/runner/openaicompat"
+	"aluna/minerva/storage"
 )
 
 const batchPlanVersion = "morpheus-batch/1"
@@ -112,6 +113,7 @@ func (p batchPlan) summary(s batchState) BatchSummary {
 // creates no attempt, reservation, API request or funding allocation. Repeating
 // the same directory returns its immutable plan. Use a new directory for a next shard.
 func (b *BatchRun) Prepare(ctx context.Context, jobID string, lim BatchLimits) (BatchSummary, error) {
+	ctx = storage.WithSourceReuse(ctx) // one read and one cut per conversation for this call
 	if _, err := os.Stat(filepath.Join(b.dir, "PLAN.json")); err == nil {
 		p, s, err := b.load(ctx)
 		if err != nil {
@@ -277,6 +279,7 @@ func remoteMatches(p batchPlan, s batchState, v openaicompat.Batch) bool {
 // ambiguous Create is resolved only with Find; zero/multiple matches stay held.
 // There is no automatic paid retry, including after a terminal failed batch.
 func (b *BatchRun) Submit(ctx context.Context) (BatchSummary, error) {
+	ctx = storage.WithSourceReuse(ctx)
 	p, s, err := b.load(ctx)
 	if err != nil {
 		return BatchSummary{}, err
@@ -437,6 +440,7 @@ func pollBatch(ctx context.Context, client *openaicompat.BatchClient, dir string
 // duplicate/foreign IDs stop collection; missing rows settle as unknown/held.
 // Explicit batch_expired rows or input validation failure prove non-execution.
 func (b *BatchRun) Collect(ctx context.Context) (BatchSummary, error) {
+	ctx = storage.WithSourceReuse(ctx)
 	p, s, err := b.load(ctx)
 	if err != nil {
 		return BatchSummary{}, err

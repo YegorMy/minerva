@@ -16,6 +16,8 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"strconv"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"aluna/minerva/internal/app"
@@ -102,6 +104,7 @@ type convSignals struct {
 	Ambiguous  bool
 	Binding    model.TimeBinding
 	BindingSHA string
+	IDs        []string // every event of the conversation, for the gate re-check of a reused read
 }
 
 func importUnsettled(ctx context.Context, c querier, space, provider, origin string) (bool, error) {
@@ -146,7 +149,9 @@ func (s *Store) signalsTx(ctx context.Context, c querier, auth model.Auth, conv 
 	}
 	rows.Close()
 	anyDenied, leafDeleted := sg.ConvDenied, false
+	sg.IDs = make([]string, len(evs))
 	for i := range evs {
+		sg.IDs[i] = evs[i].ID
 		if evs[i].Denied, err = s.gateDenied(ctx, auth, conv.Space, evs[i].ID); err != nil {
 			return sg, err
 		}
@@ -214,14 +219,126 @@ type srcRead struct {
 	Conv     convRow
 	Path     []pathEvent
 	Manifest model.SourceManifest
+	ix       *srcIndex // lookups derived once per read; shared by copies, read-only
+}
+
+// srcIndex holds the lookups of one read that every window of the conversation needs.
+type srcIndex struct {
+	byID   map[string]pathEvent
+	zones  map[string]model.ManifestEvent
+	hashes map[string]string
+	sets   map[string]*verifiedSet // whole window sets already verified against this read
+}
+
+func (r srcRead) index() *srcIndex {
+	if r.ix == nil {
+		return &srcIndex{}
+	}
+	return r.ix
 }
 
 func (r srcRead) byID() map[string]pathEvent {
-	m := make(map[string]pathEvent, len(r.Path))
-	for _, p := range r.Path {
-		m[p.ID] = p
+	ix := r.index()
+	if ix.byID == nil {
+		ix.byID = make(map[string]pathEvent, len(r.Path))
+		for _, p := range r.Path {
+			ix.byID[p.ID] = p
+		}
 	}
-	return m
+	return ix.byID
+}
+
+func (r srcRead) zones() map[string]model.ManifestEvent {
+	ix := r.index()
+	if ix.zones == nil {
+		ix.zones = make(map[string]model.ManifestEvent, len(r.Manifest.Path))
+		for _, e := range r.Manifest.Path {
+			ix.zones[e.EventID] = e
+		}
+	}
+	return ix.zones
+}
+
+func (r srcRead) partHashes() map[string]string {
+	ix := r.index()
+	if ix.hashes == nil {
+		ix.hashes = make(map[string]string, len(r.Manifest.Parts))
+		for _, p := range r.Manifest.Parts {
+			ix.hashes[p.EventID+"\x00"+strconv.Itoa(p.PartIndex)] = p.TextSHA256
+		}
+	}
+	return ix.hashes
+}
+
+// reuseStamp is everything a cached read depends on that can change. Events only
+// ever gain revisions, gain tombstones or appear, so (count, sum of revisions, sum
+// of deleted flags) moves on any change to any event of the conversation.
+type reuseStamp struct {
+	conv        convRow
+	n, rev, del int64
+	unsettled   bool
+	binding     string
+}
+
+type reuseKey struct {
+	s             *Store
+	space, convID string
+}
+
+const reuseKind = "sqlite-source-read"
+
+// SourceReads counts uncached reads (test hook).
+var SourceReads atomic.Int64
+
+type reuseEntryVal struct {
+	stamp reuseStamp
+	ids   []string
+	rs    srcRead
+}
+
+func stampOf(ctx context.Context, c querier, conv convRow) (reuseStamp, bool, error) {
+	st := reuseStamp{conv: conv}
+	if err := c.QueryRowContext(ctx, "SELECT count(*),COALESCE(SUM(current_revision),0),COALESCE(SUM(deleted),0) FROM events WHERE conversation_id=?", conv.ID).Scan(&st.n, &st.rev, &st.del); err != nil {
+		return st, false, err
+	}
+	var err error
+	if st.unsettled, err = importUnsettled(ctx, c, conv.Space, conv.Provider, conv.Origin); err != nil {
+		return st, false, err
+	}
+	_, st.binding, err = effectiveBindingTx(ctx, c, conv.Space, conv.Provider, conv.Origin, conv.ID)
+	if err != nil {
+		if errors.Is(err, model.ErrConflict) && model.ReasonOf(err) == model.ReasonBindingAmbiguous {
+			return st, false, nil // never reused; the full read reports it
+		}
+		return st, false, err
+	}
+	return st, true, nil
+}
+
+// reusedRead returns the cached read of conv when the store still looks exactly as
+// it did when the entry was made. Every call re-runs the policy gate for every event.
+func (s *Store) reusedRead(ctx context.Context, c querier, auth model.Auth, conv convRow) (srcRead, bool, error) {
+	scope := storage.SourceReuseFrom(ctx)
+	if scope == nil {
+		return srcRead{}, false, nil
+	}
+	v, ok := scope.Get(reuseKind, reuseKey{s, conv.Space, conv.ID})
+	if !ok {
+		return srcRead{}, false, nil
+	}
+	e := v.(*reuseEntryVal)
+	now, ok, err := stampOf(ctx, c, conv)
+	if err != nil || !ok || now != e.stamp {
+		return srcRead{}, false, err
+	}
+	for _, id := range e.ids {
+		if d, err := s.gateDenied(ctx, auth, conv.Space, id); err != nil {
+			return srcRead{}, false, err
+		} else if d {
+			return srcRead{}, false, nil
+		}
+	}
+	return e.rs, true, nil
 }
 
 // readSourceTx reads one conversation inside the caller's transaction.
@@ -239,6 +356,19 @@ func (s *Store) readSourceTx(ctx context.Context, c querier, auth model.Auth, sp
 	}
 	if err != nil {
 		return srcRead{}, err
+	}
+	if rs, ok, err := s.reusedRead(ctx, c, auth, conv); err != nil {
+		return srcRead{}, err
+	} else if ok {
+		return rs, nil
+	}
+	SourceReads.Add(1)
+	var stamp reuseStamp
+	stampOK := false
+	if storage.SourceReuseFrom(ctx) != nil {
+		if stamp, stampOK, err = stampOf(ctx, c, conv); err != nil {
+			return srcRead{}, err
+		}
 	}
 	out := srcRead{Conv: conv}
 	sg, err := s.signalsTx(ctx, c, auth, conv)
@@ -291,7 +421,10 @@ func (s *Store) readSourceTx(ctx context.Context, c querier, auth model.Auth, sp
 		}
 	}
 	m.SourceDigest = m.ComputeSourceDigest()
-	out.Status, out.Path, out.Manifest = model.ReadOK, path, m
+	out.Status, out.Path, out.Manifest, out.ix = model.ReadOK, path, m, &srcIndex{}
+	if stampOK {
+		storage.SourceReuseFrom(ctx).Put(reuseKind, reuseKey{s, conv.Space, conv.ID}, &reuseEntryVal{stamp: stamp, ids: sg.IDs, rs: out})
+	}
 	return out, nil
 }
 
@@ -431,7 +564,7 @@ func (s *Store) sliceReader(ctx context.Context, c querier, auth model.Auth) sto
 			if err != nil {
 				return nil, err
 			}
-			path = &slicePath{conversation: conv.ID, next: conv.Leaf, ids: map[string]bool{}}
+			path = s.scopedPath(ctx, c, conv)
 			paths[convID] = path
 		}
 		on, err := path.contains(ctx, c, sl.EventID)
@@ -462,6 +595,36 @@ func (s *Store) sliceReader(ctx context.Context, c querier, auth model.Auth) sto
 		}
 		return []byte(text[sl.Start:sl.End]), nil
 	}
+}
+
+const pathKind = "sqlite-slice-path"
+
+type pathEntry struct {
+	stamp reuseStamp
+	path  *slicePath
+}
+
+// scopedPath shares one lazily walked active path between the slice readers of a reuse
+// scope. It is reused only while the conversation's stamp is unchanged: any new revision,
+// tombstone, event, leaf or binding change starts a fresh walk.
+func (s *Store) scopedPath(ctx context.Context, c querier, conv convRow) *slicePath {
+	fresh := &slicePath{conversation: conv.ID, next: conv.Leaf, ids: map[string]bool{}}
+	scope := storage.SourceReuseFrom(ctx)
+	if scope == nil {
+		return fresh
+	}
+	now, ok, err := stampOf(ctx, c, conv)
+	if err != nil || !ok {
+		return fresh
+	}
+	key := reuseKey{s, conv.Space, conv.ID}
+	if v, ok := scope.Get(pathKind, key); ok {
+		if e := v.(*pathEntry); e.stamp == now && e.path.err == nil {
+			return e.path
+		}
+	}
+	scope.Put(pathKind, key, &pathEntry{stamp: now, path: fresh})
+	return fresh
 }
 
 func runeBoundary(text string, i int) bool {

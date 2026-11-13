@@ -53,10 +53,7 @@ func renderWindow(rs srcRead, byID map[string]pathEvent, w model.WindowRef) ([]b
 	if len(w.Slices) == 0 {
 		return nil, capMismatch()
 	}
-	zones := map[string]model.ManifestEvent{}
-	for _, e := range rs.Manifest.Path {
-		zones[e.EventID] = e
-	}
+	zones := rs.zones()
 	seen := map[string]bool{}
 	events := make([]model.WireEvent, 0, len(w.Slices))
 	for _, sl := range w.Slices {
@@ -87,39 +84,40 @@ func sameSourceTime(a, b *model.SourceTime) bool {
 	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
-// verifyCapture re-derives the window, the whole window set and their digests from the source.
-func verifyCapture(rs srcRead, cfg model.ExtractionConfig, cp model.WindowCapture) error {
+// verifiedSet is the outcome of checking one whole window set against one read: coverage,
+// every window's wire/key, and the set digest. It depends on nothing else of a capture.
+type verifiedSet struct {
+	digest string
+	idx    map[model.WindowKey]int // -1 marks a key that occurs twice
+}
+
+func verifySet(rs srcRead, cfg model.ExtractionConfig, set []model.WindowRef) (*verifiedSet, error) {
 	m := rs.Manifest
 	byID := rs.byID()
-	if len(cp.WindowSet) == 0 {
-		return capMismatch()
-	}
-	idx := -1
-	var parts int // coverage: the slices of all windows, in order, cover every visible part exactly once
-	covered := 0
-	for wi, w := range cp.WindowSet {
+	vs := &verifiedSet{idx: map[model.WindowKey]int{}}
+	parts, covered := 0, 0 // coverage: the slices of all windows, in order, cover every visible part exactly once
+	for wi, w := range set {
 		wire, err := renderWindow(rs, byID, w)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		key := model.ComputeWindowKey(model.WindowKeyInput{SegmentationSpec: cfg.SegmentationSpec, SegmentBytes: cfg.SegmentBytes, WireFormat: cfg.WireFormat,
 			ConversationID: m.ConversationID, ContextID: m.ContextID, WireSHA256: shaHex(wire), Slices: w.KeySlices()})
 		if w.WireSHA256 != shaHex(wire) || w.WireBytes != len(wire) || len(wire) > cfg.SegmentBytes || w.Key != key {
-			return capMismatch()
+			return nil, capMismatch()
 		}
-		if w.Key == cp.Window.Key {
-			if idx >= 0 || !bytes.Equal(wire, cp.Input) {
-				return capMismatch()
-			}
-			idx = wi
+		if _, dup := vs.idx[w.Key]; dup {
+			vs.idx[w.Key] = -1
+		} else {
+			vs.idx[w.Key] = wi
 		}
 		for _, sl := range w.Slices {
 			if parts >= len(m.Parts) {
-				return capMismatch()
+				return nil, capMismatch()
 			}
 			p := m.Parts[parts]
 			if sl.EventID != p.EventID || sl.EventRevision != p.Revision || sl.PartIndex != p.PartIndex || sl.Start != covered || sl.PartSHA256 != p.TextSHA256 {
-				return capMismatch()
+				return nil, capMismatch()
 			}
 			covered = sl.End
 			if covered == p.TextBytes {
@@ -128,11 +126,40 @@ func verifyCapture(rs srcRead, cfg model.ExtractionConfig, cp model.WindowCaptur
 			}
 		}
 	}
-	if idx < 0 || parts != len(m.Parts) || covered != 0 || !sameJSON(cp.WindowSet[idx], cp.Window) {
+	if parts != len(m.Parts) || covered != 0 {
+		return nil, capMismatch()
+	}
+	vs.digest = model.ComputeWindowSetDigest(m.SourceDigest, cfg.SegmentationSpec, cfg.SegmentBytes, cfg.WireFormat, set)
+	return vs, nil
+}
+
+// verifyCapture re-derives the window, the whole window set and their digests from the source.
+// The set-level part is memoised on the read: while a reused read stays valid (same stamp) the
+// same set is verified once. The chosen window is always re-rendered and compared byte for byte.
+func verifyCapture(rs srcRead, cfg model.ExtractionConfig, cp model.WindowCapture, setJSON []byte) error {
+	if len(cp.WindowSet) == 0 {
 		return capMismatch()
 	}
-	if model.ComputeWindowSetDigest(m.SourceDigest, cfg.SegmentationSpec, cfg.SegmentBytes, cfg.WireFormat, cp.WindowSet) != cp.Guard.WindowSetDigest ||
-		!sameJSON(cp.Guard.Sources, guardSourcesOf(cp.Window)) {
+	memo := shaHex(setJSON) + "|" + cfg.SegmentationSpec + "|" + strconv.Itoa(cfg.SegmentBytes) + "|" + cfg.WireFormat
+	vs := rs.index().sets[memo]
+	if vs == nil {
+		var err error
+		if vs, err = verifySet(rs, cfg, cp.WindowSet); err != nil {
+			return err
+		}
+		if rs.ix != nil {
+			rs.ix.sets = map[string]*verifiedSet{memo: vs} // one set per read is enough
+		}
+	}
+	idx, ok := vs.idx[cp.Window.Key]
+	if !ok || idx < 0 {
+		return capMismatch()
+	}
+	wire, err := renderWindow(rs, rs.byID(), cp.WindowSet[idx])
+	if err != nil || !bytes.Equal(wire, cp.Input) || !sameJSON(cp.WindowSet[idx], cp.Window) {
+		return capMismatch()
+	}
+	if vs.digest != cp.Guard.WindowSetDigest || !sameJSON(cp.Guard.Sources, guardSourcesOf(cp.Window)) {
 		return capMismatch()
 	}
 	return nil
@@ -221,12 +248,12 @@ func (s *Store) CaptureWindow(ctx context.Context, auth model.Auth, jobID string
 		if cp.Guard.ProbeSHA256 != m.ProbeSHA256 {
 			return stale(model.ReasonGuardSourceChanged)
 		}
-		if err := verifyCapture(rs, cfg, cp); err != nil {
+		setJSON, _ := json.Marshal(cp.WindowSet)
+		if err := verifyCapture(rs, cfg, cp, setJSON); err != nil {
 			return err
 		}
 		inputSHA := shaHex(cp.Input)
 		windowJSON, _ := json.Marshal(cp.Window)
-		setJSON, _ := json.Marshal(cp.WindowSet)
 		// replay of an identical capture returns the stored guard and does not re-snapshot corrections
 		var ex struct{ job, cfg, key, wire, window, set, gsha, gjson string }
 		err = c.QueryRowContext(ctx, "SELECT job_id,config_id,window_key,wire_sha256,window_json,window_set_json,guard_sha,guard_json FROM extraction_captures WHERE work_key=? AND epoch=?", cp.WorkKey, cp.Epoch).
@@ -389,10 +416,7 @@ func (s *Store) recheckTx(ctx context.Context, c querier, auth model.Auth, we mo
 			return nil
 		}
 		byID := rs.byID()
-		hashes := map[string]string{}
-		for _, p := range rs.Manifest.Parts {
-			hashes[p.EventID+"\x00"+strconv.Itoa(p.PartIndex)] = p.TextSHA256
-		}
+		hashes := rs.partHashes()
 		for _, gs := range g.Sources {
 			pe, ok := byID[gs.EventID]
 			if !ok || pe.Revision != gs.Revision {

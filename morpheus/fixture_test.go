@@ -287,6 +287,7 @@ type env struct {
 	gen   *fakeGen
 	ps    *fakePrice
 	cr    cutResult
+	seg   int
 	works map[int]model.WorkEpoch
 
 	mu     sync.Mutex
@@ -303,8 +304,13 @@ func eventText(n int) string {
 // newEnv builds the source (four events, one window each), the pinned config, a job and a work
 // per window on demand. metered selects a metered ledger (price table pt-1, cost 777, reserve 1000).
 func newEnv(t *testing.T, metered bool, sourceTime ...time.Time) *env {
+	return newEnvSized(t, metered, 4, segBytes, sourceTime...)
+}
+
+// newEnvSized is newEnv with n chained events cut into windows of about seg bytes.
+func newEnvSized(t *testing.T, metered bool, n, seg int, sourceTime ...time.Time) *env {
 	t.Helper()
-	e := &env{t: t, ctx: context.Background(), root: filepath.Join(t.TempDir(), "data"), works: map[int]model.WorkEpoch{}, denied: map[string]bool{}}
+	e := &env{t: t, ctx: context.Background(), root: filepath.Join(t.TempDir(), "data"), seg: seg, works: map[int]model.WorkEpoch{}, denied: map[string]bool{}}
 	b, err := blobfs.New(filepath.Join(e.root, "blobs"))
 	if err != nil {
 		t.Fatal(err)
@@ -333,7 +339,7 @@ func newEnv(t *testing.T, metered bool, sourceTime ...time.Time) *env {
 		t1 = sourceTime[0]
 	}
 	var evs []model.Event
-	for i := 1; i <= 4; i++ {
+	for i := 1; i <= n; i++ {
 		parent := ""
 		if i > 1 {
 			parent = fmt.Sprintf("a/e%d", i-1)
@@ -346,7 +352,7 @@ func newEnv(t *testing.T, metered bool, sourceTime ...time.Time) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	batch := app.Batch{Conversations: []model.Conversation{{ID: conv, SpaceID: "a", Provider: "chatgpt", Origin: "o1", ExternalID: "x-" + conv, Title: "t", ActiveLeafEventID: "a/e4"}}, Events: evs}
+	batch := app.Batch{Conversations: []model.Conversation{{ID: conv, SpaceID: "a", Provider: "chatgpt", Origin: "o1", ExternalID: "x-" + conv, Title: "t", ActiveLeafEventID: fmt.Sprintf("a/e%d", n)}}, Events: evs}
 	if _, err := e.st.CommitBatch(e.ctx, owner, run, "a", batch); err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +379,7 @@ func newEnv(t *testing.T, metered bool, sourceTime ...time.Time) *env {
 	}
 	e.cr = e.cut()
 	e.cfg = model.ExtractionConfig{Version: model.ConfigVersion, PromptSHA256: hexSHA(e.tmpl.Instructions), SchemaSHA256: shaOf(cs.Canonical()), OutputSchemaVer: extraction.OutputSchemaVersion,
-		RunnerProfile: profile, RunnerProfileID: model.RunnerProfileDigest(profile), SegmentationSpec: segment.SpecSHA256(), SegmentBytes: segBytes,
+		RunnerProfile: profile, RunnerProfileID: model.RunnerProfileDigest(profile), SegmentationSpec: segment.SpecSHA256(), SegmentBytes: seg,
 		WireFormat: model.WireFormatVersion, VisibleParts: model.VisiblePartsVersion, MappingVersion: model.MappingVersion, ResolverVersion: model.ResolverVersion,
 		ApplyPolicy: model.ApplyPolicyVersion, TimePolicy: model.TimePolicyVersion, TimeBindingSHA256: e.cr.M.TimeBindingSHA256, SourceNamespace: "b2-test"}
 	e.job = e.newJob(fmt.Sprintf("ledger-%d", e.next()), budget)
@@ -404,15 +410,21 @@ func (e *env) cut() cutResult {
 		events[ev.EventID] = ev
 	}
 	var parts []segment.Part
-	for _, p := range m.Parts {
-		ev := events[p.EventID]
-		text, err := e.st.ReadSlice(e.ctx, pa, model.WindowSlice{EventID: p.EventID, Role: ev.Role, EventRevision: p.Revision, PartIndex: p.PartIndex, End: p.TextBytes, PartSHA256: p.TextSHA256})
-		if err != nil {
-			e.t.Fatal(err)
+	err = storage.WithSliceReader(e.ctx, e.st, pa, func(read storage.SliceReader) error {
+		for _, p := range m.Parts {
+			ev := events[p.EventID]
+			text, err := read(model.WindowSlice{EventID: p.EventID, Role: ev.Role, EventRevision: p.Revision, PartIndex: p.PartIndex, End: p.TextBytes, PartSHA256: p.TextSHA256})
+			if err != nil {
+				return err
+			}
+			parts = append(parts, segment.Part{EventID: p.EventID, Revision: p.Revision, PartIndex: p.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireTime(ev.OccurredAt), Text: text})
 		}
-		parts = append(parts, segment.Part{EventID: p.EventID, Revision: p.Revision, PartIndex: p.PartIndex, Role: ev.Role, Speaker: ev.Speaker, Time: model.WireTime(ev.OccurredAt), Text: text})
+		return nil
+	})
+	if err != nil {
+		e.t.Fatal(err)
 	}
-	res, err := segment.Build(m.ContextID, parts, segBytes)
+	res, err := segment.Build(m.ContextID, parts, e.seg)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -425,12 +437,12 @@ func (e *env) cut() cutResult {
 			w.Slices = append(w.Slices, model.WindowSlice{Alias: ev.Alias, EventID: mp.EventID, Role: me.Role, EventRevision: mp.Revision, PartIndex: mp.PartIndex,
 				Start: ev.Start, End: ev.End, Sliced: ev.Sliced, PartSHA256: mp.TextSHA256, OccurredAt: me.OccurredAt, Zone: me.Zone})
 		}
-		w.Key = model.ComputeWindowKey(model.WindowKeyInput{SegmentationSpec: segment.SpecSHA256(), SegmentBytes: segBytes, WireFormat: model.WireFormatVersion,
+		w.Key = model.ComputeWindowKey(model.WindowKeyInput{SegmentationSpec: segment.SpecSHA256(), SegmentBytes: e.seg, WireFormat: model.WireFormatVersion,
 			ConversationID: m.ConversationID, ContextID: m.ContextID, WireSHA256: w.WireSHA256, Slices: w.KeySlices()})
 		out.Windows = append(out.Windows, w)
 		out.Wires = append(out.Wires, sg.Wire)
 	}
-	m.WindowSetDigest = model.ComputeWindowSetDigest(m.SourceDigest, segment.SpecSHA256(), segBytes, model.WireFormatVersion, out.Windows)
+	m.WindowSetDigest = model.ComputeWindowSetDigest(m.SourceDigest, segment.SpecSHA256(), e.seg, model.WireFormatVersion, out.Windows)
 	m.Windows = out.Windows
 	out.M = m
 	if len(out.Windows) < 4 {
