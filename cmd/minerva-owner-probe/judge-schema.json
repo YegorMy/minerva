@@ -1,0 +1,129 @@
+{
+  "type": "object",
+  "properties": {
+    "overall": {
+      "type": "string",
+      "enum": [
+        "good",
+        "mixed",
+        "poor",
+        "no_facts_expected"
+      ]
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "local_id": {
+            "type": "string"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "supported",
+              "contradicted",
+              "unsupported",
+              "unclear"
+            ]
+          },
+          "role_attribution_correct": {
+            "type": "boolean"
+          },
+          "time_correct": {
+            "type": "boolean"
+          },
+          "atomic": {
+            "type": "boolean"
+          },
+          "useful": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "alias": {
+                  "type": "string"
+                },
+                "quote": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "alias",
+                "quote"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 4
+          }
+        },
+        "required": [
+          "local_id",
+          "verdict",
+          "role_attribution_correct",
+          "time_correct",
+          "atomic",
+          "useful",
+          "reason",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "missing_facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "statement": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "alias": {
+                  "type": "string"
+                },
+                "quote": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "alias",
+                "quote"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 4
+          }
+        },
+        "required": [
+          "statement",
+          "evidence"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 8
+    },
+    "summary": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "overall",
+    "items",
+    "missing_facts",
+    "summary"
+  ],
+  "additionalProperties": false
+}
