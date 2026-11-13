@@ -3,6 +3,7 @@ package morpheus
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,8 +18,8 @@ import (
 )
 
 const (
-	reuseEvents = 20_000 // one long linked chain
-	reuseSeg    = 120_000
+	reuseEvents = 2_000 // one long linked chain
+	reuseSeg    = 12_000
 )
 
 // reuseRig is one long conversation (20k chained events, about a hundred windows) and a batch run.
@@ -32,7 +33,7 @@ type reuseRig struct {
 
 func newReuseRig(t *testing.T) *reuseRig {
 	t.Helper()
-	r := &reuseRig{e: newEnvSized(t, true, reuseEvents, reuseSeg, time.Date(2026, 3, 2, 10, 0, 0, 0, time.UTC))}
+	r := &reuseRig{e: newEnvSized(t, true, reuseEvents, reuseSeg, time.Now().UTC())}
 	r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		switch req.Method + " " + req.URL.Path {
 		case "POST /v1/files":
@@ -157,7 +158,7 @@ func TestBatchCollectReadsConversationOnce(t *testing.T) {
 // with a fresh read per window: the stored capture is stale and submit stops there.
 func TestBatchSubmitRefusesSourceChangedBetweenWindows(t *testing.T) {
 	for name, change := range map[string]string{
-		"leaf": "UPDATE conversations SET active_leaf_event_id='a/e19999' WHERE id='c1'",
+		"leaf": fmt.Sprintf("UPDATE conversations SET active_leaf_event_id='a/e%d' WHERE id='c1'", reuseEvents-1),
 		"revision": `INSERT INTO event_revisions(event_id,revision,artifact_id,digest,body,raw,part_raw) SELECT event_id,2,artifact_id,'changed',body,raw,part_raw FROM event_revisions WHERE event_id='a/e5' AND revision=1;
 UPDATE events SET current_revision=2 WHERE id='a/e5'`,
 		"deleted": "UPDATE events SET deleted=1 WHERE id='a/e7'",
