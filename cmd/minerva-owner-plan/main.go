@@ -54,6 +54,7 @@ type parallelEstimate struct {
 	Duration   string  `json:"model_only_eta"`
 }
 type plan struct {
+	SkippedSources        []skippedSource    `json:"skipped_sources,omitempty"`
 	Version               string             `json:"version"`
 	ImportWarnings        map[string]int     `json:"import_warnings_by_code"`
 	ImportWarningTotal    int                `json:"import_warning_total"`
@@ -82,6 +83,12 @@ type plan struct {
 	Assumptions           string             `json:"assumptions"`
 }
 
+type skippedSource struct {
+	ID     string           `json:"conversation_id"`
+	Status model.ReadStatus `json:"status"`
+	Reason model.ReasonCode `json:"reason"`
+}
+
 func execute(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("minerva-owner-plan", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
@@ -95,7 +102,7 @@ func execute(args []string, out io.Writer) error {
 	framing := f.String("framing", "lme", "prompt framing: lme prepends the LongMemEval floating-clock text; none uses the prompt file as is (big owner import)")
 	outPath := f.String("out", "", "NEW output directory for PLAN.json, scope.txt and extract-config.json (required)")
 	if err := f.Parse(args); errors.Is(err, flag.ErrHelp) {
-		fmt.Fprintln(out, "Usage: minerva-owner-plan --data STORE [--provider chatgpt --origin chatgpt-web --export EXPORT] --runner-config FILE --price-table FILE --prompt FILE [--framing lme|none] --out NEW_DIR\n\nOffline preparation of one provider/origin corpus (default chatgpt/chatgpt-web; ScopeID and source_namespace owner-<provider>): sets corpus time binding Europe/Moscow, counts exact segment.Build(16000) windows, writes private scope IDs and metadata only. No model calls, credentials, jobs, ledger or allocation. For provider chatgpt only, --export is required and its adapter is replayed to count warning codes; for other providers --export is optional and ignored (no warning counts). No records are reimported. Conversations of other providers/origins are skipped; unreadable ones are refused. Runner provider openai-compatible or openai-batch. Estimates use bytes/4 + framing4096 and 2000 output tokens/window; ETA uses dev mean29.4s and ideal K scaling, excludes indexing, retries, rate limits and wave-tail latency. Output files mode0600; directory0700. --help/-h have no side effects. Both stdout and PLAN.json contain metadata, never source text.\n\nExample: minerva-owner-plan --data ./store --export ./chatgpt-export --runner-config ./luna.json --price-table ./price.json --prompt ./p2.md --out ./plan")
+		fmt.Fprintln(out, "Usage: minerva-owner-plan --data STORE [--provider chatgpt --origin chatgpt-web --export EXPORT] --runner-config FILE --price-table FILE --prompt FILE [--framing lme|none] --out NEW_DIR\n\nOffline preparation of one provider/origin corpus (default chatgpt/chatgpt-web; ScopeID and source_namespace owner-<provider>): sets corpus time binding Europe/Moscow, counts exact segment.Build(16000) windows, writes private scope IDs and metadata only. No model calls, credentials, jobs, ledger or allocation. For provider chatgpt only, --export is required and its adapter is replayed to count warning codes; for other providers --export is optional and ignored (no warning counts). No records are reimported. Conversations of other providers/origins are skipped; unreadable conversations are excluded from scope with IDs/status/reason in skipped_sources. A plan with no readable nonempty windows is refused. Runner provider openai-compatible or openai-batch. Estimates use bytes/4 + framing4096 and 2000 output tokens/window; ETA uses dev mean29.4s and ideal K scaling, excludes indexing, retries, rate limits and wave-tail latency. Output files mode0600; directory0700. --help/-h have no side effects. Both stdout and PLAN.json contain metadata, never source text.\n\nExample: minerva-owner-plan --data ./store --export ./chatgpt-export --runner-config ./luna.json --price-table ./price.json --prompt ./p2.md --out ./plan")
 		f.SetOutput(out)
 		f.PrintDefaults()
 		return nil
@@ -225,7 +232,8 @@ func execute(args []string, out io.Writer) error {
 				continue
 			}
 			if probe.Status != model.ReadOK {
-				return fmt.Errorf("conversation unavailable: status %s reason %s: %w", probe.Status, probe.Reason, model.ErrInvalid)
+				p.SkippedSources = append(p.SkippedSources, skippedSource{probe.ConversationID, probe.Status, probe.Reason})
+				continue
 			}
 			obs, err := st.ReadObservation(ctx, auth, "owner", probe.ConversationID)
 			if err != nil {
@@ -233,7 +241,8 @@ func execute(args []string, out io.Writer) error {
 			}
 			m := obs.Manifest
 			if obs.Status != model.ReadOK {
-				return fmt.Errorf("conversation unavailable: status %s reason %s: %w", obs.Status, obs.Reason, model.ErrInvalid)
+				p.SkippedSources = append(p.SkippedSources, skippedSource{probe.ConversationID, obs.Status, obs.Reason})
+				continue
 			}
 			if m.TimeBindingSHA256 != binding {
 				return model.ErrInvalid

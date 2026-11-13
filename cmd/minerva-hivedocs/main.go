@@ -27,6 +27,7 @@ import (
 const help = `minerva-hivedocs: one-off import of agent-authored documents (.md/.yaml/.yml) from .hive-workspace roots.
 
 Usage: minerva-hivedocs --roots FILE [--dry-run] [--write-index FILE] [--exclude FILE] --data STORE --space NAME
+       minerva-hivedocs --repair-paths --data STORE --space NAME
        minerva-hivedocs --help | -h
 
 Flags:
@@ -40,6 +41,10 @@ Flags:
                       "excluded". Relative paths are an error. Optional.
   --dry-run           print counts only (files/bytes by root and class, duplicates, skipped, date sources);
                       opens no store and writes nothing.
+  --repair-paths      repair legacy hivedocs section links using preserved canonical sections only;
+                      verifies contiguous byte ranges and original artifact SHA256. No roots/index,
+                      dry-run or exclude flags. Reports repaired/unchanged counts and skipped IDs.
+                      Preserves text, raw metadata and source time; repeat is a no-op.
 
 Selection (per root, deterministic walk order):
   - only .md / .yaml / .yml, UTF-8 text, 1 byte .. 8 MiB; symlinks ignored
@@ -61,7 +66,7 @@ Selection (per root, deterministic walk order):
 Import: one conversation per file (key = absolute path, title = frontmatter title or relative path,
 workspace = nearest .git ancestor of the file's dir, else the dir holding .hive-workspace). One event
 per markdown heading section (kind document, role other, exact text, locator = byte range + heading
-path); frontmatter and preamble form the first section. Ticket frontmatter fields (id title status
+path), linked in file order with the last section as active leaf; frontmatter and preamble form the first section. Ticket frontmatter fields (id title status
 priority ticket_type created updated depends_on parent_ticket feature_id assigned_project) go into each
 event's raw JSON only (conversations have no metadata field). Flat "key: value" frontmatter only.
 
@@ -107,8 +112,21 @@ func run(args []string, out, errOut io.Writer) error {
 	indexFile := fs.String("write-index", "", "")
 	excludeFile := fs.String("exclude", "", "")
 	dry := fs.Bool("dry-run", false, "")
+	repair := fs.Bool("repair-paths", false, "")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return errors.New("invalid arguments; see --help")
+	}
+	if *repair {
+		if *data == "" || *space == "" || *dry || *rootsFile != "" || *indexFile != "" || *excludeFile != "" {
+			return errors.New("--repair-paths requires only --data and --space; see --help")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		r, err := repairPaths(ctx, *data, *space)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(r)
 	}
 	if *rootsFile == "" || (!*dry && (*data == "" || *space == "")) {
 		return errors.New("--roots is required, and --data and --space unless --dry-run; see --help")

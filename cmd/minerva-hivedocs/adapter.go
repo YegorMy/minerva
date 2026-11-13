@@ -32,7 +32,7 @@ func snapPath(abs string) string { return strings.TrimPrefix(filepath.ToSlash(ab
 func (*hiveAdapter) ID() string { return "hivedocs" }
 
 func (a *hiveAdapter) Inspect(context.Context, source.Snapshot) (source.Manifest, error) {
-	return source.Manifest{Adapter: "hivedocs", Version: "1", Files: len(a.docs), TextCoverage: &model.TextCoverage{}}, nil
+	return source.Manifest{Adapter: "hivedocs", Version: "2", Files: len(a.docs), TextCoverage: &model.TextCoverage{}}, nil
 }
 
 func (a *hiveAdapter) Open(ctx context.Context, s source.Snapshot, cp source.Checkpoint) (source.Stream, error) {
@@ -97,7 +97,12 @@ func docRecords(d *docInfo, file, text string) []source.Record {
 			ws.RelPath = filepath.ToSlash(rel)
 		}
 	}
-	recs := []source.Record{{Conversation: &source.Conversation{Key: d.Abs, Title: title, Workspace: ws}, File: file, Locator: "document"}}
+	secs := sections(text, strings.HasSuffix(strings.ToLower(d.Rel), ".md"))
+	leaf := ""
+	if len(secs) > 0 {
+		leaf = fmt.Sprintf("s%04d", len(secs)-1)
+	}
+	recs := []source.Record{{Conversation: &source.Conversation{Key: d.Abs, Title: title, Workspace: ws, ActiveLeafKey: leaf}, File: file, Locator: "document"}}
 	meta := map[string]string{}
 	for _, k := range ticketFields {
 		if v, ok := d.FM[k]; ok {
@@ -120,12 +125,16 @@ func docRecords(d *docInfo, file, text string) []source.Record {
 		base.DatePrec, base.Date = model.SourceTimeDay, d.Day
 		st = &model.SourceTime{At: d.Day, Precision: model.SourceTimeDay, Source: "frontmatter_created"}
 	}
-	for i, sec := range sections(text, strings.HasSuffix(strings.ToLower(d.Rel), ".md")) {
+	for i, sec := range secs {
 		raw := base
 		raw.Heading, raw.ByteStart, raw.ByteEnd = sec.path, sec.start, sec.end
 		rb, _ := json.Marshal(raw)
+		parent := ""
+		if i > 0 {
+			parent = fmt.Sprintf("s%04d", i-1)
+		}
 		recs = append(recs, source.Record{File: file, Locator: fmt.Sprintf("%d-%d:%s", sec.start, sec.end, sec.path), Event: &source.Event{
-			Key: fmt.Sprintf("s%04d", i), ConversationKey: d.Abs, Ordinal: int64(i), Role: "other", Kind: "document",
+			Key: fmt.Sprintf("s%04d", i), ConversationKey: d.Abs, ParentKey: parent, Ordinal: int64(i), Role: "other", Kind: "document",
 			OccurredAt: d.Occurred, SourceTime: st, Parts: []model.Part{{Kind: "text", Text: text[sec.start:sec.end]}}, Raw: rb,
 		}})
 	}

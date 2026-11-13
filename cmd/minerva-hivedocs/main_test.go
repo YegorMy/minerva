@@ -191,6 +191,10 @@ func TestImportIdempotentAndMetadata(t *testing.T) {
 	if conv.Workspace == nil || *conv.Workspace != want || conv.Title != "features/FEAT-1/PRD.md" {
 		t.Fatalf("conversation: %+v", conv)
 	}
+	manifest, status, err := repo.ReadManifest(ctx, owner, "sp", conv.ID)
+	if err != nil || status != model.ReadOK || len(manifest.Path) != 2 || len(manifest.Parts) != 2 {
+		t.Fatalf("document path status=%s events=%d parts=%d err=%v", status, len(manifest.Path), len(manifest.Parts), err)
+	}
 	ev, err := repo.OpenEvent(ctx, owner, model.SourceRef{EventID: app.EventID("sp", "hivedocs", "hivedocs", prd, "s0000"), Revision: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -226,7 +230,7 @@ func TestImportIdempotentAndMetadata(t *testing.T) {
 func TestHelpAndBadArgs(t *testing.T) {
 	for _, a := range []string{"--help", "-h"} {
 		var out bytes.Buffer
-		if err := run([]string{a}, &out, &bytes.Buffer{}); err != nil || !strings.Contains(out.String(), "Usage:") {
+		if err := run([]string{a}, &out, &bytes.Buffer{}); err != nil || !strings.Contains(out.String(), "Usage:") || !strings.Contains(out.String(), "--repair-paths") {
 			t.Fatalf("%s: %v", a, err)
 		}
 	}

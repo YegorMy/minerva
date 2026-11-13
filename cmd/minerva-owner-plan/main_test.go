@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"aluna/minerva"
 	lme "aluna/minerva/experiments/longmemeval"
@@ -300,7 +301,31 @@ func TestOwnerPlanUnsettledOtherProviderDoesNotBlockSelected(t *testing.T) {
 	}
 	other := append(append([]string{}, args[:len(args)-2]...), "--out", filepath.Join(t.TempDir(), "p2"), "--provider", "claude", "--origin", "mac")
 	err = execute(other, &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "import_unsettled") || !errors.Is(err, model.ErrInvalid) {
+	if !errors.Is(err, model.ErrInvalid) {
 		t.Fatalf("claude plan err %v", err)
+	}
+}
+
+func TestOwnerPlanReportsIncompleteSourcesWithoutDiscardingReadableOnes(t *testing.T) {
+	args, _ := mixedFixture(t, "openai-batch")
+	broken := filepath.Join(t.TempDir(), "broken.jsonl")
+	raw := fmt.Sprintf(`{"type":"user","uuid":"broken","parentUuid":"missing","sessionId":"broken","timestamp":%q,"message":{"role":"user","content":"synthetic incomplete session"}}`+"\n", time.Now().UTC().Format(time.RFC3339Nano))
+	if err := os.WriteFile(broken, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := minerva.Open(context.Background(), args[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.ImportPath(context.Background(), model.Auth{Principal: "local-owner", Owner: true, Writable: true}, "claude", "mac", "owner", broken)
+	if closeErr := svc.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := runPlan(t, append(args, "--provider", "claude", "--origin", "mac"))
+	if p.ConversationCount != 1 || p.Windows != 1 || len(p.SkippedSources) != 1 || p.SkippedSources[0].Reason != model.ReasonSourceIncomplete {
+		t.Fatalf("coverage conversations=%d windows=%d skipped=%+v", p.ConversationCount, p.Windows, p.SkippedSources)
 	}
 }
