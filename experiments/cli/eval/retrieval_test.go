@@ -1,4 +1,4 @@
-package main
+package eval
 
 import (
 	"bytes"
@@ -15,7 +15,7 @@ import (
 
 func TestSharedCLIAndExpectedManifestRoundTrip(t *testing.T) {
 	base := filepath.Join(t.TempDir(), "baseline")
-	args := []string{"--retrieval", "--profile", "B1", "--suite", "../../testdata/eval/m0c/manifest.json", "--output", base, "--silent", "--revision", "test"}
+	args := []string{"--retrieval", "--profile", "B1", "--suite", "../../../testdata/eval/m0c/manifest.json", "--output", base, "--silent", "--revision", "test"}
 	var out, stderr bytes.Buffer
 	if code := run(context.Background(), args, &out, &stderr); code != 0 {
 		t.Fatalf("%d: %s", code, stderr.String())
@@ -25,7 +25,7 @@ func TestSharedCLIAndExpectedManifestRoundTrip(t *testing.T) {
 		t.Fatal(digests, err)
 	}
 	paired := filepath.Join(t.TempDir(), "paired")
-	args = []string{"--retrieval", "--profile", "B3-contract", "--suite", "../../testdata/eval/m0c/manifest.json", "--chunks", filepath.Join(base, "indexes.json"), "--output", paired, "--silent", "--revision", "test"}
+	args = []string{"--retrieval", "--profile", "B3-contract", "--suite", "../../../testdata/eval/m0c/manifest.json", "--chunks", filepath.Join(base, "indexes.json"), "--output", paired, "--silent", "--revision", "test"}
 	out.Reset()
 	stderr.Reset()
 	if code := run(context.Background(), args, &out, &stderr); code != 0 {
@@ -47,7 +47,7 @@ func TestSharedCLIAndExpectedManifestRoundTrip(t *testing.T) {
 		t.Fatal("stdout not one JSON result")
 	}
 	dense := filepath.Join(t.TempDir(), "dense")
-	args = []string{"--retrieval", "--profile", "B3-contract", "--strategy", "dense-only-v1", "--suite", "../../testdata/eval/m0c/manifest.json", "--chunks", filepath.Join(base, "indexes.json"), "--output", dense, "--silent"}
+	args = []string{"--retrieval", "--profile", "B3-contract", "--strategy", "dense-only-v1", "--suite", "../../../testdata/eval/m0c/manifest.json", "--chunks", filepath.Join(base, "indexes.json"), "--output", dense, "--silent"}
 	out.Reset()
 	stderr.Reset()
 	if code := run(context.Background(), args, &out, &stderr); code != 0 {
@@ -63,7 +63,7 @@ func TestRerankContractCLIAndQwenProfile(t *testing.T) {
 	for _, strategy := range []string{"rerank-v1", "dense-rerank-v1"} {
 		dir := filepath.Join(t.TempDir(), "rerank")
 		var out, stderr bytes.Buffer
-		args := []string{"--retrieval", "--profile", "B3-contract", "--strategy", strategy, "--suite", "../../testdata/eval/m0c/manifest.json", "--output", dir, "--silent"}
+		args := []string{"--retrieval", "--profile", "B3-contract", "--strategy", strategy, "--suite", "../../../testdata/eval/m0c/manifest.json", "--output", dir, "--silent"}
 		if code := run(context.Background(), args, &out, &stderr); code != 0 {
 			t.Fatalf("%d %s", code, stderr.String())
 		}
@@ -76,7 +76,7 @@ func TestRerankContractCLIAndQwenProfile(t *testing.T) {
 			t.Fatalf("rerank manifest: %s", b)
 		}
 	}
-	e, details, err := configuredEmbedder(eval.ProfileB3Qwen, "../../testdata/eval/m0c/qwen-omlx.example.json")
+	e, details, err := configuredEmbedder(eval.ProfileB3Qwen, "../../../testdata/eval/m0c/qwen-omlx.example.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestRerankContractCLIAndQwenProfile(t *testing.T) {
 			t.Fatal("unaudited Qwen configuration accepted")
 		}
 	}
-	rr, err := configuredReranker("../../testdata/rerank/bge-reranker-omlx.example.json")
+	rr, err := configuredReranker("../../../testdata/rerank/bge-reranker-omlx.example.json")
 	if err != nil || rr.Profile().ID != "9fb994eb1bedbffdc900f64f1c4284eb2b575d5e13edb7c444e6c9ffc1f1c068" {
 		t.Fatal("reranker freeze identity drift", err)
 	}

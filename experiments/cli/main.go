@@ -2,6 +2,7 @@
 package cli
 
 import (
+	evalcli "aluna/minerva/experiments/cli/eval"
 	"aluna/minerva/experiments/cli/ownerprobe"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ own inputs, output and model/storage side effects. No command uses an implicit
 production store. Help opens no data and contacts no service.
 
 Commands:
+  eval          Synthetic and retrieval evaluation
   owner probe   Ten frozen windows, isolated extraction and replayable judge
 
 Run minerva-lab owner probe --help for syntax and privacy details.
@@ -24,6 +26,9 @@ func RunCLI(args []string, out, errOut io.Writer) int {
 	if len(args) == 0 || (len(args) == 1 && isHelp(args[0])) {
 		fmt.Fprint(out, help)
 		return 0
+	}
+	if args[0] == "eval" {
+		return evalcli.RunCLI(args[1:], out, errOut)
 	}
 	if args[0] == "owner" {
 		if len(args) == 1 || (len(args) == 2 && isHelp(args[1])) {

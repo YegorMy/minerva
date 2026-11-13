@@ -1,4 +1,4 @@
-package main
+package eval
 
 import (
 	"bytes"
@@ -94,7 +94,7 @@ func TestSyntheticCLIReportAndSilentJSON(t *testing.T) {
 func testSyntheticCLIReport(t *testing.T, profile string) {
 	output := filepath.Join(t.TempDir(), "report")
 	var out, stderr bytes.Buffer
-	args := []string{"--suite", "../../testdata/eval/m0a/manifest.json", "--output", output, "--silent", "--revision", "test", "--profile", profile}
+	args := []string{"--suite", "../../../testdata/eval/m0a/manifest.json", "--output", output, "--silent", "--revision", "test", "--profile", profile}
 	if code := run(context.Background(), args, &out, &stderr); code != 0 {
 		t.Fatalf("code=%d: %s", code, stderr.String())
 	}
