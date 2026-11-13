@@ -1,4 +1,4 @@
-package main
+package g3
 
 import (
 	"testing"

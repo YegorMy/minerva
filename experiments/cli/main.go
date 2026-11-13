@@ -4,6 +4,7 @@ package cli
 import (
 	"aluna/minerva/experiments/cli/e1"
 	evalcli "aluna/minerva/experiments/cli/eval"
+	"aluna/minerva/experiments/cli/g3"
 	"aluna/minerva/experiments/cli/ownerprobe"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ own inputs, output and model/storage side effects. No command uses an implicit
 production store. Help opens no data and contacts no service.
 
 Commands:
+  g3            G3 plans, answers, judges and reports
   e1            Frozen E1 extraction and evaluation
   eval          Synthetic and retrieval evaluation
   owner probe   Ten frozen windows, isolated extraction and replayable judge
@@ -34,6 +36,9 @@ func RunCLI(args []string, out, errOut io.Writer) int {
 	}
 	if args[0] == "e1" {
 		return e1.RunCLI(args[1:], out, errOut)
+	}
+	if args[0] == "g3" {
+		return g3.RunCLI(args[1:], out, errOut)
 	}
 	if args[0] == "owner" {
 		if len(args) == 1 || (len(args) == 2 && isHelp(args[1])) {

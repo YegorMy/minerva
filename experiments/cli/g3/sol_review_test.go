@@ -1,4 +1,4 @@
-package main
+package g3
 
 import (
 	"aluna/minerva/experiments/g3/g3fx"

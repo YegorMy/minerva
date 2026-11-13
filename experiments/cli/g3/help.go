@@ -1,4 +1,4 @@
-package main
+package g3
 
 const rootHelp = `minerva-g3 - G3 cal answer harness, slices 1-3: index, retrieve, preflight, plan, answer, judge, o2, calibrate, compare, report.
 
