@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"aluna/minerva/model"
 	"aluna/minerva/morpheus"
@@ -52,7 +53,12 @@ func offlineBatchGenerator(path string, _ bool) (morpheus.Generator, error) {
 	return morpheus.BackendGenerator(b), nil
 }
 
+// batchLeaseTTL covers one long conversation read, which holds the store's single connection
+// and so delays the lease heartbeat. Offline batch phases are not interactive.
+const batchLeaseTTL = 10 * time.Minute
+
 func prodBatchPrepare(ctx context.Context, req extractRequest) (morpheus.BatchSummary, error) {
+	req.LeaseTTL = batchLeaseTTL
 	client, err := batchRunner(req.Config.RunnerConfig, false, true)
 	if err != nil {
 		return morpheus.BatchSummary{}, err
@@ -68,6 +74,9 @@ func prodBatchPrepare(ctx context.Context, req extractRequest) (morpheus.BatchSu
 	}
 	sum, err := d.Plan(ctx)
 	if err != nil {
+		return morpheus.BatchSummary{}, err
+	}
+	if err := sum.Stop(); err != nil {
 		return morpheus.BatchSummary{}, err
 	}
 	b, err := morpheus.NewBatchRun(ex, st, client, req.BatchDir)
@@ -135,7 +144,7 @@ func runExtractBatch(args []string, data string, out io.Writer) error {
 		return failure(out, err)
 	}
 	defer st.Close()
-	ex, err := morpheus.New(cliAuth, st, gen, price, nil, morpheus.Config{Owner: "minerva-batch-cli", Template: &cfg.Template, Apply: st})
+	ex, err := morpheus.New(cliAuth, st, gen, price, nil, morpheus.Config{Owner: "minerva-batch-cli", Template: &cfg.Template, Apply: st, LeaseTTL: batchLeaseTTL})
 	if err != nil {
 		return failure(out, err)
 	}

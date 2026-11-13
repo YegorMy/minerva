@@ -120,6 +120,7 @@ const (
 	ReasonSupersededEpoch ReasonCode = "superseded_epoch"
 	ReasonBudgetExhausted ReasonCode = "budget_exhausted"
 	ReasonBudgetUnknown   ReasonCode = "budget_unknown"
+	ReasonNoWork          ReasonCode = "no_work" // nothing was left to prepare; budget did not block it
 	ReasonLeaseLost       ReasonCode = "lease_lost"
 	ReasonCommitUnknown   ReasonCode = "commit_unknown"
 	ReasonRequestConflict ReasonCode = "request_conflict"

@@ -158,16 +158,22 @@ func (d *Driver) drive(ctx context.Context, run, planOnly bool) (JobSummary, err
 	}
 	// One processing lease for the whole run, renewed continuously (also between windows) and
 	// shared by every window: the fence the Executor publishes under is this one.
-	js, err := d.ex.StartJob(ctx, job.ID)
-	if err != nil {
-		if isBusy(err) {
-			sum.Busy = true
-			sum.Refusals[reasonOf(err, "")]++
-			return sum, nil // another live holder: nothing was touched, every window stays what it was
+	// Plan dispatches, claims and publishes nothing: EnsureWork, RecordJobPlan and RecordObserved
+	// carry no fence, and the store's single-writer lock already excludes other processes. So it
+	// takes no lease, and a long source read cannot make it lose one.
+	var js *JobSession
+	if !planOnly {
+		js, err = d.ex.StartJob(ctx, job.ID)
+		if err != nil {
+			if isBusy(err) {
+				sum.Busy = true
+				sum.Refusals[reasonOf(err, "")]++
+				return sum, nil // another live holder: nothing was touched, every window stays what it was
+			}
+			return sum, err
 		}
-		return sum, err
+		defer js.Close()
 	}
-	defer js.Close()
 	scope := append([]string(nil), job.Scope...)
 	sort.Strings(scope)
 
@@ -335,7 +341,7 @@ func (d *Driver) gate(ctx context.Context, js *JobSession, sum *JobSummary) (boo
 		sum.Interrupt = true
 		return true, err
 	}
-	if js.Lost() {
+	if js != nil && js.Lost() {
 		sum.LeaseLost = true
 		sum.Refusals[model.ReasonLeaseLost]++
 		return true, nil // clean stop: the rest of the plan stays holes

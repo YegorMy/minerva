@@ -74,6 +74,7 @@ type extractRequest struct {
 	Now                            time.Time
 	BatchDir                       string
 	BatchLimits                    morpheus.BatchLimits
+	LeaseTTL                       time.Duration // 0: the executor default
 }
 
 // extractDeps are the injectable dependencies of the extract commands.

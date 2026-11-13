@@ -160,6 +160,7 @@ func (b *BatchRun) Prepare(ctx context.Context, jobID string, lim BatchLimits) (
 	})
 	p := batchPlan{Version: batchPlanVersion, Directory: b.dir, JobID: jobID, ConfigID: job.ConfigID, PriceTableID: job.PriceTableID, Profile: b.client.Profile()}
 	var input bytes.Buffer
+	limited := false // a request, byte, token or budget limit ended the selection
 	for _, w := range works {
 		if err := ctx.Err(); err != nil {
 			return BatchSummary{}, err
@@ -195,9 +196,11 @@ func (b *BatchRun) Prepare(ctx context.Context, jobID string, lim BatchLimits) (
 			return BatchSummary{}, model.Reasoned(model.ErrConflict, model.ReasonBudgetUnknown)
 		}
 		if len(p.Entries) >= lim.Requests || len(line) > lim.FileBytes-input.Len() || tokens > lim.InputTokens-p.InputTokens {
+			limited = true
 			break
 		}
 		if why := job.Budget.Admit(totals, 0, true, dp.reserve); why != "" {
+			limited = true
 			break
 		}
 		if !dp.haveCapture {
@@ -212,6 +215,9 @@ func (b *BatchRun) Prepare(ctx context.Context, jobID string, lim BatchLimits) (
 		totals.OpenReservedPico += dp.reserve
 	}
 	if len(p.Entries) == 0 {
+		if !limited {
+			return BatchSummary{}, model.Reasoned(model.ErrConflict, model.ReasonNoWork) // an empty plan is not a budget problem
+		}
 		return BatchSummary{}, model.Reasoned(model.ErrConflict, model.ReasonBudgetExhausted)
 	}
 	p.InputBytes, p.InputSHA = input.Len(), sha(input.Bytes())
