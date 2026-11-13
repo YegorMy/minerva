@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/eval"
+	"aluna/minerva/experiments/retrievaleval"
 	"aluna/minerva/model"
 )
 

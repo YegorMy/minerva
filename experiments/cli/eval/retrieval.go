@@ -14,7 +14,7 @@ import (
 	"aluna/minerva/embed"
 	"aluna/minerva/embed/openaicompat"
 	"aluna/minerva/embed/voyage"
-	"aluna/minerva/eval"
+	"aluna/minerva/experiments/retrievaleval"
 	"aluna/minerva/model"
 	"aluna/minerva/rerank"
 	rrconfig "aluna/minerva/rerank/config"

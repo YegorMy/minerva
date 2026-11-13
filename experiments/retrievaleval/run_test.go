@@ -8,7 +8,7 @@ import (
 
 func loadedSuite(t *testing.T) *Suite {
 	t.Helper()
-	s, err := Load(context.Background(), "../testdata/eval/m0a/manifest.json")
+	s, err := Load(context.Background(), "../../testdata/eval/m0a/manifest.json")
 	if err != nil {
 		t.Fatal(err)
 	}

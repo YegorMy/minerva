@@ -11,7 +11,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 
-	"aluna/minerva/eval"
+	"aluna/minerva/experiments/retrievaleval"
 	"aluna/minerva/model"
 )
 

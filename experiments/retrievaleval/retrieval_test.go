@@ -13,7 +13,7 @@ import (
 )
 
 func TestSharedRetrievalPinsCompleteChunkSetAndKeepsFakeUnscored(t *testing.T) {
-	s, err := Load(context.Background(), "../testdata/eval/m0c/manifest.json")
+	s, err := Load(context.Background(), "../../testdata/eval/m0c/manifest.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func (e failingQueryEmbedder) Embed(ctx context.Context, kind string, texts []st
 }
 
 func TestDenseRetrievalIsExplicitUnscoredWithFakeAndIncompleteOnFailure(t *testing.T) {
-	s, err := Load(context.Background(), "../testdata/eval/m0c/manifest.json")
+	s, err := Load(context.Background(), "../../testdata/eval/m0c/manifest.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestDenseRetrievalIsExplicitUnscoredWithFakeAndIncompleteOnFailure(t *testi
 }
 
 func TestSharedRetrievalMismatchAndCancellationRemainFailures(t *testing.T) {
-	s, err := Load(context.Background(), "../testdata/eval/m0c/manifest.json")
+	s, err := Load(context.Background(), "../../testdata/eval/m0c/manifest.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestSharedRetrievalRejectsContractSuiteAndUnpinnedRealProfile(t *testing.T)
 	if !r.Failed() || r.Cases[0].ErrorCode != "retrieval_requires_search_cases" {
 		t.Fatal(r.Cases)
 	}
-	s, err := Load(context.Background(), "../testdata/eval/m0c/manifest.json")
+	s, err := Load(context.Background(), "../../testdata/eval/m0c/manifest.json")
 	if err != nil {
 		t.Fatal(err)
 	}

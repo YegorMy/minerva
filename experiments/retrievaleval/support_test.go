@@ -36,7 +36,7 @@ func TestSupportRequiresReturnedBytesNotOnlyEventIdentity(t *testing.T) {
 }
 
 func TestSharedRetrievalRefusesMissingOrIncorrectSpanGold(t *testing.T) {
-	s, err := Load(context.Background(), "../testdata/eval/m0c/manifest.json")
+	s, err := Load(context.Background(), "../../testdata/eval/m0c/manifest.json")
 	if err != nil {
 		t.Fatal(err)
 	}

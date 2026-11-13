@@ -11,7 +11,7 @@ import (
 func testSuite(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	entries, err := os.ReadDir("../testdata/eval/m0a")
+	entries, err := os.ReadDir("../../testdata/eval/m0a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -19,7 +19,7 @@ func testSuite(t *testing.T) string {
 		if e.IsDir() {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join("../testdata/eval/m0a", e.Name()))
+		b, err := os.ReadFile(filepath.Join("../../testdata/eval/m0a", e.Name()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -140,7 +140,7 @@ func TestLoadHonorsCancellation(t *testing.T) {
 }
 
 func TestM0cDevSuiteLoadsWithRetrievalCategories(t *testing.T) {
-	s, err := Load(context.Background(), "../testdata/eval/m0c/manifest.json")
+	s, err := Load(context.Background(), "../../testdata/eval/m0c/manifest.json")
 	if err != nil {
 		t.Fatal(err)
 	}
