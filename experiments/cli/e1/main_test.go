@@ -1,4 +1,4 @@
-package main
+package e1
 
 import (
 	"bytes"
@@ -12,7 +12,7 @@ import (
 func TestExportJSONAndErrors(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "ex")
 	var buf bytes.Buffer
-	in := "../../experiments/e1/extract/testdata/conv-11.json"
+	in := "../../../experiments/e1/extract/testdata/conv-11.json"
 	if err := run(context.Background(), []string{"export-json", "--in", in, "--out", out, "--snapshot-id", "s1"}, &buf); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestHelpIsReadOnlyAndDocumented(t *testing.T) {
 func TestPositionalArgsRejectedBeforeIO(t *testing.T) {
 	dir := t.TempDir()
 	out := filepath.Join(dir, "ex")
-	in := "../../experiments/e1/extract/testdata/conv-11.json"
+	in := "../../../experiments/e1/extract/testdata/conv-11.json"
 	var buf bytes.Buffer
 	for _, args := range [][]string{
 		{"export-json", "--in", in, "--out", out, "--snapshot-id", "s", "stray"},
