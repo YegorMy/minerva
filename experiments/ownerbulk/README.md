@@ -104,8 +104,12 @@ LAB=/abs/reviewed/minerva-lab
   --stage p2-night-b --cap-usd 40 --product-ledger big-p2-night-b \
   --ledger "$BM/ledger.jsonl" --run-dir "$BM/funding/p2-night-b"
 zsh "$DRIVER" --dry-run --topup hivedocs hivedocs hivedocs.done hivedocs-001 "$W"
-zsh "$DRIVER" --topup hivedocs hivedocs hivedocs.done hivedocs-001 "$W"
+MINERVA_BATCH_BIN=/abs/reviewed/minerva \
+  zsh "$DRIVER" --topup hivedocs hivedocs hivedocs.done hivedocs-001 "$W"
 ```
+
+Use native `214af20` or newer: its Batch source reuse and offline lease fixes are
+required for long Codex/docs reads. Keep old executables pinned in other processes.
 
 The B funding selector is frozen in run.db; B must have zero exposure when
 allocated. The old A allocation can select its own product ledger only if its
