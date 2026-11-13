@@ -11,6 +11,9 @@ trying preparation again. Other corpora may also free the shared ledger reserve.
 It drains every pending shard, including a pilot bypassed by an approved sync
 probe, before setting the corpus completion marker. That marker means the driver
 finished; native reports still describe validation failures and coverage holes.
+Native `no_work` ends submission only when the same job's status reports zero
+`not_started` windows, then drains pending batches. Lease errors and `no_work`
+with remaining windows stop immediately; they never wait for a budget release.
 
 The queue is reconstructed from native `STATE.json` files on restart. An existing
 remote ID is reused; an uncertain submission with no remote ID stops for native

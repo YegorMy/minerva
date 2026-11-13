@@ -18,14 +18,21 @@ def out(v):print(json.dumps(v))
 db=r/'fake.json';d=json.loads(db.read_text());mode=d['mode']
 def save():put(db,d)
 if 'batch' not in a:
- remaining=0 if d['submits']>=2 else 2
- out({'counts':{'by_class':{'not_started':remaining},'items':{'accepted':20,'rejected':0}},'ledger':{'open_reserve_pico':100 if remaining else 0}});sys.exit()
+ remaining=1 if mode=='no_work_remaining' else (0 if d['submits']>=2 else 2)
+ report={'counts':{'by_class':{'not_started':remaining},'items':{'accepted':20,'rejected':0}},'ledger':{'open_reserve_pico':100 if remaining else 0}}
+ if remaining==0:report['counts']['by_class']={} # native reports omit zero classes
+ if '--report' in a:put(pathlib.Path(arg('--report')),report)
+ else:out(report)
+ sys.exit()
 phase=a[a.index('batch')+1];p=pathlib.Path(arg('--batch-dir'));s=p.name
 with (r/'events.jsonl').open('a') as f:f.write(json.dumps([phase,s])+'\n')
 if phase=='prepare':
  n=int(s.split('-')[-1])
+ if mode=='lease':
+  out({'error':{'reason':'lease_lost'}});sys.exit(4)
  if n>3 or (mode=='budget' and n==3 and not d.get('freed')):
-  d['blocked']=True;save();out({'error':{'reason':'budget_exhausted'}});sys.exit(4)
+  reason='no_work' if mode.startswith('no_work') else 'budget_exhausted'
+  d['blocked']=True;save();out({'error':{'reason':reason}});sys.exit(4)
  p.mkdir(exist_ok=True);put(p/'PLAN.json',{'JobID':'job-test'})
  put(p/'STATE.json',{'Remote':None,'Collected':False})
  out({'JobID':'job-test','Requests':2});sys.exit()
@@ -36,7 +43,7 @@ if phase=='submit':
 if phase=='poll':
  if mode=='fetch' and not d.get('retried'):
   d['retried']=True;save();out({'error':{'code':'batch_fetch_retryable'}});sys.exit(1)
- ready=d['submits']>=2 or (mode=='budget' and d.get('blocked'))
+ ready=(d.get('blocked') if mode=='no_work' else d['submits']>=2) or (mode=='budget' and d.get('blocked'))
  out({'Status':'completed' if ready else 'in_progress'});sys.exit()
 if phase=='collect':
  st['Collected']=True;put(p/'STATE.json',st);d['freed']=True;save()
@@ -109,6 +116,27 @@ class DriverTest(unittest.TestCase):
     def test_fetch_retry_never_repeats_submission(self):
         self.assert_finished(self.run_driver("fetch"))
         self.assertEqual(sum(e[0] == "submit" for e in self.events()), 2)
+
+    def test_no_work_drains_pending_batches_before_done(self):
+        self.assert_finished(self.run_driver("no_work"))
+        events = self.events()
+        first_collect = next(i for i, e in enumerate(events) if e[0] == "collect")
+        self.assertLess(events.index(["prepare", "docs-004"]), first_collect)
+        self.assertEqual(sum(e[0] == "submit" for e in events), 2)
+
+    def test_no_work_with_remaining_windows_stops(self):
+        result = self.run_driver("no_work_remaining")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "docs.p2done").exists())
+        self.assertEqual(self.events().count(["prepare", "docs-004"]), 1)
+
+    def test_lease_lost_stops_without_retry_or_submit(self):
+        result = self.run_driver("lease")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.events(), [["prepare", "docs-002"]])
+        self.assertFalse((self.root / "docs.p2done").exists())
+        self.assertFalse((self.root / "writer.mutex").exists())
+        self.assertFalse((self.root / "pause").exists())
 
     def test_unknown_existing_submit_stops_without_dispatch(self):
         (self.pilot / "STATE.json").write_text('{"Remote":null,"SubmitIntent":true}')

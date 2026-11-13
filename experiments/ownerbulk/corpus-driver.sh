@@ -10,7 +10,8 @@ on each pass and while the shared budget is full. Pending pilots remain in the q
 APPROVED_PROBE explicitly selects a reviewed sync10 snapshot matching the pilot.
 Without it, the original Batch pilot must finish and pass its technical gate.
 PRIVATE/COST: live execution uploads source to OpenAI and reserves native money.
-Unknown submissions stop; only typed fetch errors retry. No paid generation retries.
+Unknown submissions and lease errors stop; no_work drains only when no windows remain.
+Only typed fetch errors retry. No paid generation retries.
 Env: BIG_MEMORY_DIR, MINERVA_BATCH_BIN, MINERVA_PLAN_BIN; MINERVA_PLAN_MODE=lab
 adds owner plan for the new planner binary (default legacy). POLL_SECONDS=600,
 READY_SECONDS=30, FETCH_RETRY_SECONDS=15. JSON stays in private shard files;
@@ -50,6 +51,8 @@ trap 'exit 130' INT TERM
 status_report(){ local report_file=$1 rc
  lock; "$M" --data "$D" extract status --space owner --job "$JOB" --report "$report_file" >/dev/null 2>&1; rc=$?; unlock
  [ $rc -eq 0 ] || [ $rc -eq 3 ] }
+remaining_work(){ python3 -c 'import json,sys
+print(json.load(open(sys.argv[1]))["counts"]["by_class"].get("not_started",0))' "$1" 2>/dev/null }
 fetch(){ local phase=$1 s=$2 rc delay=${FETCH_RETRY_SECONDS:-15} dest=$BM/shards/$2.$1.json
  while true; do
   [ "$phase" = collect ] && lock
@@ -117,7 +120,7 @@ try:
 except Exception: print('')
 PYJOB
 }
-submit_shard(){ local s=$1 maxreq=$2 rc args=() st
+submit_shard(){ local s=$1 maxreq=$2 rc args=() st reason remaining
  [ -n "$JOB" ] && args=(--job "$JOB")
  if [ -f "$BM/shards/$s/STATE.json" ]; then
   # Never resubmit an admitted or uncertain shard on restart.
@@ -130,14 +133,22 @@ submit_shard(){ local s=$1 maxreq=$2 rc args=() st
   "$M" --data "$D" extract batch prepare --space owner --scope-file "$SCOPE" --config "$CFG" --ledger big-p2-night --max-usd 40 --price-table "$PRICE" --batch-dir "$BM/shards/$s" --queued-input-tokens 100000000 --batch-max-requests "$maxreq" "${args[@]}" > "$BM/shards/$s.prepare.json" 2> "$BM/shards/$s.prepare.err"; rc=$?
   if [ $rc -eq 0 ] && [ "$(field "$BM/shards/$s.prepare.json" Requests)" -gt 0 ]; then break; fi
   unlock
-  if [ "$(field "$BM/shards/$s.prepare.json" error.reason)" != budget_exhausted ]; then log "STOP $s prepare rc=$rc"; return 1; fi
+  reason=$(field "$BM/shards/$s.prepare.json" error.reason)
+  if [[ "$reason" = no_work ]]; then
+   [[ -n "$JOB" ]] || { log "STOP $s no_work before a pilot job was prepared"; return 1; }
+   status_report "$BM/shards/$s.prepare-status.json" || return 1
+   remaining=$(remaining_work "$BM/shards/$s.prepare-status.json") || return 1
+   [[ "$remaining" = 0 ]] || { log "STOP $s no_work with not_started=$remaining"; return 1; }
+   return 10
+  fi
+  if [[ "$reason" != budget_exhausted ]]; then log "STOP $s prepare rc=$rc reason=$reason"; return 1; fi
   if [ -z "$JOB" ]; then JOB=$(prepared_job); args=(--job "$JOB"); fi
   [ -n "$JOB" ] || { log "STOP cannot identify prepared job"; return 1; }
   pump_ready || return 1
   [[ $PUMP_COLLECTED -eq 0 ]] || continue
   status_report "$BM/shards/$s.prepare-status.json" || return 1
-  local remaining=$(field "$BM/shards/$s.prepare-status.json" counts.by_class.not_started)
-  if [ "${remaining:-0}" -eq 0 ]; then return 10; fi
+  remaining=$(remaining_work "$BM/shards/$s.prepare-status.json") || return 1
+  if [ "$remaining" -eq 0 ]; then return 10; fi
   local open=$(field "$BM/shards/$s.prepare-status.json" ledger.open_reserve_pico)
   if [ "${open:-0}" -eq 0 ]; then log "STOP cap exhausted; $remaining windows not started"; return 4; fi
   log "$s waiting for existing shared reservations; $remaining windows remain"
