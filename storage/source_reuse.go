@@ -6,10 +6,11 @@ import (
 )
 
 // SourceReuse lets one operation (batch prepare/submit/collect or a job snapshot) reuse
-// per-conversation source reads. It lives only in the ctx it was made for, never
-// across operations or processes. A holder keeps ONE entry per kind (the
+// per-conversation source reads and immutable capture sets. It lives only in the
+// ctx it was made for, never across operations or processes. A holder keeps ONE entry per kind (the
 // conversation being processed) and must re-validate it against current store
-// state before every reuse.
+// state before every reuse. Immutable sets are keyed by their exact content hash;
+// capture ownership and source access are checked separately on every load.
 type SourceReuse struct {
 	mu sync.Mutex
 	m  map[string]reuseEntry

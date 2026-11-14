@@ -288,11 +288,11 @@ func (f *pfx) workState(we model.WorkEpoch) (model.WorkState, model.ReasonCode) 
 
 func TestP22b_B1_Migration008(t *testing.T) {
 	f := newPFX(t)
-	if migrations.Version != 11 || len(migrations.Ordered) != 11 {
+	if migrations.Version != 12 || len(migrations.Ordered) != 12 {
 		t.Fatalf("version %d, %d migrations: 008 must be registered", migrations.Version, len(migrations.Ordered))
 	}
 	var v int
-	if err := f.s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 11 {
+	if err := f.s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != migrations.Version {
 		t.Fatalf("user_version %d (%v)", v, err)
 	}
 	if f.count("SELECT count(*) FROM pragma_table_info('extraction_jobs') WHERE name='lease_term'") != 1 {

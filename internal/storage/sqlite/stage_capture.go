@@ -252,12 +252,13 @@ func (s *Store) CaptureWindow(ctx context.Context, auth model.Auth, jobID string
 		if err := verifyCapture(rs, cfg, cp, setJSON); err != nil {
 			return err
 		}
+		setSHA := shaHex(setJSON)
 		inputSHA := shaHex(cp.Input)
 		windowJSON, _ := json.Marshal(cp.Window)
 		// replay of an identical capture returns the stored guard and does not re-snapshot corrections
-		var ex struct{ job, cfg, key, wire, window, set, gsha, gjson string }
-		err = c.QueryRowContext(ctx, "SELECT job_id,config_id,window_key,wire_sha256,window_json,window_set_json,guard_sha,guard_json FROM extraction_captures WHERE work_key=? AND epoch=?", cp.WorkKey, cp.Epoch).
-			Scan(&ex.job, &ex.cfg, &ex.key, &ex.wire, &ex.window, &ex.set, &ex.gsha, &ex.gjson)
+		var ex struct{ job, cfg, key, wire, window, setSHA, gsha, gjson string }
+		err = c.QueryRowContext(ctx, "SELECT job_id,config_id,window_key,wire_sha256,window_json,window_set_sha256,guard_sha,guard_json FROM extraction_captures WHERE work_key=? AND epoch=?", cp.WorkKey, cp.Epoch).
+			Scan(&ex.job, &ex.cfg, &ex.key, &ex.wire, &ex.window, &ex.setSHA, &ex.gsha, &ex.gjson)
 		switch {
 		case err == nil:
 			var stored model.JobGuard
@@ -266,7 +267,14 @@ func (s *Store) CaptureWindow(ctx context.Context, auth model.Auth, jobID string
 			}
 			a, b := stored, cp.Guard
 			a.CorrectionsSeen, b.CorrectionsSeen = nil, nil
-			if ex.cfg != cp.ConfigID || ex.key != string(cp.Window.Key) || ex.wire != inputSHA || ex.window != string(windowJSON) || ex.set != string(setJSON) || !sameJSON(a, b) {
+			if ex.cfg != cp.ConfigID || ex.key != string(cp.Window.Key) || ex.wire != inputSHA || ex.window != string(windowJSON) || ex.setSHA != setSHA || !sameJSON(a, b) {
+				return reasoned(model.ErrConflict, model.ReasonRequestConflict)
+			}
+			set, err := s.captureSetTx(ctx, c, ex.setSHA)
+			if err != nil {
+				return err
+			}
+			if set.raw != string(setJSON) {
 				return reasoned(model.ErrConflict, model.ReasonRequestConflict)
 			}
 			ref = model.CaptureRef{WorkEpoch: cp.WorkEpoch, Guard: stored, GuardSHA256: ex.gsha, InputSHA256: inputSHA}
@@ -295,9 +303,24 @@ func (s *Store) CaptureWindow(ctx context.Context, auth model.Auth, jobID string
 		if _, err := c.ExecContext(ctx, "UPDATE extraction_epochs SET guard_sha=?,guard_json=? WHERE work_key=? AND epoch=? AND guard_sha=''", guardSHA, string(guardJSON), cp.WorkKey, cp.Epoch); err != nil {
 			return err
 		}
-		if _, err := c.ExecContext(ctx, `INSERT INTO extraction_captures(work_key,epoch,job_id,config_id,window_key,source_digest,window_set_digest,wire_sha256,wire_bytes,window_json,window_set_json,guard_sha,guard_json,created_at)
+		var exists int
+		err = c.QueryRowContext(ctx, "SELECT 1 FROM extraction_window_sets WHERE sha256=?", setSHA).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			_, err = c.ExecContext(ctx, "INSERT INTO extraction_window_sets(sha256,window_set_json) VALUES(?,?)", setSHA, string(setJSON))
+		}
+		if err != nil {
+			return err
+		}
+		set, err := s.captureSetTx(ctx, c, setSHA)
+		if err != nil {
+			return err
+		}
+		if set.raw != string(setJSON) {
+			return capMismatch()
+		}
+		if _, err := c.ExecContext(ctx, `INSERT INTO extraction_captures(work_key,epoch,job_id,config_id,window_key,source_digest,window_set_digest,wire_sha256,wire_bytes,window_json,window_set_sha256,guard_sha,guard_json,created_at)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, cp.WorkKey, cp.Epoch, job.ID, cp.ConfigID, string(cp.Window.Key), g.SourceDigest, g.WindowSetDigest, inputSHA, len(cp.Input),
-			string(windowJSON), string(setJSON), guardSHA, string(guardJSON), ts(time.Now())); err != nil {
+			string(windowJSON), setSHA, guardSHA, string(guardJSON), ts(time.Now())); err != nil {
 			return err
 		}
 		blob := model.ArtifactBlob{SHA256: inputSHA, SpaceID: job.Space, Principal: job.Principal, Kind: artifactWindowInput, Body: cp.Input}
@@ -321,12 +344,12 @@ func (s *Store) CaptureWindow(ctx context.Context, auth model.Auth, jobID string
 }
 
 type captureRow struct {
-	jobID, cfg, key, srcDigest, setDigest, wire, window, set, gsha, gjson string
-	wireBytes                                                             int
+	jobID, cfg, key, srcDigest, setDigest, wire, window, setSHA, gsha, gjson string
+	wireBytes                                                                int
 }
 
 // loadCaptureTx loads the stored capture of we for its owner. Rechecks need only the
-// guard: window_set_json can be megabytes and is unused by that path.
+// guard; the full window set is loaded separately only by LoadCapture.
 func (s *Store) loadCaptureTx(ctx context.Context, c querier, auth model.Auth, we model.WorkEpoch, guardOnly bool) (captureRow, model.JobGuard, workRow, error) {
 	var r captureRow
 	var g model.JobGuard
@@ -349,9 +372,9 @@ func (s *Store) loadCaptureTx(ctx context.Context, c querier, auth model.Auth, w
 	if guardOnly {
 		err = c.QueryRowContext(ctx, "SELECT guard_json FROM extraction_captures WHERE work_key=? AND epoch=?", we.WorkKey, we.Epoch).Scan(&r.gjson)
 	} else {
-		err = c.QueryRowContext(ctx, `SELECT job_id,config_id,window_key,source_digest,window_set_digest,wire_sha256,wire_bytes,window_json,window_set_json,guard_sha,guard_json
+		err = c.QueryRowContext(ctx, `SELECT job_id,config_id,window_key,source_digest,window_set_digest,wire_sha256,wire_bytes,window_json,window_set_sha256,guard_sha,guard_json
  FROM extraction_captures WHERE work_key=? AND epoch=?`, we.WorkKey, we.Epoch).
-			Scan(&r.jobID, &r.cfg, &r.key, &r.srcDigest, &r.setDigest, &r.wire, &r.wireBytes, &r.window, &r.set, &r.gsha, &r.gjson)
+			Scan(&r.jobID, &r.cfg, &r.key, &r.srcDigest, &r.setDigest, &r.wire, &r.wireBytes, &r.window, &r.setSHA, &r.gsha, &r.gjson)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, g, work, model.ErrNotFound
@@ -374,9 +397,14 @@ func (s *Store) LoadCapture(ctx context.Context, auth model.Auth, we model.WorkE
 			return err
 		}
 		out = model.WindowCapture{WorkEpoch: we, ConfigID: r.cfg, Guard: g}
-		if json.Unmarshal([]byte(r.window), &out.Window) != nil || json.Unmarshal([]byte(r.set), &out.WindowSet) != nil {
+		if json.Unmarshal([]byte(r.window), &out.Window) != nil {
 			return model.ErrConflict
 		}
+		set, err := s.captureSetTx(ctx, c, r.setSHA)
+		if err != nil {
+			return err
+		}
+		out.WindowSet = copyWindows(set.windows)
 		body, err := s.readArtifactTx(ctx, c, auth, r.wire, model.EpochRoot(we))
 		switch {
 		case err == nil:

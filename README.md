@@ -250,13 +250,24 @@ minerva runner smoke --config FILE [--allow-hosted] [--timeout DUR]
 
 `run` takes one strict JSON request (`task_id`, `attempt_id`, `instructions`, `input`, optional `schema`, `limits{max_output_tokens,timeout_ms}`, `labels`), runs it through `runner.Run` and prints one JSON object (`status`, `error_code`, `profile`, `fingerprint`, `usage`, `actual_model`, `elapsed_ms`, `content_sha256`, `content`; content only when `ok`). It exits 1 unless the status is `ok`. `smoke` sends three fixed synthetic canaries (tiny enum schema, nested extraction-like schema, 17 + 25 arithmetic) and exits 0 only if all pass. Both send text to the configured endpoint: non-loopback endpoints need `--allow-hosted`, the key is read only from the env var named by `api_key_env`, and neither command opens a data directory. Example (local oMLX): `go run ./cmd/minerva runner smoke --config testdata/runner/omlx-chat.example.json`. Tests use `httptest` only; behaviour against real providers is untested.
 
-## Extraction jobs (`extract run|status|resume`)
+## Extraction jobs (`extract run|status|queue|resume`)
 
 ```sh
 minerva extract run --space s --scope-file scope.txt --config extract.json --ledger L1 --max-calls 200 --report out.json
 minerva extract status --space s --job JOB_ID
+minerva extract queue --space s --job JOB_ID
 minerva extract resume --space s --job JOB_ID
 ```
+
+`queue` reports operational eligibility and ledger totals (`extract-queue/1`,
+`quality_checked=false`); use full `status` for pilot and final quality checks.
+Schema 12 stores each exact full window-set JSON once, with capture references;
+guards, semantic digests, wire bytes and accounting retain their identities.
+Opening a writable store migrates schema 11 in one transaction. Read-only commands
+refuse an older schema, and older binaries refuse schema 12. For an existing live
+run, keep its pinned binaries until it finishes, then migrate a consistent copy
+with adequate free space and retain the original store for rollback. This does
+not compact the database file or run VACUUM.
 
 `extract.json` is `extract-config/1`: `version`, `runner_config`, `prompt_file`, `schema_file` (paths relative to the config), `segment_bytes`, `source_namespace`, `limits{max_input_bytes,max_output_bytes,max_output_tokens}`, `budget{mode,max_calls_per_work,max_unknown_attempts?}`, optional `time_zone`, `time_binding_sha256`, pinned version fields and a declared `freeze` object. A job's identity is the hash of the pinned content (`ExtractionConfig.ID`), not of the file. Metered budgets add `--price-table` (`price-table/1`: per runner profile `reported_usd` or `rates` in pico dollars per million tokens, where cache read/write tokens are subsets of input tokens, plus a fixed `reserve` valid for stated request limits) and `--max-usd`. `status` opens the store read-only (no lock, migration or lease recovery) and refuses a schema that needs migrating. Output is one JSON report on stdout; exit 0 ok, 1 failure, 2 refused before admission, 3 report written with holes. `--concurrency K` accepts 1–32, default 1: bounded parallel generation, then serial apply in fixed window order. A group buffers at most K outcomes; it waits for its slowest call before applying. Workers share the existing job session and keep per-attempt accounting. Temporary reserve pressure is retried after the active group settles; a genuinely exhausted cap stops new dispatch. Cancellation joins dispatched calls before closing the job session; unknown reserves remain held. `--retry`, `--retry-stale` and `--enable-replacement` are not supported yet.
 

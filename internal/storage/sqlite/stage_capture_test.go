@@ -257,7 +257,7 @@ func TestE05CaptureStoresGuardAndInput(t *testing.T) {
 		t.Fatalf("source deps %d, guard sources %d", deps, len(g.Sources))
 	}
 	// hash/ref/offset only: no text in the capture row
-	dump := f.str("SELECT window_json||window_set_json||guard_json FROM extraction_captures WHERE work_key=?", c.we.WorkKey)
+	dump := f.str("SELECT c.window_json||s.window_set_json||c.guard_json FROM extraction_captures c JOIN extraction_window_sets s ON s.sha256=c.window_set_sha256 WHERE c.work_key=?", c.we.WorkKey)
 	for _, leak := range []string{"n2 beta", "n2 gamma", "LONGMARK", "n1 alpha", secretText} {
 		if strings.Contains(dump, leak) {
 			t.Fatalf("capture row holds text %q", leak)

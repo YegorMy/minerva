@@ -162,7 +162,7 @@ submit_shard(){ local s=$1 maxreq=$2 rc args=() st reason remaining
    [[ -n "$JOB" ]] || { log "STOP $s no_work before a pilot job was prepared"; return 1; }
    queue_report "$BM/shards/$s.prepare-queue.json" || return 1
    remaining=$(remaining_work "$BM/shards/$s.prepare-queue.json") || return 1
-   [[ "$remaining" = 0 ]] || { log "STOP $s no_work with not_started=$remaining"; return 1; }
+   [[ "$remaining" = 0 ]] || { log "STOP $s no_work with eligible=$remaining"; return 1; }
    return 10
   fi
   if [[ "$reason" != budget_exhausted ]]; then log "STOP $s prepare rc=$rc reason=$reason"; return 1; fi
