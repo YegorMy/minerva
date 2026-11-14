@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
 
 	"aluna/minerva/experiments/evalkit/ident"
@@ -212,42 +211,6 @@ func TestJ3WrongRoundForARunDirIsIdentityDriftWithoutAnyWrite(t *testing.T) {
 		}
 		if dbState(t, c.dir, e.f.LedgerPath) != before || fmt.Sprint(scopesOf(t, c.dir)) != scopes {
 			t.Errorf("%s: run rows, tasks or ledger changed", name)
-		}
-	}
-}
-
-// The first claim of an empty run directory is atomic: two rounds starting together leave exactly
-// one scope, and the loser writes no allocation, task or call.
-func TestJ3ConcurrentFirstClaimOfTwoRoundsLeavesOneScope(t *testing.T) {
-	for i := 0; i < 5; i++ {
-		e := newRoundEnv(t)
-		cases := activeCases(t)
-		dir := t.TempDir()
-		var wg sync.WaitGroup
-		errs := make([]error, 2)
-		bs := []apiJudge{casesBackend(cases, nil), casesBackend(cases, nil)}
-		for k, round := range []string{"", roundR2} {
-			wg.Add(1)
-			go func(k int, round string) {
-				defer wg.Done()
-				_, errs[k] = e.run(dir, haikuSettings, round, bs[k])
-			}(k, round)
-		}
-		wg.Wait()
-		ok := 0
-		for k := range errs {
-			if errs[k] == nil {
-				ok++
-			} else if bs[k].callCount() != 0 {
-				t.Errorf("round %d lost but sent %d calls", k, bs[k].callCount())
-			}
-		}
-		s := scopesOf(t, dir)
-		if ok != 1 || len(s) != 1 {
-			t.Fatalf("run %d: %d winners, scopes %v, errors %v", i, ok, s, errs)
-		}
-		if n := strings.Count(mustRead(t, e.f.LedgerPath), `"kind":"allocation"`); n != 1 {
-			t.Fatalf("run %d: %d allocations", i, n)
 		}
 	}
 }

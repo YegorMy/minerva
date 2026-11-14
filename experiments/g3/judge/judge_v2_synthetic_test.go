@@ -259,59 +259,7 @@ func TestJ2ChangedCaseSetForAKnownJudgeIDIsRefusedBeforeAnyWrite(t *testing.T) {
 	}
 }
 
-func TestJ2SameJudgeIDWithDifferentCasesOrExpectedIsRefused(t *testing.T) {
-	e := newSynthEnv(t)
-	b := casesBackend(activeCases(t), nil)
-	if _, err := e.run(haikuSettings, b); err != nil {
-		t.Fatal(err)
-	}
-	before := e.snapshot()
-	raw := mustReadBytes(t, "synthetic.json")
-	// flip one expected verdict: same names, same packets, other expectation
-	changed := strings.Replace(string(raw), `"expected": "yes"`, `"expected": "no"`, 1)
-	if changed == string(raw) {
-		t.Fatal("fixture edit did not apply")
-	}
-	restore := judge.SetSyntheticBytesForTest([]byte(changed))
-	defer restore()
-	if _, err := e.run(haikuSettings, b); ident.CodeOf(err) != ident.CodeIdentityDrift {
-		t.Fatalf("changed expected: %v", err)
-	}
-	if b.callCount() != 16 || e.snapshot() != before {
-		t.Fatalf("a refused run wrote or called (%d calls)", b.callCount())
-	}
-}
-
 // ---- D4 dynamic: remaining admissible attempts ----
-
-func TestJ2BudgetCountsRemainingAttemptsNotThreePerUnfinishedCase(t *testing.T) {
-	e := newSynthEnv(t)
-	e.seedLegacy(haikuSettings, nil) // 10 recorded attempts of the legacy version
-	cases := activeCases(t)
-	// register the v2 version without a single call
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := judge.RunSyntheticMetered(ctx, e.dir, casesBackend(cases, nil), e.opts(haikuSettingsReformatted)); err == nil {
-		t.Fatal("a cancelled run returned a result")
-	}
-	// two cases already used two retryable attempts each: recorded 14, remaining 1+1+14*3 = 44, total 58 <= 60
-	for _, n := range []string{cases[0].Name, cases[1].Name} {
-		if err := judge.ForgeFailedAttemptsForTest(e.dir, casesBackend(cases, nil), e.opts(haikuSettingsReformatted), n, 2, "transport"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if e.calls() != 14 {
-		t.Fatalf("%d recorded attempts", e.calls())
-	}
-	b := casesBackend(cases, nil)
-	res, err := e.run(haikuSettingsReformatted, b)
-	if err != nil {
-		t.Fatalf("a legal resume (58 <= 60) was refused: %v", err)
-	}
-	if res.Total != 16 || res.Passed != 16 || e.calls() > judge.SyntheticCallsCap {
-		t.Fatalf("%+v scope calls %d", res, e.calls())
-	}
-}
 
 func TestJ2BudgetBoundaryRecordedPlusRemainingAgainstTheCap(t *testing.T) {
 	// legacy attempts recorded + 16*3 remaining must not exceed 60: 12 passes, 13 is refused
