@@ -11,9 +11,17 @@ trying preparation again. Other corpora may also free the shared ledger reserve.
 It drains every pending shard, including a pilot bypassed by an approved sync
 probe, before setting the corpus completion marker. That marker means the driver
 finished; native reports still describe validation failures and coverage holes.
-Native `no_work` ends submission only when the same job's status reports zero
-`not_started` windows, then drains pending batches. Lease errors and `no_work`
+Native `no_work` ends submission only when the same job's queue reports zero
+`eligible_windows`, then drains pending batches. Lease errors and `no_work`
 with remaining windows stop immediately; they never wait for a budget release.
+
+Queue/budget checks use `minerva extract queue`, which reads metadata in one
+snapshot without source validation, captures or mapping bodies. Its
+`eligible_windows` is a dispatch candidate count, not a quality or coverage verdict.
+Full `extract status` reports remain at pilot gates and final completion.
+The native executable must support `extract queue`; the driver checks its
+side-effect-free help before taking locks or submitting paid work. Use a reviewed
+matching native build for a new controller; keep existing running pins intact.
 
 The queue is reconstructed from native `STATE.json` files on restart. An existing
 remote ID is reused; an uncertain submission with no remote ID stops for native
@@ -39,7 +47,7 @@ BM=$PWD/.hive-workspace/big-memory
 W=$PWD/.hive-workspace/big-memory-probe/20261113-hivedocs-sync10-sol
 DRIVER=$PWD/minerva/experiments/ownerbulk/corpus-driver.sh
 zsh "$DRIVER" --dry-run hivedocs hivedocs hivedocs.done hivedocs-001 "$W"
-MINERVA_BATCH_BIN="$BM/bin/minerva-fetch" \
+MINERVA_BATCH_BIN=/abs/reviewed/minerva-with-queue \
   zsh "$DRIVER" hivedocs hivedocs hivedocs.done hivedocs-001 "$W"
 ```
 
@@ -108,8 +116,8 @@ MINERVA_BATCH_BIN=/abs/reviewed/minerva \
   zsh "$DRIVER" --topup hivedocs hivedocs hivedocs.done hivedocs-001 "$W"
 ```
 
-Use native `214af20` or newer: its Batch source reuse and offline lease fixes are
-required for long Codex/docs reads. Keep old executables pinned in other processes.
+Use a reviewed native build with `extract queue`, Batch source reuse and offline
+lease fixes. Keep old executables pinned in other processes.
 
 The B funding selector is frozen in run.db; B must have zero exposure when
 allocated. The old A allocation can select its own product ledger only if its

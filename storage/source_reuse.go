@@ -20,6 +20,7 @@ type reuseEntry struct{ key, val any }
 type sourceReuseKey struct{}
 
 // WithSourceReuse returns a ctx carrying a fresh reuse scope. An existing one is kept.
+// Holders still validate entries against the current store snapshot before reuse.
 func WithSourceReuse(ctx context.Context) context.Context {
 	if SourceReuseFrom(ctx) != nil {
 		return ctx

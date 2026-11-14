@@ -64,7 +64,9 @@ func TestStatusSourceReuseSeesChangesBetweenReports(t *testing.T) {
 			case "revision":
 				query = `INSERT INTO event_revisions(event_id,revision,artifact_id,digest,body,raw,part_raw) SELECT event_id,2,artifact_id,'revised',body,raw,part_raw FROM event_revisions WHERE event_id='a/e1' AND revision=1; UPDATE events SET current_revision=2 WHERE id='a/e1'`
 			case "binding":
-				_, err = e.st.PutTimeBinding(e.ctx, owner, "a", model.TimeBinding{Version: model.TimeBindingVersion, Provider: "chatgpt", Origin: "o1", ScopeKind: "corpus", ScopeID: "corpus-1", Zone: "Asia/Tokyo"})
+				if _, err := e.st.PutTimeBinding(e.ctx, owner, "a", model.TimeBinding{Version: model.TimeBindingVersion, Provider: "chatgpt", Origin: "o1", ScopeKind: "corpus", ScopeID: "corpus-1", Zone: "Asia/Tokyo"}); err != nil {
+					t.Fatal(err)
+				}
 			case "correction":
 				_, err = e.raw.ExecContext(e.ctx, "INSERT INTO corrections(id,space_id,body,outcome,author,recorded_at) VALUES('later','a','{}','x','test',?)", time.Now().UTC().Format(time.RFC3339Nano))
 				query = "INSERT INTO correction_guard(correction_id,event_id,event_revision,part_index,utf8_start,utf8_end) VALUES('later','a/e1',1,NULL,NULL,NULL)"

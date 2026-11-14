@@ -106,7 +106,7 @@ func extractFlags(name string, f *flag.FlagSet, o *commandOptions) {
 	f.StringVar(&o.space, "space", "", "namespace the job works in (required)")
 	f.StringVar(&o.reportPath, "report", "", "also write the report JSON here (0600, temporary file + rename; the directory must exist)")
 	switch name {
-	case "extract status":
+	case "extract status", "extract queue":
 		f.StringVar(&o.jobID, "job", "", "job ID to report (required)")
 		return
 	case "extract run":
@@ -331,6 +331,9 @@ func reasonFor(err error) model.ReasonCode { return model.ReasonOf(err) }
 
 // runExtract implements the extract group. args follow the word "extract".
 func runExtract(args []string, data string, out, errOut io.Writer, d extractDeps) error {
+	if len(args) > 0 && args[0] == "queue" {
+		return runExtractQueue(args[1:], data, out)
+	}
 	batchPrepare := len(args) >= 2 && args[0] == "batch" && args[1] == "prepare"
 	if len(args) > 0 && args[0] == "batch" && !batchPrepare {
 		return runExtractBatch(args[1:], data, out)

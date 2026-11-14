@@ -1448,6 +1448,17 @@ type LedgerTotals struct {
 	UnknownReservedPico int64 `json:"unknown_reserved_pico"` // never released automatically
 }
 
+// JobQueue is an operational snapshot. Eligibility means no attempt or selected
+// result in the current work epoch; source freshness and result quality are not checked.
+type JobQueue struct {
+	JobID           string       `json:"job_id"`
+	SpaceID         string       `json:"space_id"`
+	LedgerID        string       `json:"ledger_id"`
+	WorkWindows     int64        `json:"work_windows"`
+	EligibleWindows int64        `json:"eligible_windows"`
+	Ledger          LedgerTotals `json:"ledger"`
+}
+
 // Admit is the pure admission rule: "" admits one more call, otherwise the reason. A metered
 // job without a known price fails closed (budget_unknown); a subscription job needs no price.
 // Unknown reserves stay counted against the metered cap and unknown attempts against their cap.

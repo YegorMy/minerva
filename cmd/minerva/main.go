@@ -126,7 +126,7 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 		f.StringVar(&o.priceTable, "price-table", "", "pinned Batch price-table JSON (required)")
 		f.BoolVar(&o.allowHosted, "allow-hosted", false, "permit remote API access and source upload on submit")
 		f.DurationVar(&o.timeout, "timeout", 0, "overall command deadline (0: no overall limit; individual HTTP requests are bounded)")
-	case "extract run", "extract resume", "extract status":
+	case "extract run", "extract resume", "extract status", "extract queue":
 		extractFlags(name, f, o)
 	case "open":
 		f.StringVar(&o.event, "event", "", "canonical event ID returned by search (required)")

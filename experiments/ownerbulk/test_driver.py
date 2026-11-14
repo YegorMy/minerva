@@ -12,6 +12,7 @@ DRIVER = Path(__file__).with_name("corpus-driver.sh")
 FAKE = r'''#!/usr/bin/env python3
 import json,os,pathlib,sys
 r=pathlib.Path(os.environ['BIG_MEMORY_DIR']);a=sys.argv[1:]
+if '--help' in a:print('synthetic extract queue help');sys.exit()
 def arg(k):return a[a.index(k)+1]
 def put(p,v):p.write_text(json.dumps(v))
 def out(v):print(json.dumps(v))
@@ -22,6 +23,9 @@ if 'batch' not in a:
  remaining=1 if mode=='no_work_remaining' else (0 if d['submits']>=2 else 2)
  report={'counts':{'by_class':{'not_started':remaining},'items':{'accepted':20,'rejected':0}},'ledger':{'open_reserve_pico':100 if remaining else 0}}
  if remaining==0:report['counts']['by_class']={} # native reports omit zero classes
+ if 'queue' in a:
+  report={'kind':'extract-queue/1','quality_checked':False,'eligible_windows':remaining,'ledger':{'open_reserved_pico':100 if remaining else 0}}
+  if mode=='bad_queue':report={'report_version':1,'eligible_windows':0}
  if '--report' in a:put(pathlib.Path(arg('--report')),report)
  else:out(report)
  sys.exit()
@@ -46,7 +50,7 @@ if phase=='submit':
 if phase=='poll':
  if mode=='fetch' and not d.get('retried'):
   d['retried']=True;save();out({'error':{'code':'batch_fetch_retryable'}});sys.exit(1)
- ready=(d.get('blocked') if mode=='no_work' else d['submits']>=2) or (mode=='budget' and d.get('blocked'))
+ ready=(d.get('blocked') if mode=='no_work' else d['submits']>=2) or (mode=='budget' and d.get('blocked')) or (mode=='pilot' and s=='docs-001')
  out({'Status':'completed' if ready else 'in_progress'});sys.exit()
 if phase=='collect':
  st['Collected']=True;put(p/'STATE.json',st);d['freed']=True;save()
@@ -76,14 +80,14 @@ class DriverTest(unittest.TestCase):
         self.exe.write_text(FAKE)
         self.exe.chmod(0o700)
 
-    def run_driver(self, mode="normal", restart=False, topup=False):
+    def run_driver(self, mode="normal", restart=False, topup=False, approved=True):
         if not restart:
             (self.root / "fake.json").write_text(json.dumps({"mode": mode, "submits": 0}))
         env = dict(os.environ, BIG_MEMORY_DIR=str(self.root),
                    MINERVA_BATCH_BIN=str(self.exe), POLL_SECONDS="0",
                    FETCH_RETRY_SECONDS="0", READY_SECONDS="0")
         return subprocess.run(["zsh", str(DRIVER), *(["--topup"] if topup else []), "docs", "synthetic", "ready",
-                               "docs-001", "explicit-approved-probe"], env=env,
+                               "docs-001", *(["explicit-approved-probe"] if approved else [])], env=env,
                               capture_output=True, text=True, timeout=30)
 
     def events(self):
@@ -152,7 +156,7 @@ class DriverTest(unittest.TestCase):
         args = [json.loads(s) for s in (self.root / "prepare_args.jsonl").read_text().splitlines()]
         self.assertTrue(all(a[:2] == ["big-p2-night-b", "40"] and a[2].startswith("docs-b-") for a in args))
         jobs = [json.loads(s) for s in (self.root / "status_jobs.jsonl").read_text().splitlines()]
-        self.assertIn(["job-test", "docs-001.status.json"], jobs)
+        self.assertIn(["job-test", "docs-001.queue.json"], jobs)
         self.assertTrue(all(j[0] == "job-topup" for j in jobs if j[1].startswith("docs-b-")))
         submits = [e for e in events if e[0] == "submit"]
         self.assertEqual(self.run_driver(restart=True, topup=True).returncode, 0)
@@ -164,6 +168,25 @@ class DriverTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.events(), [])
         self.assertFalse((self.root / "docs-b.p2done").exists())
+
+    def test_full_reports_remain_at_pilot_and_final_only(self):
+        self.assert_finished(self.run_driver("pilot", approved=False))
+        jobs = [json.loads(s) for s in (self.root / "status_jobs.jsonl").read_text().splitlines()]
+        self.assertEqual([j[1] for j in jobs if j[1].endswith(".status.json")],
+                         ["docs-001.status.json", "docs-final.status.json"])
+        self.assertTrue(any(j[1].endswith(".queue.json") for j in jobs))
+
+    def test_malformed_queue_never_means_no_work(self):
+        result = self.run_driver("bad_queue")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "docs.p2done").exists())
+
+    def test_old_native_stops_before_any_paid_submission(self):
+        self.exe.write_text('#!/bin/sh\nexit 2\n')
+        result = self.run_driver()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.events(), [])
+        self.assertFalse((self.root / "controller-docs.mutex").exists())
 
     def test_unknown_existing_submit_stops_without_dispatch(self):
         (self.pilot / "STATE.json").write_text('{"Remote":null,"SubmitIntent":true}')

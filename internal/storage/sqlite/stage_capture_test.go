@@ -399,6 +399,24 @@ func TestE05StaleSourceAtCapture(t *testing.T) {
 	}
 }
 
+func TestRecheckCaptureKeepsMissingAndForeignWorkRefusals(t *testing.T) {
+	f := newSFX(t)
+	c := f.captureSetup(0)
+	if _, err := f.s.RecheckCapture(f.ctx, pa, c.we); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("missing capture: %v", err)
+	}
+	if _, err := f.s.LoadCapture(f.ctx, pa, c.we); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("missing full capture: %v", err)
+	}
+	c.mustCapture()
+	if _, err := f.s.RecheckCapture(f.ctx, pb, c.we); !errors.Is(err, model.ErrDenied) {
+		t.Fatalf("foreign recheck: %v", err)
+	}
+	if _, err := f.s.LoadCapture(f.ctx, pb, c.we); !errors.Is(err, model.ErrDenied) {
+		t.Fatalf("foreign full capture: %v", err)
+	}
+}
+
 func TestE05ForgedCaptureIsRefused(t *testing.T) {
 	f := newSFX(t)
 	c := f.captureSetup(0)

@@ -16,6 +16,8 @@ Without it, the original Batch pilot must finish and pass its technical gate.
 PRIVATE/COST: live execution uploads source to OpenAI and reserves native money.
 Unknown submissions and lease errors stop; no_work drains only when no windows remain.
 Only typed fetch errors retry. No paid generation retries.
+Requires a native binary supporting extract queue. Operational queue/budget reads follow
+collect and budget waits; full extract status remains at pilot gates and completion.
 Env: BIG_MEMORY_DIR, MINERVA_BATCH_BIN, MINERVA_PLAN_BIN; MINERVA_PLAN_MODE=lab
 adds owner plan for the new planner binary (default legacy). POLL_SECONDS=600,
 READY_SECONDS=30, FETCH_RETRY_SECONDS=15. JSON stays in private shard files;
@@ -43,6 +45,7 @@ if [[ $DRY_RUN -eq 1 ]]; then
  [[ $TOPUP -eq 0 ]] || DRY_ARGS=(--topup)
  exec python3 "$THIS_DIR/preflight.py" "${DRY_ARGS[@]}" "$BM" "$PROV" "$READY" "$PILOT" "$APPROVED_PROBE"
 fi
+"$M" extract queue --help >/dev/null 2>&1 || { print -u2 -- 'Native binary must support extract queue before this driver can submit work'; exit 2; }
 LOG=$BM/driver-$PROV.log; JOB=; LOCKED=0
 PLANNER_ARGS=()
 [[ ${MINERVA_PLAN_MODE:-legacy} == lab ]] && PLANNER_ARGS=(owner plan)
@@ -60,11 +63,16 @@ CORPUS_LOCK=$BM/controller-$PROV.mutex
 mkdir "$CORPUS_LOCK" 2>/dev/null || { print -u2 -- "Cannot own $PROV controller; inspect existing $CORPUS_LOCK (no takeover)"; exit 2; }
 trap 'unlock; rmdir "$CORPUS_LOCK"' EXIT
 trap 'exit 130' INT TERM
-status_report(){ local report_file=$1 report_job=${2:-$JOB} rc
- lock; "$M" --data "$D" extract status --space owner --job "$report_job" --report "$report_file" >/dev/null 2>&1; rc=$?; unlock
- [ $rc -eq 0 ] || [ $rc -eq 3 ] }
+job_report(){ local verb=$1 report_file=$2 report_job=${3-$JOB} rc
+ [[ -n "$report_job" ]] || { log "STOP $verb missing shard job"; return 1; }
+ lock; "$M" --data "$D" extract "$verb" --space owner --job "$report_job" --report "$report_file" >/dev/null 2>&1; rc=$?; unlock
+ [[ $rc -eq 0 || ( "$verb" = status && $rc -eq 3 ) ]] }
+status_report(){ job_report status "$@"; }
+queue_report(){ job_report queue "$@"; }
 remaining_work(){ python3 -c 'import json,sys
-print(json.load(open(sys.argv[1]))["counts"]["by_class"].get("not_started",0))' "$1" 2>/dev/null }
+v=json.load(open(sys.argv[1]));n=v["eligible_windows"]
+if v["kind"]!="extract-queue/1" or type(n) is not int or n<0:sys.exit(1)
+print(n)' "$1" 2>/dev/null }
 fetch(){ local phase=$1 s=$2 rc delay=${FETCH_RETRY_SECONDS:-15} dest=$BM/shards/$2.$1.json
  while true; do
   [ "$phase" = collect ] && lock
@@ -109,7 +117,7 @@ pump_ready(){ local pending s st
   case "$st" in
    completed|failed|expired|cancelled|collected)
     fetch collect "$s" || return 1
-    status_report "$BM/shards/$s.status.json" "$(field "$BM/shards/$s/PLAN.json" JobID)" || return 1
+    queue_report "$BM/shards/$s.queue.json" "$(field "$BM/shards/$s/PLAN.json" JobID)" || return 1
     PUMP_COLLECTED=$((PUMP_COLLECTED+1)); log "$s collected";;
    validating|in_progress|finalizing|cancelling) ;;
    *) log "STOP $s unknown remote status"; return 1;;
@@ -152,8 +160,8 @@ submit_shard(){ local s=$1 maxreq=$2 rc args=() st reason remaining
   if [[ "$reason" = no_work ]]; then
    if [[ -z "$JOB" && $TOPUP -eq 1 ]]; then JOB=$(prepared_job); args=(--job "$JOB"); fi
    [[ -n "$JOB" ]] || { log "STOP $s no_work before a pilot job was prepared"; return 1; }
-   status_report "$BM/shards/$s.prepare-status.json" || return 1
-   remaining=$(remaining_work "$BM/shards/$s.prepare-status.json") || return 1
+   queue_report "$BM/shards/$s.prepare-queue.json" || return 1
+   remaining=$(remaining_work "$BM/shards/$s.prepare-queue.json") || return 1
    [[ "$remaining" = 0 ]] || { log "STOP $s no_work with not_started=$remaining"; return 1; }
    return 10
   fi
@@ -162,10 +170,10 @@ submit_shard(){ local s=$1 maxreq=$2 rc args=() st reason remaining
   [ -n "$JOB" ] || { log "STOP cannot identify prepared job"; return 1; }
   pump_ready || return 1
   [[ $PUMP_COLLECTED -eq 0 ]] || continue
-  status_report "$BM/shards/$s.prepare-status.json" || return 1
-  remaining=$(remaining_work "$BM/shards/$s.prepare-status.json") || return 1
+  queue_report "$BM/shards/$s.prepare-queue.json" || return 1
+  remaining=$(remaining_work "$BM/shards/$s.prepare-queue.json") || return 1
   if [ "$remaining" -eq 0 ]; then return 10; fi
-  local open=$(field "$BM/shards/$s.prepare-status.json" ledger.open_reserve_pico)
+  local open=$(field "$BM/shards/$s.prepare-queue.json" ledger.open_reserved_pico)
   if [ "${open:-0}" -eq 0 ]; then log "STOP cap exhausted; $remaining windows not started"; return 4; fi
   log "$s waiting for existing shared reservations; $remaining windows remain"
   [[ $PUMP_COLLECTED -gt 0 ]] || sleep "${POLL_SECONDS:-600}"
