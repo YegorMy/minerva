@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"fmt"
 
 	"aluna/minerva/model"
 )
@@ -46,6 +47,14 @@ func transferCaptureSets(ctx context.Context, tx *sql.Tx) error {
 	}
 	if err := rows.Close(); err != nil {
 		return err
+	}
+	var oldCount, newCount int64
+	if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM extraction_captures),
+ (SELECT count(*) FROM extraction_captures_v12)`).Scan(&oldCount, &newCount); err != nil {
+		return err
+	}
+	if oldCount != newCount {
+		return fmt.Errorf("capture count mismatch (%d != %d): %w", oldCount, newCount, model.ErrConflict)
 	}
 	_, err = tx.ExecContext(ctx, `DROP TABLE extraction_captures;
  ALTER TABLE extraction_captures_v12 RENAME TO extraction_captures;`)

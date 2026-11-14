@@ -192,19 +192,22 @@ func TestCaptureSetsMigrationFailureRollsBackToV11(t *testing.T) {
 	f, _, reqs := capturedSets(t)
 	captureSetsV11(t, f)
 	db := openRaw(t, f.root)
+	defer db.Close()
 	tx, err := db.BeginTx(f.ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer tx.Rollback()
 	if _, err := tx.Exec(migrations.Ordered[11]); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(`CREATE TRIGGER fail_capture_transfer BEFORE INSERT ON extraction_captures_v12
- BEGIN SELECT RAISE(ABORT,'synthetic transfer failure'); END`); err != nil {
+	// A skipped insert must also abort migration, before the old table is dropped.
+	if _, err := tx.Exec(`CREATE TRIGGER skip_capture_transfer BEFORE INSERT ON extraction_captures_v12
+ BEGIN SELECT RAISE(IGNORE); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := transferCaptureSets(f.ctx, tx); err == nil {
-		t.Fatal("expected transfer failure")
+	if err := transferCaptureSets(f.ctx, tx); !errors.Is(err, model.ErrConflict) {
+		t.Fatalf("expected skipped-row conflict, got %v", err)
 	}
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
