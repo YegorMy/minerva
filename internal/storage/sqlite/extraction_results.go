@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"aluna/minerva/model"
+	"aluna/minerva/money"
 	"aluna/minerva/policy"
 	"aluna/minerva/runner"
 	"aluna/minerva/storage"
@@ -76,7 +77,7 @@ func (s *Store) AcceptAttemptResult(ctx context.Context, auth model.Auth, res mo
 		if err := s.authorizeSpace(ctx, auth, job.Space, true, att.ID); err != nil {
 			return err
 		}
-		lg, err := loadLedger(ctx, c, job.LedgerID)
+		lg, err := money.LoadBudget(ctx, c, job.LedgerID)
 		if err != nil {
 			return reasoned(model.ErrConflict, model.ReasonBudgetUnknown)
 		}
@@ -180,7 +181,7 @@ func (s *Store) AcceptAttemptResult(ctx context.Context, auth model.Auth, res mo
 			res.Status, res.ErrorCode, outSHA, acc, string(disposition), string(usage), rd, ts(now), att.ID); err != nil {
 			return err
 		}
-		if err := settleFresh(ctx, c, job, lg, att, res); err != nil {
+		if err := money.Finish(ctx, c, lg, paidAttempt(job, att), res); err != nil {
 			return err
 		}
 		if current && att.Epoch == work.CurrentEpoch {
@@ -240,16 +241,9 @@ func (s *Store) depsLive(ctx context.Context, c querier, auth model.Auth, space,
 // acceptLate records the result of an executor whose attempt was already recovered to unknown.
 // Measured usage is accounted once (never twice, never after an operator decision) but the
 // unknown reserve is released only by ReconcileLedger.
-func (s *Store) acceptLate(ctx context.Context, c querier, job jobRow, lg ledgerRow, att attemptRow, res model.AttemptResult, rd string, out *storage.AcceptOutcome) error {
-	var decided int
-	if err := c.QueryRowContext(ctx, "SELECT count(*) FROM extraction_ledger WHERE ledger_id=? AND attempt_id=? AND kind='reconcile' AND decision IN ('known_cost','no_call')", lg.ID, att.ID).Scan(&decided); err != nil {
+func (s *Store) acceptLate(ctx context.Context, c querier, job jobRow, lg money.Budget, att attemptRow, res model.AttemptResult, rd string, out *storage.AcceptOutcome) error {
+	if err := money.RecordLate(ctx, c, lg, paidAttempt(job, att), res); err != nil {
 		return err
-	}
-	if decided == 0 && res.Cost != nil {
-		if _, err := insertLedger(ctx, c, ledgerInsert{LedgerID: lg.ID, JobID: job.ID, AttemptID: att.ID, Kind: model.LedgerSettle, OperationID: "late",
-			DMetered: *res.Cost, Usage: res.Usage, PriceTable: job.PriceTable}); err != nil {
-			return err
-		}
 	}
 	usage, _ := json.Marshal(res.Usage)
 	if _, err := c.ExecContext(ctx, "UPDATE extraction_attempts SET late_result_sha=?,usage_json=?,disposition=? WHERE id=?", rd, string(usage), string(model.ReasonLateUnselected), att.ID); err != nil {

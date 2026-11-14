@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"aluna/minerva/model"
+	"aluna/minerva/money"
 )
 
 // ReadJobQueue reads only job/work/attempt/ledger metadata in one authorized snapshot.
@@ -27,7 +28,7 @@ func (s *ReadStore) ReadJobQueue(ctx context.Context, auth model.Auth, jobID str
  WHERE t.job_id=?`, jobID).Scan(&out.WorkWindows, &out.EligibleWindows); err != nil {
 			return err
 		}
-		out.Ledger, err = sumTotals(ctx, tx, job.LedgerID)
+		out.Ledger, err = money.Totals(ctx, tx, job.LedgerID)
 		return err
 	})
 	if err != nil {

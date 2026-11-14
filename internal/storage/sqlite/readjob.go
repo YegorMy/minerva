@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"aluna/minerva/model"
+	"aluna/minerva/money"
 	"aluna/minerva/report"
 	"aluna/minerva/runner"
 	"aluna/minerva/storage"
@@ -157,7 +158,7 @@ func (s *ReadStore) ReadJobSnapshot(ctx context.Context, auth model.Auth, jobID 
 			}
 		}
 		sort.Slice(snap.Sources, func(i, j int) bool { return snap.Sources[i].ConversationID < snap.Sources[j].ConversationID })
-		if snap.Ledger, err = sumTotals(ctx, tx, job.LedgerID); err != nil {
+		if snap.Ledger, err = money.Totals(ctx, tx, job.LedgerID); err != nil {
 			return err
 		}
 		return nil

@@ -9,6 +9,7 @@ import (
 
 	"aluna/minerva/internal/app"
 	"aluna/minerva/model"
+	"aluna/minerva/money"
 	"aluna/minerva/storage"
 )
 
@@ -45,29 +46,14 @@ func (s *Store) CreateJob(ctx context.Context, auth model.Auth, spec model.JobSp
 	budget, _ := json.Marshal(spec.Budget)
 	rec := model.JobRecord{ID: app.NewID("xjob"), JobSpec: spec, State: "created", CreatedAt: time.Now().UTC()}
 	err := s.txn(ctx, "create_job", func(c querier) error {
-		lg, err := loadLedger(ctx, c, spec.LedgerID)
-		switch {
-		case errors.Is(err, model.ErrNotFound):
-			b := spec.Budget
-			if _, err := c.ExecContext(ctx, `INSERT INTO extraction_ledgers(ledger_id,principal,space_id,mode,max_calls,max_metered_pico,max_unknown_attempts,max_calls_per_work,price_table_id)
- VALUES(?,?,?,?,?,?,?,?,?)`, spec.LedgerID, spec.Principal, spec.SpaceID, b.Mode, capArg(b.MaxCalls), capArg(b.MaxMeteredPico), capArg(b.MaxUnknownAttempts), b.MaxCallsPerWork, spec.PriceTableID); err != nil {
-				return err
-			}
-		case err != nil:
+		if err := money.EnsureBudget(ctx, c, money.Budget{ID: spec.LedgerID, Principal: spec.Principal, Space: spec.SpaceID, Mode: spec.Budget.Mode, Limits: spec.Budget, PriceTable: spec.PriceTableID}); err != nil {
 			return err
-		default:
-			if lg.Principal != spec.Principal || lg.Space != spec.SpaceID {
-				return model.ErrDenied
-			}
-			if !lg.Limits.Equal(spec.Budget) || lg.PriceTable != spec.PriceTableID {
-				return reasoned(model.ErrConflict, model.ReasonLedgerPolicyMismatch)
-			}
 		}
 		apply := 0
 		if spec.ApplyEnabled {
 			apply = 1
 		}
-		_, err = c.ExecContext(ctx, `INSERT INTO extraction_jobs(id,space_id,principal,config_id,config_json,scope_json,ledger_id,price_table_id,budget_json,apply_enabled,state,created_at)
+		_, err := c.ExecContext(ctx, `INSERT INTO extraction_jobs(id,space_id,principal,config_id,config_json,scope_json,ledger_id,price_table_id,budget_json,apply_enabled,state,created_at)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, rec.ID, spec.SpaceID, spec.Principal, spec.ConfigID, string(cfg), string(scopeJSON), spec.LedgerID, spec.PriceTableID, string(budget), apply, rec.State, ts(rec.CreatedAt))
 		return err
 	})
@@ -285,11 +271,11 @@ func (s *Store) admitAndClaim(ctx context.Context, auth model.Auth, jobID string
 		if err := refuseLiveAccepted(ctx, c, work, ep, job.ID); err != nil {
 			return err
 		}
-		lg, err := loadLedger(ctx, c, job.LedgerID)
+		lg, err := money.LoadBudget(ctx, c, job.LedgerID)
 		if err != nil {
 			return reasoned(model.ErrConflict, model.ReasonBudgetUnknown)
 		}
-		totals, err := sumTotals(ctx, c, lg.ID)
+		totals, err := money.Totals(ctx, c, lg.ID)
 		if err != nil {
 			return err
 		}
@@ -297,10 +283,7 @@ func (s *Store) admitAndClaim(ctx context.Context, auth model.Auth, jobID string
 		if err := c.QueryRowContext(ctx, "SELECT count(*) FROM extraction_attempts WHERE work_key=?", req.WorkKey).Scan(&callsOnWork); err != nil {
 			return err
 		}
-		if lg.Mode == model.BudgetMetered && req.ReservePicoUSD == 0 {
-			return reasoned(model.ErrConflict, model.ReasonBudgetUnknown) // an unpriced reserve is not a free call
-		}
-		if r := lg.Limits.Admit(totals, callsOnWork, job.PriceTable != "", req.ReservePicoUSD); r != "" {
+		if r := lg.Admit(totals, callsOnWork, job.PriceTable != "", req.ReservePicoUSD); r != "" {
 			return reasoned(model.ErrConflict, r)
 		}
 		seq := ep.ClaimSeq + 1
@@ -309,11 +292,7 @@ func (s *Store) admitAndClaim(ctx context.Context, auth model.Auth, jobID string
  VALUES(?,?,?,?,?,?,'intent',?,?,?,?)`, req.AttemptID, job.ID, req.WorkKey, req.Epoch, n, req.Fingerprint, seq, req.ReservePicoUSD, guardSHA, ts(now)); err != nil {
 			return err
 		}
-		reserve := ledgerInsert{LedgerID: lg.ID, JobID: job.ID, AttemptID: req.AttemptID, Kind: model.LedgerReserve, DOpen: req.ReservePicoUSD, PriceTable: job.PriceTable}
-		if lg.Mode == model.BudgetSubscription {
-			reserve.DCalls = 1
-		}
-		if _, err := insertLedger(ctx, c, reserve); err != nil {
+		if err := money.Reserve(ctx, c, lg, money.Attempt{ID: req.AttemptID, JobID: job.ID, PriceTable: job.PriceTable, ReservePico: req.ReservePicoUSD}); err != nil {
 			return err
 		}
 		gsha, gjson := ep.GuardSHA, ep.GuardJSON
