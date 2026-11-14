@@ -538,16 +538,7 @@ func TestB2_NilLiveDependencies(t *testing.T) {
 	if r.Disposition != DispRefused { // panicStore would have panicked on any store call
 		t.Fatalf("%+v", r)
 	}
-	// Explicit retry is refused the same way, also with every live dependency present
-	e := newEnv(t, false)
-	tm := e.tmpl
-	x2, _ := New(pa, panicStore{}, e.gen, e.ps, nil, Config{Owner: "w", Explicit: RetryExplicit, Template: &tm})
-	if _, err := x2.RunWindow(context.Background(), "job", model.WorkEpoch{WorkKey: strings.Repeat("a", 64), Epoch: 1}); !errors.Is(err, model.ErrInvalid) || model.ReasonOf(err) != model.ReasonUnsupportedMode {
-		t.Fatalf("explicit retry: %v", err)
-	}
-	if e.gen.count() != 0 {
-		t.Fatal("called")
-	}
+
 }
 
 func TestB2_E16_StoreInterfaceIsNarrow(t *testing.T) {

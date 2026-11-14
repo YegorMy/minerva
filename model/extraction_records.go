@@ -138,7 +138,7 @@ type AttemptRecord struct {
 	Usage       runner.Usage
 }
 
-// Claim is the result of AdmitAndClaim.
+// Claim is the result of AdmitAndClaimFenced.
 type Claim struct {
 	Attempt AttemptRecord
 	Token   ClaimToken

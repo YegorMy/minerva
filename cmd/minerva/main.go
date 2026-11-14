@@ -50,7 +50,6 @@ type commandOptions struct {
 	// extract run|status|resume
 	jobID, scopeFile, ledger, priceTable, maxCalls, maxUSD, reportPath string
 	concurrency                                                        int
-	retry, retryStale, enableReplacement                               bool
 	batchDir                                                           string
 	batchRequests, batchBytes                                          int
 	batchTokens                                                        int64

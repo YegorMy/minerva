@@ -134,7 +134,7 @@ func TestCaptureSetsMigrationPreservesCapturesAndUnknownMoney(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claim, err := f.s.AdmitAndClaim(f.ctx, pa, rec.ID, model.AdmitRequest{WorkEpoch: cp.WorkEpoch, Guard: cp.Guard, AttemptID: "set-migration-unknown", Fingerprint: "synthetic", ReservePicoUSD: 40})
+	claim, err := f.s.AdmitAndClaimFenced(f.ctx, pa, processingFence(t, f.s, rec.ID), model.AdmitRequest{WorkEpoch: cp.WorkEpoch, Guard: cp.Guard, AttemptID: "set-migration-unknown", Fingerprint: "synthetic", ReservePicoUSD: 40})
 	if err != nil {
 		t.Fatal(err)
 	}

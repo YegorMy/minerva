@@ -66,7 +66,7 @@ func TestE06MigrationOnPopulatedV6(t *testing.T) {
 	rec := f.newJob(pa, "ledger-old", cfg)
 	cr := f.cutWindows(pa, "a", "sc", segBytes)
 	we := f.newWork(pa, rec, "sc", cr.Windows[0])
-	if _, err := f.s.AdmitAndClaim(f.ctx, pa, rec.ID, model.AdmitRequest{WorkEpoch: we, AttemptID: "att-old", Fingerprint: "fp-1", Guard: guardFor(rec, we, "a/n1")}); err != nil {
+	if _, err := f.s.AdmitAndClaimFenced(f.ctx, pa, processingFence(t, f.s, rec.ID), model.AdmitRequest{WorkEpoch: we, AttemptID: "att-old", Fingerprint: "fp-1", Guard: guardFor(rec, we, "a/n1")}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.s.RecordObserved(f.ctx, pa, cr.Obs.Manifest, 100); err != nil {

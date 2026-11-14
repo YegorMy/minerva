@@ -15,8 +15,7 @@ import (
 )
 
 // Store is the narrow view of storage the Executor really calls. It deliberately has no
-// ReconcileLedger, no apply or install method and no legacy unfenced AdmitAndClaim /
-// ReclaimAccepted / AcquireLease.
+// ReconcileLedger, no apply or install method and no unfenced admission, reclaim or lease API.
 type Store interface {
 	LoadJob(ctx context.Context, auth model.Auth, jobID string) (model.JobRecord, error)
 	AcquireProcessingLease(ctx context.Context, auth model.Auth, jobID, owner string, ttl time.Duration) (model.ProcessingFence, error)
@@ -76,15 +75,6 @@ type CleanupConfig struct {
 	Backoff     time.Duration // pause between attempts, default 50ms
 }
 
-// RetryFlag is the explicit paid-retry request; only RetryNone is supported in b.
-type RetryFlag int
-
-const (
-	RetryNone RetryFlag = iota
-	RetryExplicit
-	RetryStale
-)
-
 // RequestTemplate is the immutable pinned part of a request: Input, TaskID and AttemptID are
 // built by the Executor. Schema is copied in New.
 type RequestTemplate struct {
@@ -99,7 +89,6 @@ type Config struct {
 	LeaseTTL  time.Duration // default 60s
 	Heartbeat time.Duration // default LeaseTTL/3
 	Cleanup   CleanupConfig
-	Explicit  RetryFlag
 	// CallTimeout bounds the single Generator.Run call of a fresh window (default 600s; 0 uses
 	// the default). It is derived from the run context and applies to nothing else.
 	CallTimeout time.Duration

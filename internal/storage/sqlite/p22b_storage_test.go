@@ -168,7 +168,7 @@ func (j *pjob) admitted(i int) *pwin {
 	}
 	j.seq++
 	w.attempt = fmt.Sprintf("%s-att-%d-%d", j.rec.ID, i, j.seq)
-	w.claim, err = j.f.s.AdmitAndClaim(j.f.ctx, pa, j.rec.ID, model.AdmitRequest{WorkEpoch: w.we, AttemptID: w.attempt, Fingerprint: "fp-1", Guard: w.ref.Guard})
+	w.claim, err = j.f.s.AdmitAndClaimFenced(j.f.ctx, pa, j.fence, model.AdmitRequest{WorkEpoch: w.we, AttemptID: w.attempt, Fingerprint: "fp-1", Guard: w.ref.Guard})
 	if err != nil {
 		j.f.t.Fatalf("AdmitAndClaim %d: %v", i, err)
 	}
@@ -418,19 +418,19 @@ func TestP22b_B1_FenceLeaseTermLifecycle(t *testing.T) {
 	if err != nil || fa3.LeaseTerm != fa2.LeaseTerm+1 {
 		t.Fatalf("term after renew+expiry: %+v after %+v: %v", fa3, fa2, err)
 	}
-	// the legacy AcquireLease honours the same rules: held lease refuses, takeover after expiry bumps the term
+	// the fenced acquisition honours the same rules: held lease refuses, takeover after expiry bumps the term
 	f.expire(id)
-	if err := f.s.AcquireLease(f.ctx, pa, id, "A", h); err != nil {
-		t.Fatalf("legacy takeover: %v", err)
+	if _, err := f.s.AcquireProcessingLease(f.ctx, pa, id, "A", h); err != nil {
+		t.Fatalf("subsequent takeover: %v", err)
 	}
 	if _, err := f.s.AcquireProcessingLease(f.ctx, pa, id, "A", h); !errors.Is(err, model.ErrConflict) {
-		t.Fatalf("lease held through the legacy API: %v", err)
+		t.Fatalf("lease held through the fenced API: %v", err)
 	}
-	wantLeaseLost(t, f.s.RenewLease(f.ctx, pa, fa3, h), "fence of a term replaced by the legacy takeover")
+	wantLeaseLost(t, f.s.RenewLease(f.ctx, pa, fa3, h), "fence of a term replaced by the subsequent takeover")
 	f.expire(id)
 	fa4, err := f.s.AcquireProcessingLease(f.ctx, pa, id, "A", h)
 	if err != nil || fa4.LeaseTerm != fa3.LeaseTerm+2 {
-		t.Fatalf("legacy takeover must also bump the term: %+v after %+v: %v", fa4, fa3, err)
+		t.Fatalf("subsequent takeover must also bump the term: %+v after %+v: %v", fa4, fa3, err)
 	}
 }
 
@@ -506,7 +506,7 @@ func TestP22b_B1_SameJobTakeoverBlocksStalePublication(t *testing.T) {
 		t.Fatalf("B RecordMapping: %v", err)
 	}
 	f.wantClass(sel.we, model.OutcomeMapped)
-	if _, err := h2.ReclaimAccepted(f.ctx, pa, j.rec.ID, acc.we); err != nil {
+	if _, err := h2.ReclaimAcceptedFenced(f.ctx, pa, processingFence(t, h2, j.rec.ID), acc.we); err != nil {
 		t.Fatalf("ReclaimAccepted: %v", err)
 	}
 	if err := h2.RejectAccepted(f.ctx, pa, acc.invalid(model.ReasonItemDuplicateID), fb); err != nil {

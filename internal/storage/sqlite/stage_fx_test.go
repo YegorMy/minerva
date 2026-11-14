@@ -329,8 +329,8 @@ func (f *sfx) newJob(a model.Auth, ledger string, cfg model.ExtractionConfig) mo
 	if err != nil {
 		f.t.Fatalf("CreateJob: %v", err)
 	}
-	if err := f.s.AcquireLease(f.ctx, a, rec.ID, "owner-"+rec.ID, time.Hour); err != nil {
-		f.t.Fatalf("AcquireLease: %v", err)
+	if _, err := f.s.AcquireProcessingLease(f.ctx, a, rec.ID, "owner-"+rec.ID, time.Hour); err != nil {
+		f.t.Fatalf("AcquireProcessingLease: %v", err)
 	}
 	return rec
 }

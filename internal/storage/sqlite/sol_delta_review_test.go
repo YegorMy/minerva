@@ -26,7 +26,7 @@ func TestSolDeltaR3SameJobAcceptedNeedsRelease(t *testing.T) {
 			h := j.handle()
 			if takeover {
 				j.expire(r.ID)
-				if err := h.AcquireLease(j.ctx, pa, r.ID, "replacement", time.Hour); err != nil {
+				if _, err := h.AcquireProcessingLease(j.ctx, pa, r.ID, "replacement", time.Hour); err != nil {
 					t.Fatal(err)
 				}
 			}
