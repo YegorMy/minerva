@@ -3,6 +3,8 @@ package answerexec
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 
@@ -128,21 +130,21 @@ func profileSHA(p runner.Profile) (string, error) {
 
 // writeOrCheckRun creates RUN and PLAN on first use, else requires both to equal want.
 func writeOrCheckRun(dir string, want RunFile, planBytes []byte) error {
-	if _, err := lstat(dir, RunName); err != nil {
+	if _, err := os.Lstat(filepath.Join(dir, RunName)); err != nil {
 		if !errors.Is(err, errNotExist) {
 			return err
 		}
-		if _, jerr := lstat(dir, JournalName); jerr == nil {
+		if _, jerr := os.Lstat(filepath.Join(dir, JournalName)); jerr == nil {
 			return fmt.Errorf("%w: run directory has a journal but no descriptor", artifact.ErrFormat)
 		}
 		b, err := artifact.Marshal(want)
 		if err != nil {
 			return err
 		}
-		if err := artifact.WriteFileSync(join(dir, PlanName), planBytes); err != nil {
+		if err := artifact.WriteFileSync(filepath.Join(dir, PlanName), planBytes); err != nil {
 			return err
 		}
-		return artifact.WriteFileSync(join(dir, RunName), b)
+		return artifact.WriteFileSync(filepath.Join(dir, RunName), b)
 	}
 	have, err := readRun(dir, defaultLimits)
 	if err != nil {

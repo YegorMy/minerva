@@ -14,10 +14,6 @@ import (
 
 var errNotExist = os.ErrNotExist
 
-func join(dir, name string) string { return filepath.Join(dir, name) }
-
-func lstat(dir, name string) (os.FileInfo, error) { return os.Lstat(join(dir, name)) }
-
 const (
 	typeStarted  = "attempt_started"
 	typeFinished = "attempt_finished"
@@ -118,7 +114,7 @@ func openJournal(dir string) (*journal, error) {
 	if err := os.MkdirAll(dir, artifact.DirMode); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(join(dir, JournalName), os.O_RDWR|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, artifact.FileMode)
+	f, err := os.OpenFile(filepath.Join(dir, JournalName), os.O_RDWR|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, artifact.FileMode)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +152,7 @@ func openJournal(dir string) (*journal, error) {
 }
 
 func appendDiag(dir string, row []byte) error {
-	df, err := os.OpenFile(join(dir, DiagName), os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, artifact.FileMode)
+	df, err := os.OpenFile(filepath.Join(dir, DiagName), os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, artifact.FileMode)
 	if err != nil {
 		return err
 	}
