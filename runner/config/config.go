@@ -4,12 +4,9 @@
 package config
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net"
 	"net/http"
@@ -20,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"aluna/minerva/internal/settingsio"
 	"aluna/minerva/runner"
 	"aluna/minerva/runner/anthropic"
 	"aluna/minerva/runner/cli/claude"
@@ -37,7 +35,7 @@ const (
 	ProviderCodexCLI         = "codex-cli"
 	ProviderOpenCodeCLI      = "opencode-cli"
 	// MaxFileBytes bounds a settings file.
-	MaxFileBytes = 64 << 10
+	MaxFileBytes = settingsio.MaxFileBytes
 )
 
 // ErrHosted is wrapped by New when settings target a remote service and Options.AllowHosted is false.
@@ -151,46 +149,11 @@ func invalid(format string, a ...any) error {
 }
 
 // Read loads a settings file of at most MaxFileBytes and parses it.
-func Read(path string) (Settings, error) {
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return Settings{}, invalid("must be a readable regular JSON file")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return Settings{}, invalid("cannot open file")
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, MaxFileBytes+1))
-	if err != nil {
-		return Settings{}, invalid("cannot read file")
-	}
-	return Parse(b)
-}
+func Read(path string) (Settings, error) { return settingsio.Read[Settings](path, invalid) }
 
 // Parse decodes exactly one JSON object, rejecting unknown fields, null, non-objects,
 // trailing values and input over MaxFileBytes, then validates it.
-func Parse(b []byte) (Settings, error) {
-	var s Settings
-	if len(b) > MaxFileBytes {
-		return s, invalid("exceeds 64 KiB")
-	}
-	if t := bytes.TrimSpace(b); len(t) == 0 || t[0] != '{' {
-		return s, invalid("must be one JSON object")
-	}
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&s); err != nil {
-		return Settings{}, invalid("invalid JSON object or unknown field")
-	}
-	if err := d.Decode(new(any)); err != io.EOF {
-		return Settings{}, invalid("unexpected trailing JSON")
-	}
-	if err := s.Validate(); err != nil {
-		return Settings{}, err
-	}
-	return s, nil
-}
+func Parse(b []byte) (Settings, error) { return settingsio.Parse[Settings](b, invalid) }
 
 func parseBaseURL(raw string) (*url.URL, bool) {
 	u, err := url.Parse(raw)
