@@ -80,7 +80,7 @@ func TestSharedPartKeepsContextRangesSeparate(t *testing.T) {
 
 func TestSharedPartRawScopeDeduplicatesCanonicalUnit(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "export")
-	probeExport(t, dir, []string{"c1", "c2"}, [][]fixtureEvent{{{"e1", "Shared text.", 0}}, {{"e1", "Shared text.", 0}}})
+	writeExport(t, dir, []string{"c1", "c2"}, [][]fixtureEvent{{{"e1", "Shared text.", 0}}, {{"e1", "Shared text.", 0}}})
 	s, err := OpenSnapshot(dir)
 	if err != nil {
 		t.Fatal(err)

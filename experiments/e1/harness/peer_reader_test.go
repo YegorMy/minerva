@@ -14,7 +14,7 @@ import (
 	"aluna/minerva/internal/retrieval"
 )
 
-func probeExport(t *testing.T, dir string, ids []string, groups [][]fixtureEvent) {
+func writeExport(t *testing.T, dir string, ids []string, groups [][]fixtureEvent) {
 	t.Helper()
 	b := artifact.ExportBuild{Suite: artifact.SuiteSynth, SnapshotID: "s1",
 		InputFormat: artifact.InputFormat{ID: "e1-opus-input-format/1", SHA256: "dbfdb6acd6560996495fb84e479ed88eb4121e681b64e8f99d4727ed4849a3c4"}}
@@ -43,7 +43,7 @@ func probeExport(t *testing.T, dir string, ids []string, groups [][]fixtureEvent
 // (the artifact package collapses identical tuples across contexts) makes the whole export unreadable.
 func TestPeerSharedPartAcrossContexts(t *testing.T) {
 	d := filepath.Join(t.TempDir(), "export")
-	probeExport(t, d, []string{"c1", "c2"}, [][]fixtureEvent{{{"e1", "Shared text.", 0}}, {{"e1", "Shared text.", 0}}})
+	writeExport(t, d, []string{"c1", "c2"}, [][]fixtureEvent{{{"e1", "Shared text.", 0}}, {{"e1", "Shared text.", 0}}})
 	if _, err := artifact.ReadExport(d); err != nil {
 		t.Fatalf("artifact accepts it: %v", err)
 	}
@@ -57,7 +57,7 @@ func TestPeerSharedPartAcrossContexts(t *testing.T) {
 func TestPeerContextAbsentFromCurrentIsEmptyMemory(t *testing.T) {
 	o := readerFixture(t)
 	d := filepath.Join(t.TempDir(), "export")
-	probeExport(t, d, []string{"c2"}, [][]fixtureEvent{{{"e3", "Different context.", 0}}})
+	writeExport(t, d, []string{"c2"}, [][]fixtureEvent{{{"e3", "Different context.", 0}}})
 	var err error
 	if o.Current, err = OpenSnapshot(d); err != nil {
 		t.Fatal(err)

@@ -18,7 +18,7 @@ func (a *solStopAfterBootstrap) Advance(s arm.State, o arm.Observation) (arm.Sta
 	return s, arm.Stop{Code: arm.OutcomeProtocolError}, nil
 }
 
-func TestSolChangedSpecCannotPoisonCommittedTask(t *testing.T) {
+func TestChangedSpecCannotPoisonCommittedTask(t *testing.T) {
 	s := spec(6, 1, 100, 1000, 100, true)
 	w := newWorld(baseScript(), -1, nil)
 	if got := run(t, w, s); got.Code != arm.OutcomeFinal {
@@ -35,7 +35,7 @@ func TestSolChangedSpecCannotPoisonCommittedTask(t *testing.T) {
 	}
 }
 
-func TestSolChangedSpecBeforeFirstCommit(t *testing.T) {
+func TestChangedSpecBeforeFirstCommit(t *testing.T) {
 	s := spec(2, 0, 100, 1000, 0, false)
 	w := newWorld(map[int][]arm.CallResult{0: {finalP()}}, -1, &armtest.Crasher{Point: "admission.after_admit"})
 	_, err := w.Executor("digest-original").Run(ctx, &armtest.ScriptedAgent{ArmSpec: s}, taskFor(s), input())
@@ -52,7 +52,7 @@ func TestSolChangedSpecBeforeFirstCommit(t *testing.T) {
 	}
 }
 
-func TestSolAttemptIDsSeparateTasks(t *testing.T) {
+func TestAttemptIDsSeparateTasks(t *testing.T) {
 	s1 := spec(2, 0, 100, 1000, 0, false)
 	s2 := s1
 	s1.ID, s2.ID = "c", "b/c"
@@ -76,20 +76,20 @@ func TestSolAttemptIDsSeparateTasks(t *testing.T) {
 	}
 }
 
-func solExecProfile(w *armtest.World, profile string) *arm.Exec {
+func execWithProfile(w *armtest.World, profile string) *arm.Exec {
 	return arm.NewExecutor(arm.ExecConfig{Journal: w.Journal, Admission: w.Adm, Model: w.Model, Tools: w.Tools,
 		ProfileID: profile, SpecDigest: "digest-1", ParseCitations: armtest.ParseCited})
 }
 
-func TestSolProfileDriftBeforeFirstModel(t *testing.T) {
+func TestProfileDriftBeforeFirstModel(t *testing.T) {
 	s := spec(6, 1, 100, 1000, 100, true)
 	w := newWorld(baseScript(), -1, &armtest.Crasher{Point: "tools.after_dispatch"})
-	_, err := solExecProfile(w, "profile-original").Run(ctx, &armtest.ScriptedAgent{ArmSpec: s}, taskFor(s), input())
+	_, err := execWithProfile(w, "profile-original").Run(ctx, &armtest.ScriptedAgent{ArmSpec: s}, taskFor(s), input())
 	if !errors.Is(err, armtest.ErrCrash) {
 		t.Fatalf("want crash, got %v", err)
 	}
 	before := len(w.Tools.Dispatched)
-	got, err := solExecProfile(w, "profile-changed").Run(ctx, &armtest.ScriptedAgent{ArmSpec: s}, taskFor(s), input())
+	got, err := execWithProfile(w, "profile-changed").Run(ctx, &armtest.ScriptedAgent{ArmSpec: s}, taskFor(s), input())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,14 +98,14 @@ func TestSolProfileDriftBeforeFirstModel(t *testing.T) {
 	}
 }
 
-func TestSolTerminalProfileDrift(t *testing.T) {
+func TestTerminalProfileDrift(t *testing.T) {
 	s := spec(6, 1, 100, 1000, 100, true)
 	w := newWorld(baseScript(), 0, nil)
-	before, err := solExecProfile(w, "profile-original").Run(ctx, &armtest.ScriptedAgent{ArmSpec: s}, taskFor(s), input())
+	before, err := execWithProfile(w, "profile-original").Run(ctx, &armtest.ScriptedAgent{ArmSpec: s}, taskFor(s), input())
 	if err != nil || before.Code != arm.OutcomeBudgetBlocked {
 		t.Fatalf("setup %s %v", before.Code, err)
 	}
-	got, err := solExecProfile(w, "profile-changed").Run(ctx, &armtest.ScriptedAgent{ArmSpec: s}, taskFor(s), input())
+	got, err := execWithProfile(w, "profile-changed").Run(ctx, &armtest.ScriptedAgent{ArmSpec: s}, taskFor(s), input())
 	if err != nil {
 		t.Fatal(err)
 	}

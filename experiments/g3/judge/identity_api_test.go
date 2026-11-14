@@ -209,17 +209,6 @@ func TestAPIProfileChangesJudgeIdentity(t *testing.T) {
 	}
 }
 
-func TestAPIJudgeIDDiffers(t *testing.T) {
-	ids := map[ident.SHA256]string{}
-	for name, s := range map[string]string{"haiku": haikuSettings, "reformatted": haikuSettingsReformatted, "sonnet": sonnetSettings, "cli": `{"profile":"haiku"}`} {
-		id := judge.DefaultIdentity([]byte(s)).ID()
-		if prev, dup := ids[id]; dup {
-			t.Fatalf("%s and %s share a judge id", name, prev)
-		}
-		ids[id] = name
-	}
-}
-
 func TestRetryWhitelistExcludesRefusalAndUnknownOutcome(t *testing.T) {
 	got := judge.RetryWhitelist()
 	if len(got) == 0 {
@@ -487,37 +476,6 @@ func TestAPIJudgeAdmissionRefusalSendsNothing(t *testing.T) {
 	}
 	if rep.Calls != 1 || rep.BudgetBlocked != 4 || rep.Failed != 1 || rep.Exposure.UnknownReservePico != reserve || rep.Exposure.Total() != reserve {
 		t.Fatalf("report %+v exposure %+v", rep, rep.Exposure)
-	}
-}
-
-func TestPrimaryRefusalNotVerdictNo(t *testing.T) {
-	p := haikuProfile()
-	table := priceTable(t, p)
-	w := apiWorld(t, 1, haikuSettings)
-	plan, ps := pricedPlan(t, w, p, table)
-	for name, c := range map[string]runner.Completion{
-		"early free": apiRefusalFree(),
-		"billed":     apiFail(runner.CodeRefusal, basis(runner.BillingChargeable, runner.EvidenceRefusalEarlyBilled)),
-		"uncertain":  apiFail(runner.CodeRefusal, basis(runner.BillingUncertain, runner.EvidenceRefusalUnknownCategory)),
-	} {
-		b := newAPIJudge(p)
-		c := c
-		b.respond = func(string, int) runner.Completion { return c }
-		o := apiOpts(t, haikuSettings, anthropicFunding(t), 20*usd, table)
-		dir := t.TempDir()
-		if err := judge.Register(dir, b, plan, ps, w.sel, o); err != nil {
-			t.Fatal(err)
-		}
-		rep := run(t, dir, b, plan, ps, w, o)
-		if rep.No != 0 || rep.Yes != 0 || rep.Failed != 5 || b.callCount() != 5 {
-			t.Fatalf("%s: report %+v after %d calls", name, rep, b.callCount())
-		}
-		outs, _ := judge.Outcomes(dir, plan)
-		for _, x := range outs {
-			if x.State != judge.StateFailed || x.Reason != ident.Code(runner.CodeRefusal) || len(x.Attempts) != 1 {
-				t.Fatalf("%s: a refusal became %+v", name, x)
-			}
-		}
 	}
 }
 

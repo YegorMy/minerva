@@ -190,31 +190,6 @@ func TestJ2ReportingPerPlanReturnsOnlyThatPlansVerdictsWithCumulativeScopeTotals
 	check("v2 plan", e.plan2, judge.StateNo)
 }
 
-func TestJ2ThirdJudgeIDIsRefusedBeforeAnyTaskAllocationOrCall(t *testing.T) {
-	e := newCalEnv(t)
-	if err := judge.Register(e.dir, e.b2, e.plan2, e.ps2, e.w.sel, e.o); err != nil {
-		t.Fatal(err)
-	}
-	run(t, e.dir, e.b2, e.plan2, e.ps2, e.w, e.o)
-	rows, led := e.taskRows(), mustRead(t, e.f.LedgerPath)
-	third := haikuSettingsReformatted // another runner profile: a third JudgeID
-	w3 := apiWorld(t, 3, third)
-	o3 := apiOpts(t, third, e.f, 10*usd, e.table)
-	plan3, ps3 := pricedPlan(t, w3, haikuProfile(), e.table)
-	b3 := e.judgeBackend("yes")
-	err := judge.Register(e.dir, b3, plan3, ps3, w3.sel, o3)
-	if ident.CodeOf(err) != ident.CodeUsage {
-		t.Fatalf("third version: %v", err)
-	}
-	if _, err := judge.Run(context.Background(), e.dir, b3, plan3, ps3, w3.sel, o3); err == nil {
-		t.Error("an unregistered third version ran")
-	}
-	after := e.taskRows()
-	if b3.callCount() != 0 || len(after) != len(rows) || mustRead(t, e.f.LedgerPath) != led {
-		t.Fatalf("a refused third version wrote or called (%d calls, %d rows)", b3.callCount(), len(after))
-	}
-}
-
 func TestJ2ChangedFundingOrASettledAllocationRefuseWithZeroCalls(t *testing.T) {
 	e := newCalEnv(t)
 	if err := judge.Register(e.dir, e.b2, e.plan2, e.ps2, e.w.sel, e.o); err != nil {

@@ -395,7 +395,7 @@ func TestG13ReportCarriesNoAnswerTextAndIsDeterministic(t *testing.T) {
 	}
 }
 
-func TestR1MissingStagesAreUnknownNotZeroAndMeasuredZeroIsKnown(t *testing.T) {
+func TestMissingStagesAreUnknownNotZeroAndMeasuredZeroIsKnown(t *testing.T) {
 	f := newFx(t, 3)
 	r := f.must(t)
 	for _, c := range r.Cells {

@@ -6,7 +6,7 @@ import (
 	"aluna/minerva/runner"
 )
 
-func TestSolDeltaOpenAICacheWriteTable(t *testing.T) {
+func TestOpenAICacheWriteTable(t *testing.T) {
 	// Same fields and rates as the current price table's gpt-6-luna entry.
 	raw := []byte(`{"schema":"e1-price-table/1","retrieved_at":"2026-11-08","currency":"USD","unit":"per_1M_tokens","models":{"openai/gpt-6-luna":{"tier":"standard","input":0.1,"cached_input":0.01,"cache_write":0.125,"output":0.5,"long_context":{"threshold_input_tokens":272000,"input":0.2,"cached_input":0.02,"cache_write":0.25,"output":0.75},"source_url":"https://developers.openai.com/api/docs/pricing","cache_write_source_url":"https://developers.openai.com/api/docs/guides/prompt-caching"}},"notes":[]}`)
 	pt, h, err := ReadPriceTable(raw)
@@ -33,7 +33,7 @@ func TestSolDeltaOpenAICacheWriteTable(t *testing.T) {
 	}
 }
 
-func TestSolDeltaUnknownOpenAICacheWrite(t *testing.T) {
+func TestUnknownOpenAICacheWrite(t *testing.T) {
 	pt, h := loadTable(t)
 	u := runner.Usage{InputTokens: i64(100), OutputTokens: i64(10), CacheReadTokens: i64(0)}
 	c := DeriveCost(pt, h, "openai/gpt-6-luna", u)
@@ -43,7 +43,7 @@ func TestSolDeltaUnknownOpenAICacheWrite(t *testing.T) {
 }
 
 // The exact reviewed table (sha 2be01ed1...) parses, including cache_write at both levels.
-func TestSolDeltaReviewedTableParsesAndIsPinned(t *testing.T) {
+func TestReviewedTableParsesAndIsPinned(t *testing.T) {
 	pt, h := loadTable(t)
 	if h != "2be01ed1143749c097d78985107d4881519beef22e27bf8dcbd3abe55e934ac5" {
 		t.Fatalf("testdata table is not the reviewed one: %s", h)

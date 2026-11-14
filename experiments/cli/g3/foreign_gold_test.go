@@ -15,7 +15,7 @@ import (
 	"testing"
 )
 
-func TestSolForeignGoldAndSupport(t *testing.T) {
+func TestForeignGoldAndSupport(t *testing.T) {
 	dir := t.TempDir()
 	emb, rr := embedServer(t), rerankServer(t)
 	embCfg, rrCfg := filepath.Join(dir, "emb.json"), filepath.Join(dir, "rr.json")

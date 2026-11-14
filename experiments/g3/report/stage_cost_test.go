@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestSolMissingFullStageCostCannotChooseWinner(t *testing.T) {
+func TestMissingFullStageCostCannotChooseWinner(t *testing.T) {
 	f := newFx(t, 3)
 	// Only Terra extraction is supplied; neither arm has index/retrieval measurements.
 	f.snap.Stage = []report.StageCost{{ID: "ext-terra", Stage: "extraction", Cells: []store.CellKey{cHybT}, KnownPico: 500, LatencyMS: i64(100), InputSHA: h("artifact")}}
@@ -15,7 +15,7 @@ func TestSolMissingFullStageCostCannotChooseWinner(t *testing.T) {
 		t.Fatalf("incomplete measurements treated as full known cost: selection=%+v luna=%+v", r.Selection, cellRow(t, r, cHybL))
 	}
 }
-func TestSolForeignCalibrationSampleCannotCalibrateReport(t *testing.T) {
+func TestForeignCalibrationSampleCannotCalibrateReport(t *testing.T) {
 	f := newFx(t, 3)
 	f.setJudge(cHybL, 0, "no")
 	f.jp.O2.SampleID = h("current sample")
@@ -25,7 +25,7 @@ func TestSolForeignCalibrationSampleCannotCalibrateReport(t *testing.T) {
 		t.Fatalf("foreign sample passed gate: %+v", r.Selection)
 	}
 }
-func TestSolStageCostValidation(t *testing.T) {
+func TestStageCostValidation(t *testing.T) {
 	for _, tc := range []string{"negative", "duplicate", "missing binding"} {
 		t.Run(tc, func(t *testing.T) {
 			f := newFx(t, 3)

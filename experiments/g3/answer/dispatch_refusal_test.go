@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func TestSolDeltaLockErrorRefusesDispatch(t *testing.T) {
+func TestLockErrorRefusesDispatch(t *testing.T) {
 	for _, tc := range []string{"missing ledger parent", "lock is directory"} {
 		t.Run(tc, func(t *testing.T) {
 			f := newFx(t, fxOpts{full: true, nq: 1})
@@ -45,7 +45,7 @@ func (deltaGold) Category(question.OpaqueID) (string, bool) { return "user_fact"
 func (deltaGold) SupportText(question.OpaqueID) ([]string, error) {
 	return []string{"synthetic support"}, nil
 }
-func TestSolDeltaSmokeCannotProduceCalJudgePlan(t *testing.T) {
+func TestSmokeCannotProduceCalJudgePlan(t *testing.T) {
 	f := newFx(t, fxOpts{})
 	p := f.seal(t)
 	if p.CheckSchedule() == nil {

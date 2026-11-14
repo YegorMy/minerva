@@ -8,7 +8,7 @@ import (
 	"aluna/minerva/runner"
 )
 
-func TestSolMixedFailuresKeepBackoffOrdinalAcrossResume(t *testing.T) {
+func TestMixedFailuresKeepBackoffOrdinalAcrossResume(t *testing.T) {
 	http429 := 429
 	ts := &artifact.TaskState{
 		Started: []artifact.AttemptStarted{{AttemptID: "a1"}, {AttemptID: "a2"}, {AttemptID: "a3"}},

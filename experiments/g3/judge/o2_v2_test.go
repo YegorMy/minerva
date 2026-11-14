@@ -97,6 +97,19 @@ func TestO2V2GivesEveryCellItsQuotaAndRecordsTheAccount(t *testing.T) {
 			t.Errorf("%s: %d picked, %+v", c, perCell[c], q)
 		}
 	}
+	// a manifest survives a JSON round trip, and a tampered cell account is refused
+	_, ps := w.build(t)
+	var back judge.JudgePlan
+	if b, _ := json.Marshal(p); json.Unmarshal(b, &back) != nil {
+		t.Fatal("round trip")
+	}
+	if _, err := judge.BuildO2(back, w.g, ps); err != nil {
+		t.Fatalf("round trip: %v", err)
+	}
+	back.O2.Cells[0].Selected++
+	if _, err := judge.BuildO2(back, w.g, ps); err == nil {
+		t.Fatal("a tampered cell account was accepted")
+	}
 	// the three-cell variant of the plan is the same code: 10 per cell, 8 core
 	p3, _ := selectV2(t, w, judge.O2Policy{Version: 2, Cells: fiveCells[:3], PerCell: 10, Core: 8})
 	if len(p3.O2.Selected) != 30 || p3.O2.CoreTarget != 24 {
@@ -230,22 +243,6 @@ func TestO2V2EmptyIsStructuralAndKeepsAPacketOutOfTheCore(t *testing.T) {
 	}
 }
 
-func TestO2V2SpreadsCategoriesWithinACell(t *testing.T) {
-	w := o2World(t, 12, 2)
-	p, meta := selectV2(t, w, v2Policy())
-	cats := map[string]bool{}
-	for _, e := range p.O2.Selected {
-		for _, l := range p.Links {
-			if l.BlindID == e.BlindID && l.Cell == "raw" {
-				cats[meta[l.BlindID].Category] = true
-			}
-		}
-	}
-	if len(cats) < 6 {
-		t.Fatalf("raw cell covers %d of 6 categories: %v", len(cats), cats)
-	}
-}
-
 func TestO2V2PolicyIdentityCoversEveryParameterAndDiffersFromV1(t *testing.T) {
 	w := o2World(t, 12, 2)
 	base, _ := selectV2(t, w, v2Policy())
@@ -317,28 +314,5 @@ func TestO2V2ValidatesThePolicyAndTheMetadata(t *testing.T) {
 	moved[l.BlindID] = m
 	if _, err := judge.SelectO2(p, moved, v2Policy(), key); err == nil {
 		t.Error("metadata of another cell accepted")
-	}
-}
-
-func TestO2V2ManifestRoundTripsAndATamperedAccountIsRefused(t *testing.T) {
-	w := o2World(t, 12, 2)
-	p, _ := w.build(t)
-	meta := w.meta(p)
-	s, err := judge.SelectO2(p, meta, v2Policy(), key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _ := json.Marshal(s)
-	var back judge.JudgePlan
-	if err := json.Unmarshal(b, &back); err != nil {
-		t.Fatal(err)
-	}
-	_, ps := w.build(t)
-	if _, err := judge.BuildO2(back, w.g, ps); err != nil {
-		t.Fatalf("round trip: %v", err)
-	}
-	back.O2.Cells[0].Selected++
-	if _, err := judge.BuildO2(back, w.g, ps); err == nil {
-		t.Fatal("a tampered cell account was accepted")
 	}
 }

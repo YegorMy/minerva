@@ -8,7 +8,7 @@ import (
 	"aluna/minerva/experiments/g3/judge"
 )
 
-func TestSolCStandaloneSyntheticCanBeReportedAndSettled(t *testing.T) {
+func TestStandaloneSyntheticCanBeReportedAndSettled(t *testing.T) {
 	dir := t.TempDir()
 	api := newFakeMessagesAPI(t)
 	cases, err := judge.SyntheticCases()

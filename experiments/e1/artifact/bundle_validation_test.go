@@ -12,7 +12,7 @@ import (
 
 // Regression tests for the Sol review of 423aec1 (RFC-012-e1-artifact-423aec1-review-sol).
 
-func TestReviewWireMustMatchCanonical(t *testing.T) {
+func TestWireMustMatchCanonical(t *testing.T) {
 	b := testBuild()
 	b.Contexts[0].Segments[0].WireInput = []byte(`{"conversation_id":"c1","context_id":"ctx1","events":[{"event_id":"e1#r1/0","role":"user","speaker":null,"time":null,"text":"NOT THE CANONICAL TEXT"}]}`)
 	if _, err := WriteExport(filepath.Join(t.TempDir(), "ex"), b); err == nil {
@@ -45,7 +45,7 @@ func TestReviewWireMustMatchCanonical(t *testing.T) {
 	}
 }
 
-func TestReviewWireMismatchDetectedOnRead(t *testing.T) {
+func TestWireMismatchDetectedOnRead(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ex")
 	m, err := WriteExport(dir, testBuild())
 	if err != nil {
@@ -72,7 +72,7 @@ func mustRead(t *testing.T, p string) string {
 	return string(b)
 }
 
-func TestReviewAliasesAreHashBound(t *testing.T) {
+func TestAliasesAreHashBound(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ex")
 	m, err := WriteExport(dir, testBuild())
 	if err != nil {
@@ -96,7 +96,7 @@ func TestReviewAliasesAreHashBound(t *testing.T) {
 	}
 }
 
-func TestReviewUTF8SliceBoundaries(t *testing.T) {
+func TestUTF8SliceBoundaries(t *testing.T) {
 	cb := []byte("ёж") // 4 bytes, rune boundaries at 0, 2, 4
 	h := SHA256Hex(cb)
 	for _, c := range []struct {
@@ -116,7 +116,7 @@ func TestReviewUTF8SliceBoundaries(t *testing.T) {
 	}
 }
 
-func TestReviewCanonicalMustBeUTF8(t *testing.T) {
+func TestCanonicalMustBeUTF8(t *testing.T) {
 	cb := []byte{0xff, 0xfe}
 	h := SHA256Hex(cb)
 	b := testBuild()
@@ -136,7 +136,7 @@ func okBundle(t *testing.T) (dir string, s AttemptStarted, f AttemptFinished) {
 	return dir, started(task, "a1"), f
 }
 
-func TestReviewBundleNeedsCompleteProvenance(t *testing.T) {
+func TestBundleNeedsCompleteProvenance(t *testing.T) {
 	dir, s, f := okBundle(t)
 	if _, err := LoadAttemptBundle(dir, withSchema(s), f); err != nil {
 		t.Fatal(err)
@@ -157,7 +157,7 @@ func withSchema(s AttemptStarted) AttemptStarted {
 	return s
 }
 
-func TestReviewBundleBoundToTask(t *testing.T) {
+func TestBundleBoundToTask(t *testing.T) {
 	dir, s, f := okBundle(t)
 	s.TaskID = sha("b") // the journal says this attempt belongs to a different task
 	if _, err := LoadAttemptBundle(dir, withSchema(s), f); err == nil {
@@ -198,7 +198,7 @@ func TestReviewBundleBoundToTask(t *testing.T) {
 	}
 }
 
-func TestReviewSpanDedupIgnoresDiagnosticHash(t *testing.T) {
+func TestSpanDedupIgnoresDiagnosticHash(t *testing.T) {
 	r := goodRecord()
 	c := r.Citations[0]
 	c.PartSHA256 = sha("a")
@@ -213,7 +213,7 @@ func TestReviewSpanDedupIgnoresDiagnosticHash(t *testing.T) {
 	}
 }
 
-func TestReviewInferenceFlagConsistent(t *testing.T) {
+func TestInferenceFlagConsistent(t *testing.T) {
 	r := goodRecord() // inferred, one event, flagged
 	r.Flags = []string{}
 	if r.Validate() == nil {
@@ -231,7 +231,7 @@ func TestReviewInferenceFlagConsistent(t *testing.T) {
 	}
 }
 
-func TestReviewUsageSemantics(t *testing.T) {
+func TestUsageSemantics(t *testing.T) {
 	pt, h := loadTable(t)
 	base := runner.Usage{AdapterAttempts: 1, InputTokens: i64(100), CacheReadTokens: i64(0), OutputTokens: i64(10)}
 	if c := DeriveCost(pt, h, "anthropic/claude-haiku-5-5", base); c.DerivedUSD != nil || c.UnknownReason == nil {
@@ -280,7 +280,7 @@ func TestReviewUsageSemantics(t *testing.T) {
 	}
 }
 
-func TestReviewBoundBreach(t *testing.T) {
+func TestBoundBreach(t *testing.T) {
 	l := OpenLedger(filepath.Join(t.TempDir(), "ledger.jsonl"))
 	ceil := MustMoney("1")
 	if err := l.Reserve(res("a", "w2", "0.1"), ceil); err != nil {
@@ -299,7 +299,7 @@ func TestReviewBoundBreach(t *testing.T) {
 	}
 }
 
-func TestReviewJournalLockBeforeRead(t *testing.T) {
+func TestJournalLockBeforeRead(t *testing.T) {
 	dir := t.TempDir()
 	task := sha("a")
 	j, _ := OpenJournal(dir)
@@ -326,7 +326,7 @@ func TestReviewJournalLockBeforeRead(t *testing.T) {
 	}
 }
 
-func TestReviewPrivateModesAndBoundedReads(t *testing.T) {
+func TestPrivateModesAndBoundedReads(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ex")
 	if _, err := WriteExport(dir, testBuild()); err != nil {
 		t.Fatal(err)
@@ -365,7 +365,7 @@ func TestReviewPrivateModesAndBoundedReads(t *testing.T) {
 	}
 }
 
-func TestReviewSymlinksRefusedInsideArtifacts(t *testing.T) {
+func TestSymlinksRefusedInsideArtifacts(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ex")
 	m, err := WriteExport(dir, testBuild())
 	if err != nil {

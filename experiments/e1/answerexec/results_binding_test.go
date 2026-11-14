@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func TestSolVerifiedResultsBindsJournalMetadata(t *testing.T) {
+func TestVerifiedResultsBindsJournalMetadata(t *testing.T) {
 	for _, field := range []string{"provider", "config_sha256", "request_sha256"} {
 		t.Run(field, func(t *testing.T) {
 			e := setup(t)
@@ -52,7 +52,7 @@ func TestSolVerifiedResultsBindsJournalMetadata(t *testing.T) {
 	}
 }
 
-func TestSolBackoffIsPartOfRunIdentity(t *testing.T) {
+func TestBackoffIsPartOfRunIdentity(t *testing.T) {
 	e := setup(t)
 	if _, err := e.run(&fakeBackend{fn: e.good()}); err != nil {
 		t.Fatal(err)

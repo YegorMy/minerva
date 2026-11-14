@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestSolHelpForms(t *testing.T) {
+func TestHelpForms(t *testing.T) {
 	for _, command := range []string{"", "export-json", "extract", "summary"} {
 		for _, flag := range []string{"--help", "-h"} {
 			args := []string{flag}

@@ -2,7 +2,7 @@ package segment
 
 import "testing"
 
-func TestSolVerifyRefusesNegativePartIndexWithoutPanic(t *testing.T) {
+func TestVerifyRefusesNegativePartIndexWithoutPanic(t *testing.T) {
 	parts := []Part{part("e1", 0, "user", "test")}
 	r := mustBuild(t, parts, 1000)
 	r.Segments[0].Events[0].PartPos = -1

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestSolR2DuplicateCellMustNotFlipWinner(t *testing.T) {
+func TestDuplicateCellMustNotFlipWinner(t *testing.T) {
 	f := newFx(t, 3)
 	f.snap.Stage = f.stages(100, 150, i64(0), i64(0))
 	good := f.must(t)
@@ -20,7 +20,7 @@ func TestSolR2DuplicateCellMustNotFlipWinner(t *testing.T) {
 	}
 }
 
-func TestSolR2StageLatencySumMustNotWrap(t *testing.T) {
+func TestStageLatencySumMustNotWrap(t *testing.T) {
 	f := newFx(t, 3)
 	f.snap.Stage = f.stages(0, 0, i64(math.MaxInt64), i64(0))
 	r, err := f.compare(t)

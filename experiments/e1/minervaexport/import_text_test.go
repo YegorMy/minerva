@@ -11,7 +11,7 @@ import (
 	"aluna/minerva/model"
 )
 
-func solImport(t *testing.T, value any) string {
+func importText(t *testing.T, value any) string {
 	t.Helper()
 	dir := t.TempDir()
 	in := filepath.Join(dir, "input")
@@ -37,9 +37,9 @@ func solImport(t *testing.T, value any) string {
 	return data
 }
 
-func TestSolTopLevelAudioTranscriptionRemainsVisible(t *testing.T) {
+func TestTopLevelAudioTranscriptionRemainsVisible(t *testing.T) {
 	c := conv("audio", "n1", []nd{{id: "n1", role: "assistant", content: map[string]any{"content_type": "audio_transcription", "text": "Existing transcript."}}})
-	rd, err := OpenReader(context.Background(), solImport(t, c))
+	rd, err := OpenReader(context.Background(), importText(t, c))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestSolTopLevelAudioTranscriptionRemainsVisible(t *testing.T) {
 	}
 }
 
-func TestSolExportedTextResolvesThroughCanonicalSpan(t *testing.T) {
+func TestExportedTextResolvesThroughCanonicalSpan(t *testing.T) {
 	rd, err := OpenReader(context.Background(), store(t))
 	if err != nil {
 		t.Fatal(err)
@@ -74,12 +74,12 @@ func TestSolExportedTextResolvesThroughCanonicalSpan(t *testing.T) {
 	}
 }
 
-func TestSolAvailableSpeakerIsPreserved(t *testing.T) {
+func TestAvailableSpeakerIsPreserved(t *testing.T) {
 	c := conv("speaker", "n1", []nd{{id: "n1", role: "user", content: text("A synthetic statement.")}})
 	node := c["mapping"].(map[string]any)["n1"].(map[string]any)
 	author := node["message"].(map[string]any)["author"].(map[string]any)
 	author["name"] = "synthetic-speaker"
-	rd, err := OpenReader(context.Background(), solImport(t, c))
+	rd, err := OpenReader(context.Background(), importText(t, c))
 	if err != nil {
 		t.Fatal(err)
 	}

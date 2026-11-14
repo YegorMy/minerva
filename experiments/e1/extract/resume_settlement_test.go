@@ -13,7 +13,7 @@ import (
 	"aluna/minerva/runner"
 )
 
-func TestSolResumeRepeatsNonRetryable400(t *testing.T) {
+func TestResumeRepeatsNonRetryable400(t *testing.T) {
 	e := setup(t, nil)
 	be := &fakeBackend{fn: func(int, string) runner.Completion { return httpFail(400, "invalid request") }}
 	o := e.opts(be)
@@ -33,7 +33,7 @@ type solRoundTrip func(*http.Request) (*http.Response, error)
 
 func (f solRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestSolPriceKeyMustMatchSelectedModel(t *testing.T) {
+func TestPriceKeyMustMatchSelectedModel(t *testing.T) {
 	e := setup(t, nil)
 	raw := strings.Replace(settingsJSON, `"model":"gpt-6-luna"`, `"model":"gpt-6.1-sol"`, 1)
 	if err := os.WriteFile(filepath.Join(e.dir, "settings.json"), []byte(raw), 0600); err != nil {
@@ -62,7 +62,7 @@ func TestSolPriceKeyMustMatchSelectedModel(t *testing.T) {
 	}
 }
 
-func TestSolResumeMustVerifyAcceptedBundle(t *testing.T) {
+func TestResumeMustVerifyAcceptedBundle(t *testing.T) {
 	e := setup(t, nil)
 	be := &fakeBackend{fn: smart}
 	o := e.opts(be)
@@ -84,7 +84,7 @@ func TestSolResumeMustVerifyAcceptedBundle(t *testing.T) {
 	}
 }
 
-func TestSolSettlementIOErrorMustBeFatal(t *testing.T) {
+func TestSettlementIOErrorMustBeFatal(t *testing.T) {
 	e := setup(t, nil)
 	var injectErr error
 	be := &fakeBackend{fn: func(n int, in string) runner.Completion {

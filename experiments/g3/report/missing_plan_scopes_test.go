@@ -10,7 +10,7 @@ import (
 	"aluna/minerva/experiments/g3/report"
 )
 
-func TestSolCMissingAnswerPlanDoesNotHideOtherScopes(t *testing.T) {
+func TestMissingAnswerPlanDoesNotHideOtherScopes(t *testing.T) {
 	dir := t.TempDir()
 	d, err := rundb.Open(dir)
 	if err != nil {
