@@ -4,9 +4,12 @@ package common
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -204,4 +207,16 @@ func Total(parts ...*int64) *int64 {
 		s.Add(p)
 	}
 	return s.Ptr()
+}
+
+var uintRE = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})$`)
+
+// UsageCount decodes a reported non-negative counter; invalid or missing stays unknown.
+func UsageCount(raw json.RawMessage) *int64 {
+	s := strings.TrimSpace(string(raw))
+	if !uintRE.MatchString(s) {
+		return nil
+	}
+	n, _ := strconv.ParseInt(s, 10, 64)
+	return &n
 }

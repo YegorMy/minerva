@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -492,5 +491,3 @@ func (s *Store) ListUnfinished(ctx context.Context, auth model.Auth, jobID strin
 	sort.Strings(out)
 	return out, err
 }
-
-var _ = sql.ErrNoRows

@@ -109,18 +109,8 @@ type event struct {
 }
 
 var (
-	uintRE = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})$`)
 	costRE = regexp.MustCompile(`^[0-9]{1,6}(\.[0-9]{1,12})?$`)
 )
-
-func count(raw json.RawMessage) *int64 {
-	s := strings.TrimSpace(string(raw))
-	if !uintRE.MatchString(s) {
-		return nil
-	}
-	n, _ := strconv.ParseInt(s, 10, 64)
-	return &n
-}
 
 // Generate implements runner.Backend.
 func (b *Backend) Generate(ctx context.Context, req runner.Request) runner.Completion {
@@ -194,11 +184,11 @@ func parse(res proc.Result) runner.Completion {
 				c, rs = ev.Part.Cost, ev.Part.Reason
 			}
 			reasons = append(reasons, rs)
-			in.Add(count(tk.Input))
-			out.Add(count(tk.Output))
-			reason.Add(count(tk.Reasoning))
-			cr.Add(count(tk.Cache.Read))
-			cw.Add(count(tk.Cache.Write))
+			in.Add(common.UsageCount(tk.Input))
+			out.Add(common.UsageCount(tk.Output))
+			reason.Add(common.UsageCount(tk.Reasoning))
+			cr.Add(common.UsageCount(tk.Cache.Read))
+			cw.Add(common.UsageCount(tk.Cache.Write))
 			if cs := c.String(); cs != "" {
 				if f, err := strconv.ParseFloat(cs, 64); err == nil && f >= 0 {
 					cost, sawCost = cost+f, true

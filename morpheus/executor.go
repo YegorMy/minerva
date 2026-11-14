@@ -900,7 +900,7 @@ func (e *Executor) buildWindow(ctx context.Context, jw jobWork, we model.WorkEpo
 	return model.WindowCapture{WorkEpoch: we, ConfigID: jw.job.ConfigID, Window: wins[idx], WindowSet: wins, Input: wires[idx],
 		Guard: model.JobGuard{SpaceID: m.SpaceID, Principal: e.auth.Principal, ConversationID: jw.work.ConversationID, WorkKey: we.WorkKey, Epoch: we.Epoch,
 			SourceDigest: m.SourceDigest, WindowSetDigest: setDigest, WindowKey: wins[idx].Key, ProbeSHA256: m.ProbeSHA256, ActiveLeaf: m.ActiveLeafEventID,
-			Sources: guardSources(wins[idx])}}, nil
+			Sources: model.GuardSources(wins[idx])}}, nil
 }
 
 // recuts counts segment cuts of a whole conversation (test hook).
@@ -977,23 +977,6 @@ func (e *Executor) cutOnce(ctx context.Context, cfg model.ExtractionConfig, m mo
 		scope.Put(cutKind, key, out)
 	}
 	return out, nil
-}
-
-// guardSources derives the guard sources of a window: one entry per event in order, the part
-// hashes indexed by part index ("" for parts of the event outside the window).
-func guardSources(w model.WindowRef) []model.GuardSource {
-	var out []model.GuardSource
-	for _, sl := range w.Slices {
-		if n := len(out); n == 0 || out[n-1].EventID != sl.EventID {
-			out = append(out, model.GuardSource{EventID: sl.EventID, Revision: sl.EventRevision})
-		}
-		g := &out[len(out)-1]
-		for len(g.PartSHA256) <= sl.PartIndex {
-			g.PartSHA256 = append(g.PartSHA256, "")
-		}
-		g.PartSHA256[sl.PartIndex] = sl.PartSHA256
-	}
-	return out
 }
 
 // ------------------------------------------------------------------ finalize

@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"aluna/minerva/runner"
@@ -126,28 +125,18 @@ type resultObj struct {
 }
 
 var (
-	uintRE = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})$`)
 	costRE = regexp.MustCompile(`^[0-9]{1,6}(\.[0-9]{1,12})?$`)
 )
-
-func count(raw json.RawMessage) *int64 {
-	s := strings.TrimSpace(string(raw))
-	if !uintRE.MatchString(s) {
-		return nil
-	}
-	n, _ := strconv.ParseInt(s, 10, 64)
-	return &n
-}
 
 // usageOf maps the Anthropic usage block. InputTokens counts all prompt tokens (fresh plus
 // cache read plus cache creation), so cache read and write tokens are subsets of InputTokens
 // and pricing code must never add them on top; it is nil when the base count is missing.
 func (r *resultObj) usageOf() runner.Usage {
 	u := runner.Usage{Cost: runner.Cost{Source: runner.CostUnknown}}
-	in, out := count(r.Usage.Input), count(r.Usage.Output)
-	cr, cc := count(r.Usage.CacheRead), count(r.Usage.CacheCreate)
+	in, out := common.UsageCount(r.Usage.Input), common.UsageCount(r.Usage.Output)
+	cr, cc := common.UsageCount(r.Usage.CacheRead), common.UsageCount(r.Usage.CacheCreate)
 	u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens = out, cr, cc
-	u.ReasoningTokens = count(r.Usage.Details.Thinking)
+	u.ReasoningTokens = common.UsageCount(r.Usage.Details.Thinking)
 	// The total prompt needs all three buckets; if any is unknown the total is unknown.
 	u.InputTokens = common.Total(in, cr, cc)
 	return u
@@ -259,7 +248,7 @@ func scan(stdout []byte) (*resultObj, verdict) {
 }
 
 func isZero(raw json.RawMessage) bool {
-	n := count(raw)
+	n := common.UsageCount(raw)
 	return n != nil && *n == 0
 }
 
@@ -267,7 +256,7 @@ func isZero(raw json.RawMessage) bool {
 // stop_reason "tool_use" is exactly the observed pinned form: Claude delivers the schema
 // answer through its internal structured-output tool (num_turns 2), with nothing else done.
 func (r *resultObj) cleanStructuredToolUse() bool {
-	turns := count(r.NumTurns)
+	turns := common.UsageCount(r.NumTurns)
 	t := bytes.TrimSpace(r.StructuredOutput)
 	return len(t) > 0 && t[0] == '{' && len(r.PermissionDenials) == 0 && r.Subtype == "success" &&
 		r.TerminalReason == "completed" && !r.IsError && turns != nil && *turns <= 2 &&
@@ -301,7 +290,7 @@ func parse(res proc.Result, native bool) runner.Completion {
 			actual = k
 		}
 	}
-	pos := func(raw json.RawMessage) bool { n := count(raw); return n != nil && *n > 0 }
+	pos := func(raw json.RawMessage) bool { n := common.UsageCount(raw); return n != nil && *n > 0 }
 	switch {
 	// Positive evidence of activity or a safety stop is rejected for every mode and stop_reason.
 	case pos(r.Usage.ServerTool.WebSearch) || pos(r.Usage.ServerTool.WebFetch) || pos(r.SubagentStats.Spawned):

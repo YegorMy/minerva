@@ -57,6 +57,7 @@ func TestHelpListsChatGPTProvider(t *testing.T) {
 }
 
 func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
+	r := newRig(t)
 	paths := [][]string{{}, {"inspect"}, {"import"}, {"import", "recover"}, {"search"}, {"open"}, {"memory"}, {"memory", "index"}, {"memory", "index", "build"}, {"memory", "write"}, {"memory", "history"}, {"memory", "recall"}, {"memory", "evidence"}, {"evidence", "open"}, {"index"}, {"index", "rebuild"}, {"evidence"}, {"evidence", "build"}, {"evidence", "search"}, {"runner"}, {"runner", "run"}, {"runner", "smoke"}, {"extract"}, {"extract", "run"}, {"extract", "status"}, {"extract", "queue"}, {"extract", "resume"}, {"extract", "batch"}, {"extract", "batch", "prepare"}, {"extract", "batch", "submit"}, {"extract", "batch", "poll"}, {"extract", "batch", "collect"}, {"delete"}, {"backup"}, {"restore"}, {"export"}, {"source"}, {"source", "project"}, {"source", "project", "verify"}, {"source", "scope"}}
 	for _, path := range paths {
 		for _, h := range []string{"--help", "-h"} {
@@ -65,7 +66,7 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 				args := append([]string{"--data", data}, path...)
 				args = append(args, h)
 				var out, stderr bytes.Buffer
-				if e := execute(args, &out, &stderr); e != nil {
+				if e := executeWith(args, &out, &stderr, r.deps); e != nil {
 					t.Fatal(e)
 				}
 				if out.Len() == 0 {
@@ -80,6 +81,14 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 				}
 				if !strings.Contains(out.String(), commandHelp[name].summary) {
 					t.Fatalf("wrong help page for %s: %s", name, out.String())
+				}
+				for _, token := range extractHelpWant[name] {
+					if !strings.Contains(out.String(), token) {
+						t.Errorf("%s help lacks %q", name, token)
+					}
+				}
+				if r.runCalls+r.statusCalls+r.genBuilt != 0 {
+					t.Fatal("help reached an extraction dependency")
 				}
 				if name == "inspect" || name == "import" {
 					if !strings.Contains(out.String(), "text_coverage") {

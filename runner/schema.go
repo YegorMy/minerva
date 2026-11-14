@@ -52,8 +52,6 @@ type node struct {
 	maxLength int
 }
 
-var ignoredKeywords = map[string]bool{"title": true, "description": true, "$schema": true, "$comment": true}
-
 func schemaErr(kind error, format string, a ...any) error {
 	return fmt.Errorf("runner: schema: "+format+": %w", append(a, kind)...)
 }

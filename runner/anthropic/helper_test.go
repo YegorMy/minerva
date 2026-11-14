@@ -132,8 +132,6 @@ func okFake(t *testing.T) *fake {
 	return newFake(t, replier(200, message("end_turn", usage(10, 5, 0, 0))))
 }
 
-func i64(n int64) *int64 { return &n }
-
 func eq(p *int64, want int64) bool { return p != nil && *p == want }
 
 func certainty(r runner.Result) runner.BillingCertainty {
