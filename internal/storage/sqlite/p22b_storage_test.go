@@ -288,7 +288,7 @@ func (f *pfx) workState(we model.WorkEpoch) (model.WorkState, model.ReasonCode) 
 
 func TestP22b_B1_Migration008(t *testing.T) {
 	f := newPFX(t)
-	if migrations.Version != 12 || len(migrations.Ordered) != 12 {
+	if migrations.Version != 13 || len(migrations.Ordered) != 13 {
 		t.Fatalf("version %d, %d migrations: 008 must be registered", migrations.Version, len(migrations.Ordered))
 	}
 	var v int

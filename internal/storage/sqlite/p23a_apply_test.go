@@ -1208,7 +1208,7 @@ func TestA09_PlanArtifactDependenciesAndDeletion(t *testing.T) {
 }
 
 func TestA09_Migration009(t *testing.T) {
-	if migrations.Version != 12 || len(migrations.Ordered) != 12 {
+	if migrations.Version != 13 || len(migrations.Ordered) != 13 {
 		t.Fatalf("version %d, %d migrations: 009 must be registered", migrations.Version, len(migrations.Ordered))
 	}
 	f := newPFX(t)
