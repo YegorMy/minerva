@@ -47,9 +47,9 @@ never cover the expected support. This correction precedes real-model runs.
 From the `minerva` module, use new output paths (parents must exist):
 
 ```sh
-go run ./cmd/minerva-eval --retrieval --profile B1 --suite testdata/eval/m0c/manifest.json --output /tmp/minerva-m0c-b1
-go run ./cmd/minerva-eval --retrieval --profile B3-bge --suite testdata/eval/m0c/manifest.json --embedding-config testdata/eval/m0c/bge.omlx.example.json --chunks /tmp/minerva-m0c-b1/indexes.json --output /tmp/minerva-m0c-bge
-go run ./cmd/minerva-eval --retrieval --profile B3-voyage --suite testdata/eval/m0c/manifest.json --embedding-config testdata/eval/m0c/voyage.example.json --chunks /tmp/minerva-m0c-b1/indexes.json --output /tmp/minerva-m0c-voyage
+go run ./cmd/minerva-lab eval --retrieval --profile B1 --suite testdata/eval/m0c/manifest.json --output /tmp/minerva-m0c-b1
+go run ./cmd/minerva-lab eval --retrieval --profile B3-bge --suite testdata/eval/m0c/manifest.json --embedding-config testdata/eval/m0c/bge.omlx.example.json --chunks /tmp/minerva-m0c-b1/indexes.json --output /tmp/minerva-m0c-bge
+go run ./cmd/minerva-lab eval --retrieval --profile B3-voyage --suite testdata/eval/m0c/manifest.json --embedding-config testdata/eval/m0c/voyage.example.json --chunks /tmp/minerva-m0c-b1/indexes.json --output /tmp/minerva-m0c-voyage
 ```
 
 The BGE example pins the lab's oMLX 0.7.2 FP16 checkpoint and loopback endpoint;
@@ -82,7 +82,7 @@ Shared retrieval accepts `--strategy hybrid-rrf-v1` (the default) or
 `--strategy dense-only-v1`. For example, from the module, with a new output path:
 
 ```sh
-go run ./cmd/minerva-eval --retrieval --profile B3-bge --strategy dense-only-v1 --suite testdata/eval/m0c/manifest.json --embedding-config testdata/eval/m0c/bge.omlx.example.json --chunks /tmp/minerva-m0c-b1/indexes.json --output /tmp/minerva-m0c-bge-dense
+go run ./cmd/minerva-lab eval --retrieval --profile B3-bge --strategy dense-only-v1 --suite testdata/eval/m0c/manifest.json --embedding-config testdata/eval/m0c/bge.omlx.example.json --chunks /tmp/minerva-m0c-b1/indexes.json --output /tmp/minerva-m0c-bge-dense
 ```
 
 The evaluator pins `hybrid-rrf-v1` when no strategy is supplied, for both lexical
@@ -114,7 +114,7 @@ or dotted IDs are split by the existing tokenizer, so matching all identifier
 tokens does not guarantee a compound's prefix, spelling or adjacency.
 
 ```sh
-go run ./cmd/minerva-eval --retrieval --profile B3-bge --strategy dense-identifier-priority-v1 --suite testdata/eval/m0c/manifest.json --embedding-config testdata/eval/m0c/bge.omlx.example.json --chunks /tmp/minerva-m0c-b1/indexes.json --output /tmp/minerva-m0c-bge-id-priority
+go run ./cmd/minerva-lab eval --retrieval --profile B3-bge --strategy dense-identifier-priority-v1 --suite testdata/eval/m0c/manifest.json --embedding-config testdata/eval/m0c/bge.omlx.example.json --chunks /tmp/minerva-m0c-b1/indexes.json --output /tmp/minerva-m0c-bge-id-priority
 ```
 
 Each case also records a dense-only reference against the same generation IDs
