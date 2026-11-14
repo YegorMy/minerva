@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"aluna/minerva"
-	lme "aluna/minerva/experiments/longmemeval"
+	"aluna/minerva/experiments/evalkit/framing"
 	"aluna/minerva/extractcfg"
 	"aluna/minerva/extraction"
 	"aluna/minerva/extraction/segment"
@@ -277,7 +277,7 @@ func TestOwnerPlanFramingNoneOmitsLMEFraming(t *testing.T) {
 	}
 	p := runPlan(t, append(args, "--framing", "none"))
 	got, err := os.ReadFile(filepath.Join(planDir, "instructions.txt"))
-	if err != nil || p.Framing != "none" || strings.Contains(string(got), lme.FramingText) || string(got) != "Extract synthetic facts.\n"+extraction.QuoteRules {
+	if err != nil || p.Framing != "none" || strings.Contains(string(got), framing.LME) || string(got) != "Extract synthetic facts.\n"+extraction.QuoteRules {
 		t.Fatalf("instructions %v framing %q %q", err, p.Framing, got)
 	}
 }
