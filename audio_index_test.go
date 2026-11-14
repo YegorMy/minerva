@@ -35,7 +35,7 @@ func TestAudioTranscriptsAreSearchableAndProjected(t *testing.T) {
 			t.Fatalf("%s: %v %+v", w, err, p)
 		}
 	}
-	m, err := s.PlanEvidenceIndex(ctx, owner, "sp", model.ProjectionProfile{})
+	m, err := s.InspectEvidenceChunks(ctx, owner, "sp", model.ProjectionProfile{})
 	if err != nil {
 		t.Fatal(err)
 	}

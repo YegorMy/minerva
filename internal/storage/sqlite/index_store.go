@@ -602,8 +602,24 @@ func (s *Store) ScanSources(ctx context.Context, auth model.Auth, space string, 
 // It returns the exact span text. Errors: ErrNotFound (missing or other space),
 // ErrDeleted, ErrConflict (stale revision), ErrInvalid (bad range).
 func validSupport(ctx context.Context, q querier, space string, sp model.SpanRef) (string, error) {
+	var c supportCache
+	return c.text(ctx, q, space, sp)
+}
+
+// supportCache retains at most one source body within one PutDocuments transaction.
+// It never caches authorization or survives the batch that loaded the source.
+type supportCache struct {
+	space, event string
+	revision     int64
+	parts        []model.Part
+}
+
+func (c *supportCache) text(ctx context.Context, q querier, space string, sp model.SpanRef) (string, error) {
 	if err := sp.ValidateShape(); err != nil {
 		return "", err
+	}
+	if c.space == space && c.event == sp.EventID && c.revision == sp.Revision {
+		return sp.Extract(c.parts)
 	}
 	ev, err := loadEvent(ctx, q, sp.EventID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && ev.space != space) {
@@ -622,6 +638,7 @@ func validSupport(ctx context.Context, q querier, space string, sp model.SpanRef
 	if err != nil {
 		return "", err
 	}
+	c.space, c.event, c.revision, c.parts = space, sp.EventID, sp.Revision, e.Parts
 	return sp.Extract(e.Parts)
 }
 
@@ -694,6 +711,7 @@ func (s *Store) PutDocuments(ctx context.Context, auth model.Auth, space, gen st
 			return fmt.Errorf("index document target differs from generation kind: %w", model.ErrInvalid)
 		}
 	}
+	var support supportCache
 	for _, d := range docs {
 		if beliefIndexKind(m.Kind) {
 			if err := s.putBeliefDocument(ctx, tx, auth, space, m, d); err != nil {
@@ -706,14 +724,14 @@ func (s *Store) PutDocuments(ctx context.Context, auth model.Auth, space, gen st
 				return err
 			}
 		}
-		if err := putDocument(ctx, tx, space, m, d); err != nil {
+		if err := putDocument(ctx, tx, space, m, d, &support); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-func putDocument(ctx context.Context, tx *sql.Tx, space string, m model.GenerationManifest, d model.IndexDocument) error {
+func putDocument(ctx context.Context, tx *sql.Tx, space string, m model.GenerationManifest, d model.IndexDocument, support *supportCache) error {
 	if d.ID == "" || d.ID != model.IndexDocumentID(d) {
 		return fmt.Errorf("document id missing or not content-addressed: %w", model.ErrInvalid)
 	}
@@ -724,7 +742,7 @@ func putDocument(ctx context.Context, tx *sql.Tx, space string, m model.Generati
 		return fmt.Errorf("document needs exactly one source span: %w", model.ErrInvalid)
 	}
 	sp := d.SourceSpans[0]
-	text, err := validSupport(ctx, tx, space, sp)
+	text, err := support.text(ctx, tx, space, sp)
 	if err != nil {
 		return err
 	}

@@ -114,7 +114,7 @@ type Service interface {
 	BuildBeliefIndex(ctx context.Context, auth model.Auth, req model.BuildRequest) (model.GenerationManifest, error)
 	ActiveEvidenceGeneration(ctx context.Context, auth model.Auth, space string, kind model.GenerationKind) (model.GenerationManifest, error)
 	ActiveBeliefGeneration(ctx context.Context, auth model.Auth, space string, kind model.GenerationKind) (model.GenerationManifest, error)
-	PlanEvidenceIndex(ctx context.Context, auth model.Auth, space string, projection model.ProjectionProfile) (model.ChunkManifest, error)
+	InspectEvidenceChunks(ctx context.Context, auth model.Auth, space string, projection model.ProjectionProfile) (model.ChunkManifest, error)
 	OpenSource(ctx context.Context, auth model.Auth, ref model.SourceRef) (model.Event, error)
 	MemoryWatermarks(ctx context.Context, auth model.Auth, space string) (memory, control int64, err error)
 }

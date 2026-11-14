@@ -140,7 +140,7 @@ func TestPlanEvidenceIndexPinsBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Validate(); err != nil || m.SHA256 == "" || len(m.Chunks) == 0 || m.SpaceID != "personal" {
+	if err := m.Validate(); err != nil || m.SHA256 == "" || m.Chunks == 0 || m.SpaceID != "personal" {
 		t.Fatalf("manifest: %v %+v", err, m)
 	}
 	r, err := s.SearchEvidence(ctx, auth, model.SearchEvidenceRequest{SpaceID: "personal", Query: "зимородок"})

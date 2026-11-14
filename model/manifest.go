@@ -7,8 +7,8 @@ import (
 // ChunkManifestSchema identifies the canonical encoding of ChunkManifest.
 const ChunkManifestSchema = "minerva.chunk-manifest/v1"
 
-// ChunkManifest pins the exact set of index chunks a build produced or must produce for one
-// space and projection at one corpus/control state. It never carries source text: chunks are
+// ChunkManifest is the legacy v1 inventory for scope inspection and archived digests.
+// New builds use ChunkManifestSummary.SHA256. It never carries source text: chunks are
 // identified by their content-addressed document ID, exact source spans and hashes.
 // Canonical chunk order is ascending DocumentID (byte-wise string comparison); the order of
 // Chunks participates in the hash, and Validate requires it.
@@ -87,23 +87,8 @@ func (m ChunkManifest) Validate() error {
 		return fmt.Errorf("chunk manifest: negative watermark: %w", ErrInvalid)
 	}
 	for i, c := range m.Chunks {
-		if len(c.SourceSpans) != 1 {
-			return fmt.Errorf("chunk %d: need exactly one source span: %w", i, ErrInvalid)
-		}
-		if err := c.SourceSpans[0].ValidateShape(); err != nil {
-			return fmt.Errorf("chunk %d: bad span: %w", i, err)
-		}
-		if !ValidSHA256Hex(c.SourceSHA256) || !ValidSHA256Hex(c.LexicalSHA256) {
-			return fmt.Errorf("chunk %d: bad hash: %w", i, ErrInvalid)
-		}
-		want := IndexDocumentID(IndexDocument{
-			SourceSpans:         c.SourceSpans,
-			ProjectionProfileID: m.Projection.ID,
-			LexicalSHA256:       c.LexicalSHA256,
-			SourceSHA256:        c.SourceSHA256,
-		})
-		if c.DocumentID != want {
-			return fmt.Errorf("chunk %d: document id mismatch: %w", i, ErrInvalid)
+		if err := c.Validate(m.Projection.ID); err != nil {
+			return fmt.Errorf("chunk %d: %w", i, err)
 		}
 		if i > 0 && m.Chunks[i-1].DocumentID >= c.DocumentID {
 			return fmt.Errorf("chunk %d: not sorted: %w", i, ErrInvalid)
@@ -111,6 +96,29 @@ func (m ChunkManifest) Validate() error {
 	}
 	if m.SHA256 != "" && m.SHA256 != ChunkManifestSHA256(m) {
 		return fmt.Errorf("chunk manifest: sha256 mismatch: %w", ErrInvalid)
+	}
+	return nil
+}
+
+// Validate checks a descriptor's span, hashes and document identity under projectionID.
+func (c ChunkDescriptor) Validate(projectionID string) error {
+	if len(c.SourceSpans) != 1 {
+		return fmt.Errorf("need exactly one source span: %w", ErrInvalid)
+	}
+	if err := c.SourceSpans[0].ValidateShape(); err != nil {
+		return fmt.Errorf("bad span: %w", err)
+	}
+	if !ValidSHA256Hex(c.SourceSHA256) || !ValidSHA256Hex(c.LexicalSHA256) {
+		return fmt.Errorf("bad hash: %w", ErrInvalid)
+	}
+	want := IndexDocumentID(IndexDocument{
+		SourceSpans:         c.SourceSpans,
+		ProjectionProfileID: projectionID,
+		LexicalSHA256:       c.LexicalSHA256,
+		SourceSHA256:        c.SourceSHA256,
+	})
+	if c.DocumentID != want {
+		return fmt.Errorf("document id mismatch: %w", ErrInvalid)
 	}
 	return nil
 }

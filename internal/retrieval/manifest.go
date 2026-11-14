@@ -46,10 +46,31 @@ func (c *manifestCollector) finish() (model.ChunkManifest, error) {
 	return c.manifest, c.manifest.Validate()
 }
 
-// Manifest plans the complete source chunk set without embedding or writing an
-// index. All pages and the final watermark check must agree on one source epoch.
-func (e *Engine) Manifest(ctx context.Context, auth model.Auth, space string, projection model.ProjectionProfile) (model.ChunkManifest, error) {
-	var empty model.ChunkManifest
+// Manifest plans a v2 stream digest without retaining chunk descriptors.
+func (e *Engine) Manifest(ctx context.Context, auth model.Auth, space string, projection model.ProjectionProfile) (model.ChunkManifestSummary, error) {
+	h := newManifestStream()
+	summary, err := e.scanManifest(ctx, auth, space, projection, h.add)
+	if err != nil {
+		return model.ChunkManifestSummary{}, err
+	}
+	return h.finish(summary)
+}
+
+// InspectChunks retains the bounded v1 inventory for scope inspection in the lab.
+func (e *Engine) InspectChunks(ctx context.Context, auth model.Auth, space string, projection model.ProjectionProfile) (model.ChunkManifest, error) {
+	c := newManifestCollector(space, projection, 0, 0)
+	summary, err := e.scanManifest(ctx, auth, space, projection, c.add)
+	if err != nil {
+		return model.ChunkManifest{}, err
+	}
+	c.manifest.Projection = summary.Projection
+	c.manifest.CorpusWatermark, c.manifest.ControlWatermark = summary.CorpusWatermark, summary.ControlWatermark
+	return c.finish()
+}
+
+// scanManifest shares the projector and epoch checks between planning and inspection.
+func (e *Engine) scanManifest(ctx context.Context, auth model.Auth, space string, projection model.ProjectionProfile, add func(model.IndexDocument) error) (model.ChunkManifestSummary, error) {
+	var empty model.ChunkManifestSummary
 	if err := ctx.Err(); err != nil {
 		return empty, err
 	}
@@ -70,7 +91,7 @@ func (e *Engine) Manifest(ctx context.Context, auth model.Auth, space string, pr
 	if err != nil {
 		return empty, err
 	}
-	collector := newManifestCollector(space, projector.profile, corpus, control)
+	summary := model.ChunkManifestSummary{Schema: model.ChunkManifestStreamSchema, SpaceID: space, Projection: projector.profile, CorpusWatermark: corpus, ControlWatermark: control}
 	cur := model.SourceCursor{}
 	for {
 		batch, err := e.store.ScanSources(ctx, auth, space, cur, model.ScanLimits{MaxItems: 32, MaxBytes: 4 << 20})
@@ -92,7 +113,7 @@ func (e *Engine) Manifest(ctx context.Context, auth model.Auth, space string, pr
 				return empty, err
 			}
 			for _, chunk := range chunks {
-				if err := collector.add(chunk.Document); err != nil {
+				if err := add(chunk.Document); err != nil {
 					return empty, err
 				}
 			}
@@ -112,5 +133,5 @@ func (e *Engine) Manifest(ctx context.Context, auth model.Auth, space string, pr
 	if afterCorpus != corpus || afterControl != control {
 		return empty, model.ErrConflict
 	}
-	return collector.finish()
+	return summary, nil
 }

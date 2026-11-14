@@ -307,6 +307,12 @@ must invoke these checks with `minerva` as the working directory.
 
 ## Belief index and Recall
 
+Evidence planning streams a `minerva.chunk-manifest/v2` digest and count, including
+for stores above 100,000 chunks. It does not retain a complete chunk list. Existing
+v1 build pins must be replanned; source/document/projection IDs are unchanged.
+SQLite uses automatic PASSIVE checkpoints and limits the retained WAL to 64 MiB
+after reset; a reader can still pin a larger active WAL.
+
 Canonical `Remember`/`Revise` writes do not automatically rebuild projections.
 The CLI builds the belief vector index through the same native API:
 

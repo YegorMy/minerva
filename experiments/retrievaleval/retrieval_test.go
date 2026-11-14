@@ -21,7 +21,7 @@ func TestSharedRetrievalPinsCompleteChunkSetAndKeepsFakeUnscored(t *testing.T) {
 	if baseline.Failed() {
 		t.Fatal(baseline.Markdown(), baseline.Cases)
 	}
-	if len(baseline.Indexes) != 1 || len(baseline.Indexes[0].Manifest.Chunks) != 48 || len(baseline.Indexes[0].Generations) != 1 || baseline.Indexes[0].BuildMS <= 0 {
+	if len(baseline.Indexes) != 1 || baseline.Indexes[0].Manifest.Chunks != 48 || len(baseline.Indexes[0].Generations) != 1 || baseline.Indexes[0].BuildMS <= 0 {
 		t.Fatalf("bad shared index: %+v", baseline.Indexes)
 	}
 	paired := RunRetrieval(context.Background(), s, RetrievalOptions{Profile: ProfileB3Contract, CodeRevision: "test", ExpectedManifests: baseline.Manifest.ChunkManifests})

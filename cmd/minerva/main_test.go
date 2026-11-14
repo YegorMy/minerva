@@ -87,6 +87,13 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 						t.Errorf("%s help lacks %q", name, token)
 					}
 				}
+				if name == "evidence build" {
+					for _, token := range []string{"v2", "100,000", "replanned", "schema, sha256, chunks"} {
+						if !strings.Contains(out.String(), token) {
+							t.Errorf("evidence build help lacks %q", token)
+						}
+					}
+				}
 				if r.runCalls+r.statusCalls+r.genBuilt != 0 {
 					t.Fatal("help reached an extraction dependency")
 				}
