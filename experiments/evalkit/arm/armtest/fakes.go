@@ -158,13 +158,11 @@ type FakeAdmission struct {
 	Max      int
 	Crash    *Crasher
 	Admitted map[string]bool
-	Settled  map[string]arm.SettleStatus
-	Held     []string
 }
 
 // NewFakeAdmission admits up to max distinct attempts (max < 0: unlimited).
 func NewFakeAdmission(max int) *FakeAdmission {
-	return &FakeAdmission{Max: max, Admitted: map[string]bool{}, Settled: map[string]arm.SettleStatus{}}
+	return &FakeAdmission{Max: max, Admitted: map[string]bool{}}
 }
 
 // Admit implements arm.Admission.
@@ -177,15 +175,6 @@ func (a *FakeAdmission) Admit(_ context.Context, att arm.AttemptRef, _ string, _
 		a.Admitted[id] = true
 	}
 	return a.Crash.Hit("admission.after_admit")
-}
-
-// Settle implements arm.Admission.
-func (a *FakeAdmission) Settle(_ context.Context, att arm.AttemptRef, s arm.SettleStatus) error {
-	a.Settled[att.ID()] = s
-	if s == arm.SettleUnknown {
-		a.Held = append(a.Held, att.ID())
-	}
-	return nil
 }
 
 // FakeModel is a scripted, attempt-id-idempotent arm.ModelCaller. Script is keyed by

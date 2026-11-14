@@ -26,7 +26,7 @@ const ChildKind = "arm-model-step"
 // opening a G3 run.db.
 type Config struct {
 	DB RunDB
-	// Scope is the rundb budget scope of the cell (one allocation per cell).
+	// Scope is the local rundb budget scope of the cell.
 	Scope   string
 	Backend runner.Backend
 	Timeout time.Duration
@@ -173,10 +173,6 @@ func (b *Bridge) Admit(_ context.Context, att arm.AttemptRef, requestSHA string,
 	b.mu.Unlock()
 	return b.hook("bridge.after_admit")
 }
-
-// Settle does nothing: attempt.RunTask's Finish already settled the attempt, and an
-// unknown one keeps its reserve.
-func (b *Bridge) Settle(context.Context, arm.AttemptRef, arm.SettleStatus) error { return nil }
 
 // admitted lets attempt.RunTask use the admission Admit already made.
 type admitted struct {

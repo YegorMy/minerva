@@ -1,8 +1,8 @@
 package money
 
-// Run ledger functions preserve the existing allocation-era SQLite row format.
-// They move ownership without changing a run's schema, identities or exported bytes;
-// the versioned cutover removes this format after the active A/B settlement.
+// Run ledger functions record money beside work in laboratory SQLite databases.
+// The run adapter keeps its existing combined delta column; native storage uses
+// separate metered/open/unknown deltas. Both use the same monetary effects.
 
 import (
 	"context"
@@ -107,7 +107,7 @@ func ReserveRun(ctx context.Context, c SQL, scope, attemptID string, billing Bil
 	return appendRunEntry(ctx, c, e)
 }
 
-// FinishRun retains the allocation-era cancellation and unknown-cost classification.
+// FinishRun retains the run protocol's cancellation and unknown-cost classification.
 // It shares the native result deltas, then encodes them in the existing combined column.
 func FinishRun(ctx context.Context, c SQL, scope string, billing Billing, att Attempt, res model.AttemptResult, now time.Time) error {
 	switch res.Status {

@@ -282,9 +282,6 @@ func (r *run) modelStep(d ModelRequest) (Observation, *Outcome, error) {
 		if res.Status == CallOK && !json.Valid(res.Payload) {
 			res.Status = CallSchemaInvalid
 		}
-		if err := r.cfg.Admission.Settle(r.ctx, att, settleOf(res.Status)); err != nil {
-			return nil, nil, err
-		}
 		switch res.Status {
 		case CallOK:
 			obs := ModelObservation{Payload: res.Payload}
@@ -309,16 +306,6 @@ func (r *run) modelStep(d ModelRequest) (Observation, *Outcome, error) {
 			return nil, nil, fmt.Errorf("arm: unknown call status %q", res.Status)
 		}
 	}
-}
-
-func settleOf(s CallStatus) SettleStatus {
-	switch s {
-	case CallOK:
-		return SettleCommitted
-	case CallUnknown:
-		return SettleUnknown
-	}
-	return SettleFailed
 }
 
 func (r *run) toolStep(d ToolRequest) (Observation, *Outcome, error) {
