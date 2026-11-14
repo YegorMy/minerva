@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"aluna/minerva/embed"
-	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/g3/retrieve"
 	"aluna/minerva/experiments/g3/store"
 	"aluna/minerva/model"

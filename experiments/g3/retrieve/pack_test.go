@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/g3/retrieve"
 	"aluna/minerva/model"
 )

@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"aluna/minerva/experiments/evalkit/ident"
+	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/experiments/g3/ident"
 	"aluna/minerva/experiments/g3/report"
-	"aluna/minerva/experiments/g3/rundb"
 )
 
 func TestSolM085CalEvalAnswerSharedLedger(t *testing.T) {

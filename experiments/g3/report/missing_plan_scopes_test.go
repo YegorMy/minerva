@@ -4,10 +4,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/evalkit/ident"
+	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/judge"
 	"aluna/minerva/experiments/g3/report"
-	"aluna/minerva/experiments/g3/rundb"
 )
 
 func TestSolCMissingAnswerPlanDoesNotHideOtherScopes(t *testing.T) {

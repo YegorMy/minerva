@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/runner"
 )
 

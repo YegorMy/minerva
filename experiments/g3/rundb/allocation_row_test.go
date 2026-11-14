@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"aluna/minerva/experiments/g3/rundb"
+	"aluna/minerva/experiments/evalkit/rundb"
 )
 
 func TestSolCAllocationRowMustMatchTheRecordedCapAndBinding(t *testing.T) {

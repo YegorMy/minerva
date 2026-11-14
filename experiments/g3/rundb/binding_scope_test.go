@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/experiments/g3/rundb"
+	"aluna/minerva/experiments/evalkit/rundb"
 )
 
 func TestSolCBindingMustMatchTheRunItFunds(t *testing.T) {

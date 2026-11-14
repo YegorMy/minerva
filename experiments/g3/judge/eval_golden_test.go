@@ -5,9 +5,9 @@ import (
 	"sort"
 	"testing"
 
-	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/evalkit/ident"
+	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/judge"
-	"aluna/minerva/experiments/g3/rundb"
 )
 
 // Golden pins taken on the unchanged code before the eval slice (reader union, O2 policy v2,

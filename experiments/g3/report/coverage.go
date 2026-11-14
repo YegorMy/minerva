@@ -3,8 +3,8 @@ package report
 import (
 	"sort"
 
+	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/experiments/g3/ident"
 	"aluna/minerva/experiments/g3/retrieve"
 	"aluna/minerva/experiments/g3/store"
 	"aluna/minerva/experiments/g3/suite"

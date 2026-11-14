@@ -15,8 +15,8 @@ import (
 const suitePkg = "aluna/minerva/experiments/g3/suite"
 
 func TestG02RetrievalSideNeverImportsGold(t *testing.T) {
-	for _, pkg := range []string{"question", "store", "retrieve", "ident"} {
-		out, err := exec.Command("go", "list", "-deps", "aluna/minerva/experiments/g3/"+pkg).CombinedOutput()
+	for _, pkg := range []string{"g3/question", "g3/store", "g3/retrieve", "evalkit/ident"} {
+		out, err := exec.Command("go", "list", "-deps", "aluna/minerva/experiments/"+pkg).CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", pkg, err, out)
 		}

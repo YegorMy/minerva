@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strconv"
 
-	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/evalkit/ident"
 )
 
 // Sealed arbiter accept (RFC-014 M093/M094). A candidate kept because the arbiter (role A)

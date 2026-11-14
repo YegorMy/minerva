@@ -6,8 +6,8 @@ import (
 	"sync"
 	"testing"
 
+	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/judge"
-	"aluna/minerva/experiments/g3/rundb"
 )
 
 func TestSolCSyntheticConcurrentVersionAdmission(t *testing.T) {

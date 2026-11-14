@@ -5,7 +5,7 @@ import (
 	"errors"
 	"io"
 
-	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/g3/suite"
 	"aluna/minerva/projection"
 )

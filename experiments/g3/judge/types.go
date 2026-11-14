@@ -5,7 +5,7 @@
 package judge
 
 import (
-	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/g3/question"
 	"aluna/minerva/experiments/g3/suite"
 )

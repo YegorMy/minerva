@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/experiments/g3/ident"
 	"aluna/minerva/experiments/g3/retrieve"
 	"aluna/minerva/model"
 	"aluna/minerva/runner"

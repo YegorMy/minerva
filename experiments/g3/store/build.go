@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"aluna/minerva"
-	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/model"
 )
 

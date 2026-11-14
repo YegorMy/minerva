@@ -3,10 +3,10 @@ package report_test
 import (
 	"testing"
 
-	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/evalkit/ident"
+	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/judge"
 	"aluna/minerva/experiments/g3/report"
-	"aluna/minerva/experiments/g3/rundb"
 )
 
 // A standalone synthetic run is recognised by exactly one known synthetic scope (the legacy one

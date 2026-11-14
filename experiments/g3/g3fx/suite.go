@@ -9,7 +9,7 @@ import (
 	"sort"
 	"testing"
 
-	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/evalkit/ident"
 )
 
 // Sentinels are planted in every private-only field so tests can prove they never reach a

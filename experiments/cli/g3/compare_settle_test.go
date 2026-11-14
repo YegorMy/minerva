@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/g3/g3fx"
-	"aluna/minerva/experiments/g3/ident"
 	"aluna/minerva/runner"
 )
 

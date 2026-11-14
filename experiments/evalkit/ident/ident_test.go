@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/evalkit/ident"
 )
 
 func TestReadBoundedRefusesEscapeSymlinkAndOversize(t *testing.T) {

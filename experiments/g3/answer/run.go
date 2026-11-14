@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"aluna/minerva/experiments/evalkit/attempt"
-	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/evalkit/ident"
+	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/retrieve"
-	"aluna/minerva/experiments/g3/rundb"
 	"aluna/minerva/pricetable"
 	"aluna/minerva/runner"
 )

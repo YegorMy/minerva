@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/g3/judge"
 	"aluna/minerva/model"
 	"aluna/minerva/pricetable"

@@ -3,7 +3,7 @@ package rundb_test
 import (
 	"testing"
 
-	"aluna/minerva/experiments/g3/rundb"
+	"aluna/minerva/experiments/evalkit/rundb"
 )
 
 // Slice 3: the read side the report needs. Known cost is reserve + settle delta; an unknown

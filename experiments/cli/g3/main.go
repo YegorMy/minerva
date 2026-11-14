@@ -19,7 +19,7 @@ import (
 	"aluna/minerva/embed/config"
 	"aluna/minerva/experiments/cli/clihelp"
 	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/g3/question"
 	"aluna/minerva/experiments/g3/retrieve"
 	"aluna/minerva/experiments/g3/store"

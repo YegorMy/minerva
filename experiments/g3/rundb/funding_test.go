@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/experiments/g3/ident"
-	"aluna/minerva/experiments/g3/rundb"
+	"aluna/minerva/experiments/evalkit/ident"
+	"aluna/minerva/experiments/evalkit/rundb"
 )
 
 // Slice C (RFC-014 anthropic backend, A11 + R6): the Anthropic ledger is a second funding

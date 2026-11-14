@@ -3,7 +3,7 @@ package rundb_test
 import (
 	"time"
 
-	"aluna/minerva/experiments/g3/rundb"
+	"aluna/minerva/experiments/evalkit/rundb"
 )
 
 // sealAt seals a legacy (G3) allocation into the ledger at path with the given total.

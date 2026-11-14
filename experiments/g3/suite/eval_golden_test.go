@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/g3/g3fx"
-	"aluna/minerva/experiments/g3/ident"
 )
 
 // Golden taken on the unchanged reader: the cal scope and pin of the default fixture. The eval

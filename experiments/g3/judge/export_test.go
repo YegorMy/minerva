@@ -6,8 +6,8 @@ import (
 	"sync"
 
 	"aluna/minerva/experiments/evalkit/attempt"
-	"aluna/minerva/experiments/g3/ident"
-	"aluna/minerva/experiments/g3/rundb"
+	"aluna/minerva/experiments/evalkit/ident"
+	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/runner"
 )
 

@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"aluna/minerva/experiments/g3/ident"
+	"aluna/minerva/experiments/evalkit/ident"
+	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/judge"
-	"aluna/minerva/experiments/g3/rundb"
 )
 
 // A standalone synthetic run is a run directory that holds the synthetic scope of a real judge

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/experiments/g3/ident"
 	"aluna/minerva/experiments/g3/question"
 	"aluna/minerva/experiments/g3/retrieve"
 	"aluna/minerva/experiments/g3/store"

@@ -2,7 +2,7 @@
 // It imports no suite, gold or loader code (boundary R1).
 package question
 
-import "aluna/minerva/experiments/g3/ident"
+import "aluna/minerva/experiments/evalkit/ident"
 
 // OpaqueID is a per-run question label assigned by a pinned deterministic order.
 type OpaqueID string

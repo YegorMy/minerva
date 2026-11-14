@@ -4,8 +4,8 @@ import (
 	"sync"
 	"testing"
 
-	"aluna/minerva/experiments/g3/ident"
-	"aluna/minerva/experiments/g3/rundb"
+	"aluna/minerva/experiments/evalkit/ident"
+	"aluna/minerva/experiments/evalkit/rundb"
 )
 
 // EnsureStandaloneRun: the first claim of a run directory that holds exactly one scope is one

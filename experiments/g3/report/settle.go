@@ -3,10 +3,10 @@ package report
 import (
 	"time"
 
+	"aluna/minerva/experiments/evalkit/ident"
+	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/experiments/g3/ident"
 	"aluna/minerva/experiments/g3/judge"
-	"aluna/minerva/experiments/g3/rundb"
 )
 
 // Settle closes the allocation of every scope in the run.db (answer, and judge when it exists)

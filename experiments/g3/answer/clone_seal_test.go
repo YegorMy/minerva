@@ -1,8 +1,8 @@
 package answer_test
 
 import (
+	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/experiments/g3/ident"
 	"context"
 	"io/fs"
 	"os"
