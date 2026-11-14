@@ -201,3 +201,6 @@ func ResealPlanForTest(p JudgePlan) JudgePlan {
 	p.JudgePlanID = planID(p)
 	return p
 }
+
+func RubricSetBytes() []byte     { return append([]byte(nil), rubricBytes...) }
+func InputTemplateBytes() []byte { return append([]byte(nil), templateBytes...) }

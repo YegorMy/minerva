@@ -35,10 +35,8 @@ var templateBytes []byte
 //go:embed synthetic.json
 var syntheticBytes []byte
 
-func Instructions() string       { return instructions }
-func SchemaBytes() []byte        { return append([]byte(nil), schemaBytes...) }
-func RubricSetBytes() []byte     { return append([]byte(nil), rubricBytes...) }
-func InputTemplateBytes() []byte { return append([]byte(nil), templateBytes...) }
+func Instructions() string { return instructions }
+func SchemaBytes() []byte  { return append([]byte(nil), schemaBytes...) }
 
 const (
 	parserVersion = "g3-judge-parser/1: one object {explanation, verdict}; verdict is ASCII-trimmed, ASCII-lowercased yes|no; strict JSON; no free-text extraction"
