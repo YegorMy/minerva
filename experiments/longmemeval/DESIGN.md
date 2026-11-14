@@ -126,7 +126,7 @@ A per-case ledger is not a whole-experiment cap: live orchestration must allocat
 before any paid batch. This slice adds no live launcher or new accounting.
 
 Judge composition stays `pilot.JudgePromptID` → `pilot.FormatGold` →
-`pilotrun.JudgeCallRequestV2`. It retains LME's temporal-unit tolerance, update and preference
+`judgespec.JudgeCallRequestV2`. It retains LME's temporal-unit tolerance, update and preference
 rubrics, and abstention only for unanswerable cases. Keep gold/types on the evaluator side;
 report as Haiku-judged rather than an official LME score. The new store/P2/index integration
 is exercised with synthetic sources, SQLite and fake model/embedding implementations only.

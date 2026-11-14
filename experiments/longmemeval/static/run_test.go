@@ -21,7 +21,7 @@ import (
 	"aluna/minerva/experiments/g3/retrieve"
 	"aluna/minerva/experiments/g3/store"
 	lme "aluna/minerva/experiments/longmemeval"
-	"aluna/minerva/experiments/longmemeval/pilot"
+	"aluna/minerva/experiments/longmemeval/judgespec"
 	"aluna/minerva/model"
 	"aluna/minerva/pricetable"
 	"aluna/minerva/runner"
@@ -139,7 +139,7 @@ func TestStaticCellsUseOwnStoresAndReplayThroughReadOnlyJudgeExport(t *testing.T
 	db := openRun(t, dir)
 	refs := map[string]Reference{}
 	for _, c := range cells[Raw] {
-		refs[c.Question.CaseID] = Reference{Question: c.Question, Label: lme.PrivateRow{CaseID: c.Question.CaseID, QuestionType: pilot.TypeSingleSessionUser, Answer: json.RawMessage(`"blue tea"`)}}
+		refs[c.Question.CaseID] = Reference{Question: c.Question, Label: lme.PrivateRow{CaseID: c.Question.CaseID, QuestionType: judgespec.TypeSingleSessionUser, Answer: json.RawMessage(`"blue tea"`)}}
 	}
 	for _, cell := range []string{Raw, Hybrid} {
 		be := &fakeAnswer{t: t}
@@ -237,7 +237,7 @@ func TestCellBudgetSpansCasesAndUnknownIsNeverResent(t *testing.T) {
 				t.Fatal(err)
 			}
 			parents = append(parents, missing)
-			refs := map[string]Reference{cases[0].Question.CaseID: {Question: cases[0].Question, Label: lme.PrivateRow{CaseID: cases[0].Question.CaseID, QuestionType: pilot.TypeSingleSessionUser, Answer: json.RawMessage(`"tea"`)}}}
+			refs := map[string]Reference{cases[0].Question.CaseID: {Question: cases[0].Question, Label: lme.PrivateRow{CaseID: cases[0].Question.CaseID, QuestionType: judgespec.TypeSingleSessionUser, Answer: json.RawMessage(`"tea"`)}}}
 			judged, err := PrepareJudges(db, Raw, parents, refs, []byte("seed"))
 			if err != nil {
 				t.Fatal(err)

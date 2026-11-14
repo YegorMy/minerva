@@ -27,8 +27,6 @@ Usage:
   minerva-lab lme audit  --dataset FILE --root DIR
   minerva-lab lme select --dataset FILE --root DIR [--seed SEED]
   minerva-lab lme import --dataset FILE --root DIR [--secret-file PATH] [--allow-empty-turns] [--recover]
-  minerva-lab lme pilot-manifest | pilot-validate | dev-check | pilot-run | pilot-report   (pilot; see "minerva-lab lme pilot-run --help")
-  minerva-lab lme judge-v2 snapshot | preflight | run | report   (judge v2 rescore; see "minerva-lab lme judge-v2 --help")
   minerva-lab lme dev --config FILE --dry-run | --allow-hosted   (M4b development; see "minerva-lab lme dev --help")
   minerva-lab lme help | -h | --help
 
@@ -93,12 +91,6 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if isHelp(args[0]) {
 		_, err := io.WriteString(out, usageRoot)
 		return err
-	}
-	if isPilotCommand(args[0]) {
-		return runPilotCommand(ctx, args, out)
-	}
-	if isJudgeV2Command(args[0]) {
-		return runJudgeV2Command(ctx, args, out)
 	}
 	if args[0] == "dev" {
 		return runDev(ctx, args[1:], out, os.Stderr)

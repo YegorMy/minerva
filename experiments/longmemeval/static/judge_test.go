@@ -8,8 +8,7 @@ import (
 	"aluna/minerva/experiments/evalkit/arm"
 	"aluna/minerva/experiments/evalkit/arm/armdb"
 	lme "aluna/minerva/experiments/longmemeval"
-	"aluna/minerva/experiments/longmemeval/pilot"
-	"aluna/minerva/experiments/longmemeval/pilotrun"
+	"aluna/minerva/experiments/longmemeval/judgespec"
 	"aluna/minerva/runner"
 	"aluna/minerva/runner/anthropic"
 )
@@ -19,11 +18,11 @@ func TestJudgePreservesLMERubricsAndBlinding(t *testing.T) {
 		kind, marker string
 		abstain      bool
 	}{
-		{pilot.TypeSingleSessionUser, "subset", false},
-		{pilot.TypeTemporalReasoning, "off-by-one", false},
-		{pilot.TypeKnowledgeUpdate, "updated answer", false},
-		{pilot.TypeSingleSessionPreference, "rubric", false},
-		{pilot.TypeMultiSession, "unanswerable", true},
+		{judgespec.TypeSingleSessionUser, "subset", false},
+		{judgespec.TypeTemporalReasoning, "off-by-one", false},
+		{judgespec.TypeKnowledgeUpdate, "updated answer", false},
+		{judgespec.TypeSingleSessionPreference, "rubric", false},
+		{judgespec.TypeMultiSession, "unanswerable", true},
 	} {
 		t.Run(c.kind, func(t *testing.T) {
 			task := arm.TaskKey{CaseID: "PRIVATE-CASE", Cell: "PRIVATE-CELL"}
@@ -46,7 +45,7 @@ func TestJudgePreservesLMERubricsAndBlinding(t *testing.T) {
 			if strings.Contains(req.Input+req.TaskID, "PRIVATE-") || strings.Contains(req.Input, "c001") {
 				t.Fatal("judge saw cell/source identifiers")
 			}
-			if c.abstain && !strings.Contains(req.Input, pilotrun.AbstainedHypothesis) {
+			if c.abstain && !strings.Contains(req.Input, judgespec.AbstainedHypothesis) {
 				t.Fatal("empty abstention lost its meaning")
 			}
 			row.Task.Cell = "other-cell"
@@ -69,9 +68,9 @@ func TestNativeJudgeSchemaKeepsPilotV2VerdictParsing(t *testing.T) {
 	}
 	for _, verdict := range []string{"yes", "no", "Yes.", "No.", "maybe"} {
 		raw, _ := json.Marshal(map[string]string{"verdict": verdict, "explanation": "synthetic"})
-		payload, code, _ := schema.Validate(raw, pilotrun.JudgeV2MaxOutputBytes)
-		env, ok := pilot.ParseJudgeEnvelope(payload)
-		if code != "" || !ok || pilot.ParseVerdict(env.Verdict) != pilot.ParseVerdict(verdict) {
+		payload, code, _ := schema.Validate(raw, judgespec.JudgeV2MaxOutputBytes)
+		env, ok := judgespec.ParseJudgeEnvelope(payload)
+		if code != "" || !ok || judgespec.ParseVerdict(env.Verdict) != judgespec.ParseVerdict(verdict) {
 			t.Fatalf("schema changed verdict parsing for %q", verdict)
 		}
 	}

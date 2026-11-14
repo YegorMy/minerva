@@ -21,8 +21,6 @@ func TestHelpAndDispatchHaveNoSideEffects(t *testing.T) {
 		"g3 o2", "g3 o2 export", "g3 calibrate", "g3 compare", "g3 report",
 		"g3 price-table", "g3 price-table anthropic", "g3 scope", "g3 scope check",
 		"lme", "lme audit", "lme select", "lme import", "lme dev",
-		"lme pilot-manifest", "lme pilot-validate", "lme dev-check", "lme pilot-run", "lme pilot-report",
-		"lme judge-v2", "lme judge-v2 snapshot", "lme judge-v2 preflight", "lme judge-v2 run", "lme judge-v2 report",
 	}
 	for _, form := range paths {
 		path := strings.Fields(form)
