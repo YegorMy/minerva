@@ -15,6 +15,7 @@ Usage:
   minerva-lab g3 price-table anthropic                 price-table/2 for an API judge profile
   minerva-lab g3 o2 export                             sealed O2 sample with fixed gold support
   minerva-lab g3 scope check                           offline: the reader scope equals the canonical split manifest
+  minerva-lab g3 source project|project verify|scope    G3 source projection: build and verify source-only stores, write split scope files
   minerva-lab g3 calibrate                             owner-gated calibration of the final judge (slice 3)
   minerva-lab g3 compare                               S1 comparison of the five cells (slice 3, read-only)
   minerva-lab g3 report [--settle]                     run report; --settle closes the allocations (slice 3)

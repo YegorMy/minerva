@@ -54,10 +54,6 @@ type commandOptions struct {
 	batchDir                                                           string
 	batchRequests, batchBytes                                          int
 	batchTokens                                                        int64
-	// G3 source projection (scopeFile is shared with extract run)
-	snapshot, expectSnapshotSHA, splitName, zone, namespace string
-	outDir, manifestOut, storeDir, manifestPath             string
-	splitManifest, splitsCSV, expectCSV                     string
 }
 
 // commandFlags is shared by parsing and help generation. Flags are defined once.
@@ -114,8 +110,6 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 		f.StringVar(&o.event, "event", "", "canonical event ID returned by search (required)")
 		f.Int64Var(&o.revision, "revision", 0, "exact revision; 0 selects current")
 		f.BoolVar(&o.raw, "raw", false, "write exact original event JSON instead of the canonical JSON envelope")
-	case "source project", "source project verify", "source scope":
-		sourceFlags(name, f, o)
 	case "memory write":
 		f.StringVar(&o.file, "file", "", "knowledge-write JSON file, at most 1 MiB (required)")
 	case "memory history":
@@ -162,13 +156,9 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		return runExtract(args[1:], *data, out, errOut, d)
 	}
 	name, rest := args[0], args[1:]
-	if (name == "import" || name == "memory" || name == "index" || name == "evidence" || name == "runner" || name == "source") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+	if (name == "import" || name == "memory" || name == "index" || name == "evidence" || name == "runner") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 		name += " " + rest[0]
 		rest = rest[1:]
-		if name == "source project" && len(rest) > 0 && rest[0] == "verify" {
-			name += " verify"
-			rest = rest[1:]
-		}
 		if name == "memory index" && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 			name += " " + rest[0]
 			rest = rest[1:]
@@ -184,17 +174,11 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	} else if parseErr != nil || fs.NArg() != 0 {
 		return errors.New("invalid command arguments; run command --help")
 	}
-	if name == "memory" || name == "memory index" || name == "index" || name == "evidence" || name == "runner" || name == "source" {
+	if name == "memory" || name == "memory index" || name == "index" || name == "evidence" || name == "runner" {
 		return writeHelp(out, name)
 	}
 	if err := validate(name, o); err != nil {
 		return err
-	}
-	if strings.HasPrefix(name, "source ") {
-		// No data directory is opened or created: projection reads explicit paths only.
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		return runSource(ctx, out, name, o)
 	}
 	if name == "runner run" || name == "runner smoke" {
 		// No data directory is opened or created: the runner is stateless.
@@ -425,16 +409,6 @@ func validate(name string, o commandOptions) error {
 		pairs = append(pairs, [2]string{o.configPath, "config"})
 		if o.timeout < 0 {
 			return errors.New("--timeout must not be negative")
-		}
-	case "source project":
-		pairs = append(pairs, [2]string{o.snapshot, "snapshot"}, [2]string{o.expectSnapshotSHA, "expect-snapshot-sha"}, [2]string{o.scopeFile, "scope-file"},
-			[2]string{o.splitName, "split"}, [2]string{o.zone, "time-zone"}, [2]string{o.outDir, "out"})
-	case "source project verify":
-		pairs = append(pairs, [2]string{o.storeDir, "store"}, [2]string{o.manifestPath, "manifest"})
-	case "source scope":
-		pairs = append(pairs, [2]string{o.splitManifest, "split-manifest"}, [2]string{o.outDir, "out-dir"})
-		if _, err := parseExpect(o.expectCSV); err != nil {
-			return err
 		}
 	case "memory recall", "memory evidence", "evidence open":
 		pairs = append(pairs, [2]string{o.requestPath, "request"})

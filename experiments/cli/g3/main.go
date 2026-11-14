@@ -53,14 +53,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		"preflight": {preflightHelp, cmdPreflight}, "plan": {planHelp, cmdPlan},
 		"answer": {answerHelp, cmdAnswer}, "judge": {judgeHelp, cmdJudge}, "o2": {o2Help, cmdO2},
 		"calibrate": {calibrateHelp, cmdCalibrate}, "compare": {compareHelp, cmdCompare}, "report": {reportHelp, cmdReport},
-		"price-table": {priceTableHelp, cmdPriceTable}, "scope": {scopeHelp, cmdScope},
+		"price-table": {priceTableHelp, cmdPriceTable}, "scope": {scopeHelp, cmdScope}, "source": {"", cmdSource},
 	}
 	c, ok := cmds[args[0]]
 	if !ok {
 		return fmt.Errorf("unknown command %q (try --help)", args[0])
 	}
 	for _, a := range args[1:] {
-		if clihelp.Is(a) {
+		if clihelp.Is(a) && c.help != "" {
 			_, err := io.WriteString(stdout, c.help)
 			return err
 		}

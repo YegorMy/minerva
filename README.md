@@ -173,13 +173,7 @@ plaintext, so keep the data directory on an encrypted volume.
 
 ## G3 source projection
 
-`minerva source project` copies the scoped conversations of a Minerva snapshot into a new source-only store (current revisions of the active-path chain, verbatim; artifacts as hash-only placeholders) and prints a canonical manifest. The snapshot is opened read-only and immutable after a sha256 check and is never modified. `source project verify` recomputes the store hash of a baseline or an execution copy; `source scope` writes disjoint `<split>.ids` files from a split manifest. No model, no network.
-
-```
-minerva source scope --split-manifest ./split-manifest.json --out-dir ./scope --splits dev,cal --expect dev=40,cal=34
-minerva source project --snapshot ./minerva.db --expect-snapshot-sha $SHA --scope-file ./scope/dev.ids --split dev --time-zone Europe/Moscow --out ./g3-dev-store --manifest-out ./g3-dev.manifest.json
-minerva source project verify --store ./g3-dev-store --manifest ./g3-dev.manifest.json
-```
+These commands live in the laboratory binary, not in `minerva`: `minerva-lab g3 source project`, `source project verify` and `source scope` (same flags and output; see `minerva-lab g3 source --help`).
 
 ## Current scope and security
 
