@@ -4,7 +4,7 @@ Status: step 2 delivered (types, no-model audit, deterministic pilot/dev selecti
 
 ## 1. Scope and non-goals
 
-Input: only `longmemeval_s_cleaned.json`. Output: three strictly separated artifacts plus a manifest. The importer never calls a model. Sampling execution, budget, judge (Haiku via `claude -p`, decided in M288) and execution rows are later stages; only their hooks are typed here. The execution-row key of later stages is `(case, representation, extractor profile, replicate)`; `raw` has no extractor profile.
+Input: `longmemeval_s_cleaned.json` (default) or another variant file such as `longmemeval_m_cleaned.json` (`--variant m --dataset-sha256 HEX`; the variant is recorded as `dataset.file`). Output: three strictly separated artifacts plus a manifest. The importer never calls a model. Sampling execution, budget, judge (Haiku via `claude -p`, decided in M288) and execution rows are later stages; only their hooks are typed here. The execution-row key of later stages is `(case, representation, extractor profile, replicate)`; `raw` has no extractor profile.
 
 Model-visible: Sources and Questions. Evaluator-only: Private map and the private audit.
 

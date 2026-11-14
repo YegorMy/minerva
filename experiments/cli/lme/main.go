@@ -24,9 +24,9 @@ import (
 const usageRoot = `minerva-lab lme - no-model LongMemEval-S (cleaned) importer.
 
 Usage:
-  minerva-lab lme audit  --dataset FILE --root DIR
-  minerva-lab lme select --dataset FILE --root DIR [--seed SEED]
-  minerva-lab lme import --dataset FILE --root DIR [--secret-file PATH] [--allow-empty-turns] [--recover]
+  minerva-lab lme audit  --dataset FILE --root DIR [--variant s|m] [--dataset-sha256 HEX]
+  minerva-lab lme select --dataset FILE --root DIR [--variant s|m] [--dataset-sha256 HEX] [--seed SEED]
+  minerva-lab lme import --dataset FILE --root DIR [--variant s|m] [--dataset-sha256 HEX] [--secret-file PATH] [--allow-empty-turns] [--recover]
   minerva-lab lme dev --config FILE --dry-run | --allow-hosted   (M4b development; see "minerva-lab lme dev --help")
   minerva-lab lme help | -h | --help
 
@@ -35,22 +35,26 @@ Model execution requires an explicit opt-in. Help does no file IO.
 
 Pinned dataset: ` + "xiaowu0162/longmemeval-cleaned" + ` revision 98d7416c24c778c2fee6e6f3006e7a073259d48f,
 longmemeval_s_cleaned.json, sha256 d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442.
-Any other file is refused.
+The default variant is s. --variant m reads longmemeval_m_cleaned.json from the same revision and
+requires --dataset-sha256 (the expected sha256 of that file); the file is refused on any mismatch.
+The variant is recorded in the manifest as dataset.file. All three commands must use the same
+variant and sha256.
 
 Root layout: DIR/public (cases/<case>/{sources.json,export/}, questions.jsonl, manifest.json,
 audit.json) is model-visible; DIR/private (id-secret.hex, private-map.jsonl, sample-plan.json,
 audit-private.json) is evaluator-only. Outputs are immutable: existing files are never overwritten.
 `
 
-const usageAudit = `minerva-lab lme audit --dataset FILE --root DIR
+const usageAudit = `minerva-lab lme audit --dataset FILE --root DIR [--variant s|m] [--dataset-sha256 HEX]
 
 Streams the dataset and writes DIR/public/audit.json (counts only, no labels) and
 DIR/private/audit-private.json (adds type/abstention/answer-type distributions, evidence counts and
 anomaly messages). Prints the public audit. Exits non-zero when blocking anomalies exist.
 Example: minerva-lab lme audit --dataset raw/longmemeval_s_cleaned.json --root lme-v1
+Variant: --variant s (default, pinned sha256) or m (needs --dataset-sha256; see "minerva-lab lme --help").
 `
 
-const usageSelect = `minerva-lab lme select --dataset FILE --root DIR [--seed SEED]
+const usageSelect = `minerva-lab lme select --dataset FILE --root DIR [--variant s|m] [--dataset-sha256 HEX] [--seed SEED]
 
 Selects pilot50 (44 answerable + 6 abstention) and dev3 from question id, type and abstention flag
 only, and writes DIR/private/sample-plan.json. Default seed ` + longmemeval.PilotSeed + ` (import accepts only
@@ -58,7 +62,7 @@ this seed). Prints seed and list hashes.
 Example: minerva-lab lme select --dataset raw/longmemeval_s_cleaned.json --root lme-v1
 `
 
-const usageImport = `minerva-lab lme import --dataset FILE --root DIR [--secret-file PATH] [--allow-empty-turns] [--recover]
+const usageImport = `minerva-lab lme import --dataset FILE --root DIR [--variant s|m] [--dataset-sha256 HEX] [--secret-file PATH] [--allow-empty-turns] [--recover]
 
 Verifies DIR/private/sample-plan.json against the dataset (schema, hashes, recomputed selection),
 imports exactly its pilot and dev questions into per-case Minerva stores, builds per-case
@@ -111,20 +115,25 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	dataset, root := fs.String("dataset", "", ""), fs.String("root", "", "")
 	allowEmpty, recoverFlag := fs.Bool("allow-empty-turns", false, ""), fs.Bool("recover", false, "")
 	seed, secretFile := fs.String("seed", longmemeval.PilotSeed, ""), fs.String("secret-file", "", "")
+	variant, datasetSHA := fs.String("variant", "s", ""), fs.String("dataset-sha256", "", "")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 || *dataset == "" || *root == "" {
 		return errUsage
 	}
+	pin, err := longmemeval.DatasetPinFor(*variant, *datasetSHA)
+	if err != nil {
+		return err
+	}
 	switch args[0] {
 	case "audit":
-		return cmdAudit(*dataset, *root, out)
+		return cmdAudit(*dataset, pin, *root, out)
 	case "select":
-		return cmdSelect(*dataset, *root, *seed, out)
+		return cmdSelect(*dataset, pin, *root, *seed, out)
 	default:
-		return cmdImport(ctx, *dataset, *root, *secretFile, *allowEmpty, out, func(o *longmemeval.ImportOptions) { o.Recover = *recoverFlag })
+		return cmdImport(ctx, *dataset, pin, *root, *secretFile, *allowEmpty, out, func(o *longmemeval.ImportOptions) { o.Recover = *recoverFlag })
 	}
 }
 
-func stream(path string, fn func(int, longmemeval.RawItem) error) (string, error) {
+func stream(path string, pin longmemeval.DatasetPin, fn func(int, longmemeval.RawItem) error) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -134,8 +143,8 @@ func stream(path string, fn func(int, longmemeval.RawItem) error) (string, error
 	if err != nil {
 		return "", err
 	}
-	if sha != longmemeval.PinnedDataset.SHA256 {
-		return "", fmt.Errorf("dataset sha256 %s differs from the pinned %s", sha, longmemeval.PinnedDataset.SHA256)
+	if sha != pin.SHA256 {
+		return "", fmt.Errorf("dataset sha256 %s differs from the pinned %s", sha, pin.SHA256)
 	}
 	return sha, nil
 }
@@ -157,9 +166,9 @@ func headline(out io.Writer, v any) error {
 	return err
 }
 
-func cmdAudit(dataset, root string, out io.Writer) error {
+func cmdAudit(dataset string, pin longmemeval.DatasetPin, root string, out io.Writer) error {
 	au := longmemeval.NewAuditor()
-	sha, err := stream(dataset, func(_ int, it longmemeval.RawItem) error { au.Add(it); return nil })
+	sha, err := stream(dataset, pin, func(_ int, it longmemeval.RawItem) error { au.Add(it); return nil })
 	if err != nil {
 		return err
 	}
@@ -179,9 +188,9 @@ func cmdAudit(dataset, root string, out io.Writer) error {
 	return nil
 }
 
-func cmdSelect(dataset, root, seed string, out io.Writer) error {
+func cmdSelect(dataset string, pin longmemeval.DatasetPin, root, seed string, out io.Writer) error {
 	var metas []longmemeval.Meta
-	sha, err := stream(dataset, func(_ int, it longmemeval.RawItem) error {
+	sha, err := stream(dataset, pin, func(_ int, it longmemeval.RawItem) error {
 		metas = append(metas, longmemeval.Meta{ID: it.QuestionID, Type: it.QuestionType, Abstention: it.IsAbstention()})
 		return nil
 	})
@@ -214,7 +223,7 @@ func loadSecret(path string) ([]byte, error) {
 	return s, artifact.WriteFileSync(path, []byte(hex.EncodeToString(s)+"\n"))
 }
 
-func cmdImport(ctx context.Context, dataset, root, secretFile string, allowEmpty bool, out io.Writer, opts ...func(*longmemeval.ImportOptions)) error {
+func cmdImport(ctx context.Context, dataset string, pin longmemeval.DatasetPin, root, secretFile string, allowEmpty bool, out io.Writer, opts ...func(*longmemeval.ImportOptions)) error {
 	planPath := filepath.Join(root, longmemeval.PrivateDir, longmemeval.PlanFile)
 	raw, err := os.ReadFile(planPath)
 	if err != nil {
@@ -232,7 +241,7 @@ func cmdImport(ctx context.Context, dataset, root, secretFile string, allowEmpty
 	}
 	var items []longmemeval.RawItem
 	var metas []longmemeval.Meta
-	sha, err := stream(dataset, func(_ int, it longmemeval.RawItem) error {
+	sha, err := stream(dataset, pin, func(_ int, it longmemeval.RawItem) error {
 		metas = append(metas, longmemeval.Meta{ID: it.QuestionID, Type: it.QuestionType, Abstention: it.IsAbstention()})
 		if want[it.QuestionID] {
 			items = append(items, it)
@@ -260,7 +269,7 @@ func cmdImport(ctx context.Context, dataset, root, secretFile string, allowEmpty
 		PlanSHA256: artifact.SHA256Hex(raw), Seed: plan.Seed, MethodSHA256: plan.MethodSHA256,
 		PilotSHA256: plan.PilotSHA256, DevSHA256: plan.DevSHA256}}
 	imp := longmemeval.ImportOptions{Items: items, Secret: secret, Root: root,
-		Dataset: longmemeval.PinnedDataset, AllowEmptyTurns: allowEmpty, Plan: pi}
+		Dataset: pin, AllowEmptyTurns: allowEmpty, Plan: pi}
 	for _, f := range opts {
 		f(&imp)
 	}

@@ -21,6 +21,35 @@ const ImporterVersion = "lme-importer/1"
 var PinnedDataset = DatasetPin{Repo: "xiaowu0162/longmemeval-cleaned", Revision: "98d7416c24c778c2fee6e6f3006e7a073259d48f",
 	File: DatasetFile, SHA256: "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442"}
 
+// DatasetVariantFiles maps a variant name to its file in the pinned repo revision. S is the
+// default and the only variant whose sha256 is pinned in code.
+var DatasetVariantFiles = map[string]string{"s": DatasetFile, "m": "longmemeval_m_cleaned.json"}
+
+// DatasetPinFor returns the pin of a dataset variant ("" means "s"). S is PinnedDataset; its sha256
+// may be omitted or must match. Any other variant needs the operator's expected sha256, so the
+// file is still verified against an explicit pin.
+func DatasetPinFor(variant, sha256 string) (DatasetPin, error) {
+	if variant == "" {
+		variant = "s"
+	}
+	file, ok := DatasetVariantFiles[variant]
+	if !ok {
+		return DatasetPin{}, fmt.Errorf("unknown dataset variant %q (want s or m)", variant)
+	}
+	pin := PinnedDataset
+	if variant == "s" {
+		if sha256 != "" && sha256 != pin.SHA256 {
+			return DatasetPin{}, errors.New("the S variant sha256 is pinned; omit --dataset-sha256")
+		}
+		return pin, nil
+	}
+	if sha256 == "" {
+		return DatasetPin{}, fmt.Errorf("variant %q needs --dataset-sha256", variant)
+	}
+	pin.File, pin.SHA256 = file, sha256
+	return pin, nil
+}
+
 // Output file names below the root.
 const (
 	PublicDir       = "public"
