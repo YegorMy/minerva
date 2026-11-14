@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestSolMalformedAggregateRefused(t *testing.T) {
+func TestMalformedAggregateRefused(t *testing.T) {
 	for _, raw := range []string{`{"kind":42,"usd":"0"}`, `{"kind":"allocation","allocation_id":"other","budget_scope":"other","stage":"answer"}`, `{"usd":"40","usd":"0"}`} {
 		path := filepath.Join(t.TempDir(), "ledger.jsonl")
 		os.WriteFile(path, []byte(raw+"\n"), 0600)

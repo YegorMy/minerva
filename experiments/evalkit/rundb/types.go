@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"aluna/minerva/experiments/evalkit/ident"
+	"aluna/minerva/money"
 	"aluna/minerva/runner"
 )
 
@@ -32,12 +33,12 @@ const (
 const StatusCancelled = "cancelled" // never dispatched: no provider request was made
 
 // Billing says how a call is paid for.
-type Billing string
+type Billing = money.Billing
 
 const (
-	BillingMetered      Billing = "metered"
-	BillingSubscription Billing = "subscription"
-	BillingLocal        Billing = "local"
+	BillingMetered      = money.BillingMetered
+	BillingSubscription = money.BillingSubscription
+	BillingLocal        = money.BillingLocal
 )
 
 // Allocation states.
@@ -147,14 +148,7 @@ type FinishIn struct {
 }
 
 // Exposure is the money held or spent in a scope, in pico-USD.
-type Exposure struct {
-	SettledPico        int64
-	UnknownReservePico int64
-	OpenReservePico    int64
-}
-
-// Total is settled + unknown + open.
-func (e Exposure) Total() int64 { return e.SettledPico + e.UnknownReservePico + e.OpenReservePico }
+type Exposure = money.Exposure
 
 // SettleResult is what closing an allocation releases.
 type SettleResult struct {

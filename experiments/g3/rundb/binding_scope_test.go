@@ -8,7 +8,7 @@ import (
 	"aluna/minerva/experiments/evalkit/rundb"
 )
 
-func TestSolCBindingMustMatchTheRunItFunds(t *testing.T) {
+func TestBindingMustMatchTheRunItFunds(t *testing.T) {
 	f, dir := anthFunding(t), t.TempDir()
 	d, err := rundb.Open(dir)
 	if err != nil {

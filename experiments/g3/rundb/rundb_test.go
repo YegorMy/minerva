@@ -525,7 +525,7 @@ const legacyStage = `{"ts":"2026-11-10T07:44:01Z","stage":"g3-dev-terra","profil
 {"ts":"2026-11-10T09:08:07Z","stage":"g3-dev-luna-r2","profile":"luna-high","ledger_id":"g3-dev-luna-r2","job_id":"xjob_2","usd":"0.31514793","unknown_reserve_usd":"0","open_reserve_usd":"0","unknown_attempts":0,"report_sha256":"b2ef","status":"holes","windows":134,"holes":1}
 `
 
-func TestR5LegacyStageLinesStayCompatibleAndCount(t *testing.T) {
+func TestLegacyStageLinesStayCompatibleAndCount(t *testing.T) {
 	ledger := filepath.Join(t.TempDir(), "ledger.jsonl")
 	os.WriteFile(ledger, []byte(legacyStage), 0o600)
 	a := alloc("/runs/A", "plan-1")
@@ -540,7 +540,7 @@ func TestR5LegacyStageLinesStayCompatibleAndCount(t *testing.T) {
 	}
 }
 
-func TestR5MalformedAggregateLinesAreRefused(t *testing.T) {
+func TestMalformedAggregateLinesAreRefused(t *testing.T) {
 	good := `{"stage":"s","usd":"1","unknown_reserve_usd":"0","open_reserve_usd":"0"}`
 	alloc1 := `{"kind":"allocation","allocation_id":"a1","budget_scope":"x","stage":"y","cap_usd":"1","calls_cap":1,"parent_plan_id":"p","canonical_root":"/r","run_db_id":"d","instance_id":"i"}`
 	for name, raw := range map[string]string{
@@ -565,7 +565,7 @@ func TestR5MalformedAggregateLinesAreRefused(t *testing.T) {
 	}
 }
 
-func TestR1VerifyAllocation(t *testing.T) {
+func TestVerifyAllocation(t *testing.T) {
 	ledger := filepath.Join(t.TempDir(), "ledger.jsonl")
 	a := alloc("/runs/A", "plan-1")
 	if err := rundb.VerifyAllocation(ledger, a); ident.CodeOf(err) != ident.CodeBudget {

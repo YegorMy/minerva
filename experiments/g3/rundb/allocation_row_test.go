@@ -8,7 +8,7 @@ import (
 	"aluna/minerva/experiments/evalkit/rundb"
 )
 
-func TestSolCAllocationRowMustMatchTheRecordedCapAndBinding(t *testing.T) {
+func TestAllocationRowMustMatchTheRecordedCapAndBinding(t *testing.T) {
 	for _, field := range []string{"cap_usd", "parent_plan_id", "run_db_id", "stage"} {
 		t.Run(field, func(t *testing.T) {
 			f := anthFunding(t)

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	"aluna/minerva/experiments/evalkit/ident"
+	"aluna/minerva/model"
+	"aluna/minerva/money"
 
 	_ "modernc.org/sqlite"
 )
@@ -350,27 +353,10 @@ func contains(l []string, s string) bool {
 	return false
 }
 
-func exposureTx(q interface {
-	QueryRow(string, ...any) *sql.Row
-}, scope string) (Exposure, error) {
-	var total, unknown, open int64
-	if err := q.QueryRow(`SELECT COALESCE(SUM(delta_pico),0) FROM ledger WHERE stage=? AND billing='metered'`, scope).Scan(&total); err != nil {
-		return Exposure{}, err
-	}
-	if err := q.QueryRow(`SELECT COALESCE(SUM(a.reserve_pico),0) FROM attempt a JOIN task t ON t.task_id=a.task_id
-		WHERE t.budget_scope=? AND a.status!='running'
-		AND EXISTS(SELECT 1 FROM ledger l WHERE l.attempt_id=a.id AND l.kind='unknown')
-		AND NOT EXISTS(SELECT 1 FROM ledger l WHERE l.attempt_id=a.id AND l.kind='reconcile')`, scope).Scan(&unknown); err != nil {
-		return Exposure{}, err
-	}
-	if err := q.QueryRow(`SELECT COALESCE(SUM(a.reserve_pico),0) FROM attempt a JOIN task t ON t.task_id=a.task_id WHERE t.budget_scope=? AND a.status='running'`, scope).Scan(&open); err != nil {
-		return Exposure{}, err
-	}
-	return Exposure{SettledPico: total - unknown - open, UnknownReservePico: unknown, OpenReservePico: open}, nil
-}
-
 // Exposure reports settled spend, unknown reserves and open reserves of a scope.
-func (d *DB) Exposure(scope string) (Exposure, error) { return exposureTx(d.db, scope) }
+func (d *DB) Exposure(scope string) (Exposure, error) {
+	return money.RunExposure(context.Background(), d.db, scope)
+}
 
 // Calls counts the dispatched (non-cancelled) attempts of a scope.
 func (d *DB) Calls(scope string) (int, error) {
@@ -563,11 +549,11 @@ func (d *DB) admit(in AdmitIn, pre func(scope string) error) (Admission, error) 
 			return block("calls cap")
 		}
 		if sd.Billing == BillingMetered {
-			ex, err := exposureTx(tx, scope)
+			ex, err := money.RunExposure(context.Background(), tx, scope)
 			if err != nil {
 				return err
 			}
-			if reserve < 0 || ex.Total()+reserve > sd.StageCapPico {
+			if !ex.Allows(reserve, sd.StageCapPico) {
 				return block("stage cap")
 			}
 		}
@@ -579,12 +565,7 @@ func (d *DB) admit(in AdmitIn, pre func(scope string) error) (Admission, error) 
 		if _, err := tx.Exec(`UPDATE task SET state=?, claim_seq=? WHERE task_id=?`, string(StateRunning), adm.ClaimSeq, in.TaskID); err != nil {
 			return err
 		}
-		var delta any
-		if sd.Billing == BillingMetered {
-			delta = reserve
-		}
-		_, err := tx.Exec(`INSERT INTO ledger(stage,attempt_id,kind,billing,delta_pico,at) VALUES(?,?,?,?,?,?)`, scope, adm.AttemptID, KindReserve, string(sd.Billing), delta, ts(in.Now))
-		return err
+		return money.ReserveRun(context.Background(), tx, scope, adm.AttemptID, sd.Billing, reserve, in.Now)
 	})
 	if err != nil {
 		return Admission{}, err
@@ -593,13 +574,6 @@ func (d *DB) admit(in AdmitIn, pre func(scope string) error) (Admission, error) 
 		return Admission{}, blocked
 	}
 	return adm, nil
-}
-
-func ptr(p *int64) any {
-	if p == nil {
-		return nil
-	}
-	return *p
 }
 
 // Finish applies the outcome of an admitted attempt if the fence still matches.
@@ -656,22 +630,11 @@ func (d *DB) Finish(in FinishIn) (bool, error) {
 		} else if _, err := tx.Exec(`UPDATE task SET state=? WHERE task_id=?`, string(next), taskID); err != nil {
 			return err
 		}
-		kind, delta := KindSettle, any(nil)
-		switch {
-		case in.Status == StatusCancelled:
-			if sd.Billing == BillingMetered {
-				delta = -reserve
-			}
-		case in.Status == string(StateUnknown) || (sd.Billing == BillingMetered && !in.CostKnown):
-			kind = KindUnknown
-			if sd.Billing == BillingMetered {
-				delta = int64(0)
-			}
-		case sd.Billing == BillingMetered:
-			delta = in.CostPico - reserve
+		var cost *int64
+		if in.CostKnown {
+			cost = &in.CostPico
 		}
-		_, err := tx.Exec(`INSERT INTO ledger(stage,attempt_id,kind,billing,delta_pico,input_tokens,output_tokens,at) VALUES(?,?,?,?,?,?,?,?)`,
-			scope, in.AttemptID, kind, string(sd.Billing), delta, ptr(in.Usage.InputTokens), ptr(in.Usage.OutputTokens), ts(in.Now))
+		err := money.FinishRun(context.Background(), tx, scope, sd.Billing, money.Attempt{ID: in.AttemptID, ReservePico: reserve}, model.AttemptResult{AttemptID: in.AttemptID, Status: in.Status, Cost: cost, Usage: in.Usage}, in.Now)
 		applied = err == nil
 		return err
 	})
@@ -713,11 +676,7 @@ func (d *DB) RecoverRunning(now time.Time) (int, error) {
 			if _, err := tx.Exec(`UPDATE task SET state=? WHERE task_id=?`, string(StateUnknown), r.task); err != nil {
 				return err
 			}
-			var delta any
-			if sd.Billing == BillingMetered {
-				delta = int64(0)
-			}
-			if _, err := tx.Exec(`INSERT INTO ledger(stage,attempt_id,kind,billing,delta_pico,at) VALUES(?,?,?,?,?,?)`, r.scope, r.id, KindUnknown, string(sd.Billing), delta, ts(now)); err != nil {
+			if err := money.UnknownRun(context.Background(), tx, r.scope, r.id, sd.Billing, now); err != nil {
 				return err
 			}
 			n++
@@ -727,27 +686,18 @@ func (d *DB) RecoverRunning(now time.Time) (int, error) {
 	return n, err
 }
 
-// Reconcile proves the cost of an unknown attempt and settles its reserve. It is allowed after
-// the allocation is closed.
+// Reconcile records the current protocol's operator decision in the work transaction.
 func (d *DB) Reconcile(attemptID string, costPico int64, now time.Time) error {
 	return d.tx(func(tx *sql.Tx) error {
-		var reserve int64
-		var scope, billing string
-		if err := tx.QueryRow(`SELECT a.reserve_pico, t.budget_scope, (SELECT billing FROM ledger WHERE attempt_id=a.id LIMIT 1) FROM attempt a JOIN task t ON t.task_id=a.task_id WHERE a.id=?`, attemptID).Scan(&reserve, &scope, &billing); err != nil {
+		err := money.ReconcileRun(context.Background(), tx, attemptID, costPico, now)
+		switch {
+		case errors.Is(err, money.ErrRunAttemptMissing):
 			return ident.Fail(ident.CodeUsage, "attempt")
-		}
-		var unk, rec int
-		_ = tx.QueryRow(`SELECT COUNT(*) FROM ledger WHERE attempt_id=? AND kind='unknown'`, attemptID).Scan(&unk)
-		_ = tx.QueryRow(`SELECT COUNT(*) FROM ledger WHERE attempt_id=? AND kind='reconcile'`, attemptID).Scan(&rec)
-		if unk == 0 || rec > 0 || costPico < 0 {
+		case errors.Is(err, money.ErrRunAttemptNotUnknown):
 			return ident.Fail(ident.CodeUsage, "attempt is not an unreconciled unknown")
+		default:
+			return err
 		}
-		var delta any
-		if billing == string(BillingMetered) {
-			delta = costPico - reserve
-		}
-		_, err := tx.Exec(`INSERT INTO ledger(stage,attempt_id,kind,billing,delta_pico,at) VALUES(?,?,?,?,?,?)`, scope, attemptID, KindReconcile, billing, delta, ts(now))
-		return err
 	})
 }
 
@@ -767,7 +717,7 @@ func (d *DB) Settle(scope string, now time.Time) (SettleResult, error) {
 			}
 			res.Newly = true
 		}
-		ex, err := exposureTx(tx, scope)
+		ex, err := money.RunExposure(context.Background(), tx, scope)
 		if err != nil {
 			return err
 		}
@@ -836,37 +786,7 @@ func (d *DB) Unlease(scope, owner string) error {
 
 // ---- ledger export ----
 
-// ExportLedger writes the stage ledger as JSONL, one row per line, in sequence order.
+// ExportLedger writes the unchanged stage-ledger JSONL representation.
 func (d *DB) ExportLedger(w io.Writer) error {
-	rows, err := d.db.Query(`SELECT seq,stage,attempt_id,kind,billing,delta_pico,input_tokens,output_tokens,at FROM ledger ORDER BY seq`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var seq int64
-		var stage, att, kind, billing, at string
-		var delta, in, out sql.NullInt64
-		if err := rows.Scan(&seq, &stage, &att, &kind, &billing, &delta, &in, &out, &at); err != nil {
-			return err
-		}
-		m := map[string]any{"seq": seq, "stage": stage, "attempt_id": att, "kind": kind, "billing": billing, "at": at}
-		if delta.Valid {
-			m["delta_pico"] = delta.Int64
-		}
-		if in.Valid {
-			m["input_tokens"] = in.Int64
-		}
-		if out.Valid {
-			m["output_tokens"] = out.Int64
-		}
-		b, err := json.Marshal(m)
-		if err != nil {
-			return err
-		}
-		if _, err := w.Write(append(b, '\n')); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
+	return money.ExportRunLedger(context.Background(), d.db, w)
 }

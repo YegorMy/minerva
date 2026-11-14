@@ -8,7 +8,7 @@ import (
 
 // Slice 3: the read side the report needs. Known cost is reserve + settle delta; an unknown
 // attempt keeps its reserve held and is never a zero cost.
-func TestSlice3AttemptCostsKnownUnknownAndSubscription(t *testing.T) {
+func TestAttemptCostsKnownUnknownAndSubscription(t *testing.T) {
 	d, _ := open(t, spec("s"), 4)
 	a1, a2, a3 := admit(t, d, "ta", 100), admit(t, d, "tb", 100), admit(t, d, "tc", 100)
 	fin(t, d, a1, "accepted", "", 30, true)

@@ -13,10 +13,11 @@ import (
 	"aluna/minerva/runner"
 )
 
-// SQL is the transaction surface shared by the Store's write connection and read snapshot.
+// SQL is the transaction surface shared by native Store and experiment run accounting.
 // Accounting never starts or commits a transaction: the work owner does both.
 type SQL interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
@@ -74,7 +75,7 @@ func nullCap(n sql.NullInt64) *int64 {
 	return &n.Int64
 }
 
-func capArg(p *int64) any {
+func nullableInt64(p *int64) any {
 	if p == nil {
 		return nil
 	}
@@ -89,7 +90,7 @@ func EnsureBudget(ctx context.Context, c SQL, want Budget) error {
 	case errors.Is(err, model.ErrNotFound):
 		b := want.Limits
 		_, err = c.ExecContext(ctx, `INSERT INTO extraction_ledgers(ledger_id,principal,space_id,mode,max_calls,max_metered_pico,max_unknown_attempts,max_calls_per_work,price_table_id)
- VALUES(?,?,?,?,?,?,?,?,?)`, want.ID, want.Principal, want.Space, b.Mode, capArg(b.MaxCalls), capArg(b.MaxMeteredPico), capArg(b.MaxUnknownAttempts), b.MaxCallsPerWork, want.PriceTable)
+ VALUES(?,?,?,?,?,?,?,?,?)`, want.ID, want.Principal, want.Space, b.Mode, nullableInt64(b.MaxCalls), nullableInt64(b.MaxMeteredPico), nullableInt64(b.MaxUnknownAttempts), b.MaxCallsPerWork, want.PriceTable)
 		return err
 	case err != nil:
 		return err
@@ -113,6 +114,7 @@ func (b Budget) Admit(t model.LedgerTotals, callsOnWork int, priceKnown bool, re
 }
 
 // Attempt carries only the paid attempt's identity and pinned reservation.
+// ReservePico comes from the durable attempt; PriceTable comes from its pinned job.
 // Work state, authorization and publication remain with its owner.
 type Attempt struct {
 	ID, JobID, PriceTable string
@@ -135,6 +137,11 @@ func Finish(ctx context.Context, c SQL, lg Budget, att Attempt, res model.Attemp
 	if err := c.QueryRowContext(ctx, "SELECT count(*) FROM extraction_ledger WHERE ledger_id=? AND attempt_id=? AND kind='reserve'", lg.ID, att.ID).Scan(&reserves); err != nil || reserves != 1 {
 		return model.Reasoned(model.ErrConflict, model.ReasonBudgetUnknown) // attempt without reserve: integrity failure
 	}
+	_, err := appendEntry(ctx, c, resultEntry(lg, att, res))
+	return err
+}
+
+func resultEntry(lg Budget, att Attempt, res model.AttemptResult) entry {
 	ins := entry{LedgerID: lg.ID, JobID: att.JobID, AttemptID: att.ID, Usage: res.Usage, PriceTable: att.PriceTable, DOpen: -att.ReservePico}
 	if res.Status == "unknown" || (lg.Mode == model.BudgetMetered && res.Cost == nil) {
 		ins.Kind, ins.DUnknown, ins.DUnknownAttempts = model.LedgerUnknown, att.ReservePico, 1
@@ -147,8 +154,7 @@ func Finish(ctx context.Context, c SQL, lg Budget, att Attempt, res model.Attemp
 			ins.DMetered = *res.Cost
 		}
 	}
-	_, err := appendEntry(ctx, c, ins)
-	return err
+	return ins
 }
 
 // RecordLate books measured late usage once, without releasing an unknown reserve.
@@ -167,7 +173,8 @@ func RecordLate(ctx context.Context, c SQL, lg Budget, att Attempt, res model.At
 }
 
 // Reconcile applies a validated operator request for an attempt whose budget membership
-// the caller has checked. Replay, CAS and signed deltas are append-only in its transaction.
+// the caller has checked, using its durable reserve and pinned budget price table.
+// Replay, CAS and signed deltas are append-only in its transaction.
 func Reconcile(ctx context.Context, c SQL, lg Budget, att Attempt, req model.ReconcileRequest) (model.ReconcileResult, error) {
 	raw, _ := json.Marshal(req)
 	hash := sha256.Sum256(raw)
