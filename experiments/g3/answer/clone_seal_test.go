@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestSolCloneCannotDispatch(t *testing.T) {
+func TestCloneCannotDispatch(t *testing.T) {
 	f := newFx(t, fxOpts{ledger: filepath.Join(t.TempDir(), "ledger.jsonl")})
 	f.seal(t)
 	clone := t.TempDir()
@@ -38,14 +38,14 @@ func TestSolCloneCannotDispatch(t *testing.T) {
 		t.Errorf("copied execution DB dispatched: err=%v calls=%d accepted=%d", err, b.callCount(), rep.Accepted)
 	}
 }
-func TestSolMeteredSealNeedsAllocation(t *testing.T) {
+func TestMeteredSealNeedsAllocation(t *testing.T) {
 	f := newFx(t, fxOpts{noLedger: true})
 	_, err := answer.Seal(context.Background(), f.dir, f.in)
 	if err == nil {
 		t.Error("metered plan sealed without aggregate allocation")
 	}
 }
-func TestSolDenominatorMustMatchQuestions(t *testing.T) {
+func TestDenominatorMustMatchQuestions(t *testing.T) {
 	f := newFx(t, fxOpts{})
 	f.in.Suite.Denominator++
 	p, _, err := answer.Prepare(f.dir, f.in)

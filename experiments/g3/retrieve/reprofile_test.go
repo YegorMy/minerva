@@ -22,7 +22,7 @@ func (e deltaEmbedder) Profile() model.EmbeddingProfile {
 	return p
 }
 
-func TestDeltaBuildReprofilesExistingGeneration(t *testing.T) {
+func TestBuildReprofilesExistingGeneration(t *testing.T) {
 	c := newCell(t, rawKey, "", 0, false)
 	c.svc.Close()
 	c.b.Embedder = deltaEmbedder{c.b.Embedder}
@@ -55,7 +55,7 @@ func TestDeltaBuildReprofilesExistingGeneration(t *testing.T) {
 	}
 }
 
-func TestDeltaStateDoesNotEraseCorruption(t *testing.T) {
+func TestStateDoesNotEraseCorruption(t *testing.T) {
 	root := t.TempDir()
 	f := retrieve.RetrievalFailure{TaskID: "raw/q001", Question: "q001", Code: ident.CodeRetrievalFailed, Route: "search"}
 	if err := retrieve.SaveFailure(root, f); err != nil {
@@ -81,7 +81,7 @@ func TestDeltaStateDoesNotEraseCorruption(t *testing.T) {
 	}
 }
 
-func TestDeltaServiceRuntimeMustMatchFrozenBinding(t *testing.T) {
+func TestServiceRuntimeMustMatchFrozenBinding(t *testing.T) {
 	c := newCell(t, rawKey, "", 0, false)
 	c.svc.Close()
 	changed := c.b

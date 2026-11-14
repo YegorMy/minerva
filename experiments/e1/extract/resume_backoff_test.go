@@ -12,7 +12,7 @@ import (
 	"aluna/minerva/runner"
 )
 
-func TestSolResumeAfterCancellationRetainsPriorWaits(t *testing.T) {
+func TestResumeAfterCancellationRetainsPriorWaits(t *testing.T) {
 	e := setup(t, func(f *Freeze) { f.AttemptPolicy.MaxAttemptsPerTask = 4 })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

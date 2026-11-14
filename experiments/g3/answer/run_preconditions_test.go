@@ -14,7 +14,7 @@ import (
 	"aluna/minerva/experiments/g3/store"
 )
 
-func TestR1RunNeedsTheAcknowledgedAllocation(t *testing.T) {
+func TestRunNeedsTheAcknowledgedAllocation(t *testing.T) {
 	f := newFx(t, fxOpts{})
 	f.seal(t)
 	ledger := f.in.Budget.LedgerPath

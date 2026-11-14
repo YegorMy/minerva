@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestSolV3StatusMustRejectAmbiguousScopes(t *testing.T) {
+func TestV3StatusMustRejectAmbiguousScopes(t *testing.T) {
 	for name, scopes := range map[string][]string{
 		"both rounds":     {"g3-cal-judge-synth", "g3-cal-judge-synth-r2"},
 		"legacy plus cal": {"g3-cal-judge-synth", "g3-cal-judge"},

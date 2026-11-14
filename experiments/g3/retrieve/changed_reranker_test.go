@@ -20,7 +20,7 @@ func (r changedProfile) Profile() model.RerankerProfile {
 	p.ID = model.RerankerProfileID(p)
 	return p
 }
-func TestSolRetrieveChangedReranker(t *testing.T) {
+func TestRetrieveChangedReranker(t *testing.T) {
 	c := newCell(t, rawKey, "", 0, false)
 	c.svc.Close()
 	c.b.Rerank = changedProfile{c.b.Rerank}
@@ -37,7 +37,7 @@ func TestSolRetrieveChangedReranker(t *testing.T) {
 	}
 }
 
-func TestSolSaveRejectsSymlinkParent(t *testing.T) {
+func TestSaveRejectsSymlinkParent(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
 	if err := os.Symlink(outside, filepath.Join(root, "private")); err != nil {
 		t.Fatal(err)
@@ -55,7 +55,7 @@ func TestSolSaveRejectsSymlinkParent(t *testing.T) {
 	}
 }
 
-func TestSolRecordTaskPathInjective(t *testing.T) {
+func TestRecordTaskPathInjective(t *testing.T) {
 	root := t.TempDir()
 	pc, err := retrieve.Pack(retrieve.DefaultH1(), retrieve.Candidates{Raw: []retrieve.RawItem{raw(1, "synthetic")}})
 	if err != nil {

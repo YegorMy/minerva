@@ -10,7 +10,7 @@ import (
 	"aluna/minerva/experiments/g3/judge"
 )
 
-func TestSolCSyntheticConcurrentVersionAdmission(t *testing.T) {
+func TestSyntheticConcurrentVersionAdmission(t *testing.T) {
 	// All completions come from in-process fake backends, with normal live contexts.
 	ctx := context.Background()
 	for trial := 0; trial < 12; trial++ {

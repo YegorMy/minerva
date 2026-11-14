@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestSolFailedRetrievalIsDurable(t *testing.T) {
+func TestFailedRetrievalIsDurable(t *testing.T) {
 	dir := t.TempDir()
 	emb := embedServer(t)
 	rr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "synthetic reranker failure", 500) }))

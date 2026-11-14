@@ -13,7 +13,7 @@ import (
 	"aluna/minerva/experiments/g3/report"
 )
 
-func TestSolM085CalEvalAnswerSharedLedger(t *testing.T) {
+func TestCalEvalAnswerSharedLedger(t *testing.T) {
 	ledger := filepath.Join(t.TempDir(), "aggregate.jsonl")
 	makePlan := func(split, scope string) *fx {
 		f := newFx(t, fxOpts{full: true, nq: 1, ledger: ledger})

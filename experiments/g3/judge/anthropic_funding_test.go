@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestSolCAnthropicBarePlanCannotUseSubscriptionPath(t *testing.T) {
+func TestAnthropicBarePlanCannotUseSubscriptionPath(t *testing.T) {
 	w := apiWorld(t, 1, haikuSettings)
 	p, ps := w.build(t) // BuildPlan does not attach pricing automatically.
 	b := newAPIJudge(haikuProfile())
@@ -27,7 +27,7 @@ func TestSolCAnthropicBarePlanCannotUseSubscriptionPath(t *testing.T) {
 	}
 }
 
-func TestSolCLegacyFlatTableCannotFundAnthropic(t *testing.T) {
+func TestLegacyFlatTableCannotFundAnthropic(t *testing.T) {
 	for _, version := range []string{"price-table/1", "price-table/2"} {
 		t.Run(version, func(t *testing.T) {
 			prof := haikuProfile()
@@ -54,7 +54,7 @@ func TestSolCLegacyFlatTableCannotFundAnthropic(t *testing.T) {
 	}
 }
 
-func TestSolCLedgerLossStopsFurtherCalls(t *testing.T) {
+func TestLedgerLossStopsFurtherCalls(t *testing.T) {
 	for _, mode := range []string{"missing", "empty"} {
 		t.Run(mode, func(t *testing.T) {
 			prof := haikuProfile()

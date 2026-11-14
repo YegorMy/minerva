@@ -15,7 +15,7 @@ import (
 	"aluna/minerva/runner"
 )
 
-func TestG14Slice3CommandsAreDocumentedAndReadOnly(t *testing.T) {
+func TestCommandsAreDocumentedAndReadOnly(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "never-created")
 	want := map[string][]string{
 		"judge":     {"judge run", "judge resume", "judge status", "--ledger", "705", "Example", "Output", "Privacy", "g3-eval-judge", "scheduled"},
@@ -99,7 +99,7 @@ func countLines(t *testing.T, path string, sub string) int {
 
 // Fake end to end: synthetic suite -> five cells -> answers (fake) -> blind export and O2 ->
 // judge (fake) -> calibrate -> compare -> report --settle. Nothing leaves the process.
-func TestG14Slice3FakeEndToEndThroughCompareAndSettle(t *testing.T) {
+func TestFakeEndToEndThroughCompareAndSettle(t *testing.T) {
 	dir := t.TempDir()
 	emb, rr := embedServer(t), rerankServer(t)
 	embCfg, rrCfg := filepath.Join(dir, "emb.json"), filepath.Join(dir, "rr.json")

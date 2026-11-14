@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestSolVerifyProfilePins(t *testing.T) {
+func TestVerifyProfilePins(t *testing.T) {
 	h := buildCell(t, store.CellKey{Arm: store.ArmHybrid, Extractor: store.ExtTerra}, nil, nil, "terra")
 	for _, name := range []string{"embedding_settings", "reranker_settings", "reranker_profile", "search_pool", "snapshot"} {
 		t.Run(name, func(t *testing.T) {
@@ -34,7 +34,7 @@ func TestSolVerifyProfilePins(t *testing.T) {
 	}
 }
 
-func TestSolLiveMemoryChange(t *testing.T) {
+func TestLiveMemoryChange(t *testing.T) {
 	h := buildCell(t, store.CellKey{Arm: store.ArmMemory, Extractor: store.ExtTerra}, nil, nil, "terra")
 	ws := g3fx.Beliefs(h.src, "new")
 	ws[0].RequestID = "sol-later-belief"
@@ -54,7 +54,7 @@ func TestSolLiveMemoryChange(t *testing.T) {
 	}
 }
 
-func TestSolSameCorpusPreservesRoleAndTime(t *testing.T) {
+func TestSameCorpusPreservesRoleAndTime(t *testing.T) {
 	a := buildCell(t, store.CellKey{Arm: store.ArmRaw, Extractor: store.ExtNone}, nil, nil, "")
 	cs := g3fx.DemoConvs()
 	cs[0].Msgs[0].Role = "assistant"

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestSolOldJudgeIdentityCannotExecuteCurrentImplementation(t *testing.T) {
+func TestOldJudgeIdentityCannotExecuteCurrentImplementation(t *testing.T) {
 	w := newWorld(t, 1)
 	w.id.PromptSetSHA = h("previous prompt bytes")
 	w.id.ParserSHA = h("previous parser")
