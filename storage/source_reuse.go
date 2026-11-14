@@ -5,7 +5,7 @@ import (
 	"sync"
 )
 
-// SourceReuse lets one operation (a batch prepare, submit or collect) reuse
+// SourceReuse lets one operation (batch prepare/submit/collect or a job snapshot) reuse
 // per-conversation source reads. It lives only in the ctx it was made for, never
 // across operations or processes. A holder keeps ONE entry per kind (the
 // conversation being processed) and must re-validate it against current store

@@ -9,6 +9,7 @@ import (
 	"aluna/minerva/model"
 	"aluna/minerva/report"
 	"aluna/minerva/runner"
+	"aluna/minerva/storage"
 )
 
 // ReadJobSnapshot reads everything `extract status` reports in ONE authorized read transaction:
@@ -17,6 +18,7 @@ import (
 // statuses of the scope (a conversation may have no work at all) and the ledger totals.
 // No mapping body member, Statement or text leaves this function.
 func (s *ReadStore) ReadJobSnapshot(ctx context.Context, auth model.Auth, jobID string) (report.JobSnapshot, error) {
+	ctx = storage.WithSourceReuse(ctx)
 	var snap report.JobSnapshot
 	snap.SchemaVersion = s.version
 	err := s.ReadTx(ctx, func(tx *sql.Tx) error {

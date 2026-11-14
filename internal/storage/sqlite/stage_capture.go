@@ -325,8 +325,9 @@ type captureRow struct {
 	wireBytes                                                             int
 }
 
-// loadCaptureTx loads the stored capture of we for its owner.
-func (s *Store) loadCaptureTx(ctx context.Context, c querier, auth model.Auth, we model.WorkEpoch) (captureRow, model.JobGuard, workRow, error) {
+// loadCaptureTx loads the stored capture of we for its owner. Rechecks need only the
+// guard: window_set_json can be megabytes and is unused by that path.
+func (s *Store) loadCaptureTx(ctx context.Context, c querier, auth model.Auth, we model.WorkEpoch, guardOnly bool) (captureRow, model.JobGuard, workRow, error) {
 	var r captureRow
 	var g model.JobGuard
 	if err := we.Validate(); err != nil {
@@ -345,9 +346,13 @@ func (s *Store) loadCaptureTx(ctx context.Context, c querier, auth model.Auth, w
 	if err := s.authorizeSpace(ctx, auth, work.Space, false, we.WorkKey); err != nil {
 		return r, g, work, err
 	}
-	err = c.QueryRowContext(ctx, `SELECT job_id,config_id,window_key,source_digest,window_set_digest,wire_sha256,wire_bytes,window_json,window_set_json,guard_sha,guard_json
+	if guardOnly {
+		err = c.QueryRowContext(ctx, "SELECT guard_json FROM extraction_captures WHERE work_key=? AND epoch=?", we.WorkKey, we.Epoch).Scan(&r.gjson)
+	} else {
+		err = c.QueryRowContext(ctx, `SELECT job_id,config_id,window_key,source_digest,window_set_digest,wire_sha256,wire_bytes,window_json,window_set_json,guard_sha,guard_json
  FROM extraction_captures WHERE work_key=? AND epoch=?`, we.WorkKey, we.Epoch).
-		Scan(&r.jobID, &r.cfg, &r.key, &r.srcDigest, &r.setDigest, &r.wire, &r.wireBytes, &r.window, &r.set, &r.gsha, &r.gjson)
+			Scan(&r.jobID, &r.cfg, &r.key, &r.srcDigest, &r.setDigest, &r.wire, &r.wireBytes, &r.window, &r.set, &r.gsha, &r.gjson)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, g, work, model.ErrNotFound
 	}
@@ -364,7 +369,7 @@ func (s *Store) LoadCapture(ctx context.Context, auth model.Auth, we model.WorkE
 	var out model.WindowCapture
 	var loadErr error
 	err := s.snapshot(ctx, func(c querier) error {
-		r, g, _, err := s.loadCaptureTx(ctx, c, auth, we)
+		r, g, _, err := s.loadCaptureTx(ctx, c, auth, we, false)
 		if err != nil {
 			return err
 		}
@@ -403,7 +408,7 @@ func (s *Store) RecheckCapture(ctx context.Context, auth model.Auth, we model.Wo
 func (s *Store) recheckTx(ctx context.Context, c querier, auth model.Auth, we model.WorkEpoch) (model.CaptureCheck, error) {
 	out := model.CaptureCheck{WorkEpoch: we}
 	err := func() error {
-		_, g, work, err := s.loadCaptureTx(ctx, c, auth, we)
+		_, g, work, err := s.loadCaptureTx(ctx, c, auth, we, true)
 		if err != nil {
 			return err
 		}
