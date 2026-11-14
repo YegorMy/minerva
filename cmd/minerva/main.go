@@ -105,53 +105,17 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 			f.BoolVar(&o.quotes, "quotes", false, "include the quoted span text for each hit (reveals private content)")
 		}
 	case "runner run", "runner smoke":
-		f.StringVar(&o.configPath, "config", "", "runner settings JSON, at most 64 KiB (required)")
-		f.BoolVar(&o.allowHosted, "allow-hosted", false, "permit a non-loopback endpoint; sends the request/canary text to a remote service")
-		f.StringVar(&o.captureDir, "capture-dir", "", "SYNTHETIC SMOKE ONLY: write raw CLI stdout and redacted meta of each CLI process run into this directory (off by default)")
-		if name == "runner run" {
-			f.StringVar(&o.requestPath, "request", "", "request JSON file, at most 1 MiB (required)")
-			f.DurationVar(&o.timeout, "timeout", 0, "overall deadline, e.g. 90s (0: limits.timeout_ms, else 120s; the smaller one wins)")
-		} else {
-			f.DurationVar(&o.timeout, "timeout", 0, "deadline per check, e.g. 90s (0: 120s)")
-		}
-	case "extract batch prepare":
-		extractFlags("extract run", f, o)
-		f.StringVar(&o.batchDir, "batch-dir", "", "private shard directory (required; JSONL contains source text)")
-		f.IntVar(&o.batchRequests, "batch-max-requests", 256, "maximum requests per shard (1..50000)")
-		f.IntVar(&o.batchBytes, "batch-max-bytes", 16<<20, "maximum JSONL bytes per shard (1..200000000)")
-		f.Int64Var(&o.batchTokens, "queued-input-tokens", 0, "available queued input-token quota for this model, after other batches (required)")
-	case "extract batch submit", "extract batch poll", "extract batch collect":
-		f.StringVar(&o.batchDir, "batch-dir", "", "private prepared shard directory (required)")
-		f.StringVar(&o.configPath, "config", "", "pinned extract-config/1 JSON (required)")
-		f.StringVar(&o.priceTable, "price-table", "", "pinned Batch price-table JSON (required)")
-		f.BoolVar(&o.allowHosted, "allow-hosted", false, "permit remote API access and source upload on submit")
-		f.DurationVar(&o.timeout, "timeout", 0, "overall command deadline (0: no overall limit; individual HTTP requests are bounded)")
+		runnerFlags(name, f, o)
+	case "extract batch prepare", "extract batch submit", "extract batch poll", "extract batch collect":
+		batchFlags(name, f, o)
 	case "extract run", "extract resume", "extract status", "extract queue":
 		extractFlags(name, f, o)
 	case "open":
 		f.StringVar(&o.event, "event", "", "canonical event ID returned by search (required)")
 		f.Int64Var(&o.revision, "revision", 0, "exact revision; 0 selects current")
 		f.BoolVar(&o.raw, "raw", false, "write exact original event JSON instead of the canonical JSON envelope")
-	case "source project":
-		f.StringVar(&o.snapshot, "snapshot", "", "Minerva snapshot DB file; opened read-only and immutable after the sha256 check (required)")
-		f.StringVar(&o.expectSnapshotSHA, "expect-snapshot-sha", "", "expected sha256 (64 hex) of the snapshot file (required)")
-		f.StringVar(&o.scopeFile, "scope-file", "", "UTF-8 file, one conversation ID per LF-terminated line, no duplicates (required)")
-		f.StringVar(&o.splitName, "split", "", "dev, cal or eval; names the projection and its namespace (required)")
-		f.StringVar(&o.zone, "time-zone", "", "IANA zone of the time binding, e.g. Europe/Moscow (required)")
-		f.StringVar(&o.namespace, "namespace", "", "optional: must equal the computed g3/<split>/<snap12>/<scope12>/<bind12>")
-		f.StringVar(&o.outDir, "out", "", "NEW store directory; an existing path, even empty, is refused (required)")
-		f.StringVar(&o.manifestOut, "manifest-out", "", "optional NEW file for the canonical projection manifest; an existing file is refused")
-	case "source project verify":
-		f.StringVar(&o.storeDir, "store", "", "projected store directory (baseline or execution copy) (required)")
-		f.StringVar(&o.manifestPath, "manifest", "", "projection manifest JSON (required)")
-		f.StringVar(&o.snapshot, "snapshot", "", "optional: re-read the scoped conversations in this snapshot and compare")
-		f.StringVar(&o.expectSnapshotSHA, "expect-snapshot-sha", "", "with --snapshot: expected sha256; default the manifest's")
-		f.StringVar(&o.scopeFile, "scope-file", "", "optional: scope file whose canonical hash must equal the manifest's")
-	case "source scope":
-		f.StringVar(&o.splitManifest, "split-manifest", "", "private split manifest JSON (families[].split, families[].conversation_ids) (required)")
-		f.StringVar(&o.outDir, "out-dir", "", "directory for <split>.ids files; created 0700, existing files refused (required)")
-		f.StringVar(&o.splitsCSV, "splits", "dev,cal,eval", "comma-separated splits to write")
-		f.StringVar(&o.expectCSV, "expect", "", "optional expected conversation counts, e.g. dev=40,cal=34")
+	case "source project", "source project verify", "source scope":
+		sourceFlags(name, f, o)
 	case "memory write":
 		f.StringVar(&o.file, "file", "", "knowledge-write JSON file, at most 1 MiB (required)")
 	case "memory history":

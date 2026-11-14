@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +18,22 @@ import (
 	runnerconfig "aluna/minerva/runner/config"
 	"aluna/minerva/runner/proc"
 )
+
+// runnerFlags registers flags shared by execution and help for this command group.
+func runnerFlags(name string, f *flag.FlagSet, o *commandOptions) {
+	switch name {
+	case "runner run", "runner smoke":
+		f.StringVar(&o.configPath, "config", "", "runner settings JSON, at most 64 KiB (required)")
+		f.BoolVar(&o.allowHosted, "allow-hosted", false, "permit a non-loopback endpoint; sends the request/canary text to a remote service")
+		f.StringVar(&o.captureDir, "capture-dir", "", "SYNTHETIC SMOKE ONLY: write raw CLI stdout and redacted meta of each CLI process run into this directory (off by default)")
+		if name == "runner run" {
+			f.StringVar(&o.requestPath, "request", "", "request JSON file, at most 1 MiB (required)")
+			f.DurationVar(&o.timeout, "timeout", 0, "overall deadline, e.g. 90s (0: limits.timeout_ms, else 120s; the smaller one wins)")
+		} else {
+			f.DurationVar(&o.timeout, "timeout", 0, "deadline per check, e.g. 90s (0: 120s)")
+		}
+	}
+}
 
 const (
 	maxRunnerRequestFile = 1 << 20
