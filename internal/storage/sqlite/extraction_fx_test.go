@@ -5,7 +5,6 @@ package sqlite
 // principals/spaces, events a/e1 and a/e2 with recognisable test strings. No Runner, no network.
 
 import (
-	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -229,8 +228,6 @@ func race(fns ...func() error) []error {
 	wg.Wait()
 	return errs
 }
-
-func ctxBG() context.Context { return context.Background() }
 
 func openRaw(t *testing.T, root string) *sql.DB {
 	t.Helper()

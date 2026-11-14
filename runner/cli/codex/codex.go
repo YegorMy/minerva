@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"aluna/minerva/runner"
@@ -108,17 +107,6 @@ type event struct {
 	Error *json.RawMessage `json:"error"`
 }
 
-var uintRE = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})$`)
-
-func count(raw json.RawMessage) *int64 {
-	s := strings.TrimSpace(string(raw))
-	if !uintRE.MatchString(s) {
-		return nil
-	}
-	n, _ := strconv.ParseInt(s, 10, 64)
-	return &n
-}
-
 // Versioned allowlists (profile codex-0.164.0-readonly/1). Anything actionable that is not
 // passive fails closed.
 var (
@@ -211,7 +199,7 @@ func parse(res proc.Result) runner.Completion {
 			}
 			var f [5]*int64
 			if ev.Usage != nil {
-				f = [5]*int64{count(ev.Usage.Input), count(ev.Usage.Cached), count(ev.Usage.Output), count(ev.Usage.Reasoning), count(ev.Usage.CacheWrit)}
+				f = [5]*int64{common.UsageCount(ev.Usage.Input), common.UsageCount(ev.Usage.Cached), common.UsageCount(ev.Usage.Output), common.UsageCount(ev.Usage.Reasoning), common.UsageCount(ev.Usage.CacheWrit)}
 			}
 			for i := range f {
 				usageSum[i].Add(f[i])

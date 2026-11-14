@@ -163,46 +163,17 @@ func TestExitCodeMapping(t *testing.T) {
 	}
 }
 
-func TestExtractHelpIsSideEffectFreeAndDocumented(t *testing.T) {
-	want := map[string][]string{
-		"extract":        {"run", "status", "queue", "resume", "batch"},
-		"extract run":    {"--space", "--scope-file", "--config", "--ledger", "--price-table", "--max-calls", "--max-usd", "--allow-hosted", "--concurrency", "--report", "--timeout", "--call-timeout", "--job", "exit", "unsupported_mode"},
-		"extract resume": {"--space", "--job", "--report", "pins"},
-		"extract status": {"--space", "--job", "read-only", "migrat"},
-		"extract queue":  {"--space", "--job", "--report", "read-only", "quality_checked=false", "eligible_windows", "Exit"},
-	}
-	for name, subs := range want {
-		for _, h := range []string{"--help", "-h"} {
-			r := newRig(t)
-			args := append([]string{}, strings.Fields(name)...)
-			out, errOut, err := r.do(append(args, h)...)
-			if err != nil || errOut != "" || out == "" {
-				t.Fatalf("%s %s: %v %q", name, h, err, errOut)
-			}
-			for _, s := range subs {
-				if !strings.Contains(out, s) {
-					t.Errorf("%s help lacks %q", name, s)
-				}
-			}
-			if _, e := os.Stat(r.data); !os.IsNotExist(e) {
-				t.Fatalf("%s %s touched the data dir", name, h)
-			}
-			if r.runCalls+r.statusCalls+r.genBuilt != 0 {
-				t.Fatalf("%s %s reached a dependency", name, h)
-			}
-		}
-	}
-	r := newRig(t)
-	out, _, _ := r.do("--help")
-	if !strings.Contains(out, "extract {run|status|queue|resume|batch}") {
-		t.Fatal("root help must list the extract group")
-	}
+var extractHelpWant = map[string][]string{
+	"root":           {"extract {run|status|queue|resume|batch}"},
+	"extract":        {"run", "status", "queue", "resume", "batch"},
+	"extract run":    {"--space", "--scope-file", "--config", "--ledger", "--price-table", "--max-calls", "--max-usd", "--allow-hosted", "--concurrency", "--report", "--timeout", "--call-timeout", "--job", "exit", "unsupported_mode"},
+	"extract resume": {"--space", "--job", "--report", "pins"},
+	"extract status": {"--space", "--job", "read-only", "migrat"},
+	"extract queue":  {"--space", "--job", "--report", "read-only", "quality_checked=false", "eligible_windows", "Exit"},
 }
 
 func TestRunRefusalsAreExit2BeforeAnyStoreWrite(t *testing.T) {
 	r := newRig(t)
-	f := func(rest ...string) []string { return append([]string{"extract", "run"}, rest...) }
-	_ = f
 	base := r.runArgs()
 	cases := []struct {
 		name   string

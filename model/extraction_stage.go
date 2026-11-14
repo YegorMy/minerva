@@ -71,6 +71,23 @@ type WindowCapture struct {
 	Input     []byte      // exact wire bytes; the store re-renders them from authorized source slices
 }
 
+// GuardSources derives the guard sources of a window: one entry per event in order, the part
+// hashes indexed by part index ("" for parts of the event outside the window).
+func GuardSources(w WindowRef) []GuardSource {
+	var out []GuardSource
+	for _, sl := range w.Slices {
+		if n := len(out); n == 0 || out[n-1].EventID != sl.EventID {
+			out = append(out, GuardSource{EventID: sl.EventID, Revision: sl.EventRevision})
+		}
+		g := &out[len(out)-1]
+		for len(g.PartSHA256) <= sl.PartIndex {
+			g.PartSHA256 = append(g.PartSHA256, "")
+		}
+		g.PartSHA256[sl.PartIndex] = sl.PartSHA256
+	}
+	return out
+}
+
 // CaptureRef identifies a stored capture and the final guard the caller must admit with.
 type CaptureRef struct {
 	WorkEpoch

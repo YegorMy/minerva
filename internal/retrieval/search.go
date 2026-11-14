@@ -146,13 +146,7 @@ func addCandidates(pool map[string]*candidate, hits []model.DocHit, routeName st
 	}
 	seen := map[string]bool{}
 	for _, h := range hits {
-		if h.Rank <= 0 || len(h.Spans) == 0 {
-			return model.ErrInvalid
-		}
 		for _, span := range h.Spans {
-			if err := span.ValidateShape(); err != nil {
-				return err
-			}
 			key := spanKey(span)
 			if seen[key] {
 				continue

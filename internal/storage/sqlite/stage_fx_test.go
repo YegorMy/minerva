@@ -36,7 +36,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"aluna/minerva/extraction/segment"
 	"aluna/minerva/internal/app"
@@ -469,5 +468,3 @@ func dbFilesContain(t *testing.T, root, needle string) bool {
 	}
 	return false
 }
-
-func validUTF8(b []byte) bool { return utf8.Valid(b) }

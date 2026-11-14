@@ -25,23 +25,6 @@ var _ storage.CaptureStore = (*Store)(nil)
 
 func capMismatch() error { return reasoned(model.ErrConflict, model.ReasonCaptureMismatch) }
 
-// guardSourcesOf derives the guard sources of a window: one entry per event in order, the part hashes
-// indexed by part index ("" for parts of the event that are outside the window).
-func guardSourcesOf(w model.WindowRef) []model.GuardSource {
-	var out []model.GuardSource
-	for _, sl := range w.Slices {
-		if n := len(out); n == 0 || out[n-1].EventID != sl.EventID {
-			out = append(out, model.GuardSource{EventID: sl.EventID, Revision: sl.EventRevision})
-		}
-		g := &out[len(out)-1]
-		for len(g.PartSHA256) <= sl.PartIndex {
-			g.PartSHA256 = append(g.PartSHA256, "")
-		}
-		g.PartSHA256[sl.PartIndex] = sl.PartSHA256
-	}
-	return out
-}
-
 func sameJSON(a, b any) bool {
 	x, _ := json.Marshal(a)
 	y, _ := json.Marshal(b)
@@ -159,7 +142,7 @@ func verifyCapture(rs srcRead, cfg model.ExtractionConfig, cp model.WindowCaptur
 	if err != nil || !bytes.Equal(wire, cp.Input) || !sameJSON(cp.WindowSet[idx], cp.Window) {
 		return capMismatch()
 	}
-	if vs.digest != cp.Guard.WindowSetDigest || !sameJSON(cp.Guard.Sources, guardSourcesOf(cp.Window)) {
+	if vs.digest != cp.Guard.WindowSetDigest || !sameJSON(cp.Guard.Sources, model.GuardSources(cp.Window)) {
 		return capMismatch()
 	}
 	return nil
