@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -653,5 +655,109 @@ func TestCallsCountAttempts(t *testing.T) {
 	_, u, err = must(t, c).Embed(context.Background(), embed.KindQuery, []string{"a", "b"})
 	if err == nil || *u.Calls != 2 || u.InputTokens != nil {
 		t.Fatalf("later failure: %v %+v", err, u)
+	}
+}
+
+// numServer answers each numeric input "n" with the vector [n,0,0] and records the
+// maximum number of requests in flight. The first request to see a second one in flight
+// opens the gate; until then requests wait (bounded), so overlap is deterministic.
+func numServer(t *testing.T, failOn string, gated bool) (*httptest.Server, *atomic.Int64) {
+	var cur, peak atomic.Int64
+	var gate sync.Once
+	open := make(chan struct{})
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := cur.Add(1)
+		defer cur.Add(-1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		if n >= 2 {
+			gate.Do(func() { close(open) })
+		}
+		if gated {
+			select {
+			case <-open:
+			case <-time.After(5 * time.Second):
+				t.Error("requests never overlapped")
+			}
+		}
+		var req request
+		json.NewDecoder(r.Body).Decode(&req)
+		var data []string
+		for i, in := range req.Input {
+			if in == failOn {
+				http.Error(w, "bad", http.StatusBadRequest)
+				return
+			}
+			v, _ := strconv.Atoi(in)
+			data = append(data, fmt.Sprintf(`{"index":%d,"embedding":[%d,0,0]}`, i, v))
+		}
+		time.Sleep(time.Duration(rand.Intn(3)) * time.Millisecond)
+		fmt.Fprintf(w, `{"data":[%s],"model":"bge-m3-mlx-fp16","usage":{"prompt_tokens":%d}}`, strings.Join(data, ","), len(req.Input))
+	}))
+	t.Cleanup(s.Close)
+	return s, &peak
+}
+
+func numTexts(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = strconv.Itoa(i)
+	}
+	return out
+}
+
+func TestConcurrentEmbedKeepsOrderAndAccounting(t *testing.T) {
+	for _, tc := range []struct{ conc int }{{0}, {1}, {4}} {
+		s, peak := numServer(t, "", tc.conc > 1)
+		c := cfg(s.URL)
+		c.MaxBatchInputs = 2
+		c.Concurrency = tc.conc
+		vecs, u, err := must(t, c).Embed(context.Background(), embed.KindDocument, numTexts(40))
+		if err != nil || len(vecs) != 40 {
+			t.Fatalf("conc %d: %v %d", tc.conc, err, len(vecs))
+		}
+		for i, v := range vecs {
+			if v[0] != float32(i) {
+				t.Fatalf("conc %d: vector %d out of order: %v", tc.conc, i, v)
+			}
+		}
+		if *u.Calls != 20 || u.InputTokens == nil || *u.InputTokens != 40 {
+			t.Fatalf("conc %d: usage %+v", tc.conc, u)
+		}
+		if got := peak.Load(); got > int64(max(tc.conc, 1)) || (tc.conc > 1 && got < 2) {
+			t.Fatalf("conc %d: peak in flight %d", tc.conc, got)
+		}
+	}
+}
+
+func TestConcurrentEmbedErrorStops(t *testing.T) {
+	s, _ := numServer(t, "9", true)
+	c := cfg(s.URL)
+	c.MaxBatchInputs = 2
+	c.Concurrency = 4
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	vecs, u, err := must(t, c).Embed(ctx, embed.KindDocument, numTexts(40))
+	if err == nil || vecs != nil || ctx.Err() != nil || u.InputTokens != nil {
+		t.Fatalf("%v %v %+v", err, ctx.Err(), u)
+	}
+}
+
+func TestConcurrencyValidationAndProfile(t *testing.T) {
+	for _, n := range []int{-1, 17} {
+		c := cfg("http://x")
+		c.Concurrency = n
+		if _, err := New(c); !errors.Is(err, model.ErrInvalid) {
+			t.Fatalf("%d: %v", n, err)
+		}
+	}
+	c := cfg("http://x")
+	c.Concurrency = 16
+	if must(t, c).Profile().ID != must(t, cfg("http://x")).Profile().ID {
+		t.Fatal("concurrency must not change the profile ID")
 	}
 }
