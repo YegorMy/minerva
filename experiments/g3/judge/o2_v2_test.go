@@ -1,6 +1,7 @@
 package judge_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -95,6 +96,19 @@ func TestO2V2GivesEveryCellItsQuotaAndRecordsTheAccount(t *testing.T) {
 		if perCell[c] != 8 || q.Requested != 8 || q.CoreRequested != 6 || q.Selected != 8 || q.Shortage != 0 || q.SelectedCore < 6 || q.EligibleCore != 10 || q.Eligible != 12 {
 			t.Errorf("%s: %d picked, %+v", c, perCell[c], q)
 		}
+	}
+	// a manifest survives a JSON round trip, and a tampered cell account is refused
+	_, ps := w.build(t)
+	var back judge.JudgePlan
+	if b, _ := json.Marshal(p); json.Unmarshal(b, &back) != nil {
+		t.Fatal("round trip")
+	}
+	if _, err := judge.BuildO2(back, w.g, ps); err != nil {
+		t.Fatalf("round trip: %v", err)
+	}
+	back.O2.Cells[0].Selected++
+	if _, err := judge.BuildO2(back, w.g, ps); err == nil {
+		t.Fatal("a tampered cell account was accepted")
 	}
 	// the three-cell variant of the plan is the same code: 10 per cell, 8 core
 	p3, _ := selectV2(t, w, judge.O2Policy{Version: 2, Cells: fiveCells[:3], PerCell: 10, Core: 8})
