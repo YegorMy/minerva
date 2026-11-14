@@ -14,6 +14,7 @@ import (
 	"aluna/minerva/experiments/e1/artifact"
 	"aluna/minerva/experiments/e1/extract"
 	"aluna/minerva/experiments/e1/harness"
+	"aluna/minerva/experiments/e1/internal/worktest"
 	"aluna/minerva/internal/retrieval"
 	"aluna/minerva/model"
 	"aluna/minerva/runner"
@@ -126,9 +127,9 @@ func setup(t *testing.T) *env {
 		return Task{Key: harness.CaseKey{CaseID: id, Arm: arm, ReplicateID: rep}, Question: q, Packed: packed, ContextIDs: []string{"c1"}, Current: snap}
 	}
 	fb := &fakeBackend{}
-	e.opts = Options{RunDir: e.runDir, FreezeSHA256: strings.Repeat("f", 64), Stage: "w3-answers",
+	e.opts = Options{FinancialProtocol: artifact.FinancialProtocol, RunDir: e.runDir, FreezeSHA256: strings.Repeat("f", 64), Stage: "w3-answers",
 		RunnerSettings: []byte(openaiSettings), ExpectedProfile: fb.Profile(), PriceTable: table, PriceKey: "openai/gpt-6-luna",
-		LedgerPath: filepath.Join(d, "ledger.jsonl"), CeilingUSD: "1",
+		CeilingUSD:  "1",
 		Tasks:       []Task{task("q1", "A", "r0", "When does it open?"), task("q1", "B", "r0", "When does it open?"), task("q2", "A", "r0", "What color?")},
 		MaxAttempts: 3, Timeout: 10 * time.Second, Concurrency: 2, Backoff: []time.Duration{time.Millisecond, 2 * time.Millisecond}}
 	return e
@@ -145,8 +146,6 @@ func (e *env) run(be runner.Backend) (*Report, error) {
 	o.Backend = be
 	return Run(context.Background(), o)
 }
-
-func (e *env) ledger() *artifact.Ledger { return artifact.OpenLedger(e.opts.LedgerPath) }
 
 func TestHappyPath(t *testing.T) {
 	e := setup(t)
@@ -168,7 +167,7 @@ func TestHappyPath(t *testing.T) {
 			t.Fatalf("cost unknown: %+v", r.Cost)
 		}
 	}
-	tot, _ := e.ledger().Totals()
+	tot, _ := e.totals()
 	if tot.SettledCount != 3 || tot.OpenCount != 0 || tot.Settled == 0 {
 		t.Fatalf("%+v", tot)
 	}
@@ -197,7 +196,7 @@ func TestHappyPath(t *testing.T) {
 		t.Fatalf("%+v %v", rep, err)
 	}
 	// private modes
-	st, _ := os.Stat(filepath.Join(e.runDir, JournalName))
+	st, _ := os.Stat(filepath.Join(e.runDir, artifact.WorkDBName))
 	if st.Mode().Perm() != 0o600 {
 		t.Fatal(st.Mode())
 	}
@@ -285,14 +284,11 @@ func crash(t *testing.T, e *env) {
 		first := ts.started[0]
 		aid, _ := attemptID(tid, 1)
 		first.AttemptID = aid
-		j, err := openJournal(e.runDir)
-		if err != nil {
+		j := worktest.Open(t, e.runDir)
+		if err := j.Start(first.TaskID, first.AttemptID, artifact.MustMoney("0.01"), first); err != nil {
 			t.Fatal(err)
 		}
-		if err := j.appendStarted(first); err != nil {
-			t.Fatal(err)
-		}
-		j.close()
+		j.Close()
 	}
 }
 
@@ -434,16 +430,7 @@ func TestLedgerCeilingBlocksDispatch(t *testing.T) {
 			t.Fatalf("%+v", r)
 		}
 	}
-	// other stages share the ceiling
-	e2 := setup(t)
-	rid, _ := artifact.ReservationID("other", "x")
-	if err := e2.ledger().Reserve(artifact.Reservation{ReservationID: rid, Stage: "w2", Provider: "openai", Model: "m", Amount: artifact.MustMoney("0.999")}, artifact.MustMoney("1")); err != nil {
-		t.Fatal(err)
-	}
-	be2 := &fakeBackend{fn: e2.good()}
-	if _, err := e2.run(be2); !errors.Is(err, artifact.ErrCeiling) || be2.Calls() != 0 {
-		t.Fatalf("%v", err)
-	}
+
 }
 
 func TestPlanMismatchRefused(t *testing.T) {
@@ -531,7 +518,7 @@ func TestSubscriptionPath(t *testing.T) {
 	if !errors.Is(err, artifact.ErrCallCap) || !rep.BudgetBlocked || rep.Accepted != 1 {
 		t.Fatalf("%+v %v", rep, err)
 	}
-	tot, _ := e.ledger().Totals()
+	tot, _ := e.totals()
 	if tot.Subscription.Calls != 1 || tot.Settled != 0 || tot.OpenCount != 0 || tot.Subscription.InputTokens != 2000 || tot.Subscription.CLIEquivalentKnown.String() != "0.0123" {
 		t.Fatalf("%+v", tot)
 	}
@@ -541,33 +528,35 @@ func TestSubscriptionPath(t *testing.T) {
 	}
 }
 
-func TestLedgerFailureFatalButOutcomeKept(t *testing.T) {
+func TestAccountingFailureLeavesOutcomeUnresolved(t *testing.T) {
 	e := setup(t)
+	e.opts.Concurrency = 1
 	be := &fakeBackend{fn: func(n int, r runner.Request) runner.Completion {
 		if n == 2 {
-			os.Rename(e.opts.LedgerPath, e.opts.LedgerPath+".saved")
-			os.Mkdir(e.opts.LedgerPath, 0o700)
+			worktest.Exec(t, e.runDir, "CREATE TRIGGER fail_money BEFORE INSERT ON ledger WHEN NEW.kind='settle' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END")
 		}
 		return e.good()(n, r)
 	}}
-	e.opts.Concurrency = 1
 	rep, err := e.run(be)
-	if err == nil || !strings.Contains(err.Error(), "ledger") || rep == nil {
-		t.Fatalf("%+v %v", rep, err)
+	if err == nil || rep == nil || be.Calls() != 2 {
+		t.Fatalf("%+v %v calls=%d", rep, err, be.Calls())
 	}
-	rs, _ := Results(e.runDir)
-	acc := 0
+	rs, err := Results(e.runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted, unknown := 0, 0
 	for _, r := range rs {
 		if r.Status == StatusAccepted {
-			acc++
+			accepted++
+		}
+		if r.Status == StatusUnknown {
+			unknown++
 		}
 	}
-	if acc != 2 || be.Calls() != 2 {
-		t.Fatalf("accepted=%d calls=%d", acc, be.Calls())
-	}
-	s, _ := Summarize(e.runDir)
-	if s.AccountingErrors != 1 {
-		t.Fatalf("%+v", s)
+	tot, err := e.totals()
+	if err != nil || accepted != 1 || unknown != 1 || tot.OpenCount != 1 || tot.SettledCount != 1 {
+		t.Fatalf("accepted=%d unknown=%d totals=%+v err=%v", accepted, unknown, tot, err)
 	}
 }
 
@@ -593,8 +582,8 @@ func TestReadAPIBoundsAndTornTail(t *testing.T) {
 	if _, err := e.run(&fakeBackend{fn: e.good()}); err != nil {
 		t.Fatal(err)
 	}
-	st, _ := os.Stat(filepath.Join(e.runDir, JournalName))
-	lim := ResultsLimits{JournalBytes: st.Size(), PlanBytes: 1 << 20, AnswerBytes: 1 << 20}
+	raw := worktest.Rows(t, e.runDir)
+	lim := ResultsLimits{JournalBytes: int64(len(raw)), PlanBytes: 1 << 20, AnswerBytes: 1 << 20}
 	if _, err := ResultsWithLimits(e.runDir, lim); err != nil {
 		t.Fatal(err)
 	}
@@ -606,25 +595,22 @@ func TestReadAPIBoundsAndTornTail(t *testing.T) {
 	if _, err := ResultsWithLimits(e.runDir, lim); !errors.Is(err, artifact.ErrTooLarge) {
 		t.Fatalf("%v", err)
 	}
-	// torn tail is a read barrier for Results, repaired by the next Run
-	p := filepath.Join(e.runDir, JournalName)
-	f, _ := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
-	f.WriteString(`{"schema":"e1-answer-journal/1","type":"attempt_st`)
-	f.Close()
-	if _, err := Results(e.runDir); err == nil {
-		t.Fatal("torn tail read")
-	}
-	rep, err := e.run(&fakeBackend{fn: e.good()})
-	if err != nil || rep.TornTail == nil || rep.AlreadyAccepted != 1 {
-		t.Fatalf("%+v %v", rep, err)
-	}
-	if _, err := Results(e.runDir); err != nil {
+	// A stale JSONL history cannot replace committed work.
+	if err := os.WriteFile(filepath.Join(e.runDir, JournalName), []byte(`{"type":"attempt_st`), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := Results(e.runDir); err == nil {
+		t.Fatal("mixed histories read")
+	}
+	be := &fakeBackend{fn: e.good()}
+	if _, err := e.run(be); err == nil || be.Calls() != 0 {
+		t.Fatalf("mixed histories resumed: %v", err)
+	}
+
 }
 
 func TestSymlinkedRunFilesRefused(t *testing.T) {
-	for _, name := range []string{RunName, PlanName, JournalName} {
+	for _, name := range []string{RunName, PlanName, artifact.WorkDBName} {
 		e := setup(t)
 		e.opts.Tasks = e.opts.Tasks[:1]
 		if _, err := e.run(&fakeBackend{fn: e.good()}); err != nil {
@@ -740,9 +726,8 @@ func TestVerifiedResultsBindsAndRevalidates(t *testing.T) {
 	old, _ := os.ReadFile(out)
 	bad := []byte(`{"answer":"In May.","abstained":false,"citations":[]}`)
 	os.WriteFile(out, bad, 0o600)
-	jp := filepath.Join(e.runDir, JournalName)
-	j, _ := os.ReadFile(jp)
-	os.WriteFile(jp, []byte(strings.Replace(string(j), artifact.SHA256Hex(old), artifact.SHA256Hex(bad), 1)), 0o600)
+	j := worktest.Rows(t, e.runDir)
+	worktest.Rewrite(t, e.runDir, []byte(strings.Replace(string(j), artifact.SHA256Hex(old), artifact.SHA256Hex(bad), 1)))
 	if _, err := Results(e.runDir); err == nil {
 		// Results decodes the envelope only; an uncited answer is still a well-formed envelope
 		t.Log("Results is integrity-only")
@@ -783,9 +768,8 @@ func TestVerifiedResultsBindsStartedFingerprint(t *testing.T) {
 	for _, ts := range st.tasks {
 		fp = ts.started[0].Fingerprint
 	}
-	jp := filepath.Join(e.runDir, JournalName)
-	j, _ := os.ReadFile(jp)
-	os.WriteFile(jp, []byte(strings.Replace(string(j), fp, strings.Repeat("0", 64), 1)), 0o600)
+	j := worktest.Rows(t, e.runDir)
+	worktest.Rewrite(t, e.runDir, []byte(strings.Replace(string(j), fp, strings.Repeat("0", 64), 1)))
 	if _, err := VerifiedResults(e.opts); err == nil {
 		t.Fatal("a stored result whose started fingerprint differs from the recomputed one was verified")
 	}
@@ -808,8 +792,7 @@ func TestJournalRowsBoundToPlanAndRun(t *testing.T) {
 		if _, err := e.run(&fakeBackend{fn: e.good()}); err != nil {
 			t.Fatal(err)
 		}
-		jp := filepath.Join(e.runDir, JournalName)
-		raw, _ := os.ReadFile(jp)
+		raw := worktest.Rows(t, e.runDir)
 		lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
 		done := false
 		for i, l := range lines {
@@ -830,7 +813,7 @@ func TestJournalRowsBoundToPlanAndRun(t *testing.T) {
 		if !done {
 			t.Fatalf("%s absent", m.field)
 		}
-		os.WriteFile(jp, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+		worktest.Rewrite(t, e.runDir, []byte(strings.Join(lines, "\n")+"\n"))
 		if _, err := VerifiedResults(e.opts); err == nil {
 			t.Errorf("%s: tampered row verified", m.field)
 		}
@@ -858,26 +841,32 @@ func TestExecutionPolicyIsRunIdentity(t *testing.T) {
 	}
 }
 
-func TestTerminalRowPrecedesLedgerWrite(t *testing.T) {
+func (e *env) totals() (artifact.Totals, error) {
+	v, err := artifact.ReadWorkTotals(e.runDir)
+	if err != nil {
+		return artifact.Totals{}, err
+	}
+	t := artifact.Totals{OpenCount: v.OpenCount, SettledCount: v.SettledCount, BreachCount: v.BreachCount, BreachExcess: v.BreachExcess, Subscription: v.Subscription}
+	if v.Exposure != nil {
+		t.Settled = artifact.Money(v.Exposure.SettledPico)
+		t.Open = artifact.Money(v.Exposure.OpenReservePico + v.Exposure.UnknownReservePico)
+	}
+	return t, nil
+}
+
+func TestResumeRefusesMissingWorkDatabaseBeforeDispatch(t *testing.T) {
 	e := setup(t)
-	e.opts.Tasks = e.opts.Tasks[:1]
-	// make the ledger unusable before the first settle: the attempt must still be terminal in the journal
-	be := &fakeBackend{fn: func(n int, r runner.Request) runner.Completion {
-		os.Rename(e.opts.LedgerPath, e.opts.LedgerPath+".saved")
-		os.Mkdir(e.opts.LedgerPath, 0o700)
-		return e.good()(n, r)
-	}}
-	_, err := e.run(be)
-	if err == nil {
-		t.Fatal("ledger failure ignored")
+	if _, err := e.run(&fakeBackend{fn: e.good()}); err != nil {
+		t.Fatal(err)
 	}
-	rs, rerr := Results(e.runDir)
-	if rerr != nil || rs[0].Status != StatusAccepted {
-		t.Fatalf("terminal row missing after ledger failure: %+v %v", rs, rerr)
+	if err := os.Remove(filepath.Join(e.runDir, artifact.WorkDBName)); err != nil {
+		t.Fatal(err)
 	}
-	// the reservation stays open in the saved ledger (conservative)
-	tot, _ := artifact.OpenLedger(e.opts.LedgerPath + ".saved").Totals()
-	if tot.OpenCount != 1 || tot.Settled != 0 {
-		t.Fatalf("%+v", tot)
+	be := &fakeBackend{fn: e.good()}
+	if _, err := e.run(be); !errors.Is(err, artifact.ErrFinancialProtocol) || be.Calls() != 0 {
+		t.Fatalf("missing history resumed: %v calls=%d", err, be.Calls())
+	}
+	if _, err := os.Lstat(filepath.Join(e.runDir, artifact.WorkDBName)); !os.IsNotExist(err) {
+		t.Fatal("history silently recreated")
 	}
 }

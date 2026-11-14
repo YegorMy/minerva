@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
+
 	"syscall"
 
 	"aluna/minerva/experiments/e1/artifact"
@@ -102,55 +102,6 @@ func (f Finished) validate() error {
 	return nil
 }
 
-// journal is the single append-only writer; it holds an exclusive flock for its lifetime and
-// repairs a torn last line only after owning the lock.
-type journal struct {
-	mu       sync.Mutex
-	f        *os.File
-	repaired *artifact.TornTail
-}
-
-func openJournal(dir string) (*journal, error) {
-	if err := os.MkdirAll(dir, artifact.DirMode); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(filepath.Join(dir, JournalName), os.O_RDWR|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, artifact.FileMode)
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
-		return nil, fmt.Errorf("answerexec: another process holds the run: %w", err)
-	}
-	j := &journal{f: f}
-	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Size() > defaultLimits.JournalBytes {
-		f.Close()
-		return nil, fmt.Errorf("%w: unusable journal file", artifact.ErrFormat)
-	}
-	raw := make([]byte, st.Size())
-	if _, err := f.ReadAt(raw, 0); err != nil && st.Size() > 0 {
-		f.Close()
-		return nil, err
-	}
-	if _, torn, serr := artifact.SplitLines(raw); serr == nil && len(torn) > 0 {
-		off := int64(len(raw) - len(torn))
-		tt := artifact.TornTail{Offset: off, Length: len(torn), SHA256: artifact.SHA256Hex(torn)}
-		row, _ := artifact.JSONLine(map[string]any{"schema": JournalSchema, "type": "journal_tail_repaired", "torn_tail": tt})
-		if err := appendDiag(dir, row); err != nil {
-			f.Close()
-			return nil, err
-		}
-		if err := f.Truncate(off); err != nil {
-			f.Close()
-			return nil, err
-		}
-		_ = f.Sync()
-		j.repaired = &tt
-	}
-	return j, nil
-}
-
 func appendDiag(dir string, row []byte) error {
 	df, err := os.OpenFile(filepath.Join(dir, DiagName), os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, artifact.FileMode)
 	if err != nil {
@@ -161,37 +112,6 @@ func appendDiag(dir string, row []byte) error {
 		return err
 	}
 	return df.Sync()
-}
-
-func (j *journal) close() error { return j.f.Close() }
-
-func (j *journal) append(v any) error {
-	line, err := artifact.JSONLine(v)
-	if err != nil {
-		return err
-	}
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if _, err := j.f.Write(line); err != nil {
-		return err
-	}
-	return j.f.Sync()
-}
-
-func (j *journal) appendStarted(s Started) error {
-	s.Schema, s.Type = JournalSchema, typeStarted
-	if err := s.validate(); err != nil {
-		return err
-	}
-	return j.append(s)
-}
-
-func (j *journal) appendFinished(f Finished) error {
-	f.Schema, f.Type = JournalSchema, typeFinished
-	if err := f.validate(); err != nil {
-		return err
-	}
-	return j.append(f)
 }
 
 // taskState is the replayed state of one task.
@@ -223,7 +143,10 @@ func (s *journalState) dangling() []Started {
 // unterminated last line is reported in torn and excluded.
 func readJournal(dir string, max int64) (*journalState, error) {
 	st := &journalState{tasks: map[string]*taskState{}, attempts: map[string]Started{}}
-	raw, err := artifact.ReadInside(dir, JournalName, max)
+	raw, local, err := artifact.ReadWorkRows(dir, max)
+	if !local && err == nil {
+		raw, err = artifact.ReadInside(dir, JournalName, max)
+	}
 	if os.IsNotExist(err) {
 		return st, nil
 	}

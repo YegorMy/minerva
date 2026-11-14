@@ -1,7 +1,6 @@
 package artifact
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -280,52 +279,6 @@ func TestUsageSemantics(t *testing.T) {
 	}
 }
 
-func TestBoundBreach(t *testing.T) {
-	l := OpenLedger(filepath.Join(t.TempDir(), "ledger.jsonl"))
-	ceil := MustMoney("1")
-	if err := l.Reserve(res("a", "w2", "0.1"), ceil); err != nil {
-		t.Fatal(err)
-	}
-	ra, _ := ReservationID("run", "a")
-	if err := l.Settle(ra, MustMoney("0.2")); !errors.Is(err, ErrBoundBreach) {
-		t.Fatalf("breach not reported: %v", err)
-	}
-	tot, _ := l.Totals()
-	if tot.Settled.String() != "0.2" || tot.BreachCount != 1 || tot.BreachExcess.String() != "0.1" {
-		t.Fatalf("truth not recorded: %+v", tot)
-	}
-	if err := l.Reserve(res("b", "w2", "0.1"), ceil); !errors.Is(err, ErrBoundBreach) {
-		t.Fatalf("admission continued after a breach: %v", err)
-	}
-}
-
-func TestJournalLockBeforeRead(t *testing.T) {
-	dir := t.TempDir()
-	task := sha("a")
-	j, _ := OpenJournal(dir)
-	j.AppendStarted(started(task, "a1"))
-	// a second opener cannot read, repair or truncate while the first holds the lock
-	if _, err := OpenJournal(dir); err == nil {
-		t.Fatal("second writer got in")
-	}
-	j.Close()
-	p := filepath.Join(dir, JournalName)
-	before, _ := os.ReadFile(p)
-	os.WriteFile(p, append(before, "{torn"...), 0o600)
-	j1, err := OpenJournal(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if j1.Repaired == nil || j1.Repaired.Offset != int64(len(before)) {
-		t.Fatalf("%+v", j1.Repaired)
-	}
-	j1.Close()
-	after, _ := os.ReadFile(p)
-	if string(after) != string(before) {
-		t.Fatal("acknowledged rows were lost")
-	}
-}
-
 func TestPrivateModesAndBoundedReads(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ex")
 	if _, err := WriteExport(dir, testBuild()); err != nil {
@@ -342,17 +295,6 @@ func TestPrivateModesAndBoundedReads(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	jd := t.TempDir()
-	j, _ := OpenJournal(jd)
-	j.Close()
-	if st, _ := os.Stat(filepath.Join(jd, JournalName)); st.Mode().Perm() != 0o600 {
-		t.Errorf("journal mode %o", st.Mode().Perm())
-	}
-	lp := filepath.Join(t.TempDir(), "l.jsonl")
-	OpenLedger(lp).Totals()
-	if st, _ := os.Stat(lp); st.Mode().Perm() != 0o600 {
-		t.Errorf("ledger mode %o", st.Mode().Perm())
 	}
 	// size limit enforced on the opened file
 	big := filepath.Join(t.TempDir(), "big")

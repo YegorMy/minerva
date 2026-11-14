@@ -40,8 +40,8 @@ eval-inspect is offline and read-only: it verifies pins and profiles, not server
 eval-prepare calls only the pinned local embedder/reranker. It sends unit text and queries;
   dense cosine top50, stable ID ties, one rerank, whole-unit memory payload <=8192 bytes.
   Completed rows/indexes are reused. Interrupted local calls become errors; no hidden retry.
-eval-answer calls the pinned answerer only with --allow-hosted (default false). It shares the
-  extraction ledger, reserves worst-case cost before dispatch, permits <=3 attempts per task,
+eval-answer calls the pinned answerer only with --allow-hosted (default false). It has its own
+  work.db and local cap, reserves worst-case cost before dispatch, permits <=3 attempts per task,
   uses 300s timeout and concurrency 2, and accepts the first valid answer. Unknown costs stay
   reserved. Protocol retries are counted separately, never treated as semantic scores.
 eval-blind creates a new directory. Share ONLY its review/ directory; owner-map.json, seed,

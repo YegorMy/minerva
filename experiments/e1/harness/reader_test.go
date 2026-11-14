@@ -11,6 +11,7 @@ import (
 
 	"aluna/minerva/experiments/e1/artifact"
 	"aluna/minerva/experiments/e1/extract"
+	"aluna/minerva/experiments/e1/internal/worktest"
 	"aluna/minerva/internal/retrieval"
 	"aluna/minerva/runner"
 )
@@ -112,13 +113,13 @@ func readerFixture(t *testing.T) ReadArmOptions {
 	settings := []byte(`{"provider":"openai-compatible","base_url":"https://api.openai.com/v1","model":"gpt-6-luna","model_revision":"test","max_output_tokens":1000,"schema_mode":"none"}`)
 	sp := filepath.Join(d, "settings.json")
 	mustWrite(t, sp, settings)
-	f := extract.Freeze{Schema: extract.FreezeSchema, Stage: "test", PriceKey: "openai/gpt-6-luna", BackendProfileID: "test",
+	f := extract.Freeze{FinancialProtocol: artifact.FinancialProtocol, Schema: extract.FreezeSchema, Stage: "test", PriceKey: "openai/gpt-6-luna", BackendProfileID: "test",
 		RunnerSettings: extract.FileRef{Path: sp, SHA256: artifact.SHA256Hex(settings)},
 		Prompts:        extract.Prompts{Common: ref("frozen/common.txt"), ArmA: ref("frozen/prompt-A.txt"), ArmB: ref("frozen/prompt-B.txt")},
 		ResponseSchema: ref("frozen/schema.json"), InputFormat: ref("frozen/input-format.md"),
 		AttemptPolicy: extract.AttemptPolicy{MaxAttemptsPerTask: 1}, Limits: extract.CallLimits{TimeoutMS: 1000, MaxOutputTokens: 1000},
 		Replication: []extract.Replication{{SegmentID: "c1", ReplicateIDs: []string{"r0", "r1"}}},
-		PriceTable:  ref("price-table.json"), Budget: extract.Budget{LedgerPath: filepath.Join(d, "ledger.jsonl"), CeilingUSD: "10"}}
+		PriceTable:  ref("price-table.json"), Budget: extract.Budget{CeilingUSD: "10"}}
 	fp := filepath.Join(d, "freeze.json")
 	mustWrite(t, fp, mustJSON(t, f))
 	o := ReadArmOptions{RunDir: filepath.Join(d, "run"), ExportDir: ex, FreezePath: fp, Arm: "A", ExpectedProfile: readerBackend{}.Profile()}
@@ -217,8 +218,7 @@ func TestReadArmRefusesTamperedRecordsEvenWithUpdatedHash(t *testing.T) {
 		changed = f
 		break
 	}
-	path := filepath.Join(o.RunDir, artifact.JournalName)
-	b, _ := os.ReadFile(path)
+	b := worktest.Rows(t, o.RunDir)
 	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
 	for i, line := range lines {
 		var h struct{ Type, AttemptID string }
@@ -232,24 +232,23 @@ func TestReadArmRefusesTamperedRecordsEvenWithUpdatedHash(t *testing.T) {
 			lines[i] = string(mustJSON(t, changed))
 		}
 	}
-	mustWrite(t, path, []byte(strings.Join(lines, "\n")+"\n"))
+	worktest.Rewrite(t, o.RunDir, []byte(strings.Join(lines, "\n")+"\n"))
 	if _, err := ReadArm(o); err == nil {
 		t.Fatal("rehashing records bypassed admission")
 	}
 }
 
-func TestReadArmTornJournalIsNotRepairedOrIndexed(t *testing.T) {
+func TestReadArmMixedHistoryIsNotRepairedOrIndexed(t *testing.T) {
 	o := readerFixture(t)
 	p := filepath.Join(o.RunDir, artifact.JournalName)
-	b, _ := os.ReadFile(p)
-	b = append(b, []byte(`{"type":"attempt_started"`)...)
+	b := []byte(`{"type":"attempt_started"`)
 	mustWrite(t, p, b)
-	if _, err := ReadArm(o); !errors.Is(err, ErrIncomplete) {
-		t.Fatalf("torn tail: %v", err)
+	if _, err := ReadArm(o); err == nil {
+		t.Fatal("mixed histories read")
 	}
 	after, _ := os.ReadFile(p)
 	if string(after) != string(b) {
-		t.Fatal("reader repaired writer's journal")
+		t.Fatal("reader repaired archive")
 	}
 }
 

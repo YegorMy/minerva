@@ -50,7 +50,7 @@ func TestBundleLimitsBoundaryAndPlusOne(t *testing.T) {
 func TestLoadAcceptedWithLimits(t *testing.T) {
 	dir := t.TempDir()
 	task := sha("a")
-	j, _ := OpenJournal(dir)
+	j := archiveJournal(t, dir)
 	j.AppendStarted(started(task, "a1"))
 	ok := writeBundle(t, dir, task, "a1", 1)
 	j.AppendFinished(ok)
@@ -70,7 +70,7 @@ func TestLoadAcceptedWithLimits(t *testing.T) {
 
 func TestReadJournalWithLimitBoundary(t *testing.T) {
 	dir := t.TempDir()
-	j, _ := OpenJournal(dir)
+	j := archiveJournal(t, dir)
 	j.AppendStarted(started(sha("a"), "a1"))
 	j.Close()
 	n := fileSize(t, filepath.Join(dir, JournalName))

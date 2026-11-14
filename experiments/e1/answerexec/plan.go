@@ -37,6 +37,7 @@ type Plan struct {
 
 // RunFile is the immutable ANSWER-RUN.json.
 type RunFile struct {
+	FinancialProtocol    string  `json:"financial_protocol,omitempty"`
 	Schema               string  `json:"schema"`
 	RunID                string  `json:"run_id"`
 	FreezeSHA256         string  `json:"freeze_sha256"`
@@ -48,7 +49,7 @@ type RunFile struct {
 	PriceKey             string  `json:"price_key"`
 	InstructionsSHA256   string  `json:"instructions_sha256"`
 	SchemaSHA256         string  `json:"schema_sha256"`
-	LedgerPath           string  `json:"ledger_path"`
+	LedgerPath           string  `json:"ledger_path,omitempty"`
 	CeilingUSD           string  `json:"ceiling_usd"`
 	SubscriptionMaxCalls int     `json:"subscription_max_calls"`
 	MaxAttempts          int     `json:"max_attempts"`

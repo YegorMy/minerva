@@ -60,6 +60,7 @@ type CasesFile struct {
 	Cases  []Case `json:"cases"`
 }
 type Manifest struct {
+	FinancialProtocol        string                  `json:"financial_protocol,omitempty"`
 	Schema                   string                  `json:"schema"`
 	Execution                ExecutionPin            `json:"execution"`
 	OriginalSnapshot         string                  `json:"original_snapshot"`
@@ -95,7 +96,7 @@ type Manifest struct {
 	ProtocolErrorPolicy      string                  `json:"protocol_error_policy"`
 	PriceTable               FilePin                 `json:"price_table"`
 	PriceKey                 string                  `json:"price_key"` // answerer tariff; extraction has its own frozen key
-	LedgerPath               string                  `json:"ledger_path"`
+	LedgerPath               string                  `json:"ledger_path,omitempty"`
 	CeilingUSD               string                  `json:"ceiling_usd"`
 }
 
@@ -317,7 +318,17 @@ func Load(path string) (*Loaded, error) {
 	if err != nil {
 		return nil, err
 	}
-	if m.PriceTable.SHA256 != l.Extract.PriceSHA256 || m.CeilingUSD != l.Extract.Budget.CeilingUSD || resolve(l.Dir, m.LedgerPath) != resolve(l.Extract.Dir, l.Extract.Budget.LedgerPath) {
+	if m.PriceTable.SHA256 != l.Extract.PriceSHA256 || m.CeilingUSD != l.Extract.Budget.CeilingUSD {
+		return nil, invalid()
+	}
+	if m.FinancialProtocol != l.Extract.FinancialProtocol {
+		return nil, invalid()
+	}
+	if m.FinancialProtocol == artifact.FinancialProtocol {
+		if m.LedgerPath != "" {
+			return nil, invalid()
+		}
+	} else if resolve(l.Dir, m.LedgerPath) != resolve(l.Extract.Dir, l.Extract.Budget.LedgerPath) {
 		return nil, invalid()
 	}
 	if _, ok := l.Extract.PriceTable.Models[m.PriceKey]; !ok {

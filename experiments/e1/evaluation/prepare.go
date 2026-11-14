@@ -116,7 +116,10 @@ func loadCorpora(l *Loaded, o PrepareOptions) (map[string]map[string]*harness.Ar
 		if err != nil {
 			return nil, nil, err
 		}
-		j, err := artifact.ReadInside(dir, artifact.JournalName, 64<<20)
+		j, local, err := artifact.ReadWorkRows(dir, 64<<20)
+		if err == nil && !local {
+			j, err = artifact.ReadInside(dir, artifact.JournalName, 64<<20)
+		}
 		if err != nil {
 			return nil, nil, err
 		}

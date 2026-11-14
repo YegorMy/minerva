@@ -7,12 +7,15 @@ provide production memory jobs or an automatic semantic judge.
 
 Before any call, agree an `e1-g2/1` manifest. It pins all source exports, a separate
 question-only file, gold commitment, private blind-seed commitment, rubric, schedule,
-extraction freeze, public model profiles and settings bytes, price table and shared
-ledger. The owner-selected extractor for A/B is gpt-6.1-terra high/prompt;
+extraction freeze, public model profiles and settings bytes, price table and local
+budget policy. The owner-selected extractor for A/B is gpt-6.1-terra high/prompt;
 the common A/B/C answerer is gpt-6-luna high/prompt. Load enforces these distinct
 roles and each model's tariff key. Manifest price_key is the answerer's key;
-extraction's key is in extraction_freeze. Both use one price table, ledger and
-budget ceiling. Model-bearing CLI commands verify both the binary SHA256 and its embedded
+extraction's key is in extraction_freeze. Both use one price table. New manifests and extraction freezes require
+`"financial_protocol":"e1-local-budget/1"` and omit `ledger_path`. Each extraction
+arm and the answer run owns its own `work.db` and independently enforced ceiling;
+the sum of their caps is not a global hard cap. Old JSONL runs remain read-only
+archives and need their pinned binary for continuation; no automatic conversion occurs. Model-bearing CLI commands verify both the binary SHA256 and its embedded
 clean VCS revision. Build the executable from that committed source without edits.
 `eval-inspect` only checks data/profile pins offline; it does not check the binary
 or server readiness. `evaluation.ValidateGold` is a separate private offline check.
@@ -47,7 +50,8 @@ published before the complete plan; a missing receipt beside an existing plan
 fails instead of re-sealing mutable results. This detects corruption relative to
 the retained digest, not a writer who replaces every file and the external commitment.
 
-Answer execution shares extraction's ledger and uses three attempts, 300 seconds,
+Answer execution commits each attempt and its accounting in its own `work.db`,
+using three attempts, 300 seconds,
 concurrency two and the frozen backoff. The first valid protocol answer wins;
 protocol failures remain separately counted. Empty retrieval is not automatic
 abstention. Unknown cost stays reserved. Accepted outputs are revalidated against

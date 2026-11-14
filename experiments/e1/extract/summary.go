@@ -18,6 +18,7 @@ type ProviderSummary struct {
 
 // Summary describes a run directory. It carries counts and hashes only, never record text.
 type Summary struct {
+	Budget              *artifact.WorkTotals       `json:"budget,omitempty"`
 	RunID               string                     `json:"run_id"`
 	ScheduledTasks      int                        `json:"scheduled_tasks"`
 	AcceptedTasks       int                        `json:"accepted_tasks"`
@@ -55,6 +56,13 @@ func Summarize(runDir string) (*Summary, error) {
 	}
 	s := &Summary{RunID: run.RunID, ByStatus: map[string]int{}, ByErrorCode: map[string]int{}, ByErrorHTTPStatus: map[string]int{},
 		RejectedByReason: map[string]int{}, Providers: map[string]ProviderSummary{}, TornTail: st.Torn != nil}
+	if run.FinancialProtocol == artifact.FinancialProtocol {
+		s.Budget, err = artifact.ReadWorkTotals(runDir)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	for _, e := range run.Schedule {
 		s.ScheduledTasks += len(e.ReplicateIDs)
 	}

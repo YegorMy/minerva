@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"aluna/minerva/experiments/e1/artifact"
+	"aluna/minerva/experiments/e1/internal/worktest"
 	"aluna/minerva/internal/retrieval"
 )
 
@@ -96,7 +97,7 @@ func TestPeerSelectAliasesCorpus(t *testing.T) {
 // P3: journal.jsonl and RUN.json are read through symlinks.
 func TestPeerSymlinkJournalAndRunAccepted(t *testing.T) {
 	o := readerFixture(t)
-	for _, n := range []string{artifact.JournalName, artifact.RunName} {
+	for _, n := range []string{artifact.WorkDBName, artifact.RunName} {
 		p := filepath.Join(o.RunDir, n)
 		alt := filepath.Join(t.TempDir(), n)
 		if err := os.Rename(p, alt); err != nil {
@@ -113,8 +114,7 @@ func TestPeerSymlinkJournalAndRunAccepted(t *testing.T) {
 
 func rewriteFinished(t *testing.T, o ReadArmOptions, edit func(m map[string]any)) {
 	t.Helper()
-	p := filepath.Join(o.RunDir, artifact.JournalName)
-	b, _ := os.ReadFile(p)
+	b := worktest.Rows(t, o.RunDir)
 	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
 	for i, l := range lines {
 		var m map[string]any
@@ -124,7 +124,7 @@ func rewriteFinished(t *testing.T, o ReadArmOptions, edit func(m map[string]any)
 			lines[i] = string(mustJSON(t, m))
 		}
 	}
-	mustWrite(t, p, []byte(strings.Join(lines, "\n")+"\n"))
+	worktest.Rewrite(t, o.RunDir, []byte(strings.Join(lines, "\n")+"\n"))
 }
 
 // P3: terminal rows naming a different provider/model than the freeze are accepted.
@@ -147,11 +147,8 @@ func TestPeerDanglingBlocksWholeArm(t *testing.T) {
 		break
 	}
 	s.AttemptID = "extra-attempt"
-	j, err := artifact.OpenJournal(o.RunDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := j.AppendStarted(s); err != nil {
+	j := worktest.Open(t, o.RunDir)
+	if err := j.Start(s.TaskID, s.AttemptID, 0, s); err != nil {
 		t.Fatal(err)
 	}
 	j.Close()

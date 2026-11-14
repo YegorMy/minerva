@@ -57,6 +57,8 @@ type Task struct {
 // Options configures Run. Everything that changes what is asked, of whom, or what it costs
 // is part of the immutable run identity; resume refuses any difference.
 type Options struct {
+	FinancialProtocol string
+
 	RunDir string
 
 	// FreezeSHA256 identifies the experiment freeze (G2 manifest) this run executes.
@@ -169,6 +171,7 @@ type ResultsLimits struct {
 
 // Summary describes a run directory without any answer text.
 type Summary struct {
+	Budget            *artifact.WorkTotals `json:"budget,omitempty"`
 	RunID             string
 	Planned           int
 	ByStatus          map[Status]int
