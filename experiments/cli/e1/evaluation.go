@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"aluna/minerva/experiments/cli/clihelp"
 	"aluna/minerva/experiments/e1/artifact"
 	"aluna/minerva/experiments/e1/evaluation"
 )
@@ -63,7 +64,7 @@ func runEvaluation(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New(usage)
 	}
 	for _, a := range args[1:] {
-		if isHelp(a) {
+		if clihelp.Is(a) {
 			_, err := io.WriteString(out, evalHelp)
 			return err
 		}

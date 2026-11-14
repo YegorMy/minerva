@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"strings"
 
+	"aluna/minerva/experiments/cli/clihelp"
 	"aluna/minerva/experiments/e1/artifact"
 	"aluna/minerva/experiments/e1/extract"
 	"aluna/minerva/experiments/e1/minervaexport"
@@ -132,8 +133,6 @@ retry counts. It verifies every accepted result bundle and counts defects. It pr
 record text and writes nothing.
 `
 
-func isHelp(a string) bool { return a == "-h" || a == "--help" }
-
 // RunCLI preserves the standalone command contract for the laboratory entry point.
 func RunCLI(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -149,7 +148,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
-	if isHelp(args[0]) {
+	if clihelp.Is(args[0]) {
 		_, err := io.WriteString(out, rootHelp)
 		return err
 	}
@@ -159,7 +158,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	helps := map[string]string{"export-json": exportHelp, "export-minerva": exportMinervaHelp, "extract": extractHelp, "summary": summaryHelp}
 	if h, ok := helps[args[0]]; ok {
 		for _, a := range args[1:] {
-			if isHelp(a) {
+			if clihelp.Is(a) {
 				_, err := io.WriteString(out, h)
 				return err
 			}

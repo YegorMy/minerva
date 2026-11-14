@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	"aluna/minerva/experiments/cli/clihelp"
 	"aluna/minerva/experiments/cli/e1"
 	evalcli "aluna/minerva/experiments/cli/eval"
 	"aluna/minerva/experiments/cli/g3"
@@ -38,7 +39,7 @@ Run minerva-lab owner probe --help for syntax and privacy details.
 
 // RunCLI returns the selected command's original exit status.
 func RunCLI(args []string, out, errOut io.Writer) int {
-	if len(args) == 0 || (len(args) == 1 && isHelp(args[0])) {
+	if len(args) == 0 || (len(args) == 1 && clihelp.Is(args[0])) {
 		fmt.Fprint(out, help)
 		return 0
 	}
@@ -55,7 +56,7 @@ func RunCLI(args []string, out, errOut io.Writer) int {
 		return g3.RunCLI(args[1:], out, errOut)
 	}
 	if args[0] == "owner" {
-		if len(args) == 1 || (len(args) == 2 && isHelp(args[1])) {
+		if len(args) == 1 || (len(args) == 2 && clihelp.Is(args[1])) {
 			fmt.Fprint(out, "Usage: minerva-lab owner COMMAND [OPTIONS]\n\n", help)
 			return 0
 		}
@@ -75,4 +76,3 @@ func RunCLI(args []string, out, errOut io.Writer) int {
 	fmt.Fprintln(errOut, "unknown laboratory command; run minerva-lab --help")
 	return 2
 }
-func isHelp(s string) bool { return s == "--help" || s == "-h" }

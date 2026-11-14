@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"aluna/minerva/experiments/cli/clihelp"
 	"aluna/minerva/experiments/e1/artifact"
 	"aluna/minerva/experiments/longmemeval"
 )
@@ -83,7 +84,7 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func isHelp(a string) bool { return a == "-h" || a == "--help" || a == "-help" || a == "help" }
+func isHelp(a string) bool { return clihelp.Is(a) || a == "-help" || a == "help" }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {

@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"aluna/minerva/embed/config"
+	"aluna/minerva/experiments/cli/clihelp"
 	"aluna/minerva/experiments/e1/artifact"
 	"aluna/minerva/experiments/g3/ident"
 	"aluna/minerva/experiments/g3/question"
@@ -26,8 +27,6 @@ import (
 	"aluna/minerva/model"
 	rrconfig "aluna/minerva/rerank/config"
 )
-
-func isHelp(a string) bool { return a == "-h" || a == "--help" }
 
 // RunCLI preserves the standalone command contract for the laboratory entry point.
 func RunCLI(args []string, stdout, stderr io.Writer) int {
@@ -42,7 +41,7 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	if len(args) == 0 || isHelp(args[0]) {
+	if len(args) == 0 || clihelp.Is(args[0]) {
 		_, err := io.WriteString(stdout, rootHelp)
 		return err
 	}
@@ -61,7 +60,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("unknown command %q (try --help)", args[0])
 	}
 	for _, a := range args[1:] {
-		if isHelp(a) {
+		if clihelp.Is(a) {
 			_, err := io.WriteString(stdout, c.help)
 			return err
 		}
