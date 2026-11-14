@@ -38,12 +38,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"math/big"
 	"regexp"
 	"sort"
 
 	"aluna/minerva/model"
+	"aluna/minerva/money"
 	"aluna/minerva/runner"
 )
 
@@ -65,7 +65,6 @@ const (
 const (
 	maxEntries = 16
 	perMtok    = 1_000_000
-	picoPerUSD = 1_000_000_000_000
 )
 
 type rawRates struct {
@@ -457,20 +456,6 @@ func (t *Table) Cost(p runner.Profile, u runner.Usage) (int64, bool) {
 	return ratesCost(*e.Rates, u)
 }
 
-func mulAdd(acc, n, rate int64) (int64, bool) {
-	if n < 0 || rate < 0 {
-		return 0, false
-	}
-	if n != 0 && rate > math.MaxInt64/n {
-		return 0, false
-	}
-	m := n * rate
-	if acc > math.MaxInt64-m {
-		return 0, false
-	}
-	return acc + m, true
-}
-
 func ratesCost(r canonRates, u runner.Usage) (int64, bool) {
 	if u.InputTokens == nil || u.OutputTokens == nil {
 		return 0, false
@@ -495,7 +480,7 @@ func ratesCost(r canonRates, u runner.Usage) (int64, bool) {
 	var total int64
 	var ok bool
 	for _, term := range [][2]int64{{fresh, r.Input}, {cr, r.CacheRead}, {cw, r.CacheWrite}, {out, r.Output}} {
-		if total, ok = mulAdd(total, term[0], term[1]); !ok {
+		if total, ok = money.MulAdd(total, term[0], term[1]); !ok {
 			return 0, false
 		}
 	}
@@ -550,7 +535,7 @@ func tieredCost(tiers []canonTier, u runner.Usage) (int64, bool) {
 	var total int64
 	var ok bool
 	for _, term := range [][2]int64{{fresh, r.Input}, {cr, r.CacheRead}, {cw - w1h, r.CacheWrite5m}, {w1h, r.CacheWrite1h}, {out, r.Output}} {
-		if total, ok = mulAdd(total, term[0], term[1]); !ok {
+		if total, ok = money.MulAdd(total, term[0], term[1]); !ok {
 			return 0, false
 		}
 	}
@@ -561,35 +546,11 @@ func tieredCost(tiers []canonTier, u runner.Usage) (int64, bool) {
 	return pico, true
 }
 
-var decimalRE = regexp.MustCompile(`^(0|[1-9][0-9]{0,29})(\.[0-9]{1,18})?$`)
-
-// DecimalUSDToPico converts a non-negative decimal USD string (at most 30 integer and 18
-// fractional digits) to pico dollars. Digits beyond the 12th fractional digit are rounded up
-// when roundUp is set and are an error otherwise (zeros there are fine).
+// DecimalUSDToPico preserves the price-table decimal contract and errors.
 func DecimalUSDToPico(s string, roundUp bool) (int64, error) {
-	m := decimalRE.FindStringSubmatch(s)
-	if m == nil {
-		return 0, invalid("not a plain decimal amount")
+	n, err := money.ParseUSD(s, roundUp)
+	if err != nil {
+		return 0, invalid("%s", err)
 	}
-	whole, frac := m[1], ""
-	if len(m[2]) > 1 {
-		frac = m[2][1:]
-	}
-	for len(frac) < 12 {
-		frac += "0"
-	}
-	head, tail := frac[:12], frac[12:]
-	n, _ := new(big.Int).SetString(whole+head, 10) // whole*1e12 + head
-	if tail != "" {
-		if t, _ := new(big.Int).SetString(tail, 10); t.Sign() != 0 {
-			if !roundUp {
-				return 0, invalid("more than 12 fractional digits")
-			}
-			n.Add(n, big.NewInt(1))
-		}
-	}
-	if !n.IsInt64() {
-		return 0, invalid("amount too large")
-	}
-	return n.Int64(), nil
+	return n, nil
 }

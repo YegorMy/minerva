@@ -3,9 +3,10 @@ package artifact
 import (
 	"fmt"
 	"math"
-	"math/big"
 	"regexp"
 	"strings"
+
+	"aluna/minerva/money"
 )
 
 // Money is an exact amount in pico-USD (1e-12 USD) held in an int64; no floating point is
@@ -25,11 +26,11 @@ func ParseMoney(s string) (Money, error) {
 	if !moneyRE.MatchString(s) {
 		return 0, formatErr("bad USD amount")
 	}
-	intPart, frac, _ := strings.Cut(s, ".")
-	frac += strings.Repeat("0", 12-len(frac))
-	var v big.Int
-	v.SetString(intPart+frac, 10)
-	return Money(v.Int64()), nil
+	n, err := money.ParseUSD(s, false)
+	if err != nil {
+		return 0, formatErr("bad USD amount")
+	}
+	return Money(n), nil
 }
 
 // MustMoney is ParseMoney for constants in tests and code.
@@ -57,10 +58,11 @@ func (m Money) String() string {
 
 // Add returns m+o or an error on overflow.
 func (m Money) Add(o Money) (Money, error) {
-	if (o > 0 && m > maxMoney-o) || (o < 0 && m < math.MinInt64-o) {
+	n, ok := money.Add(int64(m), int64(o))
+	if !ok {
 		return 0, formatErr("money overflow")
 	}
-	return m + o, nil
+	return Money(n), nil
 }
 
 // Rate is a price in pico-USD per token, parsed from a USD-per-1M-tokens JSON number with at
@@ -75,11 +77,11 @@ func (r *Rate) UnmarshalJSON(b []byte) error {
 	if !rateRE.MatchString(s) {
 		return formatErr("bad price")
 	}
-	intPart, frac, _ := strings.Cut(s, ".")
-	frac += strings.Repeat("0", 6-len(frac))
-	var v big.Int
-	v.SetString(intPart+frac, 10)
-	*r = Rate(v.Int64()) // USD per 1M tokens * 1e6 == pico-USD per token
+	n, err := money.ParseUSD(s, false)
+	if err != nil {
+		return formatErr("bad price")
+	}
+	*r = Rate(n / 1_000_000) // USD per 1M tokens * 1e6 == pico-USD per token
 	return nil
 }
 
@@ -97,10 +99,9 @@ func (r Rate) Cost(tokens int64) (Money, error) {
 	if tokens < 0 {
 		return 0, formatErr("negative tokens")
 	}
-	var v big.Int
-	v.Mul(big.NewInt(tokens), big.NewInt(int64(r)))
-	if !v.IsInt64() {
+	n, ok := money.Multiply(tokens, int64(r))
+	if !ok {
 		return 0, formatErr("money overflow")
 	}
-	return Money(v.Int64()), nil
+	return Money(n), nil
 }
