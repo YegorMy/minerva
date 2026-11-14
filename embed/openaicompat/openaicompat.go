@@ -106,7 +106,8 @@ type Config struct {
 	TruncationTokens int
 
 	// Concurrency is the number of embedding requests Embed keeps in flight (default 1,
-	// max 16). It changes speed only: results, usage and the profile are identical.
+	// max 16). It changes speed only: results, the profile and usage of a successful call are identical;
+	// on error the call count may include already-sent concurrent requests.
 	Concurrency int
 
 	Timeout        time.Duration // per HTTP attempt, default 60s
@@ -330,9 +331,15 @@ feed:
 	if firstErr != nil {
 		return finish(firstErr)
 	}
+	if cerr := ctx.Err(); cerr != nil {
+		return finish(cerr)
+	}
 	out := make([][]float32, 0, len(texts))
 	for _, r := range results {
 		out = append(out, r...)
+	}
+	if len(out) != len(texts) {
+		return finish(invalid("internal: incomplete embedding result"))
 	}
 	calls = m.calls
 	return out, usage(m.total()), nil

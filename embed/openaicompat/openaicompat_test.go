@@ -761,3 +761,36 @@ func TestConcurrencyValidationAndProfile(t *testing.T) {
 		t.Fatal("concurrency must not change the profile ID")
 	}
 }
+
+type cancelOnClose struct {
+	io.Reader
+	cancel context.CancelFunc
+}
+
+func (b cancelOnClose) Close() error { b.cancel(); return nil }
+
+type cancelTrip struct{ cancel context.CancelFunc }
+
+func (c cancelTrip) RoundTrip(*http.Request) (*http.Response, error) {
+	body := `{"data":[{"index":0,"embedding":[1,0,0]}],"model":"bge-m3-mlx-fp16"}`
+	return &http.Response{StatusCode: 200, Header: http.Header{}, Body: cancelOnClose{strings.NewReader(body), c.cancel}}, nil
+}
+
+// A caller cancellation that lands between batches must fail Embed, never return short vectors.
+func TestCancelBetweenBatchesIsAnError(t *testing.T) {
+	for _, conc := range []int{1, 4} {
+		ctx, cancel := context.WithCancel(context.Background())
+		c := cfg("http://x")
+		c.MaxBatchInputs = 1
+		c.Concurrency = conc
+		c.HTTPClient = &http.Client{Transport: cancelTrip{cancel}}
+		vecs, u, err := must(t, c).Embed(ctx, embed.KindDocument, []string{"a", "b"})
+		cancel()
+		if vecs != nil || !errors.Is(err, context.Canceled) {
+			t.Fatalf("conc %d: %v %v", conc, vecs, err)
+		}
+		if conc == 1 && *u.Calls != 1 {
+			t.Fatalf("calls %d", *u.Calls)
+		}
+	}
+}
