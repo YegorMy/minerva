@@ -1,6 +1,6 @@
 # LongMemEval-S (cleaned) importer: types/artifact checkpoint
 
-Status: step 2 delivered (types, no-model audit, deterministic pilot/dev selection, per-case import with round-trip audit, `minerva-lme` CLI). Contract: RFC-013 Sol review sections 1-4 (binding) plus the T0022.M288 decisions. No model calls, no change to any existing package. Sections 1-9 are the original contract; section 10 and later describe what was built.
+Status: step 2 delivered (types, no-model audit, deterministic pilot/dev selection, per-case import with round-trip audit, `minerva-lab lme` CLI). Contract: RFC-013 Sol review sections 1-4 (binding) plus the T0022.M288 decisions. No model calls, no change to any existing package. Sections 1-9 are the original contract; section 10 and later describe what was built.
 
 ## 1. Scope and non-goals
 
@@ -88,7 +88,7 @@ This commit: synthetic 2-question fixture (`testdata/synthetic.json`, typed nume
 
 ## 10. Step 2 implementation notes
 
-- CLI `minerva/cmd/minerva-lme`: `audit`, `select`, `import` (no model calls). Layout under the root: `public/` (`cases/<case>/{sources.json,export/}`, `questions.jsonl`, `manifest.json`, `audit.json`) and `private/` (`id-secret.hex`, `private-map.jsonl`, `sample-plan.json`, `audit-private.json`). The dataset sha256 is verified against the pin before any output is trusted.
+- CLI `minerva-lab lme`: `audit`, `select`, `import` (no model calls). Layout under the root: `public/` (`cases/<case>/{sources.json,export/}`, `questions.jsonl`, `manifest.json`, `audit.json`) and `private/` (`id-secret.hex`, `private-map.jsonl`, `sample-plan.json`, `audit-private.json`). The dataset sha256 is verified against the pin before any output is trusted.
 - Import stages everything in `<root>/.staging-import` and moves entries into place only after every case passed the round trip; any failure removes the staging dir.
 - Per-case stores are throw-away temp dirs; the public export is the reusable product (retrieval stage rebuilds indexes from it).
 - Real-data findings that changed the plan: sessions of a question are NOT always date-sorted (the stable time sort is exercised); the dataset has a few turns with empty content. Empty turns are a hard error by default. Policy `omit-recorded` (flag `--allow-empty-turns`) keeps them in `sources.json` and the private map (`omitted_empty`) but omits them from the store/export, because Minerva does not index empty parts; it is counted in each `CaseBinding` and in `Params.empty_turn_policy`. Choosing the policy is an architect decision.
@@ -125,7 +125,7 @@ belief indexes through the existing Service APIs after extraction, with BGE/rera
 A per-case ledger is not a whole-experiment cap: live orchestration must allocate a total cap
 before any paid batch. This slice adds no live launcher or new accounting.
 
-Judge composition stays `pilot.JudgePromptID` → `pilot.FormatGold` →
+Judge composition stays `judgespec.JudgePromptID` → `judgespec.FormatGold` →
 `judgespec.JudgeCallRequestV2`. It retains LME's temporal-unit tolerance, update and preference
 rubrics, and abstention only for unanswerable cases. Keep gold/types on the evaluator side;
 report as Haiku-judged rather than an official LME score. The new store/P2/index integration

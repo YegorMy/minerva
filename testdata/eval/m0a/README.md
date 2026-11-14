@@ -8,10 +8,10 @@ across development, validation and holdout.
 From the `minerva` module:
 
 ```sh
-go run ./cmd/minerva-eval --help
-go run ./cmd/minerva-eval --suite testdata/eval/m0a/manifest.json --output /tmp/minerva-m0a-run
-go run ./cmd/minerva-eval --suite testdata/eval/m0a/manifest.json --profile B1 --output /tmp/minerva-b1-run
-go run ./cmd/minerva-eval --suite testdata/eval/m0a/manifest.json --profile B3-contract --output /tmp/minerva-b3-contract-run
+go run ./cmd/minerva-lab eval --help
+go run ./cmd/minerva-lab eval --suite testdata/eval/m0a/manifest.json --output /tmp/minerva-m0a-run
+go run ./cmd/minerva-lab eval --suite testdata/eval/m0a/manifest.json --profile B1 --output /tmp/minerva-b1-run
+go run ./cmd/minerva-lab eval --suite testdata/eval/m0a/manifest.json --profile B3-contract --output /tmp/minerva-b3-contract-run
 ```
 
 The output directory must be new and its parent must exist. Supply `--revision`

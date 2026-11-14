@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"aluna/minerva/experiments/evalkit/framing"
 	"aluna/minerva/experiments/evalkit/rundb"
-	lme "aluna/minerva/experiments/longmemeval"
 	"aluna/minerva/extractcfg"
 	"aluna/minerva/extraction"
 	"aluna/minerva/extraction/segment"
@@ -102,7 +102,7 @@ func execute(args []string, out io.Writer) error {
 	profilePath := f.String("runner-config", "", "pinned Luna high runner JSON (required; credentials never read)")
 	pricePath := f.String("price-table", "", "pinned Luna price-table JSON (required)")
 	promptPath := f.String("prompt", "", "P2 extraction prompt (required; same framing as devrun)")
-	framing := f.String("framing", "lme", "prompt framing: lme prepends the LongMemEval floating-clock text; none uses the prompt file as is (big owner import)")
+	framingFlag := f.String("framing", "lme", "prompt framing: lme prepends the LongMemEval floating-clock text; none uses the prompt file as is (big owner import)")
 	outPath := f.String("out", "", "NEW output directory for PLAN.json, scope.txt and extract-config.json (required)")
 	if err := f.Parse(args); errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(out, usageText)
@@ -167,9 +167,9 @@ func execute(args []string, out io.Writer) error {
 		return err
 	}
 	var instructions []byte
-	switch *framing {
+	switch *framingFlag {
 	case "lme":
-		instructions = []byte(lme.FramingText + "\n" + string(rawPrompt) + "\n" + extraction.QuoteRules)
+		instructions = []byte(framing.LME + "\n" + string(rawPrompt) + "\n" + extraction.QuoteRules)
 	case "none":
 		instructions = []byte(string(rawPrompt) + "\n" + extraction.QuoteRules)
 	default:
@@ -217,7 +217,7 @@ func execute(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	p := plan{Version: "owner-ingest-plan/1", Provider: *provider, Framing: *framing, Origin: *origin, EventTimePrecision: map[string]int{}, Store: *data, ConfigID: parsed.Config.ID(), ProfileID: model.RunnerProfileDigest(profile), PriceID: prices.PriceTableID(), BindingSHA: binding, Pins: map[string]string{"runner_config": digest(rawProfile), "price_table": digest(rawPrice), "prompt": digest(rawPrompt), "instructions": digest(instructions), "schema": digest(schema)}, Assumptions: "Heuristic, not measured usage: ceil((window wire + instructions + schema +4096)/4) input tokens; 2000 output tokens/window, reasoning included; uncached price. ETA: ceil(windows/K)*29.4s, optimistic model-only estimate from dev mean; excludes wave-tail latency, rate limits, retries, import and index compute. Sum of worst-case reserves is not the required allocation. No live calls or allocation; only corpus time binding is written to the store."}
+	p := plan{Version: "owner-ingest-plan/1", Provider: *provider, Framing: *framingFlag, Origin: *origin, EventTimePrecision: map[string]int{}, Store: *data, ConfigID: parsed.Config.ID(), ProfileID: model.RunnerProfileDigest(profile), PriceID: prices.PriceTableID(), BindingSHA: binding, Pins: map[string]string{"runner_config": digest(rawProfile), "price_table": digest(rawPrice), "prompt": digest(rawPrompt), "instructions": digest(instructions), "schema": digest(schema)}, Assumptions: "Heuristic, not measured usage: ceil((window wire + instructions + schema +4096)/4) input tokens; 2000 output tokens/window, reasoning included; uncached price. ETA: ceil(windows/K)*29.4s, optimistic model-only estimate from dev mean; excludes wave-tail latency, rate limits, retries, import and index compute. Sum of worst-case reserves is not the required allocation. No live calls or allocation; only corpus time binding is written to the store."}
 	p.ImportWarnings = warnings
 	for _, n := range warnings {
 		p.ImportWarningTotal += n

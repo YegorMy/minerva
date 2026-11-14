@@ -23,21 +23,7 @@ exit 2; a selected command retains its own error policy.
 
 ## Command migration
 
-The old source entry points have been replaced. Add the family or owner verb
-before the original flags; do not change pinned inputs or saved run artifacts.
-
-| Previous executable | Current invocation |
-| --- | --- |
-| `minerva-eval` | `minerva-lab eval` |
-| `minerva-e1` | `minerva-lab e1` |
-| `minerva-g3` | `minerva-lab g3` |
-| `minerva-lme` | `minerva-lab lme` |
-| `minerva-owner-probe` | `minerva-lab owner probe` |
-| `minerva-owner-plan` | `minerva-lab owner plan` |
-| `minerva-owner-ingest` | `minerva-lab owner ingest` |
-| `minerva-bigmem-funding` | `minerva-lab owner funding` |
-| `minerva-hivedocs` | `minerva-lab owner hivedocs` |
-| `minerva-owner-index --data DIR ...` | `minerva --data DIR memory index build ...` |
+The old `minerva-*` executables are gone: use `minerva-lab eval|e1|g3|lme|owner ...` (add the family or owner verb before the original flags; pinned inputs and saved run artifacts do not change). The belief index builder is now `minerva --data DIR memory index build`.
 
 The generic belief index builder belongs to the product and remains loopback
 only. The Hive document importer is an owner one-off. Claude and Codex source
