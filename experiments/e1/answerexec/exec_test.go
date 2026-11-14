@@ -117,7 +117,7 @@ func setup(t *testing.T) *env {
 	t.Helper()
 	d := t.TempDir()
 	snap, unit, packed := makeSnapshot(t, d, "s1")
-	table, err := os.ReadFile("testdata/price-table.json")
+	table, err := os.ReadFile("../extract/testdata/price-table.json")
 	if err != nil {
 		t.Fatal(err)
 	}

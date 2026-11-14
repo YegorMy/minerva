@@ -458,7 +458,7 @@ func TestMoney(t *testing.T) {
 
 func loadTable(t *testing.T) (*PriceTable, string) {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/price-table.json")
+	raw, err := os.ReadFile("../extract/testdata/price-table.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -538,7 +538,7 @@ func TestPriceTableAndCost(t *testing.T) {
 }
 
 func TestPriceTableStrict(t *testing.T) {
-	raw, _ := os.ReadFile("testdata/price-table.json")
+	raw, _ := os.ReadFile("../extract/testdata/price-table.json")
 	bad := map[string]string{
 		"exponent": strings.Replace(string(raw), `"input": 0.1,`, `"input": 1e-1,`, 1),
 		"7 digits": strings.Replace(string(raw), `"input": 0.1,`, `"input": 0.1234567,`, 1),
