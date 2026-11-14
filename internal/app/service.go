@@ -52,12 +52,6 @@ func (s *Service) Delete(ctx context.Context, auth model.Auth, id string) (Delet
 	return s.Repo.DeleteArtifact(ctx, auth, id)
 }
 
-func (s *Service) Write(ctx context.Context, auth model.Auth, w model.MemoryWrite) (model.Memory, error) {
-	s.writes.Lock()
-	defer s.writes.Unlock()
-	return s.Repo.WriteMemory(ctx, auth, w)
-}
-
 func (s *Service) RecoverImport(ctx context.Context, auth model.Auth, space, runID, completedRunID string) (model.ImportRecoveryReceipt, error) {
 	s.writes.Lock()
 	defer s.writes.Unlock()

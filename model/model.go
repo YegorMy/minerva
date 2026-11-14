@@ -97,6 +97,7 @@ type SourceRef struct {
 	Revision int64  `json:"revision"`
 }
 
+// Memory is the frozen v4 body decoded by the legacy store upgrader. New writes use BeliefWrite.
 type Memory struct {
 	ID         string      `json:"id"`
 	SpaceID    string      `json:"space_id"`
@@ -108,18 +109,6 @@ type Memory struct {
 	Author     string      `json:"author"`
 	Reason     string      `json:"reason,omitempty"`
 	RecordedAt time.Time   `json:"recorded_at"`
-}
-
-type MemoryWrite struct {
-	ID               string      `json:"id,omitempty"`
-	SpaceID          string      `json:"space_id"`
-	ExpectedRevision int64       `json:"expected_revision,omitempty"`
-	Kind             string      `json:"kind"`
-	Status           string      `json:"status"`
-	Statement        string      `json:"statement"`
-	Refs             []SourceRef `json:"source_refs"`
-	Reason           string      `json:"reason,omitempty"`
-	RequestID        string      `json:"request_id"`
 }
 
 type SearchQuery struct {

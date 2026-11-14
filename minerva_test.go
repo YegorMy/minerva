@@ -145,23 +145,23 @@ func TestScopesKnowledgeConflictAndIdempotency(t *testing.T) {
 	if err != nil || len(page.Results) != 1 {
 		t.Fatalf("allowed retrieval: %+v %v", page, err)
 	}
-	w := model.MemoryWrite{SpaceID: "private", Kind: "decision", Status: "active", Statement: "Keep Go", Refs: []model.SourceRef{hit.Ref}, RequestID: "create-1"}
-	m, err := s.WriteMemory(ctx, owner, w)
+	w := model.BeliefWrite{SpaceID: "private", RecordKind: model.RecordDecision, Basis: model.BasisReported, Status: "active", Statement: "Keep Go", Evidence: []model.EvidenceRef{{Event: &hit.Ref}}, RequestID: "create-1"}
+	m, err := s.Remember(ctx, owner, w)
 	if err != nil {
 		t.Fatal(err)
 	}
-	retry, err := s.WriteMemory(ctx, owner, w)
-	if err != nil || retry.ID != m.ID || retry.Revision != 1 {
+	retry, err := s.Remember(ctx, owner, w)
+	if err != nil || retry.Ref.ID != m.Ref.ID || retry.Ref.Revision != 1 {
 		t.Fatalf("retry: %+v %v", retry, err)
 	}
 	w.Statement = "changed payload"
-	if _, err := s.WriteMemory(ctx, owner, w); !errors.Is(err, model.ErrConflict) {
+	if _, err := s.Remember(ctx, owner, w); !errors.Is(err, model.ErrConflict) {
 		t.Fatalf("idempotency mismatch: %v", err)
 	}
-	if _, err := s.MemoryHistory(ctx, reader, m.ID); !errors.Is(err, model.ErrDenied) {
+	if _, err := s.BeliefHistory(ctx, reader, m.Ref.ID); !errors.Is(err, model.ErrDenied) {
 		t.Fatalf("history leaked: %v", err)
 	}
-	w.ID = m.ID
+	w.ID = m.Ref.ID
 	w.ExpectedRevision = 1
 	var wg sync.WaitGroup
 	outcomes := make(chan error, 2)
@@ -169,7 +169,7 @@ func TestScopesKnowledgeConflictAndIdempotency(t *testing.T) {
 		wg.Go(func() {
 			update := w
 			update.RequestID = fmt.Sprintf("revise-%d", i)
-			_, err := s.WriteMemory(ctx, owner, update)
+			_, err := s.Remember(ctx, owner, update)
 			outcomes <- err
 		})
 	}
@@ -188,7 +188,7 @@ func TestScopesKnowledgeConflictAndIdempotency(t *testing.T) {
 	if ok != 1 || conflict != 1 {
 		t.Fatalf("outcomes success=%d conflict=%d", ok, conflict)
 	}
-	history, err := s.MemoryHistory(ctx, owner, m.ID)
+	history, err := s.BeliefHistory(ctx, owner, m.Ref.ID)
 	if err != nil || len(history) != 2 {
 		t.Fatalf("history: %+v %v", history, err)
 	}
@@ -199,7 +199,7 @@ func TestScopesKnowledgeConflictAndIdempotency(t *testing.T) {
 	w.ExpectedRevision = 0
 	w.SpaceID = "public"
 	w.RequestID = "cross-space"
-	if _, err := s.WriteMemory(ctx, owner, w); !errors.Is(err, model.ErrDenied) {
+	if _, err := s.Remember(ctx, owner, w); !errors.Is(err, model.ErrDenied) {
 		t.Fatalf("declassified protected evidence: %v", err)
 	}
 }
@@ -215,7 +215,7 @@ func TestDeleteRebuildRestartAndReimport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := s.WriteMemory(ctx, owner, model.MemoryWrite{SpaceID: "private", Kind: "note", Status: "active", Statement: "Derived pineapple credential", Refs: []model.SourceRef{hit.Ref}, RequestID: "derived"})
+	m, err := s.Remember(ctx, owner, model.BeliefWrite{SpaceID: "private", RecordKind: model.RecordNote, Basis: model.BasisReported, Status: "active", Statement: "Derived pineapple credential", Evidence: []model.EvidenceRef{{Event: &hit.Ref}}, RequestID: "derived"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestDeleteRebuildRestartAndReimport(t *testing.T) {
 	if _, err := s.OpenSource(ctx, owner, hit.Ref); !errors.Is(err, model.ErrDeleted) {
 		t.Fatalf("deleted source: %v", err)
 	}
-	if _, err := s.MemoryHistory(ctx, owner, m.ID); !errors.Is(err, model.ErrDeleted) {
+	if _, err := s.BeliefHistory(ctx, owner, m.Ref.ID); !errors.Is(err, model.ErrDeleted) {
 		t.Fatalf("derived leak: %v", err)
 	}
 	if err := s.RebuildIndex(ctx, owner); err != nil {

@@ -68,9 +68,6 @@ func TestRememberCASIdempotencyAndReopen(t *testing.T) {
 		d.Statement = "another statement"
 		_, err = f.s.Remember(f.ctx, owner, d)
 		is(t, err, model.ErrConflict, "different payload same key")
-		// Same key under another scheme (legacy) conflicts too.
-		_, err = f.s.WriteMemory(f.ctx, owner, model.MemoryWrite{SpaceID: "a", Kind: "note", Status: "active", Statement: "x", RequestID: "r1"})
-		is(t, err, model.ErrConflict, "legacy scheme on belief key")
 		f.reopen()
 	}
 	// CAS: stale expected revision gets the current head.
@@ -328,27 +325,6 @@ func TestDarkThemeGuard(t *testing.T) {
 	if r := mustRemember(t, f, inf2); r.Status != model.StatusCandidate {
 		t.Fatalf("two-hop closure: %+v", r)
 	}
-	// Legacy WriteMemory overlapping the guard does not come back active.
-	lw := model.MemoryWrite{SpaceID: "a", Kind: "fact", Status: "active", Statement: "legacy dark theme", Refs: []model.SourceRef{{EventID: "a/e1", Revision: 1}}, RequestID: "leg1"}
-	m, err := f.s.WriteMemory(f.ctx, owner, lw)
-	if err != nil || m.Status != "candidate" {
-		t.Fatalf("legacy overlap %+v %v", m, err)
-	}
-	wm := allWatermarks(t, f.s)
-	again, err := f.s.WriteMemory(f.ctx, owner, lw)
-	if err != nil || again.ID != m.ID || again.Revision != m.Revision || again.Status != "candidate" {
-		t.Fatalf("legacy replay %+v %v", again, err)
-	}
-	if allWatermarks(t, f.s) != wm {
-		t.Fatal("legacy replay moved watermarks")
-	}
-	lw.RequestID, lw.Status = "leg2", "archived"
-	_, err = f.s.WriteMemory(f.ctx, owner, lw)
-	is(t, err, model.ErrConflict, "legacy terminal under guard")
-	lw.RequestID, lw.Status, lw.Refs = "leg3", "active", []model.SourceRef{{EventID: "a/e2", Revision: 1}}
-	if m, err := f.s.WriteMemory(f.ctx, owner, lw); err != nil || m.Status != "active" {
-		t.Fatalf("legacy unrelated %+v %v", m, err)
-	}
 	// Everything survives a reopen.
 	f.reopen()
 	if r, err := f.s.Remember(f.ctx, owner, re); err != nil || !r.Replayed || r.Status != model.StatusCandidate || len(r.ForcedCandidate) != 1 {
@@ -459,7 +435,7 @@ func TestTransitiveProtectionGateDenial(t *testing.T) {
 	for round := 0; round < 2; round++ {
 		f.reopenGate(gate)
 		deny = false
-		if h, err := f.s.MemoryHistory(f.ctx, owner, b.ID); err != nil || len(h) != 1 || h[0].Statement != "secret statement of B" {
+		if h, err := f.s.BeliefHistory(f.ctx, owner, b.ID); err != nil || len(h) != 1 || h[0].Statement != "secret statement of B" {
 			t.Fatalf("allowed history %v %v", h, err)
 		}
 		txt, err := exportText(t, f)
@@ -468,7 +444,7 @@ func TestTransitiveProtectionGateDenial(t *testing.T) {
 		}
 		deny = true
 		for _, id := range []string{a.ID, b.ID} {
-			h, err := f.s.MemoryHistory(f.ctx, owner, id)
+			h, err := f.s.BeliefHistory(f.ctx, owner, id)
 			is(t, err, model.ErrDenied, "history under gate denial")
 			if len(h) != 0 {
 				t.Fatal("text returned with denial")
@@ -500,10 +476,10 @@ func TestTransitiveQuarantineOnDeleteArtifact(t *testing.T) {
 	check := func(label string) {
 		t.Helper()
 		for _, id := range []string{a.ID, b.ID} {
-			_, err := f.s.MemoryHistory(f.ctx, owner, id)
+			_, err := f.s.BeliefHistory(f.ctx, owner, id)
 			is(t, err, model.ErrDeleted, label+" history")
 		}
-		if h, err := f.s.MemoryHistory(f.ctx, owner, keep.Ref.ID); err != nil || len(h) != 1 {
+		if h, err := f.s.BeliefHistory(f.ctx, owner, keep.Ref.ID); err != nil || len(h) != 1 {
 			t.Fatalf("%s keep %v %v", label, h, err)
 		}
 		if n := count(t, f.s, "SELECT count(*) FROM beliefs WHERE quarantined=1"); n != 2 {
@@ -574,7 +550,7 @@ func TestClosureBoundFailsClosed(t *testing.T) {
 	}
 	top := model.MemoryRef{Kind: model.RefBelief, ID: fmt.Sprintf("c%05d", n-1), Revision: 1}
 	// Unverifiable closure: nothing is released and nothing becomes active.
-	_, err = f.s.MemoryHistory(f.ctx, owner, top.ID)
+	_, err = f.s.BeliefHistory(f.ctx, owner, top.ID)
 	is(t, err, model.ErrDenied, "history over bound")
 	inf := bw("", 0, "deep", model.StatusActive)
 	inf.Basis = model.BasisInferred
@@ -590,16 +566,4 @@ func TestClosureBoundFailsClosed(t *testing.T) {
 	if r := mustRemember(t, f, inf); r.Status != model.StatusActive {
 		t.Fatalf("%+v", r)
 	}
-}
-
-func TestLegacyWriteOnDeniedChainAndMemoryHistoryProjection(t *testing.T) {
-	f := bfx(t)
-	_, b, _ := chainEAB(t, f)
-	h, err := f.s.MemoryHistory(f.ctx, owner, b.ID)
-	if err != nil || len(h) != 1 || h[0].Kind != model.RecordFact || h[0].Status != model.StatusActive {
-		t.Fatalf("projection %+v %v", h, err)
-	}
-	// A legacy write cannot rewrite a non-legacy belief.
-	_, err = f.s.WriteMemory(f.ctx, owner, model.MemoryWrite{ID: b.ID, ExpectedRevision: 1, SpaceID: "a", Kind: "fact", Status: "active", Statement: "x", RequestID: "lw"})
-	is(t, err, model.ErrInvalid, "legacy write on canonical belief")
 }

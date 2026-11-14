@@ -297,9 +297,6 @@ func (s *Service) RootContext(ctx context.Context, auth model.Auth) (model.Conte
 func (s *Service) SearchSources(ctx context.Context, auth model.Auth, q model.SearchQuery) (model.SearchPage, error) {
 	return s.core.Search.Search(ctx, auth, q)
 }
-func (s *Service) WriteMemory(ctx context.Context, auth model.Auth, w model.MemoryWrite) (model.Memory, error) {
-	return s.core.Write(ctx, auth, w)
-}
 
 // Remember writes one belief revision (policy MemoryWrite). See storage.BeliefWriter for the
 // idempotency, CAS and correction-guard contract: a write overlapping an unacknowledged
@@ -364,9 +361,6 @@ func (s *Service) Evidence(ctx context.Context, auth model.Auth, req model.Evide
 	return s.reader.Evidence(ctx, auth, req)
 }
 
-func (s *Service) MemoryHistory(ctx context.Context, auth model.Auth, id string) ([]model.Memory, error) {
-	return s.core.Repo.MemoryHistory(ctx, auth, id)
-}
 func (s *Service) DeleteArtifact(ctx context.Context, auth model.Auth, id string) (storage.DeleteReceipt, error) {
 	return s.core.Delete(ctx, auth, id)
 }

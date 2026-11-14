@@ -33,8 +33,6 @@ type Repository interface {
 	ContextForConversation(context.Context, model.Auth, string) (model.Context, error)
 	RootContext(context.Context, model.Auth) (model.Context, error)
 	OpenConversation(context.Context, model.Auth, string) (model.Conversation, error)
-	WriteMemory(context.Context, model.Auth, model.MemoryWrite) (model.Memory, error)
-	MemoryHistory(context.Context, model.Auth, string) ([]model.Memory, error)
 	DeleteArtifact(context.Context, model.Auth, string) (DeleteReceipt, error)
 	Close() error
 }

@@ -51,7 +51,7 @@ const (
 	BasisObserved     Basis = "observed"
 	BasisInferred     Basis = "inferred"
 	BasisUnsupported  Basis = "unsupported"
-	BasisUnclassified Basis = "unclassified" // migration and WriteMemory compatibility only (Legacy)
+	BasisUnclassified Basis = "unclassified" // legacy migration only
 )
 
 // Attribution says whose claim the statement is.
@@ -244,7 +244,7 @@ type Belief struct {
 	Author              string        `json:"author"`               // from auth.Principal, never from a request
 	Confidence          *float64      `json:"confidence,omitempty"` // the agent's note in [0,1], not a probability
 	Reason              string        `json:"reason,omitempty"`
-	Legacy              bool          `json:"legacy,omitempty"` // migrated from memory_items or written by the old WriteMemory
+	Legacy              bool          `json:"legacy,omitempty"` // existing legacy memory, including rows migrated from memory_items
 }
 
 // BeliefWrite is what a writer states about a belief. Revision, RecordedAt, Author and

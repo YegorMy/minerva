@@ -133,6 +133,41 @@ func TestCLIRealSQLiteRoundTripAndRawOutput(t *testing.T) {
 	if got := string(run(data, "open", "--event", page.Results[0].Ref.EventID, "--raw")); got != line {
 		t.Fatalf("raw bytes changed: %q", got)
 	}
+	writePath := filepath.Join(dir, "belief.json")
+	inputBelief := []byte(`{"space_id":"private","record_kind":"note","basis":"unsupported","status":"candidate","statement":"CLI belief survives backup","request_id":"cli-belief"}`)
+	if err := os.WriteFile(writePath, inputBelief, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var first, replay model.BeliefReceipt
+	if err := json.Unmarshal(run(data, "memory", "write", "--file", writePath), &first); err != nil || first.Replayed || first.Ref.Kind != model.RefBelief || first.Ref.Revision != 1 {
+		t.Fatalf("first belief receipt: %+v %v", first, err)
+	}
+	if err := json.Unmarshal(run(data, "memory", "write", "--file", writePath), &replay); err != nil || !replay.Replayed || replay.Ref != first.Ref {
+		t.Fatalf("replay belief receipt: %+v %v", replay, err)
+	}
+	checkHistory := func(root string) {
+		t.Helper()
+		var history []model.Belief
+		if err := json.Unmarshal(run(root, "memory", "history", "--id", first.Ref.ID), &history); err != nil || len(history) != 1 || history[0].Statement != "CLI belief survives backup" || history[0].Legacy {
+			t.Fatalf("belief history: %+v %v", history, err)
+		}
+	}
+	checkHistory(data)
+	// Retired input and invalid native shapes fail before opening even a new data directory.
+	for _, body := range []string{`{"space_id":"private","kind":"note","status":"active","statement":"old format","source_refs":[],"request_id":"old"}`, `{"space_id":"private","record_kind":"note","basis":"reported","status":"active","statement":"missing evidence","request_id":"bad"}`} {
+		if err := os.WriteFile(writePath, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		unopened := filepath.Join(dir, "must-stay-absent")
+		var out, stderr bytes.Buffer
+		if err := execute([]string{"--data", unopened, "memory", "write", "--file", writePath}, &out, &stderr); err == nil || out.Len() != 0 {
+			t.Fatalf("invalid belief write: %v %q", err, out.String())
+		}
+		if _, err := os.Stat(unopened); !os.IsNotExist(err) {
+			t.Fatalf("invalid belief write opened data: %v", err)
+		}
+	}
+
 	export := filepath.Join(dir, "portable.jsonl")
 	run(data, "export", "--space", "private", "--to", export)
 	if info, err := os.Stat(export); err != nil || info.Size() == 0 {
@@ -142,6 +177,7 @@ func TestCLIRealSQLiteRoundTripAndRawOutput(t *testing.T) {
 	run(data, "backup", "--to", backup)
 	restored := filepath.Join(dir, "restored")
 	run(restored, "restore", "--from", backup, "--journal", filepath.Join(data, "deletions.jsonl"))
+	checkHistory(restored)
 	if got := string(run(restored, "open", "--event", page.Results[0].Ref.EventID, "--raw")); got != line {
 		t.Fatal("CLI restore changed source")
 	}

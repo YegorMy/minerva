@@ -20,14 +20,42 @@ import (
 	"aluna/minerva/model"
 )
 
+// legacyMemoryWrite is the frozen request shape recorded by v4 fixtures.
+type legacyMemoryWrite struct {
+	ID               string            `json:"id,omitempty"`
+	SpaceID          string            `json:"space_id"`
+	ExpectedRevision int64             `json:"expected_revision,omitempty"`
+	Kind             string            `json:"kind"`
+	Status           string            `json:"status"`
+	Statement        string            `json:"statement"`
+	Refs             []model.SourceRef `json:"source_refs"`
+	Reason           string            `json:"reason,omitempty"`
+	RequestID        string            `json:"request_id"`
+}
+
+// beliefToMemory projects a legacy-shaped Belief back to the v4 Memory value.
+func beliefToMemory(b model.Belief) model.Memory {
+	m := model.Memory{ID: b.ID, SpaceID: b.SpaceID, Revision: b.Revision, Kind: b.RecordKind, Status: b.Status,
+		Statement: b.Statement, Author: b.Author, Reason: b.Reason, RecordedAt: b.RecordedAt}
+	for _, e := range b.Evidence {
+		switch {
+		case e.Event != nil:
+			m.Refs = append(m.Refs, *e.Event)
+		case e.Span != nil:
+			m.Refs = append(m.Refs, model.SourceRef{EventID: e.Span.EventID, Revision: e.Span.Revision})
+		}
+	}
+	return m
+}
+
 // v4Fixture is a non-empty version-4 database built only from migrations 001-004.
 type v4Fixture struct {
 	root      string
 	histories map[string][]model.Memory // what v4 returned, decoded from the stored bodies
-	reqWrite  model.MemoryWrite         // the write recorded under owner/req-1
+	reqWrite  legacyMemoryWrite         // the write recorded under owner/req-1
 }
 
-func legacyDigest(w model.MemoryWrite) string {
+func legacyDigest(w legacyMemoryWrite) string {
 	b, _ := json.Marshal(w)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
@@ -80,7 +108,7 @@ func buildV4Fixture(t *testing.T) *v4Fixture {
 	addRev(model.Memory{ID: "m1", SpaceID: "sp", Revision: 1, Kind: "fact", Status: "candidate", Statement: "first é世", Refs: live, Author: "owner", Reason: "r1", RecordedAt: ts})
 	addRev(model.Memory{ID: "m1", SpaceID: "sp", Revision: 2, Kind: "fact", Status: "active", Statement: "second", Refs: nil, Author: "owner", RecordedAt: ts.Add(time.Hour)})
 	addRev(model.Memory{ID: "m1", SpaceID: "sp", Revision: 3, Kind: "fact", Status: "disputed", Statement: "third", Refs: live, Author: "other", RecordedAt: ts.Add(2 * time.Hour)})
-	f.reqWrite = model.MemoryWrite{SpaceID: "sp", Kind: "fact", Status: "candidate", Statement: "first é世", Refs: live, Reason: "r1", RequestID: "req-1"}
+	f.reqWrite = legacyMemoryWrite{SpaceID: "sp", Kind: "fact", Status: "candidate", Statement: "first é世", Refs: live, Reason: "r1", RequestID: "req-1"}
 	exec(`INSERT INTO write_requests(principal,request_id,digest,item_id,revision) VALUES('owner','req-1',?,'m1',1)`, legacyDigest(f.reqWrite))
 
 	// Beyond the new limits: 100 KiB statement, 70 evidence refs, a non-catalogue Kind.
@@ -148,11 +176,15 @@ func TestMigrationV4FixtureToV5(t *testing.T) {
 			t.Fatalf("old tables remain: %d %v", old, err)
 		}
 		for _, id := range []string{"m1", "big"} {
-			h, err := s.MemoryHistory(ctx, owner, id)
+			h, err := s.BeliefHistory(ctx, owner, id)
 			if err != nil {
 				t.Fatalf("round %d %s: %v", round, id, err)
 			}
-			if !reflect.DeepEqual(h, fx.histories[id]) {
+			oldShape := make([]model.Memory, len(h))
+			for i, b := range h {
+				oldShape[i] = beliefToMemory(b)
+			}
+			if !reflect.DeepEqual(oldShape, fx.histories[id]) {
 				t.Fatalf("round %d history of %s differs:\n got %+v\nwant %+v", round, id, h, fx.histories[id])
 			}
 		}
@@ -167,23 +199,18 @@ func TestMigrationV4FixtureToV5(t *testing.T) {
 			t.Fatalf("evidence rows %d %v", n, err)
 		}
 		_ = rev
-		// Replay of the old request id: same exact revision; a different payload conflicts.
-		got, err := s.WriteMemory(ctx, owner, fx.reqWrite)
-		if err != nil || !reflect.DeepEqual(got, fx.histories["m1"][0]) {
-			t.Fatalf("round %d replay: %+v %v", round, got, err)
+		// Frozen legacy receipts remain exact; a new scheme must not reuse their key.
+		var digest, scheme, receiptKind, receipt string
+		if err := s.db.QueryRow(`SELECT digest,scheme,kind,receipt FROM request_receipts WHERE principal='owner' AND request_id='req-1'`).Scan(&digest, &scheme, &receiptKind, &receipt); err != nil || digest != legacyDigest(fx.reqWrite) || scheme != model.DigestLegacyMemoryV1 || receiptKind != "belief" || receipt != `{"belief_id":"m1","revision":1}` {
+			t.Fatalf("round %d receipt changed: %s %s %s %s %v", round, digest, scheme, receiptKind, receipt, err)
 		}
-		changed := fx.reqWrite
-		changed.Statement = "different"
-		if _, err := s.WriteMemory(ctx, owner, changed); !errors.Is(err, model.ErrConflict) {
-			t.Fatalf("round %d conflict: %v", round, err)
-		}
-		var scheme string
-		if err := s.db.QueryRow(`SELECT scheme FROM request_receipts WHERE principal='owner' AND request_id='req-1'`).Scan(&scheme); err != nil || scheme != model.DigestLegacyMemoryV1 {
-			t.Fatalf("scheme %q %v", scheme, err)
+		_, err := s.Remember(ctx, owner, model.BeliefWrite{SpaceID: fx.reqWrite.SpaceID, RecordKind: model.RecordNote, Basis: model.BasisUnsupported, Status: model.StatusActive, Statement: "new request", RequestID: fx.reqWrite.RequestID})
+		if !errors.Is(err, model.ErrConflict) {
+			t.Fatalf("round %d reused legacy receipt: %v", round, err)
 		}
 		// Deleted stays unavailable; the journal-named item was quarantined on replay and erased.
 		for _, id := range []string{"mq", "mj"} {
-			if _, err := s.MemoryHistory(ctx, owner, id); !errors.Is(err, model.ErrDeleted) {
+			if _, err := s.BeliefHistory(ctx, owner, id); !errors.Is(err, model.ErrDeleted) {
 				t.Fatalf("round %d %s: %v", round, id, err)
 			}
 			var q int
@@ -259,7 +286,7 @@ func TestMigrationFailureLeavesV4Intact(t *testing.T) {
 			// A later clean open completes the migration.
 			s := openRoot(t, fx.root)
 			defer s.Close()
-			if h, err := s.MemoryHistory(ctx, owner, "m1"); err != nil || len(h) != 3 {
+			if h, err := s.BeliefHistory(ctx, owner, "m1"); err != nil || len(h) != 3 {
 				t.Fatalf("after retry: %v %v", h, err)
 			}
 		})
@@ -269,7 +296,7 @@ func TestMigrationFailureLeavesV4Intact(t *testing.T) {
 func TestV5DeleteReopenKeepsWatermarks(t *testing.T) {
 	f := newFx(t)
 	f.imp("a", "art1", map[string][]string{"e1": {"hello"}})
-	m, err := f.s.WriteMemory(f.ctx, owner, model.MemoryWrite{SpaceID: "a", Kind: "note", Status: "active", Statement: "derived", Refs: []model.SourceRef{{EventID: "a/e1", Revision: 1}}, RequestID: "r"})
+	m, err := f.s.Remember(f.ctx, owner, model.BeliefWrite{SpaceID: "a", RecordKind: model.RecordNote, Basis: model.BasisReported, Status: "active", Statement: "derived", Evidence: []model.EvidenceRef{ev("a/e1")}, RequestID: "r"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +304,7 @@ func TestV5DeleteReopenKeepsWatermarks(t *testing.T) {
 	if err != nil || r.Memories != 1 {
 		t.Fatalf("receipt %+v %v", r, err)
 	}
-	if _, err := f.s.MemoryHistory(f.ctx, owner, m.ID); !errors.Is(err, model.ErrDeleted) {
+	if _, err := f.s.BeliefHistory(f.ctx, owner, m.Ref.ID); !errors.Is(err, model.ErrDeleted) {
 		t.Fatal(err)
 	}
 	want := allWatermarks(t, f.s)
@@ -289,7 +316,7 @@ func TestV5DeleteReopenKeepsWatermarks(t *testing.T) {
 		if got := allWatermarks(t, f.s); got != want {
 			t.Fatalf("reopen %d moved watermarks: %v -> %v", i, want, got)
 		}
-		if _, err := f.s.MemoryHistory(f.ctx, owner, m.ID); !errors.Is(err, model.ErrDeleted) {
+		if _, err := f.s.BeliefHistory(f.ctx, owner, m.Ref.ID); !errors.Is(err, model.ErrDeleted) {
 			t.Fatal(err)
 		}
 	}

@@ -94,15 +94,15 @@ must be the trusted current copy. Exports, backups, and imported artifacts conta
 private plaintext—use an encrypted volume. Run any command with `--help` or `-h`
 for its complete options and safety notes.
 
-Write memory from a JSON file (maximum 1 MiB), for example:
+Write a belief with `Remember` from a BeliefWrite JSON file (maximum 1 MiB; statement at most 64 KiB), for example:
 
 ```json
 {
   "space_id": "demo",
-  "kind": "decision",
-  "status": "active",
+  "record_kind": "decision",
+  "basis": "unsupported",
+  "status": "candidate",
   "statement": "Keep project notes in the documented local notes file.",
-  "source_refs": [],
   "request_id": "demo-note-1"
 }
 ```
@@ -111,6 +111,8 @@ Write memory from a JSON file (maximum 1 MiB), for example:
 go run ./cmd/minerva --data ./data memory write --file memory.json
 go run ./cmd/minerva --data ./data memory history --id MEMORY_ID
 ```
+
+`memory write` returns a BeliefReceipt; `memory history` returns belief revisions, including migrated legacy memory. The old `kind`/`source_refs` write format is rejected. Existing legacy data, receipts and backups are preserved; new requests cannot reuse a legacy receipt key. See `memory write --help` for evidence, basis and correction guard rules.
 
 Global `--data PATH` must appear before the command. Default storage is `$XDG_DATA_HOME/minerva`, or `~/.local/share/minerva` when XDG_DATA_HOME is unset. Every command and nested group supports `--help` and `-h`; help is side-effect-free. `delete --artifact ID --confirm` deletes/quarantines the entire captured artifact, not an individual message.
 

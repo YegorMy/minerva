@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -40,7 +39,7 @@ func buildV4Backup(t *testing.T, userVersion int) (backup, journal string) {
 			t.Fatal(err)
 		}
 	}
-	w := model.MemoryWrite{SpaceID: "sp", Kind: "note", Status: "active", Statement: "old body", RequestID: "req-old"}
+	w := legacyMemoryWrite{SpaceID: "sp", Kind: "note", Status: "active", Statement: "old body", RequestID: "req-old"}
 	if _, err = db.Exec("INSERT INTO write_requests(principal,request_id,digest,item_id,revision) VALUES('owner','req-old',?,'old',1)", legacyDigest(w)); err != nil {
 		t.Fatal(err)
 	}
@@ -82,15 +81,15 @@ func TestRestoreV4BackupMigratesAndAppliesJournal(t *testing.T) {
 		if err := s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != migrations.Version {
 			t.Fatalf("round %d version %d %v", round, v, err)
 		}
-		h, err := s.MemoryHistory(ctx, owner, "old")
+		h, err := s.BeliefHistory(ctx, owner, "old")
 		if err != nil || len(h) != 1 || h[0].Statement != "old body" {
 			t.Fatalf("round %d history %+v %v", round, h, err)
 		}
-		replay, err := s.WriteMemory(ctx, owner, model.MemoryWrite{SpaceID: "sp", Kind: "note", Status: "active", Statement: "old body", RequestID: "req-old"})
-		if err != nil || !reflect.DeepEqual(replay, h[0]) {
-			t.Fatalf("round %d replay %+v %v", round, replay, err)
+		_, err = s.Remember(ctx, owner, model.BeliefWrite{SpaceID: "sp", RecordKind: model.RecordNote, Basis: model.BasisUnsupported, Status: model.StatusActive, Statement: "old body", RequestID: "req-old"})
+		if !errors.Is(err, model.ErrConflict) {
+			t.Fatalf("round %d legacy key reused: %v", round, err)
 		}
-		if _, err = s.MemoryHistory(ctx, owner, "gone"); !errors.Is(err, model.ErrDeleted) {
+		if _, err = s.BeliefHistory(ctx, owner, "gone"); !errors.Is(err, model.ErrDeleted) {
 			t.Fatalf("round %d journal not applied: %v", round, err)
 		}
 		var body string
@@ -120,36 +119,5 @@ func TestRestoreRefusesUnsupportedVersionAndLeavesNothing(t *testing.T) {
 	}
 	if ents, _ := os.ReadDir(parent); len(ents) != 0 {
 		t.Fatalf("restore left residue: %v", ents)
-	}
-}
-
-func TestWriteMemoryFirstResponseEqualsReplay(t *testing.T) {
-	ctx := context.Background()
-	for name, refs := range map[string][]model.SourceRef{"nil": nil, "empty": {}} {
-		t.Run(name, func(t *testing.T) {
-			s := openRoot(t, t.TempDir())
-			defer s.Close()
-			w := model.MemoryWrite{SpaceID: "sp", Kind: "note", Status: "active", Statement: "no evidence", Refs: refs, RequestID: "r-" + name}
-			first, err := s.WriteMemory(ctx, owner, w)
-			if err != nil {
-				t.Fatal(err)
-			}
-			replay, err := s.WriteMemory(ctx, owner, w)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !reflect.DeepEqual(first, replay) || first.Refs != nil {
-				t.Fatalf("first %+v replay %+v", first, replay)
-			}
-			a, _ := json.Marshal(first)
-			b, _ := json.Marshal(replay)
-			if string(a) != string(b) {
-				t.Fatalf("json differs: %s vs %s", a, b)
-			}
-			// The legacy digest of the input still distinguishes [] from nil.
-			if legacyDigest(model.MemoryWrite{Refs: []model.SourceRef{}}) == legacyDigest(model.MemoryWrite{}) {
-				t.Fatal("legacy digest changed")
-			}
-		})
 	}
 }

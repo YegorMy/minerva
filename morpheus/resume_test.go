@@ -538,7 +538,6 @@ func TestB2_NilLiveDependencies(t *testing.T) {
 	if r.Disposition != DispRefused { // panicStore would have panicked on any store call
 		t.Fatalf("%+v", r)
 	}
-
 }
 
 func TestB2_E16_StoreInterfaceIsNarrow(t *testing.T) {

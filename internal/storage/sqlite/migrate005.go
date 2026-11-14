@@ -38,21 +38,6 @@ func legacyBeliefBody(m model.Memory) model.Belief {
 	return b
 }
 
-// beliefToMemory projects a legacy-shaped Belief back to the v4 Memory value.
-func beliefToMemory(b model.Belief) model.Memory {
-	m := model.Memory{ID: b.ID, SpaceID: b.SpaceID, Revision: b.Revision, Kind: b.RecordKind, Status: b.Status,
-		Statement: b.Statement, Author: b.Author, Reason: b.Reason, RecordedAt: b.RecordedAt}
-	for _, e := range b.Evidence {
-		switch {
-		case e.Event != nil:
-			m.Refs = append(m.Refs, *e.Event)
-		case e.Span != nil:
-			m.Refs = append(m.Refs, model.SourceRef{EventID: e.Span.EventID, Revision: e.Span.Revision})
-		}
-	}
-	return m
-}
-
 type legacyRow struct {
 	item, body, space string
 	rev               int64

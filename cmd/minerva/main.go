@@ -241,9 +241,9 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		}
 		return encode(out, map[string]string{"status": "restored"})
 	}
-	var write model.MemoryWrite
+	var write model.BeliefWrite
 	if name == "memory write" {
-		write, err = readMemory(o.file)
+		write, err = readBeliefWrite(o.file)
 		if err != nil {
 			return err
 		}
@@ -310,13 +310,13 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		}
 		return encode(out, e)
 	case "memory write":
-		m, err := svc.WriteMemory(ctx, auth, write)
+		m, err := svc.Remember(ctx, auth, write)
 		if err != nil {
 			return err
 		}
 		return encode(out, m)
 	case "memory history":
-		h, err := svc.MemoryHistory(ctx, auth, o.memory)
+		h, err := svc.BeliefHistory(ctx, auth, o.memory)
 		if err != nil {
 			return err
 		}
@@ -449,8 +449,8 @@ func defaultData() (string, error) {
 	return filepath.Join(home, ".local", "share", "minerva"), nil
 }
 
-func readMemory(path string) (model.MemoryWrite, error) {
-	var w model.MemoryWrite
+func readBeliefWrite(path string) (model.BeliefWrite, error) {
+	var w model.BeliefWrite
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return w, errors.New("knowledge input must be a readable regular JSON file")
@@ -470,10 +470,13 @@ func readMemory(path string) (model.MemoryWrite, error) {
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&w); err != nil {
-		return w, errors.New("invalid knowledge-write JSON; see memory write --help")
+		return w, errors.New("invalid belief-write JSON; see memory write --help")
 	}
 	if err := d.Decode(new(any)); err != io.EOF {
 		return w, errors.New("unexpected trailing knowledge JSON")
+	}
+	if err := w.ValidateForRemember(); err != nil {
+		return model.BeliefWrite{}, errors.New("invalid belief-write JSON; see memory write --help")
 	}
 	return w, nil
 }
