@@ -9,10 +9,6 @@ import (
 )
 
 func (e *Executor) unsupported() (RunResult, bool, error) {
-	if e.cfg.Explicit != RetryNone {
-		r, err := refusal(model.ErrInvalid, model.ReasonUnsupportedMode)
-		return r, true, err
-	}
 	if e.gen == nil || e.ps == nil || e.tmpl == nil {
 		r, err := refusal(model.ErrInvalid, model.ReasonUnsupportedMode)
 		return r, true, err

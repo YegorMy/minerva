@@ -20,7 +20,7 @@ func TestSolSameOutputIndependentDependencies(t *testing.T) {
 		id := "sol-" + event
 		req := j.admitReq(r, we, id, 10)
 		req.Guard = guardFor(r, we, event)
-		cl, err := j.s.AdmitAndClaim(j.ctx, pa, r.ID, req)
+		cl, err := j.s.AdmitAndClaimFenced(j.ctx, pa, processingFence(t, j.s, r.ID), req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,10 +50,10 @@ func TestSolSameJobLeaseTakeoverFencesAccepted(t *testing.T) {
 	}
 	j.expire(r.ID)
 	h := j.handle()
-	if err := h.AcquireLease(j.ctx, pa, r.ID, "replacement-owner", time.Hour); err != nil {
+	if _, err := h.AcquireProcessingLease(j.ctx, pa, r.ID, "replacement-owner", time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	tok, err := h.ReclaimAccepted(j.ctx, pa, r.ID, we)
+	tok, err := h.ReclaimAcceptedFenced(j.ctx, pa, processingFence(t, h, r.ID), we)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestSolLiveAcceptedClaimCannotBeTakenByNewAttempt(t *testing.T) {
 	if _, err := j.s.AcceptAttemptResult(j.ctx, pa, okResult("sol-a", payload, 2), payload, c.Token); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.ReclaimAccepted(j.ctx, pa, r2.ID, we); !errors.Is(err, model.ErrConflict) {
+	if _, err := h.ReclaimAcceptedFenced(j.ctx, pa, processingFence(t, h, r2.ID), we); !errors.Is(err, model.ErrConflict) {
 		t.Fatalf("setup live reclaim refusal: %v", err)
 	}
 	if _, err := j.claim(h, pa, r2, we, "sol-b", 10); !errors.Is(err, model.ErrConflict) {
@@ -150,7 +150,7 @@ func TestSolR1DeletionIsPerLogicalCopy(t *testing.T) {
 		id := "r1del-" + event
 		req := j.admitReq(r, we, id, 10)
 		req.Guard = guardFor(r, we, event)
-		cl, err := j.s.AdmitAndClaim(j.ctx, pa, r.ID, req)
+		cl, err := j.s.AdmitAndClaimFenced(j.ctx, pa, processingFence(t, j.s, r.ID), req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -200,18 +200,18 @@ func TestSolR2TakeoverInvalidatesFenceBeforeReclaim(t *testing.T) {
 	}
 	j.expire(r.ID)
 	h := j.handle()
-	if err := h.AcquireLease(j.ctx, pa, r.ID, "new-owner", time.Hour); err != nil {
+	if _, err := h.AcquireProcessingLease(j.ctx, pa, r.ID, "new-owner", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	// directly after takeover and before any Reclaim the old fence is already dead
 	if sel, err := j.s.SelectOutput(j.ctx, pa, we, "r2-a", shaOf(payload), c.Token); sel || !errors.Is(err, model.ErrStale) {
 		t.Fatalf("old fence alive before reclaim: %v %v", sel, err)
 	}
-	tok, err := h.ReclaimAccepted(j.ctx, pa, r.ID, we)
+	tok, err := h.ReclaimAcceptedFenced(j.ctx, pa, processingFence(t, h, r.ID), we)
 	if err != nil || tok <= c.Token {
 		t.Fatalf("reclaim: %d %v", tok, err)
 	}
-	if again, err := h.ReclaimAccepted(j.ctx, pa, r.ID, we); err != nil || again != tok {
+	if again, err := h.ReclaimAcceptedFenced(j.ctx, pa, processingFence(t, h, r.ID), we); err != nil || again != tok {
 		t.Fatalf("reclaim must be idempotent in a term: %d %v", again, err)
 	}
 	if n := j.count("SELECT count(*) FROM extraction_attempts"); n != 1 {
@@ -273,7 +273,7 @@ func TestSolR3ExpiredHolderAcceptedNeedsReclaimNotNewAttempt(t *testing.T) {
 	if _, err := j.claim(h, pa, r2, we, "r3x-b", 10); !errors.Is(err, model.ErrConflict) {
 		t.Errorf("new paid attempt over a recoverable accepted result: %v", err)
 	}
-	tok, err := h.ReclaimAccepted(j.ctx, pa, r2.ID, we)
+	tok, err := h.ReclaimAcceptedFenced(j.ctx, pa, processingFence(t, h, r2.ID), we)
 	if err != nil || tok <= c.Token {
 		t.Fatalf("reclaim by b: %d %v", tok, err)
 	}

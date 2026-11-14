@@ -134,7 +134,7 @@ func oneJSON(t *testing.T, s string, v any) {
 	}
 }
 
-func (r *rig) refused(args []string, wantReason string) {
+func (r *rig) refused(args []string, wantReason string) errBody {
 	r.t.Helper()
 	out, _, err := r.do(args...)
 	if got := codeOf(r.t, err); got != 2 {
@@ -154,6 +154,7 @@ func (r *rig) refused(args []string, wantReason string) {
 	if _, e := os.Stat(r.data); !os.IsNotExist(e) {
 		r.t.Fatalf("%v: a refusal before admission created the data directory", args)
 	}
+	return b
 }
 
 func TestExitCodeMapping(t *testing.T) {
@@ -166,7 +167,7 @@ func TestExitCodeMapping(t *testing.T) {
 var extractHelpWant = map[string][]string{
 	"root":           {"extract {run|status|queue|resume|batch}"},
 	"extract":        {"run", "status", "queue", "resume", "batch"},
-	"extract run":    {"--space", "--scope-file", "--config", "--ledger", "--price-table", "--max-calls", "--max-usd", "--allow-hosted", "--concurrency", "--report", "--timeout", "--call-timeout", "--job", "exit", "unsupported_mode"},
+	"extract run":    {"--space", "--scope-file", "--config", "--ledger", "--price-table", "--max-calls", "--max-usd", "--allow-hosted", "--concurrency", "--report", "--timeout", "--call-timeout", "--job", "exit", "not available"},
 	"extract resume": {"--space", "--job", "--report", "pins"},
 	"extract status": {"--space", "--job", "read-only", "migrat"},
 	"extract queue":  {"--space", "--job", "--report", "read-only", "quality_checked=false", "eligible_windows", "Exit"},
@@ -182,9 +183,9 @@ func TestRunRefusalsAreExit2BeforeAnyStoreWrite(t *testing.T) {
 	}{
 		{"concurrency 0", r.runArgs("--concurrency", "0"), ""},
 		{"concurrency 33", r.runArgs("--concurrency", "33"), ""},
-		{"retry", r.runArgs("--retry"), "unsupported_mode"},
-		{"retry-stale", r.runArgs("--retry-stale"), "unsupported_mode"},
-		{"enable-replacement", r.runArgs("--enable-replacement"), "unsupported_mode"},
+		{"retry", r.runArgs("--retry"), ""},
+		{"retry-stale", r.runArgs("--retry-stale"), ""},
+		{"enable-replacement", r.runArgs("--enable-replacement"), ""},
 		{"unknown flag", r.runArgs("--bogus", "1"), ""},
 		{"positional", r.runArgs("extra"), ""},
 		{"negative timeout", r.runArgs("--timeout", "-1s"), ""},
@@ -210,7 +211,13 @@ func TestRunRefusalsAreExit2BeforeAnyStoreWrite(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			r.refused(c.args, c.reason)
+			body := r.refused(c.args, c.reason)
+			switch c.name {
+			case "retry", "retry-stale", "enable-replacement":
+				if body.Error.Code != "invalid" || body.Error.Reason != "" {
+					t.Fatalf("retired flag must be an unknown argument: %+v", body.Error)
+				}
+			}
 		})
 	}
 	if r.genCalls != 0 {

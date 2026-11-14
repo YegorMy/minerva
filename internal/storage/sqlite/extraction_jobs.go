@@ -62,16 +62,9 @@ func (s *Store) CreateJob(ctx context.Context, auth model.Auth, spec model.JobSp
 	return rec, nil
 }
 
-// AcquireLease is a CAS on the job only. Taking a lease whose previous term expired first turns
-// the job's dangling attempts into explicit unknowns (the expiry is the proof of lost ownership).
-func (s *Store) AcquireLease(ctx context.Context, auth model.Auth, jobID, owner string, ttl time.Duration) error {
-	_, err := s.acquireLease(ctx, auth, jobID, owner, ttl, false)
-	return err
-}
-
-// acquireLease takes a free or expired lease with a new term (lease_term+1). A live lease of the
-// same owner is renewed by the legacy form (same term); the processing form never renews.
-func (s *Store) acquireLease(ctx context.Context, auth model.Auth, jobID, owner string, ttl time.Duration, processing bool) (model.ProcessingFence, error) {
+// AcquireProcessingLease takes a free or expired lease with a new ownership term.
+// Taking an expired term first turns dangling attempts into explicit unknowns.
+func (s *Store) AcquireProcessingLease(ctx context.Context, auth model.Auth, jobID, owner string, ttl time.Duration) (model.ProcessingFence, error) {
 	if owner == "" || ttl <= 0 {
 		return model.ProcessingFence{}, model.ErrInvalid
 	}
@@ -85,15 +78,13 @@ func (s *Store) acquireLease(ctx context.Context, auth model.Auth, jobID, owner 
 		term := job.LeaseTerm
 		if job.LeaseOwner != "" {
 			if job.live(now) {
-				if processing || job.LeaseOwner != owner {
-					return reasoned(model.ErrConflict, model.ReasonLeaseLost)
-				}
+				return reasoned(model.ErrConflict, model.ReasonLeaseLost)
 			} else {
 				if err := recoverJob(ctx, c, job.ID, now); err != nil {
 					return err
 				}
 				// A new ownership term: every dispatch fence granted to the previous term (including the
-				// right to select an accepted result) is invalidated; the new term must ReclaimAccepted.
+				// right to select an accepted result) is invalidated; the new term must ReclaimAcceptedFenced.
 				// Queued asynchronous dispatch claims remain valid until their original result settles.
 				if _, err := c.ExecContext(ctx, "UPDATE extraction_epochs SET claim_seq=claim_seq+1 WHERE claim_job_id=? AND selected_attempt_id IS NULL AND NOT EXISTS(SELECT 1 FROM extraction_attempts a WHERE a.id=extraction_epochs.claim_attempt_id AND a.status='queued')", job.ID); err != nil {
 					return err
@@ -184,11 +175,7 @@ func (s *Store) EnsureWork(ctx context.Context, auth model.Auth, jobID string, w
 	return rec, reused, err
 }
 
-func (s *Store) AdmitAndClaim(ctx context.Context, auth model.Auth, jobID string, req model.AdmitRequest) (model.Claim, error) {
-	return s.admitAndClaim(ctx, auth, jobID, req, nil)
-}
-
-func (s *Store) admitAndClaim(ctx context.Context, auth model.Auth, jobID string, req model.AdmitRequest, fence *model.ProcessingFence) (model.Claim, error) {
+func (s *Store) AdmitAndClaimFenced(ctx context.Context, auth model.Auth, fence model.ProcessingFence, req model.AdmitRequest) (model.Claim, error) {
 	if err := req.WorkEpoch.Validate(); err != nil {
 		return model.Claim{}, err
 	}
@@ -200,14 +187,12 @@ func (s *Store) admitAndClaim(ctx context.Context, auth model.Auth, jobID string
 	guardJSON, _ := json.Marshal(g)
 	var claim model.Claim
 	err := s.txn(ctx, "admit", func(c querier) error {
-		job, err := s.authJob(ctx, c, auth, jobID, true)
+		job, err := s.authJob(ctx, c, auth, fence.JobID, true)
 		if err != nil {
 			return err
 		}
-		if fence != nil {
-			if err := checkFence(job, *fence); err != nil {
-				return err
-			}
+		if err := checkFence(job, fence); err != nil {
+			return err
 		}
 		if g.SpaceID != job.Space || g.Principal != job.Principal {
 			return model.ErrDenied

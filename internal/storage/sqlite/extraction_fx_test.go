@@ -130,8 +130,8 @@ func (j *jfx) job(h *Store, a model.Auth, ledger string, b model.BudgetLimits) m
 	if err != nil {
 		j.t.Fatalf("CreateJob: %v", err)
 	}
-	if err := h.AcquireLease(j.ctx, a, rec.ID, "owner-"+rec.ID, time.Hour); err != nil {
-		j.t.Fatalf("AcquireLease: %v", err)
+	if _, err := h.AcquireProcessingLease(j.ctx, a, rec.ID, "owner-"+rec.ID, time.Hour); err != nil {
+		j.t.Fatalf("AcquireProcessingLease: %v", err)
 	}
 	return rec
 }
@@ -165,7 +165,7 @@ func (j *jfx) admitReq(rec model.JobRecord, we model.WorkEpoch, attempt string, 
 }
 
 func (j *jfx) claim(h *Store, a model.Auth, rec model.JobRecord, we model.WorkEpoch, attempt string, reserve int64) (model.Claim, error) {
-	return h.AdmitAndClaim(j.ctx, a, rec.ID, j.admitReq(rec, we, attempt, reserve))
+	return h.AdmitAndClaimFenced(j.ctx, a, processingFence(j.t, h, rec.ID), j.admitReq(rec, we, attempt, reserve))
 }
 
 func (j *jfx) mustClaim(h *Store, a model.Auth, rec model.JobRecord, we model.WorkEpoch, attempt string, reserve int64) model.Claim {
@@ -236,4 +236,14 @@ func openRaw(t *testing.T, root string) *sql.DB {
 		t.Fatal(err)
 	}
 	return db
+}
+
+// processingFence reads fixture state without acquiring or renewing a lease.
+func processingFence(t *testing.T, h *Store, jobID string) model.ProcessingFence {
+	t.Helper()
+	f := model.ProcessingFence{JobID: jobID}
+	if err := h.db.QueryRow("SELECT lease_owner,lease_term FROM extraction_jobs WHERE id=?", jobID).Scan(&f.Owner, &f.LeaseTerm); err != nil {
+		t.Fatal(err)
+	}
+	return f
 }

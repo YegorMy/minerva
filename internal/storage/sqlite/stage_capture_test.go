@@ -279,7 +279,7 @@ func TestE05AdmitUsesTheReturnedGuard(t *testing.T) {
 	c := f.captureSetup(0)
 	ref := c.mustCapture()
 	req := model.AdmitRequest{WorkEpoch: c.we, AttemptID: "att-1", Fingerprint: "fp-1", Guard: ref.Guard}
-	cl, err := f.s.AdmitAndClaim(f.ctx, pa, c.rec.ID, req)
+	cl, err := f.s.AdmitAndClaimFenced(f.ctx, pa, processingFence(t, f.s, c.rec.ID), req)
 	if err != nil || cl.Attempt.ID != "att-1" || cl.Token < 1 {
 		t.Fatalf("admit with the returned guard: %+v %v", cl, err)
 	}
@@ -292,7 +292,7 @@ func TestE05AdmitUsesTheReturnedGuard(t *testing.T) {
 	ref2 := c2.mustCapture()
 	other := ref2.Guard
 	other.ProbeSHA256 = hexSHA("another probe")
-	_, err = f.s.AdmitAndClaim(f.ctx, pa, c2.rec.ID, model.AdmitRequest{WorkEpoch: c2.we, AttemptID: "att-2", Fingerprint: "fp-1", Guard: other})
+	_, err = f.s.AdmitAndClaimFenced(f.ctx, pa, processingFence(t, f.s, c2.rec.ID), model.AdmitRequest{WorkEpoch: c2.we, AttemptID: "att-2", Fingerprint: "fp-1", Guard: other})
 	wantReason(t, err, model.ErrConflict, model.ReasonRequestConflict)
 }
 
@@ -533,7 +533,7 @@ func TestE05CaptureIsIdempotentAndRefusesForeignGuard(t *testing.T) {
 	// an epoch that already carries another guard (admitted without a capture) refuses the capture
 	c2 := f.captureSetup2(1)
 	foreign := guardFor(c2.rec, c2.we, "a/n1")
-	if _, err := f.s.AdmitAndClaim(f.ctx, pa, c2.rec.ID, model.AdmitRequest{WorkEpoch: c2.we, AttemptID: "att-foreign", Fingerprint: "fp-1", Guard: foreign}); err != nil {
+	if _, err := f.s.AdmitAndClaimFenced(f.ctx, pa, processingFence(t, f.s, c2.rec.ID), model.AdmitRequest{WorkEpoch: c2.we, AttemptID: "att-foreign", Fingerprint: "fp-1", Guard: foreign}); err != nil {
 		t.Fatal(err)
 	}
 	_, err := c2.capture()

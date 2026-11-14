@@ -68,8 +68,6 @@ func TestB2_E07_PreflightRefusesBeforeAnyEffect(t *testing.T) {
 		{name: "hard MaxCost is unsupported", mod: func(e *env, c *Config) { c.Template.Limits.MaxCost = "1.00" }, class: model.ErrInvalid, reason: model.ReasonUnsupportedMode},
 		{name: "hard MaxTotalTokens is unsupported", mod: func(e *env, c *Config) { c.Template.Limits.MaxTotalTokens = 10 }, class: model.ErrInvalid, reason: model.ReasonUnsupportedMode},
 		{name: "oversized request (input over MaxInputBytes)", mod: func(e *env, c *Config) { c.Template.Limits.MaxInputBytes = 10 }, class: model.ErrInvalid, reason: model.ReasonUnsupportedMode},
-		{name: "explicit retry flag", mod: func(e *env, c *Config) { c.Explicit = RetryExplicit }, class: model.ErrInvalid, reason: model.ReasonUnsupportedMode},
-		{name: "retry-stale flag", mod: func(e *env, c *Config) { c.Explicit = RetryStale }, class: model.ErrInvalid, reason: model.ReasonUnsupportedMode},
 		{name: "no template", mod: func(e *env, c *Config) { c.Template = nil }, class: model.ErrInvalid, reason: model.ReasonUnsupportedMode},
 		{name: "metered reserve not computable", metred: true, mod: func(e *env, c *Config) { e.ps.reserveErr = errors.New("no price") }, class: model.ErrConflict, reason: model.ReasonBudgetUnknown},
 		{name: "metered reserve is zero", metred: true, mod: func(e *env, c *Config) { e.ps.reserve = 0 }, class: model.ErrConflict, reason: model.ReasonBudgetUnknown},

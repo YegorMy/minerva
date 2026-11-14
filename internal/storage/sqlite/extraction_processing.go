@@ -36,10 +36,6 @@ func (s *Store) fenceJob(ctx context.Context, c querier, auth model.Auth, f mode
 	return job, checkFence(job, f)
 }
 
-func (s *Store) AcquireProcessingLease(ctx context.Context, auth model.Auth, jobID, owner string, ttl time.Duration) (model.ProcessingFence, error) {
-	return s.acquireLease(ctx, auth, jobID, owner, ttl, true)
-}
-
 func (s *Store) RenewLease(ctx context.Context, auth model.Auth, fence model.ProcessingFence, ttl time.Duration) error {
 	if ttl <= 0 {
 		return model.ErrInvalid
@@ -55,14 +51,6 @@ func (s *Store) RenewLease(ctx context.Context, auth model.Auth, fence model.Pro
 		_, err = c.ExecContext(ctx, "UPDATE extraction_jobs SET lease_expires_at=? WHERE id=? AND lease_term=?", ts(time.Now().Add(ttl)), job.ID, fence.LeaseTerm)
 		return err
 	})
-}
-
-func (s *Store) AdmitAndClaimFenced(ctx context.Context, auth model.Auth, fence model.ProcessingFence, req model.AdmitRequest) (model.Claim, error) {
-	return s.admitAndClaim(ctx, auth, fence.JobID, req, &fence)
-}
-
-func (s *Store) ReclaimAcceptedFenced(ctx context.Context, auth model.Auth, fence model.ProcessingFence, we model.WorkEpoch) (model.ClaimToken, error) {
-	return s.reclaimAccepted(ctx, auth, fence.JobID, we, &fence)
 }
 
 func (s *Store) LoadJob(ctx context.Context, auth model.Auth, jobID string) (model.JobRecord, error) {

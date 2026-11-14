@@ -126,9 +126,6 @@ func extractFlags(name string, f *flag.FlagSet, o *commandOptions) {
 	f.BoolVar(&o.allowHosted, "allow-hosted", false, "permit a non-loopback runner endpoint; sends conversation text to a remote service")
 	f.DurationVar(&o.timeout, "timeout", 0, "overall deadline, e.g. 2h (0: none)")
 	f.IntVar(&o.concurrency, "concurrency", 1, "parallel model generation windows, from 1 to 32 (default 1); apply stays in window order")
-	f.BoolVar(&o.retry, "retry", false, "paid retry of failed windows (unsupported: refused)")
-	f.BoolVar(&o.retryStale, "retry-stale", false, "paid retry of stale windows (unsupported: refused)")
-	f.BoolVar(&o.enableReplacement, "enable-replacement", false, "replacement of installed memory (unsupported: refused)")
 }
 
 // writeErrorBody prints the single JSON error document.
@@ -364,10 +361,6 @@ func runExtract(args []string, data string, out, errOut io.Writer, d extractDeps
 
 	if batchPrepare && (o.batchDir == "" || o.batchRequests <= 0 || o.batchRequests > 50000 || o.batchBytes <= 0 || o.batchBytes > 200000000 || o.batchTokens <= 0) {
 		return refuse(out, "invalid", "", "batch prepare needs --batch-dir, positive limits and --queued-input-tokens")
-	}
-	// Unsupported modes first: nothing else matters when the mode cannot run.
-	if o.retry || o.retryStale || o.enableReplacement {
-		return refuse(out, "unsupported", model.ReasonUnsupportedMode, "--retry, --retry-stale and --enable-replacement are not supported")
 	}
 	if sub != "status" {
 		if o.concurrency < 1 || o.concurrency > 32 {

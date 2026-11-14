@@ -5,7 +5,6 @@ package storage
 import (
 	"aluna/minerva/model"
 	"context"
-	"time"
 )
 
 type Artifact struct {
@@ -236,47 +235,4 @@ type SourceManifestReader interface {
 	// ReadSlice returns the exact bytes of one slice; a PartSHA256 mismatch is
 	// model.ErrConflict (guard_source_changed).
 	ReadSlice(ctx context.Context, auth model.Auth, s model.WindowSlice) ([]byte, error)
-}
-
-// ExtractionStore is the job/work/attempt/apply record seam of extraction (RFC-014 §5.3). It
-// speaks only model types. This legacy composite declaration is retained for callers;
-// runtime consumers use the focused SourceManifestReader, JobsStore, OutcomeStore and ApplyStore.
-type ExtractionStore interface {
-	// jobs / lease
-	CreateJob(ctx context.Context, auth model.Auth, spec model.JobSpec) (model.JobRecord, error)
-	// AcquireLease is a CAS on the job only; it does not protect work between jobs.
-	AcquireLease(ctx context.Context, auth model.Auth, jobID, owner string, ttl time.Duration) error
-
-	// observation
-	RecordObserved(ctx context.Context, auth model.Auth, m model.SourceManifest, seq int64) (model.ConversationProgress, error)
-	// MarkSourceStatus records a gone/tombstoned/denied/unavailable disposition as an ordered CAS on observedSeq.
-	MarkSourceStatus(ctx context.Context, auth model.Auth, space, conversationID string, st model.ReadStatus, reason model.ReasonCode, observedSeq int64) error
-	EnsureWork(ctx context.Context, auth model.Auth, jobID string, w model.WorkSpec) (rec model.WorkRecord, reused bool, err error)
-
-	// execution: ONE transaction admits, reserves, writes the attempt intent and guard, and claims the epoch.
-	AdmitAndClaim(ctx context.Context, auth model.Auth, jobID string, req model.AdmitRequest) (model.Claim, error)
-	// FinishAttempt is idempotent per (ledger_id, attempt_id, kind); a stale fence is accounted, never selected.
-	FinishAttempt(ctx context.Context, auth model.Auth, res model.AttemptResult, fence model.ClaimToken) error
-	// SelectOutput selects at most one output per (WorkKey, Epoch) by CAS on the claim token.
-	SelectOutput(ctx context.Context, auth model.Auth, we model.WorkEpoch, attemptID, outputSHA string, fence model.ClaimToken) (selected bool, err error)
-	// NewEpoch starts a new epoch explicitly (retry-stale or reactivation); it never edits the previous one.
-	NewEpoch(ctx context.Context, auth model.Auth, workKey string, reason model.ReasonCode, seedOutputSHA string) (model.WorkEpoch, error)
-	// PutArtifact stores an immutable content-addressed body linked to root; reading goes through ReadArtifact.
-	PutArtifact(ctx context.Context, auth model.Auth, blob model.ArtifactBlob, root model.ArtifactRoot) error
-
-	// apply: see ApplyStore (P2.3a)
-
-	// authorized reads (resume works without a Runner)
-	Progress(ctx context.Context, auth model.Auth, space, conversationID string) (model.ConversationProgress, error)
-	Ownership(ctx context.Context, auth model.Auth, space, conversationID string) (model.OwnershipManifest, error)
-	// LoadSelectedOutput returns the model-level envelope; the extraction layer decodes and validates the bytes.
-	LoadSelectedOutput(ctx context.Context, auth model.Auth, we model.WorkEpoch) (model.SelectedOutput, error)
-	// ReadArtifact needs a root the caller may read; a shared SHA grants nothing.
-	ReadArtifact(ctx context.Context, auth model.Auth, sha256 string, root model.ArtifactRoot) ([]byte, error)
-
-	// ledger: reads; writes happen inside AdmitAndClaim/FinishAttempt and the explicit reconcile.
-	LedgerTotals(ctx context.Context, auth model.Auth, ledgerID string) (model.LedgerTotals, error)
-	// ReconcileLedger is the operator seam (RFC-014 Q7): declared in P2.0, atomic idempotent
-	// append-only behaviour in P2.1, CLI in P2.4.
-	ReconcileLedger(ctx context.Context, auth model.Auth, req model.ReconcileRequest) (model.ReconcileResult, error)
 }

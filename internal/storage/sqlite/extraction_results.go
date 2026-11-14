@@ -370,27 +370,21 @@ func acceptedLive(ctx context.Context, c querier, work workRow, ep epochRow, acc
 	return n > 0, err
 }
 
-// ReclaimAccepted CAS-reclaims processing of an already accepted, unselected result once the
-// previous claim holder's lease has expired. It grants the right to SelectOutput only: no
-// provider attempt, no reserve, no new epoch and no new guard.
-func (s *Store) ReclaimAccepted(ctx context.Context, auth model.Auth, jobID string, we model.WorkEpoch) (model.ClaimToken, error) {
-	return s.reclaimAccepted(ctx, auth, jobID, we, nil)
-}
-
-func (s *Store) reclaimAccepted(ctx context.Context, auth model.Auth, jobID string, we model.WorkEpoch, fence *model.ProcessingFence) (model.ClaimToken, error) {
+// ReclaimAcceptedFenced CAS-reclaims processing of an accepted, unselected result
+// after the previous claim holder's lease expires. The current processing fence is
+// mandatory; no provider attempt, reserve, epoch or guard is created.
+func (s *Store) ReclaimAcceptedFenced(ctx context.Context, auth model.Auth, fence model.ProcessingFence, we model.WorkEpoch) (model.ClaimToken, error) {
 	if err := we.Validate(); err != nil {
 		return 0, err
 	}
 	var token model.ClaimToken
 	err := s.txn(ctx, "reclaim", func(c querier) error {
-		job, err := s.authJob(ctx, c, auth, jobID, true)
+		job, err := s.authJob(ctx, c, auth, fence.JobID, true)
 		if err != nil {
 			return err
 		}
-		if fence != nil {
-			if err := checkFence(job, *fence); err != nil {
-				return err
-			}
+		if err := checkFence(job, fence); err != nil {
+			return err
 		}
 		member, err := taskExists(ctx, c, job.ID, we.WorkKey)
 		if err != nil {

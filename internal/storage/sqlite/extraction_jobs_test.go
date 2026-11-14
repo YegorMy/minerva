@@ -115,7 +115,7 @@ func TestJ02ForeignIdentitiesDeniedBeforeEffects(t *testing.T) {
 	if _, _, err := j.s.EnsureWork(j.ctx, pb, rec.ID, wspec(rec, 2)); !errors.Is(err, model.ErrDenied) {
 		t.Fatalf("foreign EnsureWork: %v", err)
 	}
-	if err := j.s.AcquireLease(j.ctx, pb, rec.ID, "thief", time.Hour); !errors.Is(err, model.ErrDenied) {
+	if _, err := j.s.AcquireProcessingLease(j.ctx, pb, rec.ID, "thief", time.Hour); !errors.Is(err, model.ErrDenied) {
 		t.Fatalf("foreign lease: %v", err)
 	}
 	// Spoofed principal / foreign space in the spec.
@@ -157,7 +157,7 @@ func TestJ02ForeignIdentitiesDeniedBeforeEffects(t *testing.T) {
 	}
 	req := j.admitReq(rec, we, "a2", 0)
 	req.Fingerprint = "fp-2"
-	_, err = j.s.AdmitAndClaim(j.ctx, pa, rec.ID, req)
+	_, err = j.s.AdmitAndClaimFenced(j.ctx, pa, processingFence(t, j.s, rec.ID), req)
 	wantReason(t, err, model.ErrConflict, model.ReasonFingerprintMismatch)
 	if n := j.count("SELECT count(*) FROM extraction_attempts"); n != 1 {
 		t.Fatalf("attempts %d after fingerprint mismatch", n)
@@ -522,7 +522,7 @@ func TestJ07FinishIdempotentAndBoundedRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := j.s.AcquireLease(j.ctx, pa, cr.ID, "o", time.Hour); err != nil {
+	if _, err := j.s.AcquireProcessingLease(j.ctx, pa, cr.ID, "o", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	cw1, cw2 := j.work(j.s, pa, cr, 11), j.work(j.s, pa, cr, 12)
@@ -805,7 +805,7 @@ func TestJ11AcceptedThenReclaimWithoutRunner(t *testing.T) {
 		t.Fatalf("unfinished %v %v", ids, err)
 	}
 	// The old holder cannot select any more; a still-live holder cannot be reclaimed.
-	tok, err := h2.ReclaimAccepted(j.ctx, pa, r2.ID, we)
+	tok, err := h2.ReclaimAcceptedFenced(j.ctx, pa, processingFence(t, h2, r2.ID), we)
 	if err != nil || tok <= 1 {
 		t.Fatalf("reclaim %d %v", tok, err)
 	}
@@ -832,12 +832,12 @@ func TestJ11AcceptedThenReclaimWithoutRunner(t *testing.T) {
 	}
 	r4 := j.job(h2, pa, "L-j11b", b)
 	j.work(h2, pa, r4, 2)
-	if _, err := h2.ReclaimAccepted(j.ctx, pa, r4.ID, we2); !errors.Is(err, model.ErrConflict) {
+	if _, err := h2.ReclaimAcceptedFenced(j.ctx, pa, processingFence(t, h2, r4.ID), we2); !errors.Is(err, model.ErrConflict) {
 		t.Fatalf("live holder reclaimed: %v", err)
 	}
 	// nothing accepted yet -> nothing to reclaim
 	we3 := j.work(h2, pa, r4, 3)
-	if _, err := h2.ReclaimAccepted(j.ctx, pa, r4.ID, we3); err == nil {
+	if _, err := h2.ReclaimAcceptedFenced(j.ctx, pa, processingFence(t, h2, r4.ID), we3); err == nil {
 		t.Fatal("reclaim without an accepted result")
 	}
 }
@@ -906,7 +906,7 @@ func TestJ12NewEpochLeavesOldEpochUntouched(t *testing.T) {
 	j.mustClaim(j.s, pa, r, we, "a-dangling", 20)
 	oldGuard := j.str("SELECT guard_sha FROM extraction_epochs WHERE epoch=1")
 	j.expire(r.ID)
-	if err := j.s.AcquireLease(j.ctx, pa, r.ID, "again", time.Hour); err != nil {
+	if _, err := j.s.AcquireProcessingLease(j.ctx, pa, r.ID, "again", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	// seeds and reactivation are deferred: fail closed without mutation
