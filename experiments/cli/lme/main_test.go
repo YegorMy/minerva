@@ -93,6 +93,33 @@ func syntheticDataset(t *testing.T, dir string) (path string, ids []string) {
 	return path, ids
 }
 
+func TestDatasetVariant(t *testing.T) {
+	dir := t.TempDir()
+	dataset, _ := syntheticDataset(t, dir)
+	raw, err := os.ReadFile(dataset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := artifact.SHA256Hex(raw)
+	root := filepath.Join(dir, "lme-m")
+	if err := run(context.Background(), []string{"audit", "--dataset", dataset, "--root", root, "--variant", "m"}, io.Discard); err == nil {
+		t.Fatal("variant m accepted without --dataset-sha256")
+	}
+	if err := run(context.Background(), []string{"audit", "--dataset", dataset, "--root", root, "--variant", "m", "--dataset-sha256", strings.Repeat("0", 64)}, io.Discard); err == nil {
+		t.Fatal("wrong sha256 accepted")
+	}
+	for _, cmd := range []string{"audit", "select", "import"} {
+		if err := run(context.Background(), []string{cmd, "--dataset", dataset, "--root", root, "--variant", "m", "--dataset-sha256", sha}, io.Discard); err != nil {
+			t.Fatalf("%s: %v", cmd, err)
+		}
+	}
+	var m lme.Manifest
+	mb, _ := os.ReadFile(filepath.Join(root, "public/manifest.json"))
+	if err := json.Unmarshal(mb, &m); err != nil || m.Dataset.File != "longmemeval_m_cleaned.json" || m.Dataset.SHA256 != sha || m.Dataset.Revision != lme.PinnedDataset.Revision {
+		t.Fatalf("manifest dataset pin: %v %+v", err, m.Dataset)
+	}
+}
+
 func TestPipelineKeepsPublicSideClean(t *testing.T) {
 	dir := t.TempDir()
 	dataset, ids := syntheticDataset(t, dir)
@@ -174,7 +201,7 @@ func TestPipelineKeepsPublicSideClean(t *testing.T) {
 		if err := write(filepath.Join(r2, lme.PrivateDir, lme.PlanFile), p); err != nil {
 			t.Fatal(err)
 		}
-		if err := cmdImport(context.Background(), dataset, r2, "", false, io.Discard); err == nil {
+		if err := cmdImport(context.Background(), dataset, lme.PinnedDataset, r2, "", false, io.Discard); err == nil {
 			t.Errorf("%s: tampered plan imported", name)
 		}
 		if _, err := os.Stat(filepath.Join(r2, lme.PrivateDir, lme.SecretFile)); err == nil {

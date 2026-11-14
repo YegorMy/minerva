@@ -8,7 +8,7 @@ import (
 	"aluna/minerva/experiments/evalkit/attempt"
 	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/experiments/longmemeval/pilot"
+	"aluna/minerva/experiments/longmemeval/judgespec"
 	"aluna/minerva/experiments/longmemeval/static"
 	"aluna/minerva/runner"
 )
@@ -54,7 +54,7 @@ func (p *Plan) runJudges(ctx context.Context, db *rundb.DB, s stage, b runner.Ba
 					in.CostPico, in.CostKnown = p.judgePrice.Cost(b.Profile(), res.Usage)
 					in.Status = string(rundb.StateFailed)
 					payload := res.Payload
-					if env, ok := pilot.ParseJudgeEnvelope(payload); ok && pilot.ParseVerdict(env.Verdict) != pilot.VerdictUnparsed {
+					if env, ok := judgespec.ParseJudgeEnvelope(payload); ok && judgespec.ParseVerdict(env.Verdict) != judgespec.VerdictUnparsed {
 						in.Status, in.ErrorCode = string(rundb.StateAccepted), ""
 						in.OutputJSON, in.OutputSHA = string(payload), ident.HashBytes(payload)
 					} else if res.Status == runner.StatusOK {
@@ -63,7 +63,7 @@ func (p *Plan) runJudges(ctx context.Context, db *rundb.DB, s stage, b runner.Ba
 				}
 				return in
 			}, Retry: func(adm rundb.Admission, in rundb.FinishIn) bool {
-				return adm.N < 3 && pilot.JudgeV2ProtocolFailure(in.ErrorCode)
+				return adm.N < 3 && judgespec.JudgeV2ProtocolFailure(in.ErrorCode)
 			}, Backoff: func(n int) time.Duration { return time.Duration(n) * time.Second }})
 		if err != nil {
 			return err
@@ -85,8 +85,8 @@ func (p *Plan) runJudges(ctx context.Context, db *rundb.DB, s stage, b runner.Ba
 			}
 			for _, at := range atts {
 				if at.ID == t.SelectedAttemptID {
-					env, _ := pilot.ParseJudgeEnvelope([]byte(at.OutputJSON))
-					if pilot.ParseVerdict(env.Verdict) == pilot.VerdictYes {
+					env, _ := judgespec.ParseJudgeEnvelope([]byte(at.OutputJSON))
+					if judgespec.ParseVerdict(env.Verdict) == judgespec.VerdictYes {
 						cr.Correct++
 					}
 				}

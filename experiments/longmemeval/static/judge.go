@@ -14,8 +14,7 @@ import (
 	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/answer"
 	lme "aluna/minerva/experiments/longmemeval"
-	"aluna/minerva/experiments/longmemeval/pilot"
-	"aluna/minerva/experiments/longmemeval/pilotrun"
+	"aluna/minerva/experiments/longmemeval/judgespec"
 	"aluna/minerva/runner"
 )
 
@@ -89,23 +88,23 @@ func judgeRequest(r armdb.AnswerRecord, ref Reference, seed []byte) (runner.Requ
 	if perr != nil {
 		return runner.Request{}, "", perr
 	}
-	prompt, err := pilot.JudgePromptID(ref.Label.QuestionType, ref.Label.Abstention)
+	prompt, err := judgespec.JudgePromptID(ref.Label.QuestionType, ref.Label.Abstention)
 	if err != nil {
 		return runner.Request{}, "", err
 	}
-	gold, err := pilot.FormatGold(ref.Label.Answer)
+	gold, err := judgespec.FormatGold(ref.Label.Answer)
 	if err != nil {
 		return runner.Request{}, "", err
 	}
 	hypothesis := o.Answer
 	if o.Abstained {
-		hypothesis = pilotrun.AbstainedHypothesis
+		hypothesis = judgespec.AbstainedHypothesis
 	}
 	key, _ := json.Marshal(r.Task)
 	h := hmac.New(sha256.New, seed)
 	h.Write([]byte("lme-arm-judge/1\n"))
 	h.Write(key)
-	req, _, err := pilotrun.JudgeCallRequestV2(pilot.JudgeRequest{BlindID: hex.EncodeToString(h.Sum(nil))[:32], PromptID: prompt, Question: ref.Question.Question, Gold: gold, Hypothesis: hypothesis})
+	req, _, err := judgespec.JudgeCallRequestV2(judgespec.JudgeRequest{BlindID: hex.EncodeToString(h.Sum(nil))[:32], PromptID: prompt, Question: ref.Question.Question, Gold: gold, Hypothesis: hypothesis})
 	if err != nil {
 		return req, "", err
 	}

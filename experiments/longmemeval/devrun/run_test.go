@@ -19,7 +19,7 @@ import (
 	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/answer"
 	lme "aluna/minerva/experiments/longmemeval"
-	"aluna/minerva/experiments/longmemeval/pilot"
+	"aluna/minerva/experiments/longmemeval/judgespec"
 	"aluna/minerva/experiments/longmemeval/static"
 	"aluna/minerva/extraction"
 	"aluna/minerva/model"
@@ -46,7 +46,7 @@ func fixture(t *testing.T) (*Plan, string) {
 	root := filepath.Join(dir, "benchmark")
 	var items []lme.RawItem
 	for i := 0; i < 3; i++ {
-		items = append(items, lme.RawItem{QuestionID: fmt.Sprintf("synthetic-%d", i), QuestionType: pilot.TypeSingleSessionUser, Question: "Which tea does the user like?", Answer: json.RawMessage(`"blue tea"`), QuestionDate: "2023/06/03 (Sat) 08:00", HaystackSessionIDs: []string{fmt.Sprintf("s%d", i)}, HaystackDates: []string{"2023/05/20 (Sat) 02:21"}, HaystackSessions: [][]lme.RawTurn{{{Role: "user", Content: "I like blue tea."}}}, AnswerSessionIDs: []string{fmt.Sprintf("s%d", i)}})
+		items = append(items, lme.RawItem{QuestionID: fmt.Sprintf("synthetic-%d", i), QuestionType: judgespec.TypeSingleSessionUser, Question: "Which tea does the user like?", Answer: json.RawMessage(`"blue tea"`), QuestionDate: "2023/06/03 (Sat) 08:00", HaystackSessionIDs: []string{fmt.Sprintf("s%d", i)}, HaystackDates: []string{"2023/05/20 (Sat) 02:21"}, HaystackSessions: [][]lme.RawTurn{{{Role: "user", Content: "I like blue tea."}}}, AnswerSessionIDs: []string{fmt.Sprintf("s%d", i)}})
 	}
 	if err := lme.ImportAll(context.Background(), lme.ImportOptions{Items: items, Root: root, Secret: bytes.Repeat([]byte{1}, 32), Dataset: lme.PinnedDataset}); err != nil {
 		t.Fatal(err)

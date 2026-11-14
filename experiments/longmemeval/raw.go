@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// DatasetFile is the only accepted dataset file name.
+// DatasetFile is the file name of the default (S) dataset variant.
 const DatasetFile = "longmemeval_s_cleaned.json"
 
 // AbstentionSuffix marks abstention instances in the original question_id. It is evaluator-side

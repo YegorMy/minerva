@@ -19,7 +19,7 @@ import (
 	"aluna/minerva/experiments/g3/store"
 	lme "aluna/minerva/experiments/longmemeval"
 	"aluna/minerva/experiments/longmemeval/agent"
-	"aluna/minerva/experiments/longmemeval/pilot"
+	"aluna/minerva/experiments/longmemeval/judgespec"
 	"aluna/minerva/experiments/longmemeval/static"
 	"aluna/minerva/model"
 	"aluna/minerva/pricetable"
@@ -159,7 +159,7 @@ func (r result) record(t *testing.T) armdb.AnswerRecord {
 func (r result) judge(t *testing.T) static.JudgeRow {
 	t.Helper()
 	ref := static.Reference{Question: r.c.Question, Label: lme.PrivateRow{CaseID: r.c.Question.CaseID,
-		QuestionType: pilot.TypeSingleSessionUser, Answer: json.RawMessage(`"blue tea"`)}}
+		QuestionType: judgespec.TypeSingleSessionUser, Answer: json.RawMessage(`"blue tea"`)}}
 	rows, err := static.PrepareJudges(r.db, r.scope, r.parents, map[string]static.Reference{r.c.Question.CaseID: ref}, []byte("seed"))
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("judge prep: %v %v", rows, err)
