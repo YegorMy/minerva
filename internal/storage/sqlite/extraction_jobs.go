@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sort"
 	"time"
 
 	"aluna/minerva/internal/app"
@@ -467,6 +466,5 @@ func (s *Store) ListUnfinished(ctx context.Context, auth model.Auth, jobID strin
 		}
 		return rows.Err()
 	})
-	sort.Strings(out)
 	return out, err
 }

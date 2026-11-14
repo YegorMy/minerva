@@ -1,6 +1,6 @@
 package sqlite
 
-// RFC-014 P2.2b-b1: processing fence, immutable mappings and window outcomes (migration 008).
+// Processing leases, immutable mappings and window outcomes.
 // Nothing here applies anything: no canonical write, no installation, no lineage.
 
 import (

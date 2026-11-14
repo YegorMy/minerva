@@ -224,8 +224,8 @@ type BeliefIndexSource interface {
 }
 
 // SourceManifestReader is the read seam of extraction (RFC-014 P2.0 §4.1). Each call is one
-// short read transaction; authorization and SourceRead are checked inside. Declaration only:
-// no implementation exists in P2.0.
+// short read transaction; authorization and SourceRead are checked inside.
+// *sqlite.Store implements this interface.
 type SourceManifestReader interface {
 	// ListConversationProbes pages the cheap change signals of a space's conversations.
 	ListConversationProbes(ctx context.Context, auth model.Auth, space string, cur string, limit int) ([]model.ConversationProbe, string, error)
@@ -239,8 +239,8 @@ type SourceManifestReader interface {
 }
 
 // ExtractionStore is the job/work/attempt/apply record seam of extraction (RFC-014 §5.3). It
-// speaks only model types: storage never imports the extraction package. Declaration only:
-// the implementation is P2.1 (migration 006), the CLI P2.4.
+// speaks only model types. This legacy composite declaration is retained for callers;
+// runtime consumers use the focused SourceManifestReader, JobsStore, OutcomeStore and ApplyStore.
 type ExtractionStore interface {
 	// jobs / lease
 	CreateJob(ctx context.Context, auth model.Auth, spec model.JobSpec) (model.JobRecord, error)
