@@ -2,7 +2,7 @@ package main
 
 // `minerva extract run|status|resume` (RFC-014 P2.4a). This file is the CLI boundary only:
 // flags, file reads, pre-admission validation, exit codes and the JSON/--report output. The
-// extraction itself is the injected extractDeps.Run (morpheus.Driver, part 2); the CLI holds
+// extraction itself is the injected extractDeps.Run (morpheus.Driver); the CLI holds
 // no extraction or write logic of its own.
 
 import (
@@ -327,8 +327,6 @@ func loadPrice(path string) (*pricetable.Table, error) {
 	return pricetable.Parse(raw)
 }
 
-func reasonFor(err error) model.ReasonCode { return model.ReasonOf(err) }
-
 // runExtract implements the extract group. args follow the word "extract".
 func runExtract(args []string, data string, out, errOut io.Writer, d extractDeps) error {
 	if len(args) > 0 && args[0] == "queue" {
@@ -435,7 +433,7 @@ func runExtract(args []string, data string, out, errOut io.Writer, d extractDeps
 		if o.configPath != "" {
 			cfg, gen, err := loadConfig(o.configPath, o.allowHosted, d)
 			if err != nil {
-				return refuse(out, "invalid", reasonFor(err), "invalid --config: %v", err)
+				return refuse(out, "invalid", model.ReasonOf(err), "invalid --config: %v", err)
 			}
 			req.Config, req.Generator = &cfg, gen
 			b := model.BudgetLimits{Mode: cfg.Budget.Mode, MaxCallsPerWork: cfg.Budget.MaxCallsPerWork, MaxUnknownAttempts: cfg.Budget.MaxUnknownAttempts}

@@ -273,7 +273,7 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 			if e = rows.Scan(&pid, &sessionID, &messageID, &pr); e != nil {
 				break
 			}
-			decoded, e2 := decodePart(pr, pid, sessionID, messageID)
+			decoded, e2 := decodePart(pr, pid)
 			if e2 != nil {
 				e = fmt.Errorf("malformed")
 				break
@@ -332,15 +332,13 @@ func timeFrom(b json.RawMessage) *time.Time {
 	}
 	return nil
 }
-func decodePart(b []byte, id, sessionID, messageID string) ([]model.Part, error) {
+func decodePart(b []byte, id string) ([]model.Part, error) {
 	var d map[string]json.RawMessage
 	if json.Unmarshal(b, &d) != nil {
 		return nil, fmt.Errorf("invalid")
 	}
 	// Row identity is separate from the exact stored JSON representation.
 	// Never hydrate and re-marshal data while labeling it as original bytes.
-	_ = sessionID
-	_ = messageID
 	typ := str(d["type"])
 	p := model.Part{SourceID: id, Kind: "opaque", Raw: append(json.RawMessage(nil), b...)}
 	switch typ {

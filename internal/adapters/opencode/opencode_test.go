@@ -221,7 +221,7 @@ func TestToolStatesMapWithoutGuessingUnknownStates(t *testing.T) {
 		{`{"type":"tool","tool":"shell","callID":"c","state":{"status":"future","value":1}}`, "", []string{"opaque"}},
 	}
 	for _, tc := range cases {
-		p, err := decodePart([]byte(tc.json), "p", "s", "m")
+		p, err := decodePart([]byte(tc.json), "p")
 		if err != nil {
 			t.Fatal(err)
 		}

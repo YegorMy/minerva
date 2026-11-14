@@ -7,9 +7,8 @@ import (
 	"aluna/minerva/model"
 )
 
-// ApplyStore is the P2.3a apply seam (static first installation and resume). It replaces the
-// declared RecordApplyIntent/ClaimApply/RecordApplyOutcome/LoadApply of ExtractionStore and
-// GuardedApplier. It speaks only model types; *sqlite.Store implements it.
+// ApplyStore is the focused seam for first installation, replacement and resume.
+// It speaks only model types; *sqlite.Store implements it.
 type ApplyStore interface {
 	// VerifyApplyJob (R4/R5): read-only. The job exists, belongs to the caller, matches the
 	// configuration of the work and owns the work (EnsureWork) within its scope. It does not check the

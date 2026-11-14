@@ -64,10 +64,8 @@ func (e *Executor) StartJob(ctx context.Context, jobID string) (*JobSession, err
 	e.jobs[jobID] = s
 	e.mu.Unlock()
 	go s.heartbeat(hctx)
-	return s2j(s), nil
+	return &JobSession{s: s}, nil
 }
-
-func s2j(s *session) *JobSession { return &JobSession{s: s} }
 
 func (e *Executor) begin(ctx context.Context, jobID string) (*session, error) {
 	e.mu.Lock()

@@ -19,8 +19,8 @@ type PrecisionAggregates struct {
 	OccurredAt map[string]int
 }
 
-// InstallView is the metadata of a window installation (the part-2 adapter maps
-// model.WindowInstall onto it). Install is the install state name, Outcome the window outcome
+// InstallView is window installation metadata mapped from model.WindowInstall.
+// Install is the install state name, Outcome the window outcome
 // it was made for; Complete is true only when every unit is committed.
 type InstallView struct {
 	Install        string
