@@ -1,10 +1,8 @@
 package model
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -145,16 +143,11 @@ const (
 
 // domainDigest is sha256(tag || 0x00 || json(v)); json has no HTML escaping and no trailing LF.
 func domainDigest(tag string, v any) string {
-	var buf bytes.Buffer
-	buf.WriteString(tag)
-	buf.WriteByte(0)
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
+	b, err := CanonicalWireJSON(v)
+	if err != nil {
 		panic("model: canonical encoding of " + tag + ": " + err.Error()) // named structs of plain fields cannot fail
 	}
-	b := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
-	sum := sha256.Sum256(b)
+	sum := sha256.Sum256(append(append([]byte(tag), 0), b...))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -171,11 +164,9 @@ func invalid(format string, a ...any) error {
 }
 
 func canonicalJSON(v any) []byte {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
+	b, err := CanonicalWireJSON(v)
+	if err != nil {
 		panic("model: canonical encoding: " + err.Error())
 	}
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	return b
 }

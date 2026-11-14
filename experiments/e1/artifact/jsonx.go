@@ -21,6 +21,7 @@ import (
 	"strings"
 	"syscall"
 
+	"aluna/minerva/model"
 	"aluna/minerva/runner"
 )
 
@@ -35,15 +36,7 @@ func formatErr(format string, a ...any) error {
 }
 
 // Marshal encodes v as compact JSON without HTML escaping and without a trailing LF.
-func Marshal(v any) ([]byte, error) {
-	var buf bytes.Buffer
-	e := json.NewEncoder(&buf)
-	e.SetEscapeHTML(false)
-	if err := e.Encode(v); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
-}
+func Marshal(v any) ([]byte, error) { return model.CanonicalWireJSON(v) }
 
 // SHA256Hex is the lowercase hex sha256 of b.
 func SHA256Hex(b []byte) string {
