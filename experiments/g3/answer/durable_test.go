@@ -2,6 +2,7 @@ package answer_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -383,5 +384,33 @@ func TestG08RetrievalFailedAndOversizeNeverReachTheRunner(t *testing.T) {
 	rep, err := run(t, f, b, nil)
 	if err != nil || rep.Total != 4 || rep.RetrievalFailed != 2 || rep.Accepted != 2 || b.callCount() != 2 {
 		t.Fatalf("report %+v calls %d %v", rep, b.callCount(), err)
+	}
+}
+
+func TestSubscriptionAnswerStatusKeepsUSDUnknown(t *testing.T) {
+	f := newFx(t, fxOpts{full: true, nq: 1})
+	f.in.Budget.Billing = rundb.BillingSubscription
+	f.seal(t)
+	b := newFake(f.profile)
+	rep, e := answer.Run(context.Background(), f.dir, b, f.opts())
+	if e != nil {
+		t.Fatal(e)
+	}
+	status, e := answer.Status(f.dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, r := range []answer.RunReport{rep, status} {
+		if r.Accepted != 5 || r.Calls != 5 || r.Billing != rundb.BillingSubscription {
+			t.Fatalf("subscription counts: %+v", r)
+		}
+		raw, e := json.Marshal(r)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var fields map[string]any
+		if json.Unmarshal(raw, &fields) != nil || fields["Exposure"] != nil {
+			t.Fatalf("subscription USD must stay unknown: %s", raw)
+		}
 	}
 }

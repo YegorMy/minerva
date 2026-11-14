@@ -193,9 +193,12 @@ func cmdAnswer(ctx context.Context, args []string, stdout, stderr io.Writer) err
 }
 
 func reportJSON(r answer.RunReport) map[string]any {
+	var settled, unknown, open *int64
+	if r.Exposure != nil {
+		settled, unknown, open = &r.Exposure.SettledPico, &r.Exposure.UnknownReservePico, &r.Exposure.OpenReservePico
+	}
 	return map[string]any{"total": r.Total, "accepted": r.Accepted, "failed": r.Failed, "protocol_error": r.ProtocolError, "unknown": r.Unknown, "unrun": r.Unrun,
-		"retrieval_failed": r.RetrievalFailed, "budget_blocked": r.BudgetBlocked, "calls": r.Calls, "settled_pico": r.Exposure.SettledPico,
-		"unknown_reserve_pico": r.Exposure.UnknownReservePico, "open_reserve_pico": r.Exposure.OpenReservePico, "billing": r.Billing, "financial_protocol": rundb.FinancialProtocol}
+		"retrieval_failed": r.RetrievalFailed, "budget_blocked": r.BudgetBlocked, "calls": r.Calls, "settled_pico": settled, "unknown_reserve_pico": unknown, "open_reserve_pico": open, "billing": r.Billing, "financial_protocol": rundb.FinancialProtocol}
 }
 
 func planInput(ctx context.Context, f *fset) (answer.PlanInput, error) {

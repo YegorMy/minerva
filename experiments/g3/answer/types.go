@@ -197,5 +197,5 @@ type RunReport struct {
 	Total, Accepted, Failed, ProtocolError, Unknown, Unrun, RetrievalFailed, BudgetBlocked int
 	Calls                                                                                  int
 	Billing                                                                                rundb.Billing
-	Exposure                                                                               rundb.Exposure
+	Exposure                                                                               *rundb.Exposure
 }

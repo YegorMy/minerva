@@ -342,12 +342,19 @@ func report(d *rundb.DB, plan AnswerPlan) (RunReport, error) {
 	if r.Calls, err = d.Calls(plan.scope()); err != nil {
 		return r, err
 	}
-	if r.Exposure, err = d.Exposure(plan.scope()); err != nil {
+	run, err := d.Run(plan.scope())
+	if err != nil {
 		return r, err
 	}
-	run, err := d.Run(plan.scope())
 	r.Billing = run.Billing
-	return r, err
+	if run.Billing == rundb.BillingMetered {
+		ex, e := d.Exposure(plan.scope())
+		if e != nil {
+			return r, e
+		}
+		r.Exposure = &ex
+	}
+	return r, nil
 }
 
 // Status counts task states from the durable store; read-only.
