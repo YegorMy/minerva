@@ -54,28 +54,29 @@ type Replication struct {
 	ReplicateIDs []string `json:"replicate_ids"`
 }
 
-// Budget points at the shared ledger. CeilingUSD applies to metered billing only.
+// Budget sets this run's local cap. LedgerPath decodes historical freezes only.
 type Budget struct {
-	LedgerPath                   string `json:"ledger_path"`
+	LedgerPath                   string `json:"ledger_path,omitempty"`
 	CeilingUSD                   string `json:"ceiling_usd"`
 	SubscriptionMaxCallsPerStage int    `json:"subscription_max_calls_per_stage"`
 }
 
 // Freeze is the e1-freeze/1 file.
 type Freeze struct {
-	Schema           string        `json:"schema"`
-	Stage            string        `json:"stage"`
-	PriceKey         string        `json:"price_key"` // "provider/model", key of the price table
-	BackendProfileID string        `json:"backend_profile_id"`
-	RunnerSettings   FileRef       `json:"runner_settings"`
-	Prompts          Prompts       `json:"prompts"`
-	ResponseSchema   FileRef       `json:"response_schema"`
-	InputFormat      FileRef       `json:"input_format"`
-	AttemptPolicy    AttemptPolicy `json:"attempt_policy"`
-	Limits           CallLimits    `json:"limits"`
-	Replication      []Replication `json:"replication"`
-	PriceTable       FileRef       `json:"price_table"`
-	Budget           Budget        `json:"budget"`
+	FinancialProtocol string        `json:"financial_protocol,omitempty"`
+	Schema            string        `json:"schema"`
+	Stage             string        `json:"stage"`
+	PriceKey          string        `json:"price_key"` // "provider/model", key of the price table
+	BackendProfileID  string        `json:"backend_profile_id"`
+	RunnerSettings    FileRef       `json:"runner_settings"`
+	Prompts           Prompts       `json:"prompts"`
+	ResponseSchema    FileRef       `json:"response_schema"`
+	InputFormat       FileRef       `json:"input_format"`
+	AttemptPolicy     AttemptPolicy `json:"attempt_policy"`
+	Limits            CallLimits    `json:"limits"`
+	Replication       []Replication `json:"replication"`
+	PriceTable        FileRef       `json:"price_table"`
+	Budget            Budget        `json:"budget"`
 }
 
 // LoadedFreeze is a verified freeze with the pinned file contents loaded.
@@ -149,9 +150,16 @@ func LoadFreeze(path string) (*LoadedFreeze, error) {
 	if f.AttemptPolicy.MaxAttemptsPerTask < 1 || f.AttemptPolicy.MaxAttemptsPerTask > 10 || f.Limits.TimeoutMS <= 0 || f.Limits.MaxOutputTokens <= 0 || f.Budget.SubscriptionMaxCallsPerStage < 0 {
 		return bad("bad attempt policy or limits")
 	}
-	if f.Budget.LedgerPath == "" {
-		return bad("budget.ledger_path is required")
+	if f.FinancialProtocol == artifact.FinancialProtocol {
+		if f.Budget.LedgerPath != "" {
+			return bad("retired budget.ledger_path; use a local run cap")
+		}
+	} else if f.FinancialProtocol != "" {
+		return bad("unsupported financial_protocol")
+	} else if f.Budget.LedgerPath == "" {
+		return bad("budget.ledger_path is required for historical freeze")
 	}
+
 	if l.Ceiling, err = artifact.ParseMoney(f.Budget.CeilingUSD); err != nil {
 		return bad("bad ceiling_usd")
 	}

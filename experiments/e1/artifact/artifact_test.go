@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
+
 	"path/filepath"
 	"strings"
-	"sync"
+
 	"testing"
 
 	"aluna/minerva/model"
@@ -242,13 +242,7 @@ func writeBundle(t *testing.T, dir, task, att string, n int) AttemptFinished {
 func TestJournalReplayAndBundle(t *testing.T) {
 	dir := t.TempDir()
 	task := sha("a")
-	j, err := OpenJournal(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := OpenJournal(dir); err == nil {
-		t.Fatal("second writer allowed")
-	}
+	j := archiveJournal(t, dir)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -333,7 +327,7 @@ func TestJournalConflicts(t *testing.T) {
 func TestJournalTornTail(t *testing.T) {
 	dir := t.TempDir()
 	task := sha("a")
-	j, _ := OpenJournal(dir)
+	j := archiveJournal(t, dir)
 	j.AppendStarted(started(task, "a1"))
 	j.Close()
 	p := filepath.Join(dir, JournalName)
@@ -344,24 +338,9 @@ func TestJournalTornTail(t *testing.T) {
 	if err != nil || st.Torn == nil || st.Torn.Length != len(frag) || st.Torn.Offset != int64(len(good)) || len(st.Dangling()) != 1 {
 		t.Fatalf("%+v %v", st, err)
 	}
-	j2, err := OpenJournal(dir)
-	if err != nil || j2.Repaired == nil || j2.Repaired.Length != len(frag) || j2.Repaired.SHA256 != SHA256Hex([]byte(frag)) {
-		t.Fatalf("%+v %v", j2, err)
-	}
 	after, _ := os.ReadFile(p)
-	if string(after) != string(good) {
-		t.Fatal("not truncated to the last full line")
-	}
-	if err := j2.AppendStarted(started(task, "a2")); err != nil { // appends continue through the same handle
-		t.Fatal(err)
-	}
-	j2.Close()
-	diag, _ := os.ReadFile(filepath.Join(dir, DiagName))
-	if !strings.Contains(string(diag), "journal_tail_repaired") || strings.Contains(string(diag), "attempt_fin") {
-		t.Fatalf("diag %s", diag)
-	}
-	if j3, err := OpenJournal(dir); err != nil || j3.Repaired != nil {
-		t.Fatal("second open should repair nothing")
+	if string(after) != string(append(good, frag...)) {
+		t.Fatal("archive reader mutated bytes")
 	}
 	os.WriteFile(p, good, 0o600)
 	// complete-but-invalid last line is an error, not a torn tail
@@ -554,119 +533,6 @@ func TestPriceTableStrict(t *testing.T) {
 	}
 }
 
-func res(id, stage string, amt string) Reservation {
-	rid, _ := ReservationID("run", id)
-	return Reservation{ReservationID: rid, Stage: stage, Provider: "openai", Model: "m", RunID: "run", AttemptID: id, Amount: MustMoney(amt)}
-}
-
-func TestLedgerBasics(t *testing.T) {
-	l := OpenLedger(filepath.Join(t.TempDir(), "ledger.jsonl"))
-	ceil := MustMoney("1")
-	if err := l.Reserve(res("a", "w2", "0.6"), ceil); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.Reserve(res("b", "w2", "0.5"), ceil); !errors.Is(err, ErrCeiling) {
-		t.Fatalf("want ceiling, got %v", err)
-	}
-	if err := l.Reserve(res("a", "w2", "0.1"), ceil); err == nil {
-		t.Fatal("duplicate open reservation accepted")
-	}
-	ra, _ := ReservationID("run", "a")
-	if err := l.Settle(ra, MustMoney("0.1")); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.Settle(ra, MustMoney("0.1")); err == nil {
-		t.Fatal("double settle")
-	}
-	if err := l.Reserve(res("b", "w3", "0.9"), ceil); err != nil { // 0.1 settled + 0.9 = exactly the ceiling
-		t.Fatal(err)
-	}
-	if err := l.Reserve(res("c", "w3", "0.000001"), ceil); !errors.Is(err, ErrCeiling) {
-		t.Fatal("over ceiling by 1 micro-dollar accepted")
-	}
-	// unknown outcome: no settle/release -> reservation stays and keeps blocking
-	tot, _ := l.Totals()
-	if tot.Settled.String() != "0.1" || tot.Open.String() != "0.9" || tot.OpenCount != 1 || tot.ByStage["w3"].Open.String() != "0.9" || tot.ByStage["w2"].Settled.String() != "0.1" {
-		t.Fatalf("%+v", tot)
-	}
-	rb, _ := ReservationID("run", "b")
-	if err := l.Release(rb); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.Reserve(res("c", "w3", "0.9"), ceil); err != nil {
-		t.Fatal(err)
-	}
-	// torn tail is dropped, earlier rows survive
-	f, _ := os.OpenFile(l.Path, os.O_APPEND|os.O_WRONLY, 0)
-	f.WriteString(`{"schema":"e1-budget-led`)
-	f.Close()
-	if tot, err := l.Totals(); err != nil || tot.Open.String() != "0.9" {
-		t.Fatalf("%+v %v", tot, err)
-	}
-	// strict: unknown field
-	os.WriteFile(l.Path, []byte(`{"schema":"e1-budget-ledger/1","extra":1}`+"\n"), 0o644)
-	if _, err := l.Totals(); err == nil {
-		t.Fatal("bad ledger accepted")
-	}
-}
-
-func TestLedgerGoroutines(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "ledger.jsonl")
-	ceil := MustMoney("1")
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	ok := 0
-	for g := 0; g < 2; g++ {
-		wg.Add(1)
-		go func(g int) {
-			defer wg.Done()
-			l := OpenLedger(path)
-			for i := 0; i < 50; i++ {
-				id := string(rune('a'+g)) + strings.Repeat("x", i)
-				if l.Reserve(res(id, "w2", "0.07"), ceil) == nil {
-					mu.Lock()
-					ok++
-					mu.Unlock()
-				}
-			}
-		}(g)
-	}
-	wg.Wait()
-	tot, _ := OpenLedger(path).Totals()
-	if ok != 14 || tot.Open.String() != "0.98" { // floor(1/0.07) = 14
-		t.Fatalf("ok=%d open=%s", ok, tot.Open)
-	}
-}
-
-func TestLedgerProcesses(t *testing.T) {
-	if os.Getenv("E1_LEDGER_CHILD") != "" {
-		l := OpenLedger(os.Getenv("E1_LEDGER_CHILD"))
-		for i := 0; i < 40; i++ {
-			l.Reserve(res(os.Getenv("E1_LEDGER_TAG")+strings.Repeat("y", i), "w2", "0.07"), MustMoney("1"))
-		}
-		return
-	}
-	path := filepath.Join(t.TempDir(), "ledger.jsonl")
-	var cmds []*exec.Cmd
-	for _, tag := range []string{"p", "q", "r"} {
-		c := exec.Command(os.Args[0], "-test.run=^TestLedgerProcesses$")
-		c.Env = append(os.Environ(), "E1_LEDGER_CHILD="+path, "E1_LEDGER_TAG="+tag)
-		if err := c.Start(); err != nil {
-			t.Fatal(err)
-		}
-		cmds = append(cmds, c)
-	}
-	for _, c := range cmds {
-		if err := c.Wait(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	tot, err := OpenLedger(path).Totals()
-	if err != nil || tot.OpenCount != 14 || tot.Open.String() != "0.98" {
-		t.Fatalf("%+v %v", tot, err)
-	}
-}
-
 func TestCheckCeilingPure(t *testing.T) {
 	tot := Totals{Settled: MustMoney("40"), Open: MustMoney("50")}
 	if CheckCeiling(tot, MustMoney("10"), MustMoney("100")) != nil {
@@ -678,68 +544,6 @@ func TestCheckCeilingPure(t *testing.T) {
 }
 
 var _ = json.Marshal
-
-func TestLedgerSubscription(t *testing.T) {
-	l := OpenLedger(filepath.Join(t.TempDir(), "ledger.jsonl"))
-	ceil := MustMoney("1")
-	sub := func(id string) Reservation {
-		r := res(id, "w2", "0")
-		r.Provider, r.Model = "anthropic", "claude-haiku-5-5"
-		return r
-	}
-	if err := l.Reserve(res("m", "w2", "0.9"), ceil); err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []string{"s1", "s2"} {
-		if err := l.StartSubscriptionCall(sub(id), 3); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := l.StartSubscriptionCall(sub("s1"), 3); err == nil {
-		t.Fatal("duplicate call id accepted")
-	}
-	if err := l.StartSubscriptionCall(sub("s3"), 3); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.StartSubscriptionCall(sub("s4"), 3); !errors.Is(err, ErrCallCap) {
-		t.Fatalf("cap: %v", err)
-	}
-	r1, _ := ReservationID("run", "s1")
-	r2, _ := ReservationID("run", "s2")
-	eq := MustMoney("0.01")
-	if err := l.FinishSubscriptionCall(r1, SubscriptionUsage{InputTokens: i64(100), OutputTokens: i64(20), CLIEquivalentUSD: &eq}); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.FinishSubscriptionCall(r1, SubscriptionUsage{}); err == nil {
-		t.Fatal("double finish")
-	}
-	if err := l.FinishSubscriptionCall(r2, SubscriptionUsage{}); err != nil {
-		t.Fatal(err)
-	}
-	tot, err := l.Totals()
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := tot.Subscription
-	if s.Calls != 3 || s.InputTokens != 100 || s.OutputTokens != 20 || s.TokenUnknownCalls != 2 || s.CLIEquivalentKnown.String() != "0.01" || s.CLIEquivalentUnknownCalls != 2 {
-		t.Fatalf("%+v", s)
-	}
-	if tot.Settled != 0 || tot.Open.String() != "0.9" || tot.OpenCount != 1 {
-		t.Fatalf("subscription leaked into USD totals: %+v", tot)
-	}
-	if err := l.Reserve(res("m2", "w2", "0.100001"), ceil); !errors.Is(err, ErrCeiling) {
-		t.Fatal(err)
-	}
-	raw, _ := os.ReadFile(l.Path)
-	if !strings.Contains(string(raw), `"billing":"subscription","amount_usd":null`) {
-		t.Fatalf("subscription rows must carry null money: %s", raw)
-	}
-	bad := strings.Replace(string(raw), `"amount_usd":null`, `"amount_usd":"0"`, 1)
-	os.WriteFile(l.Path, []byte(bad), 0o644)
-	if _, err := l.Totals(); err == nil {
-		t.Fatal("subscription row with USD accepted")
-	}
-}
 
 func TestOpenAICacheWriteZeroKnownNilUnknown(t *testing.T) {
 	pt, h := loadTable(t)

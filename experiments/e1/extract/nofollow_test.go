@@ -49,7 +49,7 @@ func TestExportJSONInputRefusesSymlink(t *testing.T) {
 }
 
 func TestRunRefusesSymlinkedRunFiles(t *testing.T) {
-	for _, name := range []string{"RUN.json", "journal.jsonl"} {
+	for _, name := range []string{"RUN.json", "work.db"} {
 		e := setup(t, nil)
 		if _, err := Run(context.Background(), e.opts(&fakeBackend{fn: smart})); err != nil {
 			t.Fatal(err)

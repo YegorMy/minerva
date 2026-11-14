@@ -3,8 +3,8 @@ package answerexec
 import (
 	"bytes"
 	"encoding/json"
-	"os"
-	"path/filepath"
+
+	"aluna/minerva/experiments/e1/internal/worktest"
 	"strings"
 	"testing"
 	"time"
@@ -17,16 +17,12 @@ func TestVerifiedResultsBindsJournalMetadata(t *testing.T) {
 			if _, err := e.run(&fakeBackend{fn: e.good()}); err != nil {
 				t.Fatal(err)
 			}
-			path := filepath.Join(e.runDir, JournalName)
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			raw := worktest.Rows(t, e.runDir)
 			lines := bytes.Split(bytes.TrimSuffix(raw, []byte{'\n'}), []byte{'\n'})
 			changed := false
 			for i, line := range lines {
 				var row map[string]any
-				if err = json.Unmarshal(line, &row); err != nil {
+				if err := json.Unmarshal(line, &row); err != nil {
 					t.Fatal(err)
 				}
 				if _, ok := row[field]; ok && !changed {
@@ -42,10 +38,8 @@ func TestVerifiedResultsBindsJournalMetadata(t *testing.T) {
 			if !changed {
 				t.Fatal("field absent")
 			}
-			if err = os.WriteFile(path, append(bytes.Join(lines, []byte{'\n'}), '\n'), 0600); err != nil {
-				t.Fatal(err)
-			}
-			if _, err = VerifiedResults(e.opts); err == nil {
+			worktest.Rewrite(t, e.runDir, append(bytes.Join(lines, []byte{'\n'}), '\n'))
+			if _, err := VerifiedResults(e.opts); err == nil {
 				t.Fatal("foreign journal metadata accepted")
 			}
 		})

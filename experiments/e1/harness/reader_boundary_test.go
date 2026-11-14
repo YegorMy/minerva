@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"aluna/minerva/experiments/e1/artifact"
+	"aluna/minerva/experiments/e1/internal/worktest"
 	"aluna/minerva/internal/retrieval"
 	"aluna/minerva/model"
 	"aluna/minerva/runner"
@@ -119,11 +120,7 @@ func TestReadArmRejectsForeignRequestIdentity(t *testing.T) {
 	for _, field := range []string{"request_sha256", "fingerprint"} {
 		t.Run(field, func(t *testing.T) {
 			o := readerFixture(t)
-			p := filepath.Join(o.RunDir, artifact.JournalName)
-			b, err := os.ReadFile(p)
-			if err != nil {
-				t.Fatal(err)
-			}
+			b := worktest.Rows(t, o.RunDir)
 			lines := strings.Split(strings.TrimSpace(string(b)), "\n")
 			for i, l := range lines {
 				var m map[string]any
@@ -135,7 +132,7 @@ func TestReadArmRejectsForeignRequestIdentity(t *testing.T) {
 					lines[i] = string(mustJSON(t, m))
 				}
 			}
-			mustWrite(t, p, []byte(strings.Join(lines, "\n")+"\n"))
+			worktest.Rewrite(t, o.RunDir, []byte(strings.Join(lines, "\n")+"\n"))
 			if _, err := ReadArm(o); err == nil {
 				t.Fatalf("foreign %s accepted", field)
 			}
@@ -206,7 +203,9 @@ func TestReadArmAppliesLimitsBeforeParsing(t *testing.T) {
 				name, size = result.ProvenanceRef, maxReadProvenanceBytes+1
 			}
 			// Sparse growth needs negligible disk and makes the file both oversized and invalid.
-			if err := os.Truncate(filepath.Join(o.RunDir, name), size); err != nil {
+			if kind == "journal" {
+				worktest.Exec(t, o.RunDir, "UPDATE event SET body=zeroblob(?) WHERE seq=1", size)
+			} else if err := os.Truncate(filepath.Join(o.RunDir, name), size); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := ReadArm(o); !errors.Is(err, artifact.ErrTooLarge) {

@@ -21,6 +21,7 @@ type ScheduleEntry struct {
 
 // RunFile is the immutable RUN.json.
 type RunFile struct {
+	FinancialProtocol    string          `json:"financial_protocol,omitempty"`
 	Schema               string          `json:"schema"`
 	RunID                string          `json:"run_id"`
 	FreezeSHA256         string          `json:"freeze_sha256"`
@@ -86,7 +87,7 @@ func RunExists(runDir string) bool {
 // Matches reports an error unless got equals want in every field (schedule order matters
 // not: entries are compared as sets keyed by segment and arm).
 func (r RunFile) Matches(want RunFile) error {
-	if r.RunID != want.RunID || r.FreezeSHA256 != want.FreezeSHA256 || r.ExportManifestSHA256 != want.ExportManifestSHA256 {
+	if r.FinancialProtocol != want.FinancialProtocol || r.RunID != want.RunID || r.FreezeSHA256 != want.FreezeSHA256 || r.ExportManifestSHA256 != want.ExportManifestSHA256 {
 		return formatErr("run descriptor differs from the directory (run_id, freeze or export)")
 	}
 	idx := func(s []ScheduleEntry) map[[2]string][]string {

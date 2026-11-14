@@ -14,7 +14,10 @@ import (
 
 func AnswerOptions(l *Loaded, p *Plan, dir string) answerexec.Options {
 	m := l.Manifest
-	o := answerexec.Options{RunDir: filepath.Join(dir, "answers"), FreezeSHA256: l.SHA256, Stage: "e1-synth-answers", RunnerSettings: l.AnswerSettings, ExpectedProfile: m.AnswerProfile, PriceTable: l.PriceBytes, PriceKey: m.PriceKey, LedgerPath: resolve(l.Dir, m.LedgerPath), CeilingUSD: m.CeilingUSD, MaxAttempts: m.AnswerMaxAttempts, Timeout: time.Duration(m.AnswerTimeoutMS) * time.Millisecond, Concurrency: m.AnswerConcurrency}
+	o := answerexec.Options{FinancialProtocol: m.FinancialProtocol, RunDir: filepath.Join(dir, "answers"), FreezeSHA256: l.SHA256, Stage: "e1-synth-answers", RunnerSettings: l.AnswerSettings, ExpectedProfile: m.AnswerProfile, PriceTable: l.PriceBytes, PriceKey: m.PriceKey, CeilingUSD: m.CeilingUSD, MaxAttempts: m.AnswerMaxAttempts, Timeout: time.Duration(m.AnswerTimeoutMS) * time.Millisecond, Concurrency: m.AnswerConcurrency}
+	if m.FinancialProtocol == "" {
+		o.LedgerPath = resolve(l.Dir, m.LedgerPath)
+	}
 	for _, n := range m.AnswerBackoffMS {
 		o.Backoff = append(o.Backoff, time.Duration(n)*time.Millisecond)
 	}

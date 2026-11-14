@@ -401,7 +401,7 @@ func ReadArm(o ReadArmOptions) (*ArmCorpus, error) {
 	if err != nil {
 		return nil, err
 	}
-	want := artifact.RunFile{Schema: artifact.RunSchema, RunID: run.RunID, FreezeSHA256: fz.SHA256, ExportManifestSHA256: ex.ManifestSHA256}
+	want := artifact.RunFile{FinancialProtocol: fz.FinancialProtocol, Schema: artifact.RunSchema, RunID: run.RunID, FreezeSHA256: fz.SHA256, ExportManifestSHA256: ex.ManifestSHA256}
 	reps := map[string][]string{}
 	for _, r := range fz.Replication {
 		if _, _, ok := ex.Segment(r.SegmentID); !ok {

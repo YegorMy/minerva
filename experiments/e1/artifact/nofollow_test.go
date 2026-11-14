@@ -20,10 +20,7 @@ func symlinkOf(t *testing.T, dir, name string) {
 
 func TestNoFollowJournalAndRun(t *testing.T) {
 	dir := t.TempDir()
-	j, err := OpenJournal(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	j := archiveJournal(t, dir)
 	j.AppendStarted(started(sha("a"), "a1"))
 	j.Close()
 	if err := WriteRun(dir, RunFile{Schema: RunSchema, RunID: "r", FreezeSHA256: sha("f"), ExportManifestSHA256: sha("e"),
@@ -34,9 +31,6 @@ func TestNoFollowJournalAndRun(t *testing.T) {
 	symlinkOf(t, dir, RunName)
 	if _, err := ReadJournal(dir); err == nil {
 		t.Fatal("symlinked journal read")
-	}
-	if _, err := OpenJournal(dir); err == nil {
-		t.Fatal("symlinked journal opened for append")
 	}
 	if _, err := ReadRun(dir); err == nil {
 		t.Fatal("symlinked RUN.json read")
@@ -71,19 +65,10 @@ func withFin(f AttemptFinished) AttemptFinished {
 
 func TestNoFollowLedgerAndHelpers(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "ledger.jsonl")
-	l := OpenLedger(p)
-	if _, err := l.Totals(); err != nil {
-		t.Fatal(err)
-	}
+	os.WriteFile(p, []byte("archive"), 0600)
 	real := filepath.Join(t.TempDir(), "real.jsonl")
 	os.Rename(p, real)
 	os.Symlink(real, p)
-	if _, err := l.Totals(); err == nil {
-		t.Fatal("symlinked ledger opened")
-	}
-	if err := l.Reserve(res("x", "w2", "0.1"), MustMoney("1")); err == nil {
-		t.Fatal("symlinked ledger reserved")
-	}
 	if _, err := ReadFileLimited(p, 1<<20); err == nil {
 		t.Fatal("ReadFileLimited followed a symlink")
 	}

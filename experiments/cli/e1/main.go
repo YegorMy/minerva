@@ -107,11 +107,14 @@ Flags:
   --retry-nonretryable  on resume, retry tasks whose last attempt failed non-retryably (e.g.
                         HTTP 400); recorded in diagnostics.jsonl. Attempts still count.
 
-Budget: every metered call reserves its worst-case cost in the shared ledger before it is
-dispatched and is refused when settled + open reservations + new would exceed the ceiling;
-unknown outcomes keep their reservation. Backends whose kind ends in "-cli" use subscription
-billing: no USD reservation, calls are counted, and limits.max_output_tokens is not sent (CLIs cannot enforce it). A ledger write failure stops the run after
-the model result was recorded. Retries after 408/409/429/5xx, transport or unknown outcomes
+Budget: new freezes require financial_protocol="e1-local-budget/1" and omit budget.ledger_path.
+Each run has its own work.db and cap; independent runs have independent caps. Every metered
+call commits its work and worst-case reservation together before dispatch. Settled + open +
+new must fit the local ceiling; unknown outcomes keep their reservation. Backends whose kind
+ends in "-cli" count subscription calls without USD, and limits.max_output_tokens is not sent
+(CLIs cannot enforce it). Result and accounting commit together; a failed commit stops the run
+with that attempt unresolved. Old JSONL runs require their pinned legacy binary; no conversion
+or repair is performed. Retries after 408/409/429/5xx, transport or unknown outcomes
 back off 10s, 30s, 90s (interruptible); other 4xx are not retried.
 
 Output (stdout): JSON counts of tasks, attempts and outcomes. No record text is printed.

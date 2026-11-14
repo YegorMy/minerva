@@ -83,27 +83,3 @@ func TestResumeMustVerifyAcceptedBundle(t *testing.T) {
 		t.Fatalf("accepted output missing but resume succeeds: already_accepted=%d", rep.AlreadyAccepted)
 	}
 }
-
-func TestSettlementIOErrorMustBeFatal(t *testing.T) {
-	e := setup(t, nil)
-	var injectErr error
-	be := &fakeBackend{fn: func(n int, in string) runner.Completion {
-		if n == 2 {
-			p := filepath.Join(e.dir, "ledger.jsonl")
-			injectErr = os.Rename(p, p+".saved")
-			if injectErr == nil {
-				injectErr = os.Mkdir(p, 0700)
-			}
-		}
-		return smart(n, in)
-	}}
-	o := e.opts(be)
-	o.Concurrency = 1
-	rep, err := Run(context.Background(), o)
-	if injectErr != nil {
-		t.Fatal(injectErr)
-	}
-	if err == nil {
-		t.Fatalf("ledger settlement cannot open file but run succeeds: ok=%d", rep.OK)
-	}
-}

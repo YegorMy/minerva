@@ -6,10 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+
 	"strings"
-	"sync"
-	"syscall"
 
 	"aluna/minerva/runner"
 )
@@ -131,116 +129,6 @@ func (f AttemptFinished) Validate() error {
 	return nil
 }
 
-// Journal is the single append-only writer of journal.jsonl. It holds an exclusive flock for
-// its lifetime, so a second writer process cannot write the same run.
-type Journal struct {
-	mu sync.Mutex
-	f  *os.File
-	// Repaired describes a torn last line that OpenJournal truncated under the lock, or nil.
-	Repaired *TornTail
-}
-
-// OpenJournal opens (creating) the journal for append and takes the exclusive lock without
-// blocking; a second writer gets an error. Only after owning the lock does it read the file:
-// an incomplete last line (a crash during append) is truncated away and recorded in
-// diagnostics.jsonl (offset, length and sha256 of the bytes actually removed, never the
-// bytes), so a stale view can never truncate another writer's acknowledged rows.
-func OpenJournal(runDir string) (*Journal, error) {
-	if err := os.MkdirAll(runDir, DirMode); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(filepath.Join(runDir, JournalName), os.O_RDWR|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, FileMode)
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
-		return nil, fmt.Errorf("e1 journal: another process holds the run: %w", err)
-	}
-	j := &Journal{f: f}
-	raw, err := readLimited(f, maxJournal)
-	if err == nil {
-		// readLimited reads from the current offset (0 for a fresh descriptor).
-		_, torn, serr := SplitLines(raw)
-		if serr == nil && len(torn) > 0 {
-			err = j.repair(runDir, int64(len(raw)-len(torn)), torn)
-		}
-	}
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-	return j, nil
-}
-
-func (j *Journal) repair(runDir string, offset int64, torn []byte) error {
-	tt := TornTail{Offset: offset, Length: len(torn), SHA256: SHA256Hex(torn)}
-	diag, err := JSONLine(struct {
-		Schema string   `json:"schema"`
-		Type   string   `json:"type"`
-		File   string   `json:"file"`
-		Torn   TornTail `json:"torn_tail"`
-	}{JournalSchema, "journal_tail_repaired", JournalName, tt})
-	if err != nil {
-		return err
-	}
-	df, err := os.OpenFile(filepath.Join(runDir, DiagName), os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, FileMode)
-	if err != nil {
-		return err
-	}
-	_, werr := df.Write(diag)
-	if werr == nil {
-		werr = df.Sync()
-	}
-	df.Close()
-	if werr != nil {
-		return werr
-	}
-	if err := j.f.Truncate(offset); err != nil {
-		return err
-	}
-	j.Repaired = &tt
-	return j.f.Sync()
-}
-
-// Close releases the lock.
-func (j *Journal) Close() error { return j.f.Close() }
-
-func (j *Journal) append(v any) error {
-	line, err := JSONLine(v)
-	if err != nil {
-		return err
-	}
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if _, err := j.f.Write(line); err != nil {
-		return err
-	}
-	return j.f.Sync()
-}
-
-// AppendStarted validates, appends and fsyncs an attempt_started row.
-func (j *Journal) AppendStarted(s AttemptStarted) error {
-	s.Schema, s.Type = JournalSchema, TypeAttemptStarted
-	if err := s.Validate(); err != nil {
-		return err
-	}
-	return j.append(s)
-}
-
-// AppendFinished validates, appends and fsyncs an attempt_finished row. For ok rows the
-// caller must already have fsynced the result files.
-func (j *Journal) AppendFinished(f AttemptFinished) error {
-	f.Schema, f.Type = JournalSchema, TypeAttemptFinished
-	if f.Result != nil && f.Result.Rejected == nil {
-		f.Result.Rejected = []Rejection{}
-	}
-	if err := f.Validate(); err != nil {
-		return err
-	}
-	return j.append(f)
-}
-
 // TornTail describes an incomplete last journal line.
 type TornTail struct {
 	Offset int64  `json:"offset"`
@@ -291,7 +179,10 @@ func ReadJournal(runDir string) (*JournalState, error) {
 // on the opened file before it is read; over the limit it returns ErrTooLarge.
 func ReadJournalWithLimit(runDir string, maxBytes int64) (*JournalState, error) {
 	st := &JournalState{Tasks: map[string]*TaskState{}, Attempts: map[string]AttemptStarted{}}
-	raw, err := ReadInside(runDir, JournalName, maxBytes)
+	raw, local, err := ReadWorkRows(runDir, maxBytes)
+	if !local && err == nil {
+		raw, err = ReadInside(runDir, JournalName, maxBytes)
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return st, nil
 	}

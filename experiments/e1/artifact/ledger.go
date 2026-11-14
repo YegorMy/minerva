@@ -3,14 +3,10 @@ package artifact
 import (
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"sort"
-	"syscall"
-	"time"
 )
 
-// Ledger constants.
+// Historical JSONL ledger constants and read-only replay. Runtime uses WorkDB.
 const (
 	LedgerSchema  = "e1-budget-ledger/1"
 	LedgerReserve = "reserve"
@@ -25,7 +21,7 @@ const (
 	maxLedger           = 256 << 20
 )
 
-// ErrCeiling is returned by Reserve when settled + open + new would exceed the ceiling.
+// ErrCeiling means settled + open + new would exceed the local ceiling.
 var ErrCeiling = errors.New("e1 budget: ceiling would be exceeded")
 
 // ErrBoundBreach is returned by Settle when the actual cost exceeded its reservation (the
@@ -34,7 +30,7 @@ var ErrCeiling = errors.New("e1 budget: ceiling would be exceeded")
 // to hold after its bounds failed.
 var ErrBoundBreach = errors.New("e1 budget: a settled cost exceeded its reservation")
 
-// ErrCallCap is returned by StartSubscriptionCall when the stage's call cap is reached.
+// ErrCallCap means the local subscription call cap is reached.
 var ErrCallCap = errors.New("e1 budget: subscription call cap reached")
 
 // LedgerEntry is one ledger line. settle and release copy the identity fields of the
@@ -61,17 +57,6 @@ type LedgerEntry struct {
 // ReservationID derives the id of an attempt's reservation.
 func ReservationID(runID, attemptID string) (string, error) {
 	return HashArray("e1-reservation/1", runID, attemptID)
-}
-
-// Reservation is the request to hold budget before dispatch.
-type Reservation struct {
-	ReservationID string
-	Stage         string
-	Provider      string
-	Model         string
-	RunID         string
-	AttemptID     string
-	Amount        Money
 }
 
 // Totals is the replayed ledger. Open reservations include both in-flight attempts and
@@ -124,57 +109,6 @@ func CheckCeiling(t Totals, newAmount, ceiling Money) error {
 		return fmt.Errorf("%w: committed %s + new %s > ceiling %s USD", ErrCeiling, (c - newAmount).String(), newAmount, ceiling)
 	}
 	return nil
-}
-
-// Ledger is a shared append-only JSONL budget ledger. Every operation opens the file, takes
-// an exclusive flock, replays, appends one fsynced line and releases, so concurrent
-// goroutines and processes cannot overspend.
-type Ledger struct {
-	Path string
-	Now  func() time.Time // default time.Now
-}
-
-// OpenLedger returns a handle; the file is created on first use.
-func OpenLedger(path string) *Ledger { return &Ledger{Path: path} }
-
-func (l *Ledger) now() string {
-	n := time.Now
-	if l.Now != nil {
-		n = l.Now
-	}
-	return n().UTC().Format(time.RFC3339)
-}
-
-func (l *Ledger) locked(fn func(f *os.File, t *Totals) error) error {
-	f, err := os.OpenFile(l.Path, os.O_RDWR|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, FileMode)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
-	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-	raw, err := io.ReadAll(io.NewSectionReader(f, 0, maxLedger))
-	if err != nil {
-		return err
-	}
-	lines, torn, err := SplitLines(raw)
-	if err != nil {
-		return err
-	}
-	if len(torn) > 0 {
-		// A torn tail was never acknowledged (dispatch only follows a completed Reserve),
-		// so dropping it is safe; a lost settle just leaves its reservation open.
-		if err := f.Truncate(int64(len(raw) - len(torn))); err != nil {
-			return err
-		}
-	}
-	t, err := replayLedger(lines)
-	if err != nil {
-		return err
-	}
-	return fn(f, t)
 }
 
 func replayLedger(lines [][]byte) (*Totals, error) {
@@ -304,182 +238,6 @@ func (t *Totals) replaySub(e LedgerEntry, seen map[string]bool, calls map[string
 	}
 	t.SubscriptionStage[e.Stage] = st
 	return nil
-}
-
-func (l *Ledger) write(f *os.File, e LedgerEntry) error {
-	e.Schema, e.At = LedgerSchema, l.now()
-	if e.Billing == "" {
-		e.Billing = BillingMetered
-	}
-	line, err := JSONLine(e)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(line); err != nil {
-		return err
-	}
-	return f.Sync()
-}
-
-// Reserve atomically checks the ceiling against the whole shared ledger and appends the
-// reserve row. It returns ErrCeiling (wrapped) when the new amount does not fit.
-func (l *Ledger) Reserve(r Reservation, ceiling Money) error {
-	if r.ReservationID == "" || r.Stage == "" || r.Provider == "" || r.Model == "" || r.Amount < 0 {
-		return formatErr("bad reservation")
-	}
-	return l.locked(func(f *os.File, t *Totals) error {
-		if t.ids[r.ReservationID] {
-			return formatErr("reservation id already used")
-		}
-		if t.BreachCount > 0 {
-			return ErrBoundBreach
-		}
-		if err := CheckCeiling(*t, r.Amount, ceiling); err != nil {
-			return err
-		}
-		return l.write(f, LedgerEntry{Type: LedgerReserve, ReservationID: r.ReservationID, Stage: r.Stage, Provider: r.Provider,
-			Model: r.Model, RunID: r.RunID, AttemptID: r.AttemptID, AmountUSD: strp(r.Amount.String()), CeilingUSD: ceiling.String()})
-	})
-}
-
-// ReserveStage is Reserve with an additional per-stage cap, checked atomically under the same
-// lock: settled + open of r.Stage (unknown outcomes keep their reservation) + new <= stageCap,
-// and the global ceiling as in Reserve. A refusal wraps ErrCeiling. Opt-in for callers that
-// split one ledger into capped stages; Reserve itself is unchanged.
-func (l *Ledger) ReserveStage(r Reservation, ceiling, stageCap Money) error {
-	if r.ReservationID == "" || r.Stage == "" || r.Provider == "" || r.Model == "" || r.Amount < 0 || stageCap <= 0 {
-		return formatErr("bad reservation")
-	}
-	return l.locked(func(f *os.File, t *Totals) error {
-		if t.ids[r.ReservationID] {
-			return formatErr("reservation id already used")
-		}
-		if t.BreachCount > 0 {
-			return ErrBoundBreach
-		}
-		if err := CheckCeiling(*t, r.Amount, ceiling); err != nil {
-			return err
-		}
-		st := t.ByStage[r.Stage]
-		used, err := st.Settled.Add(st.Open)
-		if err == nil {
-			used, err = used.Add(r.Amount)
-		}
-		if err != nil {
-			return err
-		}
-		if used > stageCap {
-			return fmt.Errorf("%w: stage %s committed %s + new %s > cap %s USD", ErrCeiling, r.Stage, (used - r.Amount).String(), r.Amount, stageCap)
-		}
-		return l.write(f, LedgerEntry{Type: LedgerReserve, ReservationID: r.ReservationID, Stage: r.Stage, Provider: r.Provider,
-			Model: r.Model, RunID: r.RunID, AttemptID: r.AttemptID, AmountUSD: strp(r.Amount.String()), CeilingUSD: ceiling.String()})
-	})
-}
-
-func strp(s string) *string { return &s }
-
-// StartSubscriptionCall records one subscription-billed call before dispatch. It reserves no
-// USD and is outside the USD ceiling. maxCallsPerStage > 0 caps the number of calls recorded
-// for the stage (ErrCallCap when reached).
-func (l *Ledger) StartSubscriptionCall(r Reservation, maxCallsPerStage int) error {
-	if r.ReservationID == "" || r.Stage == "" || r.Provider == "" || r.Model == "" {
-		return formatErr("bad subscription call")
-	}
-	return l.locked(func(f *os.File, t *Totals) error {
-		if t.ids[r.ReservationID] {
-			return formatErr("reservation id already used")
-		}
-		if t.SubscriptionStage[r.Stage].Calls >= maxCallsPerStage && maxCallsPerStage > 0 {
-			return fmt.Errorf("%w: stage %s", ErrCallCap, r.Stage)
-		}
-		return l.write(f, LedgerEntry{Type: LedgerSubCall, Billing: BillingSubscription, ReservationID: r.ReservationID, Stage: r.Stage,
-			Provider: r.Provider, Model: r.Model, RunID: r.RunID, AttemptID: r.AttemptID})
-	})
-}
-
-// SubscriptionUsage is what is known after a subscription call; nil means unknown.
-type SubscriptionUsage struct {
-	InputTokens, OutputTokens *int64
-	CLIEquivalentUSD          *Money // informational API-equivalent estimate reported by the CLI
-}
-
-// FinishSubscriptionCall records the (partly unknown) usage of a started call, once.
-func (l *Ledger) FinishSubscriptionCall(reservationID string, u SubscriptionUsage) error {
-	return l.locked(func(f *os.File, t *Totals) error {
-		if !t.subOpen[reservationID] {
-			return formatErr("no open subscription call")
-		}
-		c, err := t.subCall(f, reservationID)
-		if err != nil {
-			return err
-		}
-		c.Type, c.InputTokens, c.OutputTokens = LedgerSubUsage, u.InputTokens, u.OutputTokens
-		if u.CLIEquivalentUSD != nil {
-			c.CLIReportedUSDEquivalent = strp(u.CLIEquivalentUSD.String())
-		}
-		return l.write(f, c)
-	})
-}
-
-// subCall finds the call row for an id (re-reading the file under the lock).
-func (t *Totals) subCall(f *os.File, id string) (LedgerEntry, error) {
-	raw, err := io.ReadAll(io.NewSectionReader(f, 0, maxLedger))
-	if err != nil {
-		return LedgerEntry{}, err
-	}
-	lines, _, _ := SplitLines(raw)
-	for _, ln := range lines {
-		var e LedgerEntry
-		if DecodeStrict(ln, &e) == nil && e.Type == LedgerSubCall && e.ReservationID == id {
-			return e, nil
-		}
-	}
-	return LedgerEntry{}, formatErr("subscription call not found")
-}
-
-func (l *Ledger) close(typ, id string, amount Money) error {
-	return l.locked(func(f *os.File, t *Totals) error {
-		r, ok := t.open[id]
-		if !ok {
-			return formatErr("no open reservation %s", id[:min(len(id), 12)])
-		}
-		e := r
-		e.Type, e.CeilingUSD, e.AmountUSD = typ, "", strp(amount.String())
-		return l.write(f, e)
-	})
-}
-
-// Settle replaces an open reservation by its actual known cost. If it exceeds the
-// reservation the truth is recorded and ErrBoundBreach is returned; later Reserve calls fail.
-func (l *Ledger) Settle(reservationID string, actual Money) error {
-	var breach bool
-	err := l.locked(func(f *os.File, t *Totals) error {
-		r, ok := t.open[reservationID]
-		if !ok {
-			return formatErr("no open reservation")
-		}
-		if reserved, err := ParseMoney(*r.AmountUSD); err == nil && actual > reserved {
-			breach = true
-		}
-		e := r
-		e.Type, e.CeilingUSD, e.AmountUSD = LedgerSettle, "", strp(actual.String())
-		return l.write(f, e)
-	})
-	if err == nil && breach {
-		return ErrBoundBreach
-	}
-	return err
-}
-
-// Release drops an open reservation after a confirmed zero spend (no provider request was
-// made). Unknown outcomes must not be released.
-func (l *Ledger) Release(reservationID string) error { return l.close(LedgerRelease, reservationID, 0) }
-
-// Totals replays the ledger (under the lock, so it is consistent).
-func (l *Ledger) Totals() (Totals, error) {
-	var out Totals
-	err := l.locked(func(_ *os.File, t *Totals) error { out = *t; return nil })
-	return out, err
 }
 
 // OpenReservations lists open reservation ids, sorted.

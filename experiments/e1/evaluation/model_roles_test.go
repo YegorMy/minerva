@@ -1,8 +1,6 @@
 package evaluation
 
 import (
-	"bytes"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -12,49 +10,25 @@ import (
 // The full fixture pipeline runs two Terra extractions then three Luna answers,
 // all through the same real ledger. Fixed synthetic usage is one input and one
 // output token per call, with known zero cache tokens.
-func checkMixedModelLedger(t *testing.T, l *Loaded) {
+func checkMixedModelLedger(t *testing.T, l *Loaded, o PrepareOptions) {
 	t.Helper()
 	if l.Manifest.ExtractionProfile.Model != ExtractorModel || l.Manifest.AnswerProfile.Model != AnswererModel || l.Extract.PriceKey != "openai/"+ExtractorModel || l.Manifest.PriceKey != "openai/"+AnswererModel {
 		t.Fatal("model roles or tariff keys mixed")
 	}
-	b, err := os.ReadFile(l.Manifest.LedgerPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	counts := map[string]int{}
-	for _, line := range bytes.Split(bytes.TrimSpace(b), []byte("\n")) {
-		var e artifact.LedgerEntry
-		if err = artifact.DecodeStrict(line, &e); err != nil {
-			t.Fatal(err)
-		}
-		if e.Type != "settle" {
-			continue
-		}
-		want := ""
-		switch e.Model {
-		case ExtractorModel:
-			want = "0.000006"
-		case AnswererModel:
-			want = "0.0000006"
-		default:
-			t.Fatal("unexpected model in shared ledger", e.Model)
-		}
-		if e.AmountUSD == nil {
-			t.Fatal("lost known fixture cost")
-		}
-		got, err := artifact.ParseMoney(*e.AmountUSD)
+	for _, v := range []struct {
+		dir, each string
+		n         int
+	}{{o.ExtractA, "0.000006", 1}, {o.ExtractB, "0.000006", 1}, {filepath.Join(o.RunDir, "answers"), "0.0000006", 3}} {
+		totals, err := artifact.ReadWorkTotals(v.dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		amount, err := artifact.ParseMoney(want)
-		if err != nil || got != amount {
-			t.Fatalf("%s cost = %s, want %s", e.Model, *e.AmountUSD, want)
+		each := artifact.MustMoney(v.each)
+		if totals.Exposure == nil || totals.Exposure.SettledPico != int64(each)*int64(v.n) || totals.SettledCount != v.n || totals.OpenCount != 0 {
+			t.Fatalf("%s: %+v", v.dir, totals)
 		}
-		counts[e.Model]++
 	}
-	if counts[ExtractorModel] != 2 || counts[AnswererModel] != 3 {
-		t.Fatalf("split or incomplete shared ledger: %v", counts)
-	}
+
 }
 
 func TestLoaderBindsEachModelAndTariffToItsRole(t *testing.T) {

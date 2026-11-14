@@ -9,13 +9,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"aluna/minerva/experiments/e1/artifact"
+	"aluna/minerva/money"
 	"aluna/minerva/runner"
 	runnerconfig "aluna/minerva/runner/config"
 )
@@ -50,7 +50,7 @@ type Options struct {
 	// unwrapped run) and an explicit RunID is refused together with it.
 	InputWrap func(wire []byte) []byte
 	WrapperID string
-	// StageCap (> 0) limits settled+open USD of the freeze's ledger stage, atomically with the
+	// StageCap (> 0) lowers the run's local USD ceiling, atomically with the
 	// ceiling check (Ledger.ReserveStage). Metered billing only.
 	StageCap artifact.Money
 	// Gate, when set, is entered before the reservation of every attempt and the returned
@@ -79,7 +79,7 @@ type Report struct {
 	TornTail         *artifact.TornTail
 }
 
-// ErrBudget is returned (alongside a Report) when the ledger refused a reservation.
+// ErrBudget is returned (alongside a Report) when the local budget refused a reservation.
 var ErrBudget = artifact.ErrCeiling
 
 type task struct {
@@ -95,8 +95,7 @@ type engine struct {
 	be      runner.Backend
 	profile runner.Profile
 	run     artifact.RunFile
-	journal *artifact.Journal
-	ledger  *artifact.Ledger
+	journal *artifact.WorkDB
 	sub     bool // subscription billing (backend kind ends in "-cli")
 	now     func() time.Time
 	rep     Report
@@ -120,9 +119,20 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 	if o.WrapperID != "" && o.RunID != "" {
 		return nil, errors.New("extract: a wrapped run derives its run id; RunID must be empty")
 	}
+	if err := artifact.CheckWorkDirectory(o.RunDir); err != nil {
+		return nil, err
+	}
+	if _, err := os.Lstat(filepath.Join(o.RunDir, artifact.RunName)); err == nil {
+		if st, err := os.Lstat(filepath.Join(o.RunDir, artifact.WorkDBName)); err != nil || st.Size() == 0 {
+			return nil, artifact.ErrFinancialProtocol
+		}
+	}
 	fz, err := LoadFreeze(o.FreezePath)
 	if err != nil {
 		return nil, err
+	}
+	if fz.FinancialProtocol != artifact.FinancialProtocol {
+		return nil, artifact.ErrFinancialProtocol
 	}
 	ex, err := artifact.ReadExport(o.ExportDir)
 	if err != nil {
@@ -166,7 +176,6 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 	}
 	e.profile = e.be.Profile()
 	e.sub = strings.HasSuffix(e.profile.Kind, "-cli")
-	e.ledger = artifact.OpenLedger(fz.abs(fz.Budget.LedgerPath))
 
 	// Immutable run descriptor.
 	runID := o.RunID
@@ -177,7 +186,7 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 		}
 		runID = h[:32]
 	}
-	want := artifact.RunFile{Schema: artifact.RunSchema, RunID: runID, FreezeSHA256: fz.SHA256, ExportManifestSHA256: ex.ManifestSHA256}
+	want := artifact.RunFile{FinancialProtocol: artifact.FinancialProtocol, Schema: artifact.RunSchema, RunID: runID, FreezeSHA256: fz.SHA256, ExportManifestSHA256: ex.ManifestSHA256}
 	for _, c := range ex.Manifest.Contexts {
 		for _, s := range c.Segments {
 			want.Schedule = append(want.Schedule, artifact.ScheduleEntry{SegmentID: s.SegmentID, Arm: o.Arm, ReplicateIDs: fz.replicates(s.SegmentID)})
@@ -207,11 +216,19 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 	e.run = want
 	e.rep.RunID = runID
 
-	if e.journal, err = artifact.OpenJournal(o.RunDir); err != nil { // repairs a torn tail under the lock
+	cap := fz.Ceiling
+	if o.StageCap > 0 && o.StageCap < cap {
+		cap = o.StageCap
+	}
+	billing := money.BillingMetered
+	if e.sub {
+		billing = money.BillingSubscription
+	}
+	e.journal, err = artifact.OpenWorkDB(o.RunDir, artifact.WorkBudget{Protocol: artifact.FinancialProtocol, RunID: runID, Stage: fz.Stage, PriceTable: fz.PriceSHA256, Billing: billing, Cap: cap, CallsCap: fz.Budget.SubscriptionMaxCallsPerStage})
+	if err != nil {
 		return nil, err
 	}
 	defer e.journal.Close()
-	e.rep.TornTail = e.journal.Repaired
 	st, err := artifact.ReadJournal(o.RunDir)
 	if err != nil {
 		return nil, err
@@ -314,7 +331,8 @@ func (e *engine) resolveDangling(st *artifact.JournalState) error {
 			Provider: e.fz.Provider(), Model: e.fz.Model(),
 			Cost: unknownCost(e.fz, artifact.DetailUnresolvedAfterRestart),
 		}
-		if err := e.journal.AppendFinished(f); err != nil {
+		f.Schema, f.Type = artifact.JournalSchema, artifact.TypeAttemptFinished
+		if err := e.journal.Finish(a.AttemptID, f, artifact.WorkCost{}); err != nil {
 			return err
 		}
 		e.rep.ResolvedDangling++
@@ -326,8 +344,6 @@ func (e *engine) resolveDangling(st *artifact.JournalState) error {
 func unknownCost(fz *LoadedFreeze, reason string) artifact.CostRecord {
 	return artifact.CostRecord{PriceTableSHA256: fz.PriceSHA256, UnknownReason: &reason}
 }
-
-var cliUSD = regexp.MustCompile(`cli_reported_usd_equivalent=([0-9]+(?:\.[0-9]+)?)`)
 
 func (e *engine) segmentAliases(s artifact.ExportSegment) (map[string]artifact.Alias, error) {
 	e.aliasMu.Lock()
@@ -590,10 +606,6 @@ func (e *engine) attempt(ctx context.Context, t task, wire []byte, n int) (outco
 	}
 	reqSHA, _ := artifact.HashArray("e1-request/1", artifact.SHA256Hex([]byte(req.Instructions)), artifact.SHA256Hex(wire),
 		artifact.SHA256Hex(fz.Schema), req.Limits.MaxInputBytes, req.Limits.MaxOutputBytes, req.Limits.MaxOutputTokens, fz.Limits.TimeoutMS)
-	rid, err := artifact.ReservationID(e.run.RunID, attemptID)
-	if err != nil {
-		return outcome{}, err
-	}
 	if e.o.Gate != nil {
 		release, gerr := e.o.Gate(ctx)
 		if gerr != nil {
@@ -601,28 +613,19 @@ func (e *engine) attempt(ctx context.Context, t task, wire []byte, n int) (outco
 		}
 		defer release()
 	}
-	res := artifact.Reservation{ReservationID: rid, Stage: fz.Stage, Provider: fz.Provider(), Model: fz.Model(), RunID: e.run.RunID, AttemptID: attemptID}
-	if e.sub {
-		if err := e.ledger.StartSubscriptionCall(res, fz.Budget.SubscriptionMaxCallsPerStage); err != nil {
-			return outcome{}, err
-		}
-	} else {
-		if res.Amount, err = e.worstCase(req); err != nil {
-			return outcome{}, err
-		}
-		if e.o.StageCap > 0 {
-			err = e.ledger.ReserveStage(res, fz.Ceiling, e.o.StageCap)
-		} else {
-			err = e.ledger.Reserve(res, fz.Ceiling)
-		}
+	var reserve artifact.Money
+	if !e.sub {
+		reserve, err = e.worstCase(req)
 		if err != nil {
 			return outcome{}, err
 		}
 	}
 	cfg := artifact.SHA256Hex(fz.Settings)
-	if err := e.journal.AppendStarted(artifact.AttemptStarted{TaskID: t.id, AttemptID: attemptID, Arm: e.o.Arm, ReplicateID: t.replicate,
-		SegmentID: t.segmentID, BackendProfileID: fz.BackendProfileID, ConfigSHA256: cfg, RequestSHA256: reqSHA, Fingerprint: fp,
-		StartedAt: e.now().UTC().Format(time.RFC3339)}); err != nil {
+	started := artifact.AttemptStarted{Schema: artifact.JournalSchema, Type: artifact.TypeAttemptStarted, TaskID: t.id, AttemptID: attemptID, Arm: e.o.Arm, ReplicateID: t.replicate, SegmentID: t.segmentID, BackendProfileID: fz.BackendProfileID, ConfigSHA256: cfg, RequestSHA256: reqSHA, Fingerprint: fp, StartedAt: e.now().UTC().Format(time.RFC3339)}
+	if err = started.Validate(); err != nil {
+		return outcome{}, err
+	}
+	if err = e.journal.Start(t.id, attemptID, reserve, started); err != nil {
 		return outcome{}, err
 	}
 	e.count(func(r *Report) { r.Attempted++ })
@@ -648,11 +651,20 @@ func (e *engine) attempt(ctx context.Context, t task, wire []byte, n int) (outco
 			return outcome{}, err
 		}
 	}
-	var acct error
-	fin.Cost, acct = e.settle(rid, result)
-	if err := e.journal.AppendFinished(fin); err != nil { // the true outcome is recorded first
+	fin.Cost = e.cost(result)
+	fin.Schema, fin.Type = artifact.JournalSchema, artifact.TypeAttemptFinished
+	if fin.Result != nil && fin.Result.Rejected == nil {
+		fin.Result.Rejected = []artifact.Rejection{}
+	}
+	if err = fin.Validate(); err != nil {
 		return outcome{}, err
 	}
+	acct := e.journal.Finish(attemptID, fin, artifact.WorkAccounting(fin.Cost, result, e.sub))
+	if acct != nil && !errors.Is(acct, artifact.ErrBoundBreach) {
+		e.diag(map[string]any{"type": "accounting_error", "attempt_id": attemptID, "error": "work/accounting commit failed"})
+		return outcome{}, fmt.Errorf("work/accounting commit failed; attempt remains unresolved: %w", acct)
+	}
+
 	e.count(func(r *Report) {
 		switch fin.Status {
 		case runner.StatusOK:
@@ -666,38 +678,23 @@ func (e *engine) attempt(ctx context.Context, t task, wire []byte, n int) (outco
 		}
 	})
 	if acct != nil {
-		// Fatal: the ledger is out of date. The call's result is kept; nothing is regenerated.
-		e.diag(map[string]any{"type": "accounting_error", "attempt_id": attemptID, "reservation_id": rid, "error": "ledger write failed"})
-		return outcomeOf(fin), fmt.Errorf("extract: budget ledger update failed after attempt %s was recorded: %w", attemptID, acct)
+		// A breached bound is already committed; preserve the truth and stop admission.
+		e.diag(map[string]any{"type": "accounting_error", "attempt_id": attemptID, "error": "known cost exceeded its reservation"})
+		return outcomeOf(fin), fmt.Errorf("extract: known cost exceeded its reservation for attempt %s was recorded: %w", attemptID, acct)
 	}
 	return outcomeOf(fin), nil
 }
 
-// settle closes the ledger entry for an attempt and returns its cost record. Unknown cost
-// keeps the metered reservation open; a confirmed zero provider requests releases it.
-func (e *engine) settle(rid string, r runner.Result) (artifact.CostRecord, error) {
-	u := r.Usage
+// cost preserves the pinned price calculation; the work DB commits its accounting.
+func (e *engine) cost(r runner.Result) artifact.CostRecord {
 	if e.sub {
-		var eq *artifact.Money
-		if m := cliUSD.FindStringSubmatch(r.Diagnostics.Detail); m != nil {
-			if v, err := artifact.ParseMoney(m[1]); err == nil {
-				eq = &v
-			}
-		}
-		err := e.ledger.FinishSubscriptionCall(rid, artifact.SubscriptionUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CLIEquivalentUSD: eq})
-		return unknownCost(e.fz, "subscription_billing"), err
+		return unknownCost(e.fz, "subscription_billing")
 	}
-	if u.ProviderRequests != nil && *u.ProviderRequests == 0 {
-		err := e.ledger.Release(rid)
+	if r.Usage.ProviderRequests != nil && *r.Usage.ProviderRequests == 0 {
 		z := artifact.Money(0).String()
-		return artifact.CostRecord{DerivedUSD: &z, PriceTableSHA256: e.fz.PriceSHA256,
-			BillableBuckets: &artifact.BillableBuckets{Tier: "standard"}}, err
+		return artifact.CostRecord{DerivedUSD: &z, PriceTableSHA256: e.fz.PriceSHA256, BillableBuckets: &artifact.BillableBuckets{Tier: "standard"}}
 	}
-	c := artifact.DeriveCost(e.fz.PriceTable, e.fz.PriceSHA256, e.fz.PriceKey, u)
-	if m, ok := c.Known(); ok {
-		return c, e.ledger.Settle(rid, m) // includes ErrBoundBreach: the worst-case bound was wrong
-	}
-	return c, nil
+	return artifact.DeriveCost(e.fz.PriceTable, e.fz.PriceSHA256, e.fz.PriceKey, r.Usage)
 }
 
 // publish admits the response and writes output, records and provenance (fsynced) before the

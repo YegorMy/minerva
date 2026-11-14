@@ -165,6 +165,12 @@ func Summarize(runDir string) (*Summary, error) {
 		return nil, err
 	}
 	s := &Summary{RunID: run.RunID, Planned: len(plan.Tasks), ByStatus: map[Status]int{}, ByErrorClass: map[string]int{}, ByHTTPStatus: map[string]int{}}
+	if run.FinancialProtocol == artifact.FinancialProtocol {
+		s.Budget, err = artifact.ReadWorkTotals(runDir)
+		if err != nil {
+			return nil, err
+		}
+	}
 	known := artifact.Money(0)
 	for _, pt := range plan.Tasks {
 		tid, _ := taskID(run.RunID, run.PlanSHA256, pt)

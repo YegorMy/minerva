@@ -44,7 +44,7 @@ func TestHelpIsReadOnlyAndDocumented(t *testing.T) {
 	want := map[string][]string{
 		"root":        {"export-json", "extract", "summary", "Privacy"},
 		"export-json": {"--in", "--out", "--snapshot-id", "0600"},
-		"extract":     {"--allow-hosted", "--retry-nonretryable", "ledger", "10s, 30s, 90s", "No record text"},
+		"extract":     {"--allow-hosted", "--retry-nonretryable", "e1-local-budget/1", "work.db", "independent caps", "10s, 30s, 90s", "No record text"},
 		"summary":     {"--run", "read-only", "no\nrecord text"},
 	}
 	for name, base := range cases {

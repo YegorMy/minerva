@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"aluna/minerva/experiments/e1/artifact"
+	"aluna/minerva/experiments/e1/internal/worktest"
 	"aluna/minerva/model"
 	"aluna/minerva/runner"
 	runnerconfig "aluna/minerva/runner/config"
@@ -163,13 +164,13 @@ func setup(t *testing.T, mut func(*Freeze)) *env {
 	if _, err := ExportJSON(ExportJSONOptions{InPath: in, OutDir: e.exportDir, SnapshotID: "snap1"}); err != nil {
 		t.Fatal(err)
 	}
-	e.fz = Freeze{Schema: FreezeSchema, Stage: "w2", PriceKey: "openai/gpt-6-luna", BackendProfileID: "luna-1",
+	e.fz = Freeze{FinancialProtocol: artifact.FinancialProtocol, Schema: FreezeSchema, Stage: "w2", PriceKey: "openai/gpt-6-luna", BackendProfileID: "luna-1",
 		RunnerSettings: fileRef(t, d, "settings.json"),
 		Prompts:        Prompts{Common: fileRef(t, d, "frozen/common.txt"), ArmA: fileRef(t, d, "frozen/prompt-A.txt"), ArmB: fileRef(t, d, "frozen/prompt-B.txt")},
 		ResponseSchema: fileRef(t, d, "frozen/schema.json"), InputFormat: fileRef(t, d, "frozen/input-format.md"),
 		AttemptPolicy: AttemptPolicy{MaxAttemptsPerTask: 2}, Limits: CallLimits{TimeoutMS: 5000, MaxOutputTokens: 1000},
 		Replication: []Replication{}, PriceTable: fileRef(t, d, "price-table.json"),
-		Budget: Budget{LedgerPath: "ledger.jsonl", CeilingUSD: "1"}}
+		Budget: Budget{CeilingUSD: "1"}}
 	if mut != nil {
 		mut(&e.fz)
 	}
@@ -192,10 +193,6 @@ func (e *env) writeFreeze(t *testing.T) {
 func (e *env) opts(be runner.Backend) Options {
 	return Options{ExportDir: e.exportDir, RunDir: e.runDir, FreezePath: e.freezePath, Arm: "A", Backend: be, Concurrency: 2,
 		Backoff: []time.Duration{time.Millisecond, 2 * time.Millisecond}}
-}
-
-func (e *env) ledger() *artifact.Ledger {
-	return artifact.OpenLedger(filepath.Join(e.dir, "ledger.jsonl"))
 }
 
 func TestExportJSONWireMatchesFrozenInput(t *testing.T) {
@@ -250,7 +247,7 @@ func TestHappyPath(t *testing.T) {
 		t.Fatal("summary leaks record text")
 	}
 	// ledger: settled, nothing open
-	tot, _ := e.ledger().Totals()
+	tot, _ := e.totals()
 	if tot.OpenCount != 0 || tot.SettledCount != 2 || tot.Settled == 0 {
 		t.Fatalf("%+v", tot)
 	}
@@ -362,11 +359,8 @@ func crashAfterFailure(t *testing.T, e *env) {
 	aid, _ := artifact.HashArray("e1-attempt/1", first.TaskID, 1)
 	second := first
 	second.AttemptID = aid
-	j, err := artifact.OpenJournal(e.runDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := j.AppendStarted(second); err != nil {
+	j := worktest.Open(t, e.runDir)
+	if err := j.Start(second.TaskID, second.AttemptID, artifact.MustMoney("0.001"), second); err != nil {
 		t.Fatal(err)
 	}
 	j.Close()
@@ -438,34 +432,26 @@ func TestLedgerCeilingBlocksDispatch(t *testing.T) {
 	}
 }
 
-func TestOtherStagesShareTheCeiling(t *testing.T) {
+func TestLegacyJournalRefusedWithoutRepair(t *testing.T) {
 	e := setup(t, nil)
-	l := e.ledger()
-	rid, _ := artifact.ReservationID("other", "x")
-	if err := l.Reserve(artifact.Reservation{ReservationID: rid, Stage: "w1b", Provider: "openai", Model: "m", Amount: artifact.MustMoney("0.99999")}, artifact.MustMoney("1")); err != nil {
+	be := &fakeBackend{fn: smart}
+	if _, err := Run(context.Background(), e.opts(be)); err != nil {
 		t.Fatal(err)
 	}
-	be := &fakeBackend{fn: smart}
-	if _, err := Run(context.Background(), e.opts(be)); !errors.Is(err, artifact.ErrCeiling) || be.Calls() != 0 {
-		t.Fatalf("%v", err)
-	}
-}
-
-func TestTornJournalTailRepaired(t *testing.T) {
-	e := setup(t, nil)
-	if _, err := Run(context.Background(), e.opts(&fakeBackend{fn: smart})); err != nil {
+	p := filepath.Join(e.runDir, artifact.JournalName)
+	raw := []byte(`{"type":"attempt_st`)
+	if err := os.WriteFile(p, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	f, _ := os.OpenFile(filepath.Join(e.runDir, artifact.JournalName), os.O_APPEND|os.O_WRONLY, 0)
-	f.WriteString(`{"schema":"e1-extraction-journal/2","type":"attempt_st`)
-	f.Close()
-	be := &fakeBackend{fn: smart}
-	rep, err := Run(context.Background(), e.opts(be))
-	if err != nil || rep.TornTail == nil || be.Calls() != 0 || rep.AlreadyAccepted != 2 {
-		t.Fatalf("%+v %v", rep, err)
+	before, _ := os.ReadFile(filepath.Join(e.runDir, artifact.WorkDBName))
+	be = &fakeBackend{fn: smart}
+	if _, err := Run(context.Background(), e.opts(be)); !errors.Is(err, artifact.ErrFinancialProtocol) || be.Calls() != 0 {
+		t.Fatalf("%v calls=%d", err, be.Calls())
 	}
-	if _, err := os.Stat(filepath.Join(e.runDir, artifact.DiagName)); err != nil {
-		t.Fatal("no diagnostics written")
+	after, _ := os.ReadFile(filepath.Join(e.runDir, artifact.WorkDBName))
+	tail, _ := os.ReadFile(p)
+	if string(before) != string(after) || string(tail) != string(raw) {
+		t.Fatal("refused archive changed")
 	}
 }
 
@@ -532,7 +518,7 @@ func TestSubscriptionBackend(t *testing.T) {
 	if !errors.Is(err, artifact.ErrCallCap) || !rep.BudgetBlocked {
 		t.Fatalf("%+v %v", rep, err)
 	}
-	tot, _ := e.ledger().Totals()
+	tot, _ := e.totals()
 	if tot.Subscription.Calls != 1 || tot.Settled != 0 || tot.OpenCount != 0 || tot.Subscription.InputTokens != 1000 || tot.Subscription.CLIEquivalentKnown.String() != "0.0123" {
 		t.Fatalf("%+v", tot)
 	}
@@ -559,7 +545,7 @@ func TestFailuresAndUnknownKeepReservation(t *testing.T) {
 	if err != nil || rep.Unknown != 4 || rep.Exhausted != 2 {
 		t.Fatalf("%+v %v", rep, err)
 	}
-	tot, _ := e.ledger().Totals()
+	tot, _ := e.totals()
 	if tot.OpenCount != 4 || tot.Settled != 0 {
 		t.Fatalf("unknown outcomes must keep their reservation: %+v", tot)
 	}
@@ -583,7 +569,7 @@ func TestSchemaViolationIsAWholeAttemptFailure(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	// cost still derived and settled: the call was made
-	tot, _ := e.ledger().Totals()
+	tot, _ := e.totals()
 	if tot.SettledCount != 2 || tot.OpenCount != 0 {
 		t.Fatalf("%+v", tot)
 	}
@@ -781,35 +767,33 @@ func TestBindPriceKeyRoutes(t *testing.T) {
 	}
 }
 
-func TestLedgerFailureIsFatalButOutcomeIsKept(t *testing.T) {
+func TestAccountingFailureLeavesOutcomeUnresolved(t *testing.T) {
 	e := setup(t, nil)
 	be := &fakeBackend{fn: func(n int, in string) runner.Completion {
 		if n == 2 {
-			p := filepath.Join(e.dir, "ledger.jsonl")
-			os.Rename(p, p+".saved")
-			os.Mkdir(p, 0o700)
+			worktest.Exec(t, e.runDir, "CREATE TRIGGER fail_money BEFORE INSERT ON ledger WHEN NEW.kind='settle' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END")
 		}
 		return smart(n, in)
 	}}
 	o := e.opts(be)
 	o.Concurrency = 1
 	rep, err := Run(context.Background(), o)
-	if err == nil || rep == nil || !strings.Contains(err.Error(), "ledger") {
-		t.Fatalf("%+v %v", rep, err)
+	if err == nil || rep == nil || be.Calls() != 2 {
+		t.Fatalf("%+v %v calls=%d", rep, err, be.Calls())
 	}
-	st, _ := artifact.ReadJournal(e.runDir)
+	st, err := artifact.ReadJournal(e.runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	accepted := 0
-	for _, id := range st.Order {
-		if st.Tasks[id].Accepted != "" {
+	for _, task := range st.Tasks {
+		if task.Accepted != "" {
 			accepted++
 		}
 	}
-	if accepted != 2 || be.Calls() != 2 {
-		t.Fatalf("true outcome not kept: accepted=%d calls=%d", accepted, be.Calls())
-	}
-	s, _ := Summarize(e.runDir)
-	if s.AccountingErrors != 1 {
-		t.Fatalf("%+v", s)
+	tot, err := e.totals()
+	if err != nil || accepted != 1 || len(st.Dangling()) != 1 || tot.OpenCount != 1 || tot.SettledCount != 1 {
+		t.Fatalf("accepted=%d dangling=%d totals=%+v err=%v", accepted, len(st.Dangling()), tot, err)
 	}
 }
 
@@ -889,7 +873,7 @@ func TestClaudeCLIThroughRunnerConfig(t *testing.T) {
 		}
 		t.Fatalf("%+v %v", rep, err)
 	}
-	tot, _ := e.ledger().Totals()
+	tot, _ := e.totals()
 	if tot.Subscription.Calls != 2 || tot.Settled != 0 || tot.OpenCount != 0 || tot.Subscription.InputTokens != 260 ||
 		tot.Subscription.CLIEquivalentKnown.String() != "0.0246" {
 		t.Fatalf("%+v", tot)
@@ -903,5 +887,36 @@ func TestClaudeCLIThroughRunnerConfig(t *testing.T) {
 	o2.RunDir = filepath.Join(e.dir, "run2")
 	if _, err := Run(context.Background(), o2); !errors.Is(err, runner.ErrHosted) {
 		t.Fatalf("%v", err)
+	}
+}
+
+// totals keeps the pre-cutover numerical assertions against the actual local DB.
+func (e *env) totals() (artifact.Totals, error) {
+	v, err := artifact.ReadWorkTotals(e.runDir)
+	if err != nil {
+		return artifact.Totals{}, err
+	}
+	t := artifact.Totals{OpenCount: v.OpenCount, SettledCount: v.SettledCount, BreachCount: v.BreachCount, BreachExcess: v.BreachExcess, Subscription: v.Subscription}
+	if v.Exposure != nil {
+		t.Settled = artifact.Money(v.Exposure.SettledPico)
+		t.Open = artifact.Money(v.Exposure.OpenReservePico + v.Exposure.UnknownReservePico)
+	}
+	return t, nil
+}
+
+func TestResumeRefusesMissingWorkDatabaseBeforeDispatch(t *testing.T) {
+	e := setup(t, nil)
+	if _, err := Run(context.Background(), e.opts(&fakeBackend{fn: smart})); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(e.runDir, artifact.WorkDBName)); err != nil {
+		t.Fatal(err)
+	}
+	be := &fakeBackend{fn: smart}
+	if _, err := Run(context.Background(), e.opts(be)); !errors.Is(err, artifact.ErrFinancialProtocol) || be.Calls() != 0 {
+		t.Fatalf("missing history resumed: %v calls=%d", err, be.Calls())
+	}
+	if _, err := os.Lstat(filepath.Join(e.runDir, artifact.WorkDBName)); !os.IsNotExist(err) {
+		t.Fatal("history silently recreated")
 	}
 }
