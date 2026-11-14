@@ -35,9 +35,10 @@ type WindowSnapshot struct {
 	Work             model.WorkRecord // ConversationID, WindowKey, WorkKey, ConfigID: identity of every row
 	Outcome          model.WindowOutcome
 	Install          *InstallView
-	Dispositions     []model.MappingDisposition // no Statement, no Members
-	Precision        *PrecisionAggregates       // nil when the body is unavailable or denied: a hole, never a zero distribution
-	TransportRetries int                        // admitted second attempts after a first transport-unknown
+	Items            ItemCounts // item counts of the mapping body, never the dispositions themselves
+	Evidence         EvidenceOutcomes
+	Precision        *PrecisionAggregates // nil when the body is unavailable or denied: a hole, never a zero distribution
+	TransportRetries int                  // admitted second attempts after a first transport-unknown
 }
 
 // SourceHole is a conversation- or work-level status that is not ok.

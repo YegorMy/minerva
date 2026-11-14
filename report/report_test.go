@@ -41,8 +41,9 @@ func work(conv string, ord int, wk string) model.WorkRecord {
 
 func window(conv string, ord int, wk string, class model.OutcomeClass, inst *InstallView, d []model.MappingDisposition, p *PrecisionAggregates) WindowSnapshot {
 	w := work(conv, ord, wk)
+	items, ev := CountDispositions(d)
 	return WindowSnapshot{Work: w, Outcome: model.WindowOutcome{WorkEpoch: model.WorkEpoch{WorkKey: w.WorkKey, Epoch: 1}, Class: class, MapperID: "mapper-1", BodyAvailable: p != nil,
-		Mapping: &model.MappingRecord{}}, Install: inst, Dispositions: d, Precision: p}
+		Mapping: &model.MappingRecord{}}, Install: inst, Items: items, Evidence: ev, Precision: p}
 }
 
 func twoConversations() JobSnapshot {
@@ -141,7 +142,7 @@ func TestUnavailableBodyIsAHoleWithIdentityNotAZeroDistribution(t *testing.T) {
 	s := twoConversations()
 	s.Windows[1].Precision = nil // conv-a: mapped, but the body is unavailable or denied
 	s.Windows[1].Outcome.BodyAvailable = false
-	s.Windows[1].Dispositions = nil
+	s.Windows[1].Items, s.Windows[1].Evidence = CountDispositions(nil)
 	r := build(t, s, meta)
 	if r.Counts.BodyUnavailable != 1 || r.Status != "holes" || len(r.Holes) != 1 {
 		t.Fatalf("expected one body hole: %+v", r)
