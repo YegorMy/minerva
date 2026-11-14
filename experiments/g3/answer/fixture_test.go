@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
+
 	"strings"
 	"sync"
 	"testing"
@@ -61,12 +61,12 @@ type fxOpts struct {
 	nq       int
 	capPico  int64
 	callsCap int
-	ledger   string
+
 	failTask string // retrieval failure for this task
 	bigTask  string // payload too large for a full input
 	same     bool   // identical payloads in every cell
-	noLedger bool   // no aggregate ledger path
-	full     bool   // all five cal cells, not a smoke plan
+
+	full bool // all five cal cells, not a smoke plan
 }
 
 func newFx(t testing.TB, o fxOpts) *fx {
@@ -74,9 +74,7 @@ func newFx(t testing.TB, o fxOpts) *fx {
 	if o.full {
 		o.cells = store.CalCells()
 	}
-	if o.ledger == "" && !o.noLedger {
-		o.ledger = filepath.Join(t.TempDir(), "ledger.jsonl")
-	}
+
 	if o.cells == nil {
 		o.cells = []store.CellKey{{Arm: store.ArmRaw, Extractor: store.ExtNone}, {Arm: store.ArmMemory, Extractor: store.ExtTerra}}
 	}
@@ -142,7 +140,7 @@ func newFx(t testing.TB, o fxOpts) *fx {
 		Suite:     question.SuitePin{Split: split, DataFreezeSHA: ident.HashBytes([]byte("df")), SuiteSHA: ident.HashBytes([]byte("su")), ChainSHA: ident.HashBytes([]byte("ch")), ScopeSHA: ident.HashBytes([]byte("sc")), Denominator: o.nq},
 		Questions: f.qs, Cells: cellIn, PolicyID: pol.ID(), Profile: f.profile, ProfileBytes: []byte(`{"fake":"luna-high-profile"}`),
 		Reserve: reserveFile(t, f.profile, 65536+answer.FramingBytes, 16000, goodReserve),
-		Budget:  answer.BudgetInput{Scope: answer.DefaultBudgetScope, Stage: answer.DefaultStage, StageCapPico: o.capPico, CallsCap: o.callsCap, Billing: "metered", LedgerPath: o.ledger, TotalCapPico: 40_000_000_000_000},
+		Budget:  answer.BudgetInput{Scope: answer.DefaultBudgetScope, Stage: answer.DefaultStage, StageCapPico: o.capPico, CallsCap: o.callsCap, Billing: "metered"},
 		Attempts: func() answer.AttemptPolicy {
 			p := answer.DefaultAttemptPolicy()
 			p.Backoff = nil
@@ -155,7 +153,7 @@ func newFx(t testing.TB, o fxOpts) *fx {
 }
 
 func (f *fx) opts() answer.RunOptions {
-	return answer.RunOptions{Suite: f.in.Suite, LedgerPath: f.in.Budget.LedgerPath, Questions: f.qs, ProfileBytes: f.in.ProfileBytes, Reserve: f.in.Reserve, CodeSHA: f.in.CodeSHA, Owner: "test",
+	return answer.RunOptions{Suite: f.in.Suite, Questions: f.qs, ProfileBytes: f.in.ProfileBytes, Reserve: f.in.Reserve, CodeSHA: f.in.CodeSHA, Owner: "test",
 		Now: f.in.Now, Sleep: func(time.Duration) {}}
 }
 

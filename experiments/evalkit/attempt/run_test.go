@@ -209,7 +209,7 @@ func TestTasksCanBeRegisteredImmediatelyBeforeExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	_, err = d.EnsureRun(rundb.RunSpec{Scope: "dynamic", Kind: "answer", PlanSHA: ident.HashBytes([]byte("p")), AllocationID: "a", Billing: rundb.BillingLocal, CallsCap: 7, MaxAttempts: 1})
+	_, err = d.EnsureRun(rundb.RunSpec{Scope: "dynamic", Kind: "answer", PlanSHA: ident.HashBytes([]byte("p")), Billing: rundb.BillingLocal, CallsCap: 7, MaxAttempts: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

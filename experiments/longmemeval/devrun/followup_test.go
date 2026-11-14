@@ -8,14 +8,13 @@ import (
 	"reflect"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/longmemeval/static"
 )
 
 func followupConfig(t *testing.T, parent, path string) string {
 	t.Helper()
-	config := Config{ParentConfig: parent, RunDir: filepath.Join(filepath.Dir(path), "followup"), LMERemainingUSD: "35.82", AgentRawMaxUSD: "1", AgentDrillMaxUSD: "1", JudgeMaxUSD: "10"}
+	config := Config{ParentConfig: parent, RunDir: filepath.Join(filepath.Dir(path), "followup"), FinancialProtocol: rundb.FinancialProtocol, AgentRawMaxUSD: "1", AgentDrillMaxUSD: "1", JudgeMaxUSD: "10"}
 	writeTest(t, path, config)
 	return path
 }
@@ -32,7 +31,7 @@ func TestFollowupReusesParentPinsAndCarriesCostsOnce(t *testing.T) {
 		t.Fatal("synthetic parent must include an unknown P2 window")
 	}
 	files := map[string][]byte{}
-	for _, f := range []string{parent.Config.LMELedger, parent.Config.AnthropicLedger, filepath.Join(parent.Config.RunDir, "PLAN.sha256"), filepath.Join(parent.Config.RunDir, "REPORT.json"), filepath.Join(parent.Config.RunDir, "run.db")} {
+	for _, f := range []string{filepath.Join(parent.Config.RunDir, "PLAN.sha256"), filepath.Join(parent.Config.RunDir, "REPORT.json"), filepath.Join(parent.Config.RunDir, "run.db")} {
 		files[f], err = os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -150,16 +149,10 @@ func TestFollowupRunsOnlyNewCellsAndReplaysWithoutCharges(t *testing.T) {
 					t.Fatal("inherited cell changed")
 				}
 			}
-			committed, err := rundb.CommittedPico(p.Config.LMELedger)
-			if err != nil || committed != r.P2Money.Total()+r.Cells[static.Raw].Money.Total()+r.Cells[static.Hybrid].Money.Total()+r.Cells[agentRawCell].Money.Total()+r.Cells[agentDrillCell].Money.Total() {
-				t.Fatalf("LME charged twice: %d %v", committed, err)
+			if scopeMoney(t, p, agentRawCell) != r.Cells[agentRawCell].Money || scopeMoney(t, p, agentDrillCell) != r.Cells[agentDrillCell].Money || scopeMoney(t, p, "judge").Total()+original.JudgeMoney.Total() != r.JudgeMoney.Total() {
+				t.Fatal("new local costs or inherited judge costs counted twice")
 			}
-			judgeCommitted, err := rundb.CommittedPico(p.Config.AnthropicLedger)
-			if err != nil || judgeCommitted != r.JudgeMoney.Total() {
-				t.Fatalf("judge charged twice: %d %v", judgeCommitted, err)
-			}
-			beforeL, _ := os.ReadFile(p.Config.LMELedger)
-			beforeJ, _ := os.ReadFile(p.Config.AnthropicLedger)
+			beforeL := moneyJournal(t, p)
 			// Also cover settlement committed before REPORT.json publication.
 			if err = os.Remove(filepath.Join(p.Config.RunDir, "REPORT.json")); err != nil {
 				t.Fatal(err)
@@ -169,10 +162,9 @@ func TestFollowupRunsOnlyNewCellsAndReplaysWithoutCharges(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(replayed, r) || l.calls+j.calls != beforeCalls {
 				t.Fatalf("replay paid or changed result: %v", err)
 			}
-			afterL, _ := os.ReadFile(p.Config.LMELedger)
-			afterJ, _ := os.ReadFile(p.Config.AnthropicLedger)
+			afterL := moneyJournal(t, p)
 			afterParent, _ := os.ReadFile(filepath.Join(parent.Config.RunDir, "REPORT.json"))
-			if !reflect.DeepEqual(beforeL, afterL) || !reflect.DeepEqual(beforeJ, afterJ) || !reflect.DeepEqual(oldReport, afterParent) {
+			if !reflect.DeepEqual(beforeL, afterL) || !reflect.DeepEqual(oldReport, afterParent) {
 				t.Fatal("replay changed money or parent report")
 			}
 			db, err := rundb.OpenReadOnly(p.Config.RunDir)
@@ -190,7 +182,7 @@ func TestFollowupRunsOnlyNewCellsAndReplaysWithoutCharges(t *testing.T) {
 	}
 }
 
-func TestFollowupCreditRefusesBothCellsBeforePaidWork(t *testing.T) {
+func TestFollowupCellsHaveIndependentCaps(t *testing.T) {
 	parent, path := fixture(t)
 	a, l, j := adapters(t, parent)
 	if _, err := parent.Run(context.Background(), a, nil); err != nil {
@@ -201,14 +193,14 @@ func TestFollowupCreditRefusesBothCellsBeforePaidWork(t *testing.T) {
 	if _, err := readJSON(cfg, &c); err != nil {
 		t.Fatal(err)
 	}
-	c.LMERemainingUSD, c.AgentRawMaxUSD, c.AgentDrillMaxUSD = "60", "40", "40"
+	c.AgentRawMaxUSD, c.AgentDrillMaxUSD = "40", "40"
 	writeTest(t, cfg, c)
 	p, err := Load(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	before := l.calls + j.calls
-	if _, err = p.Run(context.Background(), a, nil); ident.CodeOf(err) != ident.CodeBudget || l.calls+j.calls != before {
-		t.Fatalf("global cap admitted new calls: %v", err)
+	if _, err = p.Run(context.Background(), a, nil); err != nil || l.calls+j.calls != before+8 {
+		t.Fatalf("independent caps: %v calls=%d", err, l.calls+j.calls-before)
 	}
 }

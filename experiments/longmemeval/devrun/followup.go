@@ -115,11 +115,9 @@ func loadFollowup(path string, c Config) (*Plan, error) {
 	pairs := []struct {
 		s   string
 		dst *int64
-	}{{c.JudgeMaxUSD, &p.judgeCap}, {c.LMERemainingUSD, &p.lmeTotal}, {c.AgentRawMaxUSD, &p.agentRawCap}, {c.AgentDrillMaxUSD, &p.agentDrillCap}}
+	}{{c.JudgeMaxUSD, &p.judgeCap}, {c.AgentRawMaxUSD, &p.agentRawCap}, {c.AgentDrillMaxUSD, &p.agentDrillCap}}
 	if c.JudgeOnly {
 		pairs = pairs[:1]
-	} else {
-		p.Config.LMERemainingUSD = c.LMERemainingUSD
 	}
 	for _, pair := range pairs {
 		v, e := pricetable.DecimalUSDToPico(pair.s, false)
@@ -129,11 +127,11 @@ func loadFollowup(path string, c Config) (*Plan, error) {
 		*pair.dst = v
 	}
 	if c.JudgeOnly {
-		p.ID, err = ident.HashArray("lme-judge-followup/1", string(parent.ID), string(ident.HashBytes(b)), runDir, strconv.FormatInt(p.judgeCap, 10), string(static.JudgeSchema))
+		p.ID, err = ident.HashArray("lme-judge-followup-local-budget/1", string(parent.ID), string(ident.HashBytes(b)), runDir, strconv.FormatInt(p.judgeCap, 10), string(static.JudgeSchema))
 		return &p, err
 	}
-	limits, _ := json.Marshal([]int64{p.lmeTotal, p.agentRawCap, p.agentDrillCap, p.judgeCap, agentDecisions, agentResultBytes, ContextBytes})
-	p.ID, err = ident.HashArray("lme-agent-followup/1", string(parent.ID), string(ident.HashBytes(b)), runDir, string(limits), "lme-agent/1;paired-bootstrap/1", agent.Schema, lme.FramingText, string(static.JudgeSchema))
+	limits, _ := json.Marshal([]int64{p.agentRawCap, p.agentDrillCap, p.judgeCap, agentDecisions, agentResultBytes, ContextBytes})
+	p.ID, err = ident.HashArray("lme-agent-followup-local-budget/1", string(parent.ID), string(ident.HashBytes(b)), runDir, string(limits), "lme-agent/1;paired-bootstrap/1", agent.Schema, lme.FramingText, string(static.JudgeSchema))
 	return &p, err
 }
 
@@ -241,6 +239,9 @@ func (p *Plan) runFollowup(ctx context.Context, a Adapters, progress func(string
 	if err := os.MkdirAll(p.Config.RunDir, 0700); err != nil {
 		return rep, err
 	}
+	if err := checkRunProtocol(p.Config.RunDir); err != nil {
+		return rep, err
+	}
 	if err := immutable(filepath.Join(p.Config.RunDir, "PLAN.sha256"), []byte(p.ID)); err != nil {
 		return rep, err
 	}
@@ -258,19 +259,18 @@ func (p *Plan) runFollowup(ctx context.Context, a Adapters, progress func(string
 		return rep, err
 	}
 	defer db.Close()
-	funding := rundb.Funding{Source: rundb.FundingLMEOpenAI, LedgerPath: p.Config.LMELedger, TotalCapPico: p.lmeTotal}
 	stages := map[string]stage{}
 	for _, cell := range []string{agentRawCell, agentDrillCell} {
 		cap := p.agentRawCap
 		if cell == agentDrillCell {
 			cap = p.agentDrillCap
 		}
-		stages[cell], err = p.fund(db, cell, cap, len(p.cases)*agentDecisions*2, 1, funding)
+		stages[cell], err = p.openStage(db, cell, cap, len(p.cases)*agentDecisions*2, 1)
 		if err != nil {
 			return rep, err
 		}
 	}
-	judgeStage, err := p.fund(db, "judge", p.judgeCap, 6*len(p.cases), 3, rundb.Funding{Source: rundb.FundingAnthropic, LedgerPath: p.Config.AnthropicLedger})
+	judgeStage, err := p.openStage(db, "judge", p.judgeCap, 6*len(p.cases), 3)
 	if err != nil {
 		return rep, err
 	}
@@ -318,7 +318,7 @@ func (p *Plan) runFollowup(ctx context.Context, a Adapters, progress func(string
 	if err != nil {
 		return rep, err
 	}
-	return p.settleFollowup(db, []stage{stages[agentRawCell], stages[agentDrillCell], judgeStage}, rep)
+	return p.saveFollowup(rep)
 }
 
 func cellReport(db *rundb.DB, scope string, rows []static.JudgeRow) (CellReport, error) {
@@ -397,17 +397,7 @@ func (p *Plan) estimateFollowup() (Estimate, error) {
 		return p.estimateJudgeFollowup()
 	}
 	n := int64(len(p.cases))
-	e := Estimate{PlanID: string(p.ID), ParentPlanID: p.inherited.PlanID, Cases: int(n), ContextBytes: ContextBytes, Stages: map[string]StageEstimate{}, EvalCases: p.Config.EvalN, EvalCells: 4, EvalAnswerCallsPerCase: 14, Assumptions: "agent follow-up only; expected 6 decisions/case/cell without technical retries; uncached token proxy is the larger parent static mean plus 2048 input tokens; upper reserves allow 1 technical retry per decision; judge proxy is parent known spend per scheduled judgment; inherited committed costs include held unknowns; no P2/static/old judge calls"}
-	spent, err := rundb.CommittedPico(p.Config.LMELedger)
-	if err != nil {
-		return e, err
-	}
-	judgeSpent, err := rundb.CommittedPico(p.Config.AnthropicLedger)
-	if err != nil {
-		return e, err
-	}
-	left, jleft := max(int64(0), p.lmeTotal-spent), max(int64(0), rundb.AnthropicTotalCapPico-judgeSpent)
-	e.LMERemainingUSD, e.AnthropicRemainingUSD = rundb.USD(left), rundb.USD(jleft)
+	e := Estimate{FinancialProtocol: rundb.FinancialProtocol, PlanID: string(p.ID), ParentPlanID: p.inherited.PlanID, Cases: int(n), ContextBytes: ContextBytes, Stages: map[string]StageEstimate{}, EvalCases: p.Config.EvalN, EvalCells: 4, EvalAnswerCallsPerCase: 14, Assumptions: "agent follow-up only; expected 6 decisions/case/cell without technical retries; uncached token proxy is the larger parent static mean plus 2048 input tokens; upper reserves allow 1 technical retry per decision; judge proxy is parent known spend per scheduled judgment; inherited committed costs include held unknowns; no P2/static/old judge calls"}
 	var input, output, inheritedLME int64
 	inheritedLME = p.inherited.P2Money.Total()
 	for _, cell := range []string{static.Raw, static.Hybrid} {
@@ -443,10 +433,7 @@ func (p *Plan) estimateFollowup() (Estimate, error) {
 	perCase := (inheritedLME+n-1)/n + 2*agentDecisions*one
 	judgePerCase := 4 * judgeOne
 	e.EvalLMEEstimateUSD, e.EvalJudgeEstimateUSD = rundb.USD(int64(e.EvalCases)*perCase), rundb.USD(int64(e.EvalCases)*judgePerCase)
-	e.RequiredLMECreditUSD = rundb.USD(inheritedLME + newDev + int64(e.EvalCases)*perCase)
-	if perCase > 0 && judgePerCase > 0 {
-		e.EvalAffordableCases = min(e.EvalCases, int(left/perCase), int(jleft/judgePerCase))
-		e.EvalAffordableAfterDevEstimate = min(e.EvalCases, int(max(int64(0), left-newDev)/perCase), int(max(int64(0), jleft-newJudge)/judgePerCase))
-	}
+	e.EstimatedLMETotalUSD = rundb.USD(inheritedLME + newDev + int64(e.EvalCases)*perCase)
+
 	return e, nil
 }

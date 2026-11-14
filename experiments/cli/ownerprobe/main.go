@@ -35,7 +35,7 @@ const help = `minerva-lab owner probe: ten frozen windows, isolated extraction a
 Usage:
   minerva-lab owner probe --phase prepare --batch-plan FILE --data STORE --workspace NEW_DIR
   minerva-lab owner probe --phase extract|judge --workspace DIR --run-dir NEW_OR_SAME_DIR
-    --runner-config FILE --price-table FILE --ledger FILE --max-usd DECIMAL
+    --runner-config FILE --price-table FILE --max-usd DECIMAL
     [--prompt FILE --schema FILE] [--concurrency 4] [--dry-run] [--allow-hosted]
   minerva-lab owner probe --help | -h
 
@@ -48,8 +48,9 @@ judge reads saved extraction results from workspace/extract (required run-dir fo
 uses --prompt and --schema (required for judge) against the frozen source and ALL extracted items.
 Use a NEW judge run-dir to change prompt/settings. Repeating the same run reuses finished tasks;
 changed request/settings/cap refuse identity drift. Unknown outcomes are retained, never retried.
---ledger is the existing big-memory funding ledger ($100 aggregate); stage allocations/caps use
-rundb. --max-usd is required, positive. --concurrency is 1..10, default4. At most ten paid calls per
+Financial protocol: rundb-local-budget/1. --max-usd is a required positive local cap in
+run.db. Independent stage databases have independent caps. Retired runs require the pinned
+legacy binary. --concurrency is 1..10, default4. At most ten paid calls per
 stage, one attempt each, timeout10m; reserve covers full encoded prompt plus output before dispatch.
 --dry-run validates requests/settings/prices and prints counts/reserves only; no credentials,
 DB/ledger writes or calls. --allow-hosted explicitly allows sending private source/output to the
@@ -79,9 +80,9 @@ type frozenPlan struct {
 	}
 }
 type options struct {
-	phase, batch, data, workspace, runDir, config, price, ledger, maxUSD, prompt, schema string
-	concurrency                                                                          int
-	dry, hosted                                                                          bool
+	phase, batch, data, workspace, runDir, config, price, maxUSD, prompt, schema string
+	concurrency                                                                  int
+	dry, hosted                                                                  bool
 }
 
 func hash(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
@@ -122,7 +123,6 @@ func execute(ctx context.Context, args []string, out io.Writer) error {
 	f.StringVar(&o.runDir, "run-dir", "", "")
 	f.StringVar(&o.config, "runner-config", "", "")
 	f.StringVar(&o.price, "price-table", "", "")
-	f.StringVar(&o.ledger, "ledger", "", "")
 	f.StringVar(&o.maxUSD, "max-usd", "", "")
 	f.StringVar(&o.prompt, "prompt", "", "")
 	f.StringVar(&o.schema, "schema", "", "")
@@ -156,17 +156,14 @@ func execute(ctx context.Context, args []string, out io.Writer) error {
 	if o.phase != "extract" && o.phase != "judge" {
 		return errors.New("phase must be prepare, extract or judge")
 	}
-	if o.runDir == "" || o.config == "" || o.price == "" || o.ledger == "" {
-		return errors.New("run-dir/config/price/ledger required")
+	if o.runDir == "" || o.config == "" || o.price == "" {
+		return errors.New("run-dir/config/price required")
 	}
 	o.runDir, e = filepath.Abs(o.runDir)
 	if e != nil {
 		return e
 	}
-	o.ledger, e = filepath.Abs(o.ledger)
-	if e != nil {
-		return e
-	}
+
 	if o.phase == "extract" && o.runDir != filepath.Join(o.workspace, "extract") {
 		return errors.New("extract run-dir must be workspace/extract")
 	}
@@ -299,9 +296,7 @@ func stage(ctx context.Context, o options, out io.Writer) error {
 	}
 	defer db.Close()
 	scope := "owner-probe:" + o.runDir
-	funding := rundb.Funding{Source: rundb.FundingBigMemory, LedgerPath: o.ledger, TotalCapPico: rundb.BigMemoryTotalCapPico}
-	alloc := rundb.Allocation{Scope: scope, Stage: o.phase, CapPico: cap, CallsCap: 10, Funding: funding, Binding: rundb.ExecBinding{RunDBID: "run.db", ParentPlanID: planSHA}}
-	row, e := db.EnsureStandaloneRun(rundb.RunSpec{Scope: scope, Kind: o.phase, PlanSHA: planSHA, AllocationID: alloc.ID(), StageCapPico: cap, CallsCap: 10, Billing: rundb.BillingMetered, MaxAttempts: 1, Funding: funding})
+	_, e = db.EnsureStandaloneRun(rundb.RunSpec{Scope: scope, Kind: o.phase, PlanSHA: planSHA, StageCapPico: cap, CallsCap: 10, Billing: rundb.BillingMetered, MaxAttempts: 1})
 	if e != nil {
 		return e
 	}
@@ -312,17 +307,6 @@ func stage(ctx context.Context, o options, out io.Writer) error {
 		return e
 	}
 	if e = os.WriteFile(filepath.Join(o.runDir, "PRICE.json"), pb, 0600); e != nil {
-		return e
-	}
-	alloc.Binding.CanonicalRoot, e = filepath.EvalSymlinks(o.runDir)
-	if e != nil {
-		return e
-	}
-	alloc.Binding.InstanceID = row.InstanceID
-	if e = db.BindAllocation(alloc); e != nil {
-		return e
-	}
-	if _, e = rundb.SealAllocation(alloc, time.Now()); e != nil {
 		return e
 	}
 	specs := make([]rundb.TaskSpec, len(tasks))
@@ -372,16 +356,9 @@ func stage(ctx context.Context, o options, out io.Writer) error {
 	if e = save(filepath.Join(o.runDir, "REPORT.json"), report); e != nil {
 		return e
 	}
-	sr, e := db.Settle(scope, time.Now())
+	ex, e := db.Exposure(scope)
 	if e != nil {
 		return e
 	}
-	rf, e := funding.Resolve()
-	if e != nil {
-		return e
-	}
-	if e = rundb.SettleAllocation(sr, rf, hash(raw(report)), time.Now()); e != nil {
-		return e
-	}
-	return json.NewEncoder(out).Encode(map[string]any{"phase": o.phase, "tasks": len(tasks), "states": report.States, "accepted_facts": report.AcceptedFacts, "rejected_facts": report.RejectedFacts, "known_usd": rundb.USD(sr.SettledPico), "unknown_reserve_usd": rundb.USD(sr.UnknownReservePico), "open_reserve_usd": rundb.USD(sr.OpenReservePico)})
+	return json.NewEncoder(out).Encode(map[string]any{"financial_protocol": rundb.FinancialProtocol, "phase": o.phase, "tasks": len(tasks), "states": report.States, "accepted_facts": report.AcceptedFacts, "rejected_facts": report.RejectedFacts, "known_usd": rundb.USD(ex.SettledPico), "unknown_reserve_usd": rundb.USD(ex.UnknownReservePico), "open_reserve_usd": rundb.USD(ex.OpenReservePico)})
 }

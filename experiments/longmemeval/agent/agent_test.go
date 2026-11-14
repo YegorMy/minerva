@@ -119,7 +119,7 @@ func run(t *testing.T, cell string, lim agent.Caps, maxInput int, script ...stri
 	}
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.EnsureRun(rundb.RunSpec{Scope: cell, Kind: "answer", PlanSHA: ident.HashBytes([]byte("plan")),
-		AllocationID: "alloc-1", StageCapPico: 1_000_000_000_000, CallsCap: 50, Billing: rundb.BillingMetered,
+		StageCapPico: 1_000_000_000_000, CallsCap: 50, Billing: rundb.BillingMetered,
 		MaxAttempts: 2, Retry: []string{"transport"}, Extra: "p"}); err != nil {
 		t.Fatal(err)
 	}

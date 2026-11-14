@@ -195,7 +195,7 @@ func cmdAnswer(ctx context.Context, args []string, stdout, stderr io.Writer) err
 func reportJSON(r answer.RunReport) map[string]any {
 	return map[string]any{"total": r.Total, "accepted": r.Accepted, "failed": r.Failed, "protocol_error": r.ProtocolError, "unknown": r.Unknown, "unrun": r.Unrun,
 		"retrieval_failed": r.RetrievalFailed, "budget_blocked": r.BudgetBlocked, "calls": r.Calls, "settled_pico": r.Exposure.SettledPico,
-		"unknown_reserve_pico": r.Exposure.UnknownReservePico, "open_reserve_pico": r.Exposure.OpenReservePico, "allocation_state": r.AllocationState}
+		"unknown_reserve_pico": r.Exposure.UnknownReservePico, "open_reserve_pico": r.Exposure.OpenReservePico, "billing": r.Billing, "financial_protocol": rundb.FinancialProtocol}
 }
 
 func planInput(ctx context.Context, f *fset) (answer.PlanInput, error) {
@@ -248,10 +248,6 @@ func planInput(ctx context.Context, f *fset) (answer.PlanInput, error) {
 	if err != nil {
 		return in, errors.New("--cap-usd is not a plain decimal amount")
 	}
-	totalPico, err := pricetable.DecimalUSDToPico(f.s("total-cap-usd"), true)
-	if err != nil {
-		return in, errors.New("--total-cap-usd is not a plain decimal amount")
-	}
 	if billing != rundb.BillingMetered {
 		capPico = 0
 	}
@@ -261,19 +257,19 @@ func planInput(ctx context.Context, f *fset) (answer.PlanInput, error) {
 	in.Suite, in.Questions, in.PolicyID = l.Pin, l.Questions(), retrieve.DefaultH1().ID()
 	in.Profile, in.ProfileBytes, in.Reserve, in.CodeSHA = prof, pb, reserve, codeSHA()
 	scope := answer.DefaultBudgetScope
-	if l.Pin.Split == "eval" { // the eval run has its own answer allocation next to the cal one in a shared ledger
+	if l.Pin.Split == "eval" { // the eval run has its own local answer budget alongside the cal budget
 		scope = answer.EvalBudgetScope
 	}
 	in.Budget = answer.BudgetInput{Scope: scope, Stage: answer.DefaultStage, StageCapPico: capPico, CallsCap: f.i("calls-cap"),
-		Billing: billing, LedgerPath: f.s("ledger"), TotalCapPico: totalPico}
+		Billing: billing}
 	in.Attempts = answer.DefaultAttemptPolicy()
 	return in, nil
 }
 
 func planFlags(name string) *fset {
-	f := newFset(name, []string{"root", "split", "freeze-sha", "identity", "run", "profile", "reserve", "ledger", "cap-usd", "total-cap-usd", "billing"},
+	f := newFset(name, []string{"root", "split", "freeze-sha", "identity", "run", "profile", "reserve", "cap-usd", "billing"},
 		map[string]int{"calls-cap": 470}, []string{"quiet"})
-	*f.strs["cap-usd"], *f.strs["total-cap-usd"], *f.strs["billing"] = "3", "40", string(rundb.BillingMetered)
+	*f.strs["cap-usd"], *f.strs["billing"] = "3", string(rundb.BillingMetered)
 	return f
 }
 
@@ -286,9 +282,7 @@ func answerPlanSeal(ctx context.Context, seal bool, args []string, stdout, stder
 	if err := f.parse(args, "root", "split", "freeze-sha", "identity", "run", "profile"); err != nil {
 		return err
 	}
-	if !seal && f.s("ledger") != "" {
-		return errors.New("answer plan: --ledger is only for seal (plan writes nothing)")
-	}
+
 	in, err := planInput(ctx, f)
 	if err != nil {
 		return err
@@ -314,11 +308,11 @@ func answerPlanSeal(ctx context.Context, seal bool, args []string, stdout, stder
 	}
 	return emit(stdout, map[string]any{"plan_id": plan.PlanID, "tasks": len(plan.Tasks), "stage_cap_pico": plan.Budget.StageCapPico, "calls_cap": plan.Budget.CallsCap,
 		"profile_sha256": plan.ProfileSHA, "answer_reserve_sha256": plan.AnswerReserveSHA, "instructions_sha256": plan.InstructionsSHA, "schema_sha256": plan.SchemaSHA,
-		"code_sha256": plan.CodeSHA, "ledger_written": in.Budget.LedgerPath != ""})
+		"code_sha256": plan.CodeSHA, "financial_protocol": rundb.FinancialProtocol})
 }
 
 func answerRun(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	f := newFset("answer run", []string{"root", "split", "freeze-sha", "run", "profile", "reserve", "ledger"}, map[string]int{"concurrency": 0}, []string{"allow-hosted", "quiet"})
+	f := newFset("answer run", []string{"root", "split", "freeze-sha", "run", "profile", "reserve"}, map[string]int{"concurrency": 0}, []string{"allow-hosted", "quiet"})
 	if err := f.parse(args, "root", "split", "freeze-sha", "run", "profile"); err != nil {
 		return err
 	}
@@ -344,7 +338,7 @@ func answerRun(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	if !f.b("quiet") {
 		fmt.Fprintln(stderr, "answer run: dispatching planned tasks through admission")
 	}
-	rep, err := answer.Run(ctx, f.s("run"), b, answer.RunOptions{Suite: l.Pin, LedgerPath: f.s("ledger"), Questions: l.Questions(), ProfileBytes: pb, Reserve: reserve, CodeSHA: codeSHA(),
+	rep, err := answer.Run(ctx, f.s("run"), b, answer.RunOptions{Suite: l.Pin, Questions: l.Questions(), ProfileBytes: pb, Reserve: reserve, CodeSHA: codeSHA(),
 		Owner: fmt.Sprintf("%s:%d", host, os.Getpid()), Concurrency: f.i("concurrency")})
 	if eerr := emit(stdout, reportJSON(rep)); eerr != nil && err == nil {
 		err = eerr

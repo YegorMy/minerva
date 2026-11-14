@@ -14,8 +14,8 @@ import (
 )
 
 // The same fake end to end for the EVAL split: its own answer and judge scopes, the judge cap sealed from the
-// scheduled tasks, O2 policy v2, FP coverage in the calibration, report and settle of both scopes.
-func TestEvalSplitFakeEndToEndWithItsOwnScopesPolicyV2AndSettle(t *testing.T) {
+// scheduled tasks, O2 policy v2, FP coverage in the calibration and reports of both scopes.
+func TestEvalSplitFakeEndToEndWithItsOwnScopesPolicyV2AndReport(t *testing.T) {
 	dir := t.TempDir()
 	emb, rr := embedServer(t), rerankServer(t)
 	embCfg, rrCfg := filepath.Join(dir, "emb.json"), filepath.Join(dir, "rr.json")
@@ -44,7 +44,7 @@ func TestEvalSplitFakeEndToEndWithItsOwnScopesPolicyV2AndSettle(t *testing.T) {
 	}
 	runDir := filepath.Join(dir, "run")
 	idList := indexAndRetrieveAll(t, dir, common, extFile, rawSrc, runDir)
-	profFile, resFile, ledger := filepath.Join(dir, "luna-high.json"), filepath.Join(dir, "answer-reserve.json"), filepath.Join(dir, "ledger.jsonl")
+	profFile, resFile := filepath.Join(dir, "luna-high.json"), filepath.Join(dir, "answer-reserve.json")
 	writeFile(t, profFile, answerSettings())
 	sb, _ := os.ReadFile(profFile)
 	prof, err := profileFromSettings(sb)
@@ -54,14 +54,14 @@ func TestEvalSplitFakeEndToEndWithItsOwnScopesPolicyV2AndSettle(t *testing.T) {
 	writeFile(t, resFile, reserveDoc(t, prof))
 	suiteArgs := []string{"--root", fx.Root, "--split", "eval", "--freeze-sha", string(fx.FreezeSHA)}
 	planArgs := append(append([]string{}, suiteArgs...), "--identity", idList, "--run", runDir, "--profile", profFile, "--reserve", resFile)
-	if _, _, err := exec(append(append([]string{"answer", "seal"}, planArgs...), "--ledger", ledger)...); err != nil {
+	if _, _, err := exec(append([]string{"answer", "seal"}, planArgs...)...); err != nil {
 		t.Fatal(err)
 	}
 	rec := &recording{p: prof}
 	oldA := newAnswerBackend
 	newAnswerBackend = func([]byte, bool) (runner.Backend, error) { return rec, nil }
 	defer func() { newAnswerBackend = oldA }()
-	runArgs := append(append([]string{}, suiteArgs...), "--run", runDir, "--profile", profFile, "--reserve", resFile, "--ledger", ledger)
+	runArgs := append(append([]string{}, suiteArgs...), "--run", runDir, "--profile", profFile, "--reserve", resFile)
 	if _, stderr, err := exec(append([]string{"answer", "run"}, runArgs...)...); err != nil {
 		t.Fatalf("answer run: %v %s", err, stderr)
 	}
@@ -80,11 +80,7 @@ func TestEvalSplitFakeEndToEndWithItsOwnScopesPolicyV2AndSettle(t *testing.T) {
 	oldJ := newJudgeBackend
 	newJudgeBackend = func([]byte, bool) (runner.Backend, error) { return fj, nil }
 	defer func() { newJudgeBackend = oldJ }()
-	jargs := append(append([]string{}, suiteArgs...), "--run", runDir, "--judge-profile", jprof, "--key-file", keyFile, "--ledger", ledger)
-	// the answer ledger holds one allocation; a judge run without a ledger is refused before any call
-	if _, _, err := exec(append(append([]string{"judge", "run"}, suiteArgs...), "--run", runDir, "--judge-profile", jprof, "--key-file", keyFile)...); err == nil || fj.n() != 0 {
-		t.Fatalf("judge run without a ledger: %v (%d calls)", err, fj.n())
-	}
+	jargs := append(append([]string{}, suiteArgs...), "--run", runDir, "--judge-profile", jprof, "--key-file", keyFile)
 	out, stderr, err := exec(append([]string{"judge", "run"}, jargs...)...)
 	if err != nil {
 		t.Fatalf("judge run: %v\n%s", err, stderr)
@@ -103,9 +99,7 @@ func TestEvalSplitFakeEndToEndWithItsOwnScopesPolicyV2AndSettle(t *testing.T) {
 			t.Fatalf("judge output leaks %q", leak)
 		}
 	}
-	if countLines(t, ledger, `"kind":"allocation"`) != 2 {
-		t.Fatalf("ledger: answer and judge allocations expected")
-	}
+
 	if _, _, err := exec(append([]string{"judge", "resume"}, jargs...)...); err != nil || fj.n() != 30 {
 		t.Fatalf("resume: %v (%d calls)", err, fj.n())
 	}
@@ -115,14 +109,14 @@ func TestEvalSplitFakeEndToEndWithItsOwnScopesPolicyV2AndSettle(t *testing.T) {
 	}
 
 	// the scopes: eval answer + eval judge, cap 3 x 30 scheduled; no cal scope anywhere
-	led := readFile(t, ledger)
-	for _, w := range []string{`"budget_scope":"g3-eval-answer"`, `"budget_scope":"g3-eval-judge"`} {
-		if !strings.Contains(led, w) {
-			t.Fatalf("ledger lacks %s: %s", w, led)
+	led := cliJournal(t, runDir)
+	for _, scope := range []string{"g3-eval-answer", "g3-eval-judge"} {
+		if !strings.Contains(led, scope) {
+			t.Fatal("missing scope", scope)
 		}
 	}
 	if strings.Contains(led, "g3-cal-") {
-		t.Fatalf("a cal scope in the eval ledger: %s", led)
+		t.Fatal("cal scope in eval journal")
 	}
 	var sealed struct {
 		O2 struct {
@@ -164,17 +158,18 @@ func TestEvalSplitFakeEndToEndWithItsOwnScopesPolicyV2AndSettle(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(out), &cal) != nil || cal.FP == nil || cal.FP.Tested || cal.FP.Substantive == 0 || !strings.Contains(cal.FP.Note, "not tested") {
 		t.Fatalf("calibrate %q %v", out, err)
 	}
-	// report sees both eval scopes; settle closes exactly those two, once
+	// Repeated reports see both eval scopes and do not change their accounting.
 	out, _, err = exec("report", "--run", runDir, "--judge-plan", jplan, "--calibration", calf)
 	if err != nil || !strings.Contains(out, `"scope": "g3-eval-judge"`) || !strings.Contains(out, `"scope": "g3-eval-answer"`) {
 		t.Fatalf("report %q %v", out, err)
 	}
+	before := cliJournal(t, runDir)
 	for i := 0; i < 2; i++ {
-		if _, _, err := exec("report", "--run", runDir, "--judge-plan", jplan, "--calibration", calf, "--settle", "--ledger", ledger); err != nil {
-			t.Fatalf("settle %d: %v", i, err)
+		if _, _, err = exec("report", "--run", runDir, "--judge-plan", jplan, "--calibration", calf); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if countLines(t, ledger, `"kind":"settlement"`) != 2 {
-		t.Fatalf("settlement lines: %d", countLines(t, ledger, `"kind":"settlement"`))
+	if cliJournal(t, runDir) != before {
+		t.Fatal("report changed money")
 	}
 }

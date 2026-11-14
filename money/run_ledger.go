@@ -157,7 +157,7 @@ func ReconcileRun(ctx context.Context, c SQL, attemptID string, costPico int64, 
 	return appendRunEntry(ctx, c, e)
 }
 
-// AttemptCosts derives per-attempt cost from the stage ledger of a scope; read-only.
+// RunAttemptCosts derives per-attempt cost from the stage ledger of a scope; read-only.
 func RunAttemptCosts(ctx context.Context, c SQL, scope string) (map[string]AttemptCost, error) {
 	rows, err := c.QueryContext(ctx, `SELECT l.attempt_id, l.kind, l.billing, l.delta_pico, a.reserve_pico FROM ledger l JOIN attempt a ON a.id=l.attempt_id WHERE l.stage=? ORDER BY l.seq`, scope)
 	if err != nil {
@@ -172,24 +172,24 @@ func RunAttemptCosts(ctx context.Context, c SQL, scope string) (map[string]Attem
 		if err := rows.Scan(&id, &kind, &billing, &delta, &reserve); err != nil {
 			return nil, err
 		}
-		c := out[id]
-		c.AttemptID, c.Billing, c.ReservePico = id, Billing(billing), reserve
-		metered := c.Billing == BillingMetered
+		cost := out[id]
+		cost.AttemptID, cost.Billing, cost.ReservePico = id, Billing(billing), reserve
+		metered := cost.Billing == BillingMetered
 		switch kind {
 		case model.LedgerUnknown:
-			c.UnknownHeld = metered
-			c.Known = false
+			cost.UnknownHeld = metered
+			cost.Known = false
 		case model.LedgerSettle, model.LedgerReconcile:
 			if metered && delta.Valid {
-				c.Known, c.UnknownHeld, c.CostPico = true, false, reserve+delta.Int64
+				cost.Known, cost.UnknownHeld, cost.CostPico = true, false, reserve+delta.Int64
 			}
 		}
-		out[id] = c
+		out[id] = cost
 	}
 	return out, rows.Err()
 }
 
-// ExportLedger writes the stage ledger as JSONL, one row per line, in sequence order.
+// ExportRunLedger writes the stage ledger as JSONL, one row per line, in sequence order.
 func ExportRunLedger(ctx context.Context, c SQL, w io.Writer) error {
 	rows, err := c.QueryContext(ctx, `SELECT seq,stage,attempt_id,kind,billing,delta_pico,input_tokens,output_tokens,at FROM ledger ORDER BY seq`)
 	if err != nil {

@@ -52,9 +52,16 @@ downgrade. No stored schema, ID/hash domain, prompt, model profile or funding
 protocol changes as part of this split.
 
 For a new run, use the new entry point, then follow that experiment's own
-preflight, funding and explicit hosted-call rules. Lab commands require explicit
+preflight, local caps and explicit hosted-call rules. Lab commands require explicit
 inputs; they do not select an implicit production store. The two executables
 share the same owner authority model, so store selection still matters.
+
+New G3/LME runs use financial protocol `rundb-local-budget/1`: per-attempt money
+and caps live beside their work, and reports read totals without external funding
+or settlement. Independent databases have independent caps. Allocation-era
+run.db files/configs are refused before writes; keep their pinned binaries for
+inspection or completion. Start a new directory for the new protocol. Native
+Minerva store schemas are unchanged by this financial transition.
 
 ## Synthetic evaluation
 

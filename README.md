@@ -438,8 +438,8 @@ collect each terminal shard immediately. Collect downloads both result files,
 accounts completed requests once, releases explicit unexecuted `batch_expired`
 rows and failed input-validation batches at zero, and holds unknown/missing rows. It validates and applies through
 the same native Morpheus path. `extract status --space s --job JOB` reports holes
-and native ledger totals. An external funding host must allocate before submit
-and settle the native aggregate only, without charging the same attempts twice.
+and native ledger totals. The native store records and caps each attempt locally. Reports only read totals;
+independent databases have independent caps and require no external allocation or settlement.
 
 ### Interrupted imports
 

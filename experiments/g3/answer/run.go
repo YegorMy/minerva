@@ -3,7 +3,6 @@ package answer
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -115,18 +114,6 @@ func Run(ctx context.Context, runDir string, b runner.Backend, o RunOptions) (Ru
 	}
 	if _, err := d.EnsureRun(plan.runSpec()); err != nil {
 		return RunReport{}, err
-	}
-	if plan.Budget.Billing == rundb.BillingMetered {
-		root, err := filepath.Abs(runDir)
-		if err == nil {
-			root, err = filepath.EvalSymlinks(root)
-		}
-		if err != nil {
-			return RunReport{}, ident.Fail(ident.CodeUnreadable, "run directory")
-		}
-		if err := rundb.VerifyAllocation(o.LedgerPath, plan.allocation(root, row.InstanceID)); err != nil {
-			return RunReport{}, err
-		}
 	}
 	owner := o.Owner
 	if owner == "" {
@@ -359,7 +346,7 @@ func report(d *rundb.DB, plan AnswerPlan) (RunReport, error) {
 		return r, err
 	}
 	run, err := d.Run(plan.scope())
-	r.AllocationState = run.AllocationState
+	r.Billing = run.Billing
 	return r, err
 }
 

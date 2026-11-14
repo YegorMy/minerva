@@ -22,13 +22,12 @@ import (
 
 // Call policy (decisions): at most 3 attempts per task, 300 s per call, concurrency 2.
 const (
-	CallTimeout     = 300 * time.Second
-	Concurrency     = 2
-	MaxVersions     = 2 // the original judge plus one explicit amendment
-	Stage           = "judge"
-	UnparsedCode    = "unparsed"
-	versionKind     = "judge-version"
-	defaultTotalCap = 40_000_000_000_000
+	CallTimeout  = 300 * time.Second
+	Concurrency  = 2
+	MaxVersions  = 2 // the original judge plus one explicit amendment
+	Stage        = "judge"
+	UnparsedCode = "unparsed"
+	versionKind  = "judge-version"
 )
 
 // retryCodes is the frozen retry whitelist (its text is part of RetryPolicySHA). An unparsed
@@ -75,15 +74,10 @@ type Faults struct {
 // no provider is implemented here.
 type RunOptions struct {
 	ProfileBytes []byte
-	LedgerPath   string // aggregate ledger: required, the allocation must be acknowledged before any call
-	TotalCapPico int64  // 0 = $40
 	Owner        string
 	Concurrency  int // 0 = 2; never above 2
 	CallsCap     int // 0 = 705; a lower cap is allowed, a higher one never
-	// Anthropic-funded (metered) judge: the funding names the one ledger (the legacy LedgerPath
-	// and TotalCapPico must then be empty), StageCapPico is the batch --max-usd and PriceTable
-	// the price-table/2 bytes behind the plan's pricing binding.
-	Funding      rundb.Funding
+	// Metered API judges require an explicit local cap and the pinned price table.
 	StageCapPico int64
 	PriceTable   []byte
 	Now          func() time.Time
@@ -103,30 +97,26 @@ func (o RunOptions) now() time.Time {
 
 // RunReport counts the judge tasks of one plan and the shared scope.
 type RunReport struct {
-	Total           int    `json:"total"`
-	Yes             int    `json:"yes"`
-	No              int    `json:"no"`
-	Unparsed        int    `json:"unparsed"`
-	Failed          int    `json:"failed"`
-	Unknown         int    `json:"unknown"`
-	Unrun           int    `json:"unrun"`
-	BudgetBlocked   int    `json:"budget_blocked"`
-	Calls           int    `json:"calls"`
-	CallsCap        int    `json:"calls_cap"`
-	AllocationState string `json:"allocation_state"`
+	Billing       rundb.Billing `json:"billing"`
+	Total         int           `json:"total"`
+	Yes           int           `json:"yes"`
+	No            int           `json:"no"`
+	Unparsed      int           `json:"unparsed"`
+	Failed        int           `json:"failed"`
+	Unknown       int           `json:"unknown"`
+	Unrun         int           `json:"unrun"`
+	BudgetBlocked int           `json:"budget_blocked"`
+	Calls         int           `json:"calls"`
+	CallsCap      int           `json:"calls_cap"`
 	// Funded (API) judge only; omitted for the legacy subscription judge.
-	Funding  string          `json:"funding,omitempty"`
 	Exposure *rundb.Exposure `json:"exposure,omitempty"`
 }
 
-// stage is the resolved budget of one judge scope: legacy (subscription, no dollars, the G3
-// ledger of the caller) or funded (metered, a hard reserve per call, the Anthropic ledger).
+// stage is one local scope budget: subscription calls or metered attempts with a priced reserve.
 type stage struct {
 	scope, name string
 	callsCap    int
-	funded      bool
-	funding     rundb.Funding // funded only
-	resolved    rundb.ResolvedFunding
+	metered     bool
 	capPico     int64
 	reserve     int64
 	tbl         *pricetable.Table
@@ -156,7 +146,7 @@ func BindPricing(prof runner.Profile, priceTable []byte) (JudgePricingBinding, e
 	return JudgePricingBinding{SemanticProfileDigest: model.RunnerProfileDigest(prof), PriceTableID: tbl.PriceTableID()}, nil
 }
 
-// scopeNames maps a plan scope to its allocation stage and default (and maximum) calls cap.
+// scopeNames maps a plan scope to its stage and default (and maximum) calls cap.
 func scopeNames(plan JudgePlan) (stageName string, maxCalls int, err error) {
 	if plan.BudgetScope != EvalScope && plan.Scheduled != 0 { // an eval-only field in another scope
 		return "", 0, drift("judge plan")
@@ -190,9 +180,7 @@ func (o RunOptions) callsCapFor(maxCalls int) (int, error) {
 	return o.CallsCap, nil
 }
 
-// resolveStage validates the funding of a plan before anything is written or sent. A plan with a
-// pricing binding is an API judge: metered, Anthropic-funded, every call reserved. A plan
-// without one is the subscription judge and takes no funding options.
+// resolveStage checks the sealed pricing/profile and the local cap before any write or request.
 func resolveStage(plan JudgePlan, b runner.Backend, o RunOptions) (stage, error) {
 	name, maxCalls, err := scopeNames(plan)
 	if err != nil {
@@ -203,33 +191,20 @@ func resolveStage(plan JudgePlan, b runner.Backend, o RunOptions) (stage, error)
 		return stage{}, err
 	}
 	st := stage{scope: plan.BudgetScope, name: name, callsCap: callsCap}
-	// backend kind, pricing and funding agree or nothing runs: an Anthropic backend is always the
-	// priced, funded path, and a priced plan always needs an Anthropic backend
+	// backend kind, pricing and billing agree or nothing runs: an Anthropic backend is always the
+	// priced, metered path, and a priced plan always needs an Anthropic backend
 	isAPI := b.Profile().Kind == "anthropic"
 	if isAPI != (plan.Pricing != nil) {
-		return stage{}, ident.Fail(ident.CodeBudget, "an anthropic judge backend needs the priced, funded plan, and a priced plan an anthropic backend")
+		return stage{}, ident.Fail(ident.CodeBudget, "an anthropic judge backend needs the priced, metered plan, and a priced plan an anthropic backend")
 	}
 	if plan.Pricing == nil {
-		if o.Funding != (rundb.Funding{}) || o.StageCapPico != 0 || len(o.PriceTable) != 0 {
-			return stage{}, ident.Fail(ident.CodeUsage, "funding options need a priced (API) judge plan")
-		}
-		if o.LedgerPath == "" {
-			return stage{}, ident.Fail(ident.CodeBudget, "a judge run needs the aggregate ledger for its allocation")
+		if o.StageCapPico != 0 || len(o.PriceTable) != 0 {
+			return stage{}, ident.Fail(ident.CodeUsage, "priced options need an API judge plan")
 		}
 		return st, nil
 	}
-	if o.Funding.Source != rundb.FundingAnthropic {
-		return stage{}, ident.Fail(ident.CodeBudget, "an API judge is funded from the anthropic ledger")
-	}
-	if o.LedgerPath != "" || o.TotalCapPico != 0 {
-		return stage{}, ident.Fail(ident.CodeUsage, "one ledger only: the legacy ledger options cannot be combined with the anthropic funding")
-	}
-	rf, err := o.Funding.Resolve()
-	if err != nil {
-		return stage{}, ident.Fail(ident.CodeUsage, "anthropic funding")
-	}
-	if o.StageCapPico <= 0 || o.StageCapPico > rf.TotalCapPico {
-		return stage{}, ident.Fail(ident.CodeBudget, "the stage cap must be positive and within the credit")
+	if o.StageCapPico <= 0 {
+		return stage{}, ident.Fail(ident.CodeBudget, "the local stage cap must be positive")
 	}
 	if len(o.PriceTable) == 0 {
 		return stage{}, ident.Fail(ident.CodeBudget, "an API judge needs its price table")
@@ -252,47 +227,23 @@ func resolveStage(plan JudgePlan, b runner.Backend, o RunOptions) (stage, error)
 	if o.StageCapPico < reserve {
 		return stage{}, ident.Fail(ident.CodeBudget, "the stage cap is below the reserve of one call")
 	}
-	st.funded, st.funding, st.resolved, st.capPico, st.reserve, st.tbl, st.prof = true, o.Funding, rf, o.StageCapPico, reserve, tbl, prof
+	st.metered, st.capPico, st.reserve, st.tbl, st.prof = true, o.StageCapPico, reserve, tbl, prof
 	return st, nil
-}
-
-func (st stage) allocation(parent ident.SHA256, root, instance string) rundb.Allocation {
-	a := rundb.Allocation{Scope: st.scope, Stage: st.name, CapPico: st.capPico, CallsCap: st.callsCap,
-		Binding: rundb.ExecBinding{CanonicalRoot: root, RunDBID: "judge-" + string(parent)[:16], InstanceID: instance, ParentPlanID: parent}}
-	if st.funded {
-		a.Funding = st.funding
-	}
-	return a
 }
 
 func (st stage) spec(plan JudgePlan) rundb.RunSpec {
 	parent := plan.AnswerPlanID
-	alloc := st.allocation(parent, "", "")
 	x := map[string]any{"timeout_s": int(CallTimeout / time.Second), "concurrency": Concurrency, "retry_policy": ident.HashBytes([]byte(retryPolicy))}
 	billing := rundb.BillingSubscription
-	if st.funded {
+	if st.metered {
 		billing = rundb.BillingMetered
 		x["price_table"], x["semantic_profile"], x["reserve_pico"] = plan.Pricing.PriceTableID, plan.Pricing.SemanticProfileDigest, st.reserve
 	}
 	extra, _ := json.Marshal(x)
-	spec := rundb.RunSpec{Scope: st.scope, Kind: "judge", PlanSHA: parent, AllocationID: alloc.ID(), StageCapPico: st.capPico, CallsCap: st.callsCap,
+	spec := rundb.RunSpec{Scope: st.scope, Kind: "judge", PlanSHA: parent, StageCapPico: st.capPico, CallsCap: st.callsCap,
 		Billing: billing, MaxAttempts: MaxAttempts, Retry: append([]string(nil), retryCodes...), Extra: string(extra)}
-	if st.funded {
-		spec.Funding = st.funding
-	}
-	return spec
-}
 
-// ledger is the one aggregate ledger of the stage and its total.
-func (st stage) ledger(o RunOptions) rundb.Funding {
-	if st.funded {
-		return st.funding
-	}
-	total := o.TotalCapPico
-	if total == 0 {
-		total = defaultTotalCap
-	}
-	return rundb.Funding{LedgerPath: o.LedgerPath, TotalCapPico: total}
+	return spec
 }
 
 // work is one verified dispatchable task.
@@ -370,8 +321,7 @@ func canonRoot(runDir string) (string, error) {
 }
 
 // Register creates (or verifies) the judge scope inside the run.db, registers the tasks of the
-// plan, records the judge version (at most MaxVersions per scope) and acknowledges the
-// allocation in the aggregate ledger. It sends nothing.
+// plan and records the judge version (at most MaxVersions per scope). It sends nothing.
 func Register(runDir string, b runner.Backend, plan JudgePlan, ps []BlindPacket, sel map[string]answer.SelectedAnswer, o RunOptions) error {
 	if o.SyntheticRound != "" {
 		return ident.Fail(ident.CodeUsage, "a synthetic round belongs to judge synthetic only")
@@ -389,8 +339,7 @@ func Register(runDir string, b runner.Backend, plan JudgePlan, ps []BlindPacket,
 			return ident.Fail(ident.CodeUsage, "judge request")
 		}
 	}
-	root, err := canonRoot(runDir)
-	if err != nil {
+	if _, err := canonRoot(runDir); err != nil {
 		return err
 	}
 	d, err := rundb.Open(runDir)
@@ -398,7 +347,7 @@ func Register(runDir string, b runner.Backend, plan JudgePlan, ps []BlindPacket,
 		return err
 	}
 	defer d.Close()
-	row, err := d.EnsureRun(st.spec(plan))
+	_, err = d.EnsureRun(st.spec(plan))
 	if err != nil {
 		return err
 	}
@@ -436,13 +385,7 @@ func Register(runDir string, b runner.Backend, plan JudgePlan, ps []BlindPacket,
 	if err := d.AddTasks(specs); err != nil {
 		return err
 	}
-	a := st.allocation(plan.AnswerPlanID, root, row.InstanceID)
-	a.Funding = st.ledger(o)
-	if err := d.BindAllocation(a); err != nil { // the scope records its own allocation terms before the ledger line exists
-		return err
-	}
-	_, err = rundb.SealAllocation(a, o.now())
-	return err
+	return nil
 }
 
 func qidOf(taskID string) string { return taskID[strings.LastIndex(taskID, "/")+1:] }
@@ -474,18 +417,11 @@ func Run(ctx context.Context, runDir string, b runner.Backend, plan JudgePlan, p
 		return RunReport{}, err
 	}
 	defer d.Close()
-	row, err := d.Run(st.scope)
+	_, err = d.Run(st.scope)
 	if err != nil {
 		return RunReport{}, ident.Fail(ident.CodeUsage, "the judge plan is not registered")
 	}
 	if _, err := d.EnsureRun(st.spec(plan)); err != nil {
-		return RunReport{}, err
-	}
-	root, err := canonRoot(runDir)
-	if err != nil {
-		return RunReport{}, err
-	}
-	if err := rundb.VerifyAllocation(st.ledger(o).LedgerPath, st.allocation(plan.AnswerPlanID, root, row.InstanceID)); err != nil {
 		return RunReport{}, err
 	}
 	owner := o.Owner
@@ -623,7 +559,7 @@ func (e *executor) outcome(adm rundb.Admission, res runner.Result, rerr error) r
 	// (chargeable: the tariff, free_proven: zero, uncertain or unpriceable: unknown, the
 	// reserve stays held).
 	cost := func() {
-		if e.st.funded {
+		if e.st.metered {
 			in.CostPico, in.CostKnown = e.st.tbl.Cost(e.st.prof, res.Usage)
 		} else {
 			in.CostKnown = true
@@ -746,10 +682,10 @@ func reportOf(d *rundb.DB, plan JudgePlan) (RunReport, error) {
 		return r, err
 	}
 	run, err := d.Run(plan.BudgetScope)
-	r.CallsCap, r.AllocationState = run.CallsCap, run.AllocationState
-	if err == nil && run.Funding.Source == rundb.FundingAnthropic {
+	r.CallsCap, r.Billing = run.CallsCap, run.Billing
+	if err == nil && run.Billing == rundb.BillingMetered {
 		ex, xerr := d.Exposure(plan.BudgetScope)
-		r.Funding, r.Exposure, err = rundb.FundingAnthropic, &ex, xerr
+		r.Exposure, err = &ex, xerr
 	}
 	return r, err
 }
@@ -830,7 +766,7 @@ func (p JudgePlan) Verify() error {
 	return nil
 }
 
-// Validate runs every local funding and pricing check of Register and Run (stage cap, price
+// Validate runs every local budget and pricing check of Register and Run (stage cap, price
 // table, binding, reserve) for a plan and the backend that will run it, without opening a
 // database, writing a ledger or sending anything. The CLI calls it before the key is looked up.
 func Validate(plan JudgePlan, b runner.Backend, o RunOptions) error {

@@ -26,17 +26,17 @@ const (
 )
 
 type roundEnv struct {
-	t     *testing.T
-	f     rundb.Funding
+	t *testing.T
+
 	table []byte
 }
 
 func newRoundEnv(t *testing.T) *roundEnv {
-	return &roundEnv{t: t, f: anthropicFunding(t), table: priceTable(t, haikuProfile())}
+	return &roundEnv{t: t, table: priceTable(t, haikuProfile())}
 }
 
 func (e *roundEnv) opts(settings, round string) judge.RunOptions {
-	o := apiOpts(e.t, settings, e.f, 20*usd, e.table)
+	o := apiOpts(e.t, settings, 20*usd, e.table)
 	o.SyntheticRound = round
 	return o
 }
@@ -60,7 +60,7 @@ func scopesOf(t *testing.T, dir string) []string {
 }
 
 // dbState is every run row, task row, attempt count and the ledger bytes of a run dir.
-func dbState(t *testing.T, dir, ledger string) string {
+func dbState(t *testing.T, dir string) string {
 	t.Helper()
 	var lines []string
 	for _, sc := range scopesOf(t, dir) {
@@ -69,7 +69,7 @@ func dbState(t *testing.T, dir, ledger string) string {
 			t.Fatal(err)
 		}
 		row, _ := d.Run(sc)
-		lines = append(lines, fmt.Sprintf("run %s %s %s %d %s", sc, row.AllocationID, row.InstanceID, row.CallsCap, row.AllocationState))
+		lines = append(lines, fmt.Sprintf("run %s %s %d %s", sc, row.InstanceID, row.CallsCap, row.Billing))
 		rows, _ := d.Tasks(sc)
 		for _, r := range rows {
 			atts, _ := d.Attempts(r.TaskID)
@@ -78,7 +78,7 @@ func dbState(t *testing.T, dir, ledger string) string {
 		d.Close()
 	}
 	sort.Strings(lines)
-	led, _ := os.ReadFile(ledger)
+	led := []byte(runLedger(t, dir))
 	return strings.Join(lines, "\n") + "\n--\n" + string(led)
 }
 
@@ -96,7 +96,7 @@ func callsIn(t *testing.T, dir, scope string) int {
 	return n
 }
 
-func TestJ3RoundR2RegistersInTheSameLedgerWithANewAllocationAndTheLegacyParent(t *testing.T) {
+func TestJ3RoundR2UsesItsOwnLocalBudgetAndTheLegacyParent(t *testing.T) {
 	e := newRoundEnv(t)
 	cases := activeCases(t)
 	legacyDir, r2Dir := t.TempDir(), t.TempDir()
@@ -111,10 +111,6 @@ func TestJ3RoundR2RegistersInTheSameLedgerWithANewAllocationAndTheLegacyParent(t
 	if s := scopesOf(t, r2Dir); len(s) != 1 || s[0] != scopeR2 {
 		t.Fatalf("r2 scopes %v", s)
 	}
-	led := mustRead(t, e.f.LedgerPath)
-	if strings.Count(led, `"kind":"allocation"`) != 2 || !strings.Contains(led, `"budget_scope":"`+scopeR2+`"`) || !strings.Contains(led, `"budget_scope":"`+legacySc+`"`) || strings.Count(led, `"stage":"judge-synthetic"`) != 2 {
-		t.Fatalf("one ledger, two allocations expected: %s", led)
-	}
 	dl, _ := rundb.OpenReadOnly(legacyDir)
 	d2, _ := rundb.OpenReadOnly(r2Dir)
 	defer dl.Close()
@@ -124,7 +120,7 @@ func TestJ3RoundR2RegistersInTheSameLedgerWithANewAllocationAndTheLegacyParent(t
 	if err1 != nil || err2 != nil {
 		t.Fatal(err1, err2)
 	}
-	if r2.PlanSHA != rl.PlanSHA || r2.CallsCap != 48 || rl.CallsCap != 60 || r2.AllocationID == rl.AllocationID {
+	if r2.PlanSHA != rl.PlanSHA || r2.CallsCap != 48 || rl.CallsCap != 60 {
 		t.Fatalf("parent/cap/allocation: legacy %+v r2 %+v", rl, r2)
 	}
 }
@@ -139,10 +135,10 @@ func TestJ3RoundR2CapIsSharedByItsAttemptsAndAFinishedReplayCallsNothing(t *test
 	if err != nil || res.Passed != 16 || callsIn(t, dir, scopeR2) != 48 {
 		t.Fatalf("%+v %v scope calls %d", res, err, callsIn(t, dir, scopeR2))
 	}
-	before := dbState(t, dir, e.f.LedgerPath)
+	before := dbState(t, dir)
 	nb := casesBackend(cases, failAll(cases, 99))
 	again, err := e.run(dir, haikuSettings, roundR2, nb)
-	if err != nil || again.Passed != 16 || nb.callCount() != 0 || dbState(t, dir, e.f.LedgerPath) != before {
+	if err != nil || again.Passed != 16 || nb.callCount() != 0 || dbState(t, dir) != before {
 		t.Fatalf("replay: %+v %v (%d calls)", again, err, nb.callCount())
 	}
 }
@@ -154,9 +150,9 @@ func TestJ3RoundR2AllowsOneJudgeIDAndTheLegacyRoundStillAllowsTwo(t *testing.T) 
 	if _, err := e.run(dir, haikuSettings, roundR2, casesBackend(cases, nil)); err != nil {
 		t.Fatal(err)
 	}
-	before := dbState(t, dir, e.f.LedgerPath)
+	before := dbState(t, dir)
 	b := casesBackend(cases, nil)
-	if _, err := e.run(dir, haikuSettingsReformatted, roundR2, b); ident.CodeOf(err) != ident.CodeUsage || b.callCount() != 0 || dbState(t, dir, e.f.LedgerPath) != before {
+	if _, err := e.run(dir, haikuSettingsReformatted, roundR2, b); ident.CodeOf(err) != ident.CodeUsage || b.callCount() != 0 || dbState(t, dir) != before {
 		t.Fatalf("second judge id in r2: %v (%d calls)", err, b.callCount())
 	}
 	// legacy: seeded v1 + one v2 amendment is the existing two-version scope (see synthetic_api_test.go)
@@ -183,9 +179,6 @@ func TestJ3UnknownRoundIsUsageBeforeAnything(t *testing.T) {
 	if _, err := os.Stat(dir); err == nil {
 		t.Error("an unknown round created the run directory")
 	}
-	if _, err := os.Stat(e.f.LedgerPath); err == nil {
-		t.Error("an unknown round wrote the ledger")
-	}
 	if b.callCount() != 0 {
 		t.Errorf("%d calls", b.callCount())
 	}
@@ -202,14 +195,14 @@ func TestJ3WrongRoundForARunDirIsIdentityDriftWithoutAnyWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]struct{ dir, round string }{"legacy dir, r2 round": {legacyDir, roundR2}, "r2 dir, legacy round": {r2Dir, ""}} {
-		before := dbState(t, c.dir, e.f.LedgerPath)
+		before := dbState(t, c.dir)
 		scopes := fmt.Sprint(scopesOf(t, c.dir))
 		b := casesBackend(cases, nil)
 		_, err := e.run(c.dir, haikuSettingsReformatted, c.round, b)
 		if ident.CodeOf(err) != ident.CodeIdentityDrift || b.callCount() != 0 {
 			t.Errorf("%s: %v (%d calls)", name, err, b.callCount())
 		}
-		if dbState(t, c.dir, e.f.LedgerPath) != before || fmt.Sprint(scopesOf(t, c.dir)) != scopes {
+		if dbState(t, c.dir) != before || fmt.Sprint(scopesOf(t, c.dir)) != scopes {
 			t.Errorf("%s: run rows, tasks or ledger changed", name)
 		}
 	}

@@ -88,8 +88,8 @@ func TestEvalGoldenCalJudgeScopeIsStillSevenHundredFive(t *testing.T) {
 		if partial {
 			wantPlan = goldCalPlanPart
 		}
-		if err != nil || r.CallsCap != 705 || r.AllocationID != goldCalAllocID || string(plan.JudgePlanID) != wantPlan {
-			t.Errorf("%s: cap %d alloc %s plan %s (%v)", name, r.CallsCap, r.AllocationID, plan.JudgePlanID, err)
+		if err != nil || r.CallsCap != 705 || string(plan.JudgePlanID) != wantPlan {
+			t.Errorf("%s: cap %d plan %s (%v)", name, r.CallsCap, plan.JudgePlanID, err)
 		}
 	}
 }

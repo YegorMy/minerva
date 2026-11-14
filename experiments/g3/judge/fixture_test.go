@@ -1,6 +1,8 @@
 package judge_test
 
 import (
+	"aluna/minerva/experiments/evalkit/rundb"
+	"bytes"
 	"fmt"
 	"testing"
 
@@ -107,4 +109,19 @@ func (w *world) meta(p judge.JudgePlan) map[string]judge.StratumMeta {
 		m[l.BlindID] = judge.StratumMeta{Cell: l.Cell, Category: w.g.cat[question.OpaqueID(qid)], Answerability: g.Answerability, Abstained: sel.Output.Abstained}
 	}
 	return m
+}
+
+// runLedger snapshots the actual per-attempt accounting without a second ledger.
+func runLedger(t testing.TB, dir string) string {
+	t.Helper()
+	d, e := rundb.OpenReadOnly(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer d.Close()
+	var b bytes.Buffer
+	if e = d.ExportLedger(&b); e != nil {
+		t.Fatal(e)
+	}
+	return b.String()
 }

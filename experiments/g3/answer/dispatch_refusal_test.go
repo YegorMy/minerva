@@ -6,35 +6,9 @@ import (
 	"aluna/minerva/experiments/g3/question"
 	"aluna/minerva/experiments/g3/suite"
 	"context"
-	"os"
-	"path/filepath"
+
 	"testing"
 )
-
-func TestLockErrorRefusesDispatch(t *testing.T) {
-	for _, tc := range []string{"missing ledger parent", "lock is directory"} {
-		t.Run(tc, func(t *testing.T) {
-			f := newFx(t, fxOpts{full: true, nq: 1})
-			f.seal(t)
-			o := f.opts()
-			if tc == "missing ledger parent" {
-				o.LedgerPath = filepath.Join(t.TempDir(), "absent", "ledger.jsonl")
-			} else {
-				if err := os.Remove(o.LedgerPath + ".lock"); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Mkdir(o.LedgerPath+".lock", 0700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			b := newFake(f.profile)
-			rep, err := answer.Run(context.Background(), f.dir, b, o)
-			if err == nil || b.callCount() != 0 {
-				t.Errorf("unverified allocation dispatched: err=%v calls=%d accepted=%d", err, b.callCount(), rep.Accepted)
-			}
-		})
-	}
-}
 
 type deltaGold struct{}
 

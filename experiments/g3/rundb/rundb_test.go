@@ -4,8 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
+
 	"strings"
 	"sync"
 	"testing"
@@ -21,7 +20,7 @@ var t0 = time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 func h(s string) ident.SHA256 { return ident.HashBytes([]byte(s)) }
 
 func spec(scope string) rundb.RunSpec {
-	return rundb.RunSpec{Scope: scope, Kind: "answer", PlanSHA: h("plan"), AllocationID: "alloc-1", StageCapPico: 300, CallsCap: 10,
+	return rundb.RunSpec{Scope: scope, Kind: "answer", PlanSHA: h("plan"), StageCapPico: 300, CallsCap: 10,
 		Billing: rundb.BillingMetered, MaxAttempts: 2, Retry: []string{"transport", "http_status", "protocol_error"}, Extra: "profile+prompt"}
 }
 
@@ -175,33 +174,6 @@ func TestG09UnknownUsageKeepsTheReserve(t *testing.T) {
 	}
 }
 
-func TestG09SettleClosesAdmissionAndKeepsUnknownReserve(t *testing.T) {
-	d, _ := open(t, spec("s"), 3)
-	a := admit(t, d, "ta", 100)
-	fin(t, d, a, "unknown", "unknown_outcome", 0, false)
-	b := admit(t, d, "tb", 100)
-	fin(t, d, b, "accepted", "", 20, true)
-	r, err := d.Settle("s", t0)
-	if err != nil || !r.Newly || r.UnknownReservePico != 100 || r.SettledPico != 20 || r.ReleasedPico != 180 {
-		t.Fatalf("settle %+v %v", r, err)
-	}
-	if row, _ := d.Run("s"); row.AllocationState != rundb.AllocClosed {
-		t.Fatalf("state %s", row.AllocationState)
-	}
-	if _, err := d.Admit(rundb.AdmitIn{TaskID: "tc", RunnerFP: "fp", ReservePico: 10, Now: t0}); ident.CodeOf(err) != ident.CodeBudget {
-		t.Fatalf("resume after settle admitted a call: %v", err)
-	}
-	r2, err := d.Settle("s", t0.Add(time.Hour))
-	if err != nil || r2.Newly || r2.ReleasedPico != r.ReleasedPico {
-		t.Fatalf("settle is not idempotent: %+v %v", r2, err)
-	}
-	// reconcile of a late result is still allowed after the close
-	atts, _ := d.Attempts("ta")
-	if err := d.Reconcile(atts[0].ID, 55, t0); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestG09JudgeVersionsShareOneCallsCap(t *testing.T) {
 	s := spec("g3-cal-judge")
 	s.Kind, s.Billing, s.CallsCap = "judge", rundb.BillingSubscription, 5
@@ -347,7 +319,6 @@ func TestG08IdentityDrift(t *testing.T) {
 		"cap": func(r *rundb.RunSpec) { r.StageCapPico++ }, "extra": func(r *rundb.RunSpec) { r.Extra = "other profile" },
 		"calls": func(r *rundb.RunSpec) { r.CallsCap++ }, "attempts": func(r *rundb.RunSpec) { r.MaxAttempts++ },
 		"retry": func(r *rundb.RunSpec) { r.Retry = []string{"refusal"} }, "plan": func(r *rundb.RunSpec) { r.PlanSHA = h("other") },
-		"alloc": func(r *rundb.RunSpec) { r.AllocationID = "alloc-2" },
 	} {
 		x := s
 		mod(&x)
@@ -398,194 +369,5 @@ func TestG08ReadOnlyOpenMutatesNothing(t *testing.T) {
 	}
 	if _, err := ro.Tasks("s"); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// ---- aggregate ledger ----
-
-func alloc(root, parent string) rundb.Allocation {
-	return rundb.Allocation{Scope: "g3-cal-answer", Stage: "answer", CapPico: 3_000_000_000_000, CallsCap: 470,
-		Binding: rundb.ExecBinding{CanonicalRoot: root, RunDBID: "run-1", InstanceID: "inst-1", ParentPlanID: h(parent)}}
-}
-
-func lines(t *testing.T, path string) []map[string]any {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out []map[string]any
-	for _, ln := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-		if ln == "" {
-			continue
-		}
-		var m map[string]any
-		if err := json.Unmarshal([]byte(ln), &m); err != nil {
-			t.Fatalf("ledger line %q: %v", ln, err)
-		}
-		out = append(out, m)
-	}
-	return out
-}
-
-const usd40 = 40_000_000_000_000
-
-func TestG09AllocationSealIsIdempotentAndPinsOneRoot(t *testing.T) {
-	ledger := filepath.Join(t.TempDir(), "ledger.jsonl")
-	a := alloc("/runs/A", "plan-1")
-	id1, err := sealAt(ledger, a, usd40, t0)
-	if err != nil || id1 == "" || id1 != a.ID() {
-		t.Fatalf("seal %q %v", id1, err)
-	}
-	id2, err := sealAt(ledger, a, usd40, t0.Add(time.Hour)) // crash-retry: same binding
-	if err != nil || id2 != id1 {
-		t.Fatalf("repeat seal %q %v", id2, err)
-	}
-	ls := lines(t, ledger)
-	if len(ls) != 1 || ls[0]["kind"] != "allocation" || ls[0]["allocation_id"] != id1 {
-		t.Fatalf("repeat seal duplicated or mislabeled: %v", ls)
-	}
-	// the same scope+stage in another root (or another parent plan) is a second admission store
-	for name, b := range map[string]rundb.Allocation{"other root": alloc("/runs/B", "plan-1"), "other plan": alloc("/runs/A", "plan-2")} {
-		if _, err := sealAt(ledger, b, usd40, t0); ident.CodeOf(err) != ident.CodeIdentityDrift {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-	if len(lines(t, ledger)) != 1 {
-		t.Fatal("refused seals wrote lines")
-	}
-}
-
-func TestG09ClosedAllocationCannotReopenElsewhere(t *testing.T) {
-	ledger := filepath.Join(t.TempDir(), "ledger.jsonl")
-	a := alloc("/runs/A", "plan-1")
-	id, err := sealAt(ledger, a, usd40, t0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sr := rundb.SettleResult{AllocationID: id, Exposure: rundb.Exposure{SettledPico: 5, UnknownReservePico: 7}, ReleasedPico: 9, Newly: true}
-	if err := settleAt(ledger, sr, "rep-sha", t0); err != nil {
-		t.Fatal(err)
-	}
-	if err := settleAt(ledger, sr, "rep-sha", t0.Add(time.Hour)); err != nil {
-		t.Fatalf("settle twice: %v", err)
-	}
-	ls := lines(t, ledger)
-	if len(ls) != 2 || ls[1]["kind"] != "settlement" || ls[1]["allocation_id"] != id {
-		t.Fatalf("settlement lines: %v", ls)
-	}
-	if _, err := sealAt(ledger, alloc("/runs/B", "plan-1"), usd40, t0); ident.CodeOf(err) != ident.CodeIdentityDrift {
-		t.Fatalf("closed allocation reopened in another root: %v", err)
-	}
-	if err := settleAt(ledger, rundb.SettleResult{AllocationID: "nope"}, "r", t0); err == nil {
-		t.Fatal("settlement of an unknown allocation")
-	}
-}
-
-func TestG09TotalCapAcrossAllocations(t *testing.T) {
-	ledger := filepath.Join(t.TempDir(), "ledger.jsonl")
-	first := alloc("/runs/A", "plan-1")
-	first.CapPico = 30_000_000_000_000
-	if _, err := sealAt(ledger, first, usd40, t0); err != nil {
-		t.Fatal(err)
-	}
-	second := rundb.Allocation{Scope: "g3-cal-judge", Stage: "judge", CapPico: 11_000_000_000_000, CallsCap: 705,
-		Binding: rundb.ExecBinding{CanonicalRoot: "/runs/A", RunDBID: "run-1", InstanceID: "inst-1", ParentPlanID: h("plan-1")}}
-	if _, err := sealAt(ledger, second, usd40, t0); ident.CodeOf(err) != ident.CodeBudget {
-		t.Fatalf("over the $40 total: %v", err)
-	}
-	second.CapPico = 10_000_000_000_000
-	if _, err := sealAt(ledger, second, usd40, t0); err != nil {
-		t.Fatal(err)
-	}
-	for _, l := range lines(t, ledger) {
-		if l["kind"] != "allocation" && l["kind"] != "settlement" {
-			t.Fatalf("aggregate ledger got kind %v", l["kind"])
-		}
-	}
-}
-
-func TestG09LedgerSchemaMismatchIsRefused(t *testing.T) {
-	ledger := filepath.Join(t.TempDir(), "ledger.jsonl")
-	if err := os.WriteFile(ledger, []byte("{\"schema\":\"e1-ledger/1\",\"kind\":\"reserve\",\"amount_usd\":\"1\"}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	before, _ := os.ReadFile(ledger)
-	if _, err := sealAt(ledger, alloc("/runs/A", "plan-1"), usd40, t0); ident.CodeOf(err) != ident.CodeLedgerSchema {
-		t.Fatalf("foreign reservation line accepted: %v", err)
-	}
-	if after, _ := os.ReadFile(ledger); !bytes.Equal(before, after) {
-		t.Fatal("ledger modified on schema mismatch")
-	}
-}
-
-// legacyStage mirrors the shape of the four existing per-stage lines of the real aggregate
-// ledger (kind-less); the real file is never read by tests.
-const legacyStage = `{"ts":"2026-11-10T07:44:01Z","stage":"g3-dev-terra","profile":"terra-high","ledger_id":"g3-dev-terra","job_id":"xjob_1","usd":"1.4492452","unknown_reserve_usd":"0.11072","open_reserve_usd":"0","unknown_attempts":1,"report_sha256":"c902","status":"holes","windows":79,"holes":26}
-{"ts":"2026-11-10T09:08:07Z","stage":"g3-dev-luna-r2","profile":"luna-high","ledger_id":"g3-dev-luna-r2","job_id":"xjob_2","usd":"0.31514793","unknown_reserve_usd":"0","open_reserve_usd":"0","unknown_attempts":0,"report_sha256":"b2ef","status":"holes","windows":134,"holes":1}
-`
-
-func TestLegacyStageLinesStayCompatibleAndCount(t *testing.T) {
-	ledger := filepath.Join(t.TempDir(), "ledger.jsonl")
-	os.WriteFile(ledger, []byte(legacyStage), 0o600)
-	a := alloc("/runs/A", "plan-1")
-	a.CapPico = 38_000_000_000_000 // 40 - 1.45 - 0.11 - 0.32 = 38.12: fits; 39 would not
-	if _, err := sealAt(ledger, a, usd40, t0); err != nil {
-		t.Fatalf("legacy ledger refused: %v", err)
-	}
-	b := alloc("/runs/A", "plan-1")
-	b.Scope, b.CapPico = "other", 1_000_000_000_000
-	if _, err := sealAt(ledger, b, usd40, t0); ident.CodeOf(err) != ident.CodeBudget {
-		t.Fatalf("legacy spend not counted: %v", err)
-	}
-}
-
-func TestMalformedAggregateLinesAreRefused(t *testing.T) {
-	good := `{"stage":"s","usd":"1","unknown_reserve_usd":"0","open_reserve_usd":"0"}`
-	alloc1 := `{"kind":"allocation","allocation_id":"a1","budget_scope":"x","stage":"y","cap_usd":"1","calls_cap":1,"parent_plan_id":"p","canonical_root":"/r","run_db_id":"d","instance_id":"i"}`
-	for name, raw := range map[string]string{
-		"kind number": `{"kind":42,"usd":"0"}`, "kind null": `{"kind":null,"usd":"0"}`, "kind unknown": `{"kind":"reserve"}`,
-		"alloc no amount": `{"kind":"allocation","allocation_id":"other","budget_scope":"other","stage":"answer"}`,
-		"duplicate key":   `{"usd":"40","usd":"0"}`, "legacy no usd": `{"stage":"s"}`, "legacy no stage": `{"usd":"1","unknown_reserve_usd":"0","open_reserve_usd":"0"}`,
-		"legacy bad amount": `{"stage":"s","usd":"-1","unknown_reserve_usd":"0","open_reserve_usd":"0"}`, "not an object": `[1]`, "bare string": `"x"`,
-		"duplicate allocation": alloc1 + "\n" + alloc1,
-		"settlement orphan":    `{"kind":"settlement","allocation_id":"zz","usd":"0","unknown_reserve_usd":"0","open_reserve_usd":"0"}`,
-		"overflow":             `{"stage":"s","usd":"9000000","unknown_reserve_usd":"0","open_reserve_usd":"0"}`,
-	} {
-		path := filepath.Join(t.TempDir(), "ledger.jsonl")
-		os.WriteFile(path, []byte(good+"\n"+raw+"\n"), 0o600)
-		before, _ := os.ReadFile(path)
-		_, err := sealAt(path, alloc("/runs/N", "p"), usd40, t0)
-		if ident.CodeOf(err) != ident.CodeLedgerSchema && ident.CodeOf(err) != ident.CodeBudget {
-			t.Errorf("%s accepted: %v", name, err)
-		}
-		if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
-			t.Errorf("%s: ledger appended on refusal", name)
-		}
-	}
-}
-
-func TestVerifyAllocation(t *testing.T) {
-	ledger := filepath.Join(t.TempDir(), "ledger.jsonl")
-	a := alloc("/runs/A", "plan-1")
-	if err := rundb.VerifyAllocation(ledger, a); ident.CodeOf(err) != ident.CodeBudget {
-		t.Fatalf("missing allocation: %v", err)
-	}
-	if _, err := sealAt(ledger, a, usd40, t0); err != nil {
-		t.Fatal(err)
-	}
-	if err := rundb.VerifyAllocation(ledger, a); err != nil {
-		t.Fatal(err)
-	}
-	for name, mod := range map[string]func(*rundb.Allocation){"root": func(x *rundb.Allocation) { x.Binding.CanonicalRoot = "/runs/B" },
-		"instance": func(x *rundb.Allocation) { x.Binding.InstanceID = "other" }, "db": func(x *rundb.Allocation) { x.Binding.RunDBID = "other" }} {
-		x := a
-		mod(&x)
-		if err := rundb.VerifyAllocation(ledger, x); ident.CodeOf(err) != ident.CodeIdentityDrift {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-	if err := rundb.VerifyAllocation("", a); err == nil {
-		t.Error("empty ledger path")
 	}
 }

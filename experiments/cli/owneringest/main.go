@@ -1,5 +1,5 @@
-// One-off owner ingestion bridge. Provider calls remain in Morpheus; only the
-// aggregate exposure of its product-store ledger is settled into lme-openai.
+// One-off owner ingestion launcher. Morpheus records and caps paid attempts
+// in the product store that owns the jobs.
 package owneringest
 
 import (
@@ -32,7 +32,6 @@ import (
 )
 
 const stageCap int64 = 5_000_000_000_000
-const fundingCap int64 = 60_000_000_000_000
 
 var auth = model.Auth{Principal: "local-owner", Owner: true, Writable: true}
 
@@ -60,12 +59,6 @@ type plan struct {
 	parsed       extractcfg.Parsed
 	settings     runnerconfig.Settings
 	prices       *pricetable.Table
-	funding      rundb.Funding
-}
-type settlement struct {
-	PlanID    ident.SHA256
-	Result    rundb.SettleResult
-	ReportSHA string
 }
 
 // RunCLI preserves the standalone command contract for the laboratory entry point.
@@ -73,7 +66,7 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := execute(ctx, args, stdout, nil); err != nil {
-		fmt.Fprintln(stderr, "owner-ingest: phase failed; inspect inputs and saved metadata reports; funds are never released automatically")
+		fmt.Fprintln(stderr, "owner-ingest: phase failed; inspect inputs and saved metadata reports")
 		return 1
 	}
 	return 0
@@ -83,9 +76,8 @@ func execute(ctx context.Context, args []string, out io.Writer, backend runner.B
 	f.SetOutput(io.Discard)
 	dir := f.String("plan-dir", "", "offline plan directory (required)")
 	runDir := f.String("run-dir", "", "one stable execution directory for all phases (required)")
-	ledger := f.String("lme-ledger", "", "existing lme-openai ledger, ceiling $60 (required)")
 	price := f.String("price-table", "", "pinned Luna price JSON (required)")
-	phase := f.String("phase", "prepare", "prepare (no writes), pilot, full, settle")
+	phase := f.String("phase", "prepare", "prepare (no writes), pilot, full")
 	hosted := f.Bool("allow-hosted", false, "explicit permission for paid phases; sends source text to the configured provider")
 	if err := f.Parse(args); errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(out, usageText)
@@ -95,10 +87,10 @@ func execute(ctx context.Context, args []string, out io.Writer, backend runner.B
 	} else if err != nil || f.NArg() != 0 {
 		return model.ErrInvalid
 	}
-	if *phase != "prepare" && *phase != "pilot" && *phase != "full" && *phase != "settle" {
+	if *phase != "prepare" && *phase != "pilot" && *phase != "full" {
 		return model.ErrInvalid
 	}
-	for _, v := range []*string{dir, runDir, ledger, price} {
+	for _, v := range []*string{dir, runDir, price} {
 		if *v == "" {
 			return model.ErrInvalid
 		}
@@ -108,7 +100,7 @@ func execute(ctx context.Context, args []string, out io.Writer, backend runner.B
 			return err
 		}
 	}
-	p, err := load(*dir, *runDir, *ledger, *price)
+	p, err := load(*dir, *runDir, *price)
 	if err != nil {
 		return err
 	}
@@ -126,13 +118,7 @@ func execute(ctx context.Context, args []string, out io.Writer, backend runner.B
 		if err = p.verifySources(ctx, st); err != nil {
 			return err
 		}
-		return json.NewEncoder(out).Encode(map[string]any{"plan_id": p.id, "config_id": p.ConfigID, "pilot_conversations": p.pilot, "pilot_windows": p.pilotWindows, "full_windows": p.Windows, "concurrency": 16, "allocation_usd": "5", "funding_ceiling_usd": "60", "store_ledger": p.scope(), "allocation_created": false})
-	case "settle":
-		s, err := p.settle(ctx)
-		if err != nil {
-			return err
-		}
-		return json.NewEncoder(out).Encode(s)
+		return json.NewEncoder(out).Encode(map[string]any{"plan_id": p.id, "config_id": p.ConfigID, "pilot_conversations": p.pilot, "pilot_windows": p.pilotWindows, "full_windows": p.Windows, "concurrency": 16, "stage_cap_usd": "5", "store_ledger": p.scope(), "financial_protocol": rundb.FinancialProtocol})
 	default:
 		if !*hosted {
 			return model.ErrDenied
@@ -167,15 +153,20 @@ func execute(ctx context.Context, args []string, out io.Writer, backend runner.B
 	}
 }
 
-func load(dir, runDir, ledger, pricePath string) (*plan, error) {
-	if info, e := os.Stat(ledger); e != nil || !info.Mode().IsRegular() {
-		return nil, model.ErrInvalid
+func load(dir, runDir, pricePath string) (*plan, error) {
+	// A retired bridge directory must not create a job in the native store.
+	for _, name := range []string{"run.db", "ALLOCATION.json", "SETTLEMENT.json"} {
+		if _, err := os.Stat(filepath.Join(runDir, name)); err == nil {
+			return nil, ident.Fail(ident.CodeIdentityDrift, "owner ingest financial protocol: use a new run directory or the pinned legacy binary")
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "PLAN.json"))
 	if err != nil {
 		return nil, err
 	}
-	p := &plan{runDir: runDir, funding: rundb.Funding{Source: rundb.FundingLMEOpenAI, LedgerPath: ledger, TotalCapPico: fundingCap}}
+	p := &plan{runDir: runDir}
 	if json.Unmarshal(raw, &p.manifest) != nil || p.Version != "owner-ingest-plan/1" || !filepath.IsAbs(p.Store) {
 		return nil, model.ErrInvalid
 	}
@@ -186,7 +177,7 @@ func load(dir, runDir, ledger, pricePath string) (*plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	// All profile derivation here is offline, including prepare and settlement.
+	// All profile derivation here is offline, including prepare.
 	p.parsed, err = extractcfg.Parse(cfgRaw, extractcfg.Env{
 		ReadFile: func(path string) ([]byte, error) {
 			if !filepath.IsAbs(path) {
@@ -273,7 +264,7 @@ func load(dir, runDir, ledger, pricePath string) (*plan, error) {
 		return nil, model.ErrInvalid
 	}
 	sort.Strings(p.pilot)
-	p.id, err = ident.HashArray("owner-ingest/1", string(ident.HashBytes(raw)), string(ident.HashBytes(cfgRaw)), string(ident.HashBytes(scopeRaw)), ledger)
+	p.id, err = ident.HashArray("owner-ingest-local-budget/1", rundb.FinancialProtocol, string(ident.HashBytes(raw)), string(ident.HashBytes(cfgRaw)), string(ident.HashBytes(scopeRaw)))
 	return p, err
 }
 func (p *plan) scope() string { return "owner-ingest:" + string(p.id) + ":p2" }
@@ -297,42 +288,15 @@ func (p *plan) open(ctx context.Context) (*sqlite.Store, error) {
 	return sqlite.Open(ctx, p.Store, b)
 }
 
-func (p *plan) fund() (rundb.Allocation, error) {
-	db, err := rundb.Open(p.runDir)
-	if err != nil {
-		return rundb.Allocation{}, err
-	}
-	defer db.Close()
-	root, err := filepath.EvalSymlinks(p.runDir)
-	if err != nil {
-		return rundb.Allocation{}, err
-	}
-	a := rundb.Allocation{Scope: p.scope(), Stage: "owner-p2", CapPico: stageCap, CallsCap: p.Windows * 2, Funding: p.funding, Binding: rundb.ExecBinding{CanonicalRoot: root, RunDBID: "run.db", ParentPlanID: p.id}}
-	row, err := db.EnsureStandaloneRun(rundb.RunSpec{Scope: a.Scope, Kind: a.Stage, PlanSHA: p.id, AllocationID: a.ID(), StageCapPico: stageCap, CallsCap: a.CallsCap, Billing: rundb.BillingMetered, MaxAttempts: 2, Extra: string(p.id), Funding: p.funding})
-	if err != nil {
-		return a, err
-	}
-	a.Binding.InstanceID = row.InstanceID
-	if _, err = rundb.SealAllocation(a, time.Now()); err != nil {
-		return a, err
-	}
-	if err = db.BindAllocation(a); err != nil {
-		return a, err
-	}
-	if err = rundb.VerifyAllocation(p.funding.LedgerPath, a); err != nil {
-		return a, err
-	}
-	return a, pinJSON(filepath.Join(p.runDir, "ALLOCATION.json"), a)
-}
 func (p *plan) drive(ctx context.Context, phase string, backend runner.Backend) (report.Report, error) {
+	if err := pinJSON(filepath.Join(p.runDir, "PLAN-ID.json"), p.id); err != nil {
+		return report.Report{}, err
+	}
 	st, err := p.open(ctx)
 	if err != nil {
 		return report.Report{}, err
 	}
 	defer st.Close()
-	if _, e := os.Stat(filepath.Join(p.runDir, "SETTLEMENT.json")); !os.IsNotExist(e) {
-		return report.Report{}, model.ErrConflict
-	}
 	if err = p.verifySources(ctx, st); err != nil {
 		return report.Report{}, err
 	}
@@ -358,11 +322,6 @@ func (p *plan) drive(ctx context.Context, phase string, backend runner.Backend) 
 		}
 	} else {
 		return report.Report{}, e
-	}
-	// A durable product ledger/job exists before aggregate funding. Missing
-	// accounting at settlement is an error, never inferred as zero spend.
-	if _, err = p.fund(); err != nil {
-		return report.Report{}, err
 	}
 	ex, err := morpheus.New(auth, st, morpheus.BackendGenerator(backend), p.prices, nil, morpheus.Config{Owner: "owner-ingest", Template: &p.parsed.Template, Apply: st, CallTimeout: 600 * time.Second})
 	if err != nil {
@@ -397,64 +356,6 @@ func (p *plan) drive(ctx context.Context, phase string, backend runner.Backend) 
 	return r, runErr
 }
 
-func (p *plan) settle(ctx context.Context) (settlement, error) {
-	var a rundb.Allocation
-	b, err := os.ReadFile(filepath.Join(p.runDir, "ALLOCATION.json"))
-	if err != nil {
-		return settlement{}, err
-	}
-	if json.Unmarshal(b, &a) != nil {
-		return settlement{}, model.ErrInvalid
-	}
-	rf, err := p.funding.Resolve()
-	if err != nil {
-		return settlement{}, err
-	}
-	af, err := a.Funding.Resolve()
-	if err != nil || af != rf || a.Scope != p.scope() || a.CapPico != stageCap || a.CallsCap != p.Windows*2 || a.Binding.ParentPlanID != p.id {
-		return settlement{}, model.ErrConflict
-	}
-	root, err := filepath.EvalSymlinks(p.runDir)
-	if err != nil || root != a.Binding.CanonicalRoot {
-		return settlement{}, model.ErrConflict
-	}
-	// Hold the existing store writer lock through snapshot/save/settlement. Recovery
-	// makes expired intents explicit; it performs no model calls. New paid work
-	// cannot overlap closing the allocation.
-	st, err := p.open(ctx)
-	if err != nil {
-		return settlement{}, err
-	}
-	defer st.Close()
-	path := filepath.Join(p.runDir, "SETTLEMENT.json")
-	var s settlement
-	if b, e := os.ReadFile(path); e == nil {
-		if json.Unmarshal(b, &s) != nil || s.PlanID != p.id || s.Result.AllocationID != a.ID() || s.Result.Funding != rf {
-			return s, model.ErrConflict
-		}
-	} else if !os.IsNotExist(e) {
-		return s, e
-	} else {
-		if err = rundb.VerifyAllocation(p.funding.LedgerPath, a); err != nil {
-			return s, err
-		}
-		totals, e := st.LedgerTotals(ctx, auth, p.scope())
-		if e != nil {
-			return s, e
-		}
-		exposure := rundb.Exposure{SettledPico: totals.MeteredPicoUSD, UnknownReservePico: totals.UnknownReservedPico, OpenReservePico: totals.OpenReservedPico}
-		if exposure.Total() < 0 || exposure.Total() > stageCap {
-			return s, model.ErrConflict
-		}
-		s = settlement{PlanID: p.id, Result: rundb.SettleResult{AllocationID: a.ID(), Exposure: exposure, ReleasedPico: stageCap - exposure.Total(), Funding: rf}}
-		b, _ := json.Marshal(s.Result)
-		s.ReportSHA = string(ident.HashBytes(b))
-		if err = pinJSON(path, s); err != nil {
-			return s, err
-		} // durable BEFORE aggregate append
-	}
-	return s, rundb.SettleAllocation(s.Result, rf, s.ReportSHA, time.Now())
-}
 func pinJSON(path string, v any) error {
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
@@ -498,10 +399,10 @@ func replaceJSON(path string, v any) error {
 }
 
 // usageText is the --help text.
-const usageText = `Usage: minerva-lab owner ingest --plan-dir DIR --run-dir DIR --lme-ledger FILE --price-table FILE [--phase prepare|pilot|full|settle] [--allow-hosted]
+const usageText = `Usage: minerva-lab owner ingest --plan-dir DIR --run-dir DIR --price-table FILE [--phase prepare|pilot|full] [--allow-hosted]
 
-One owner ChatGPT store: pilot16 windows then full, K16, one allocation $5 under the existing $60 ceiling. prepare is the default and writes nothing; it reads pins, source metadata and sol-owner-pilot-scope.txt (whole conversations, 10..20 windows). Paid phases require --allow-hosted. Repeat the same phase/paths after interruption: accepted outputs replay; unknowns are not resent. full requires a saved pilot report. No automatic retries, embeddings or index builds.
-settle performs no model calls: recover the idle store, snapshot ONE common ledger, save SETTLEMENT.json durably and settle its aggregate once. Unknown/open reserves stay charged; only unused cap is released. Saved settlement blocks further paid phases. Allocation stays open between pilot/full and after cancellation/failure. run.db has allocation identity only, no duplicated per-attempt charges.
+One owner ChatGPT store: pilot16 windows then full, K16, one native ledger capped at $5 across both phases. prepare is the default and writes nothing; it reads pins, source metadata and sol-owner-pilot-scope.txt (whole conversations, 10..20 windows). Paid phases require --allow-hosted. Repeat the same phase/paths after interruption: accepted outputs replay; unknowns are not resent. full requires a saved pilot report. No automatic retries, embeddings or index builds.
+Financial protocol: rundb-local-budget/1. Morpheus reserves and records each attempt in the same product-store transaction as its job. Independent stores have independent caps. No external funding ledger or settlement is needed. Retired bridge run directories are refused; inspect or finish them with their pinned legacy binary.
 JSON stdout and private metadata files (0600, directory0700) contain IDs/counts/money, never source/model text. No progress logging. Errors exit nonzero; holes also exit nonzero after saving the report. --help/-h are side-effect-free.
 
-Example: minerva-lab owner ingest --plan-dir ./dry-run-v1 --run-dir ./ingest --lme-ledger ./ledger.jsonl --price-table ./price.json --phase prepare`
+Example: minerva-lab owner ingest --plan-dir ./dry-run-v1 --run-dir ./ingest --price-table ./price.json --phase prepare`

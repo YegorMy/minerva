@@ -16,10 +16,9 @@ import (
 )
 
 func TestG08SealKeepsEveryRowAndIsAtomic(t *testing.T) {
-	ledger := filepath.Join(t.TempDir(), "ledger.jsonl")
 	raw := answer.TaskIDFor("raw", "q002")
 	big := answer.TaskIDFor("memory-terra", "q003")
-	f := newFx(t, fxOpts{failTask: raw, bigTask: big, ledger: ledger})
+	f := newFx(t, fxOpts{failTask: raw, bigTask: big})
 	plan := f.seal(t)
 	if len(plan.Tasks) != 6 {
 		t.Fatalf("%d rows: failed and oversize rows must stay", len(plan.Tasks))
@@ -182,35 +181,9 @@ func TestG08SealRefusesDriftedRetrievalIdentity(t *testing.T) {
 	}
 }
 
-func TestG09SealWritesOneAllocationLine(t *testing.T) {
-	ledger := filepath.Join(t.TempDir(), "ledger.jsonl")
-	f := newFx(t, fxOpts{ledger: ledger})
-	plan := f.seal(t)
-	b, err := os.ReadFile(ledger)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var line map[string]any
-	if err := json.Unmarshal(bytes.TrimSpace(b), &line); err != nil {
-		t.Fatalf("ledger %q: %v", b, err)
-	}
-	if line["kind"] != "allocation" || line["budget_scope"] != answer.DefaultBudgetScope || line["parent_plan_id"] != string(plan.PlanID) {
-		t.Fatalf("allocation line %v", line)
-	}
-	root, _ := filepath.EvalSymlinks(f.dir)
-	if line["canonical_root"] != root {
-		t.Fatalf("binding root %v want %v", line["canonical_root"], root)
-	}
-	// a second seal fails before touching the aggregate ledger
-	_, _ = answer.Seal(context.Background(), f.dir, f.in)
-	if b2, _ := os.ReadFile(ledger); !bytes.Equal(b, b2) {
-		t.Fatal("aggregate ledger changed by a refused seal")
-	}
-}
-
 func TestG09SealRefusesWhenWorstCaseExceedsTheStageCap(t *testing.T) {
 	ledger := filepath.Join(t.TempDir(), "ledger.jsonl")
-	f := newFx(t, fxOpts{capPico: 6*2*goodReserve - 1, ledger: ledger})
+	f := newFx(t, fxOpts{capPico: 6*2*goodReserve - 1})
 	_, err := answer.Seal(context.Background(), f.dir, f.in)
 	if ident.CodeOf(err) != ident.CodeBudget {
 		t.Fatalf("worst case over the cap: %v", err)

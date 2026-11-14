@@ -17,6 +17,7 @@ type StageEstimate struct {
 }
 
 type Estimate struct {
+	FinancialProtocol                                            string `json:"financial_protocol"`
 	ParentPlanID                                                 string `json:",omitempty"`
 	InheritedLMEUSD                                              string `json:",omitempty"`
 	InheritedJudgeUSD                                            string `json:",omitempty"`
@@ -24,14 +25,11 @@ type Estimate struct {
 	Cases, ContextBytes                                          int
 	Assumptions                                                  string                   `json:"assumptions"`
 	Stages                                                       map[string]StageEstimate `json:"stages"`
-	LMERemainingUSD, AnthropicRemainingUSD                       string
-	P2CaseCapsUSD                                                []string `json:"p2_case_caps_usd"`
-	P2CaseWindows                                                []int    `json:"p2_case_windows"`
+	P2CaseCapsUSD                                                []string                 `json:"p2_case_caps_usd"`
+	P2CaseWindows                                                []int                    `json:"p2_case_windows"`
 	EvalCases, EvalCells, EvalAnswerCallsPerCase                 int
 	EvalLMEEstimateUSD, EvalJudgeEstimateUSD                     string
-	EvalAffordableCases                                          int
-	DevLMEEstimateUSD, DevJudgeEstimateUSD, RequiredLMECreditUSD string
-	EvalAffordableAfterDevEstimate                               int
+	DevLMEEstimateUSD, DevJudgeEstimateUSD, EstimatedLMETotalUSD string
 }
 
 func estimatedCost(t *pricetable.Table, p runner.Profile, input, output int) (int64, error) {
@@ -53,17 +51,7 @@ func (p *Plan) Estimate() (Estimate, error) {
 	if p.parent != nil {
 		return p.estimateFollowup()
 	}
-	e := Estimate{PlanID: string(p.ID), Cases: len(p.cases), ContextBytes: ContextBytes, Stages: map[string]StageEstimate{}, Assumptions: "heuristic, not a measured sample: 4 UTF-8 bytes/token; no cache discount; output tokens P2=2000, answer=512, judge=256; static=1 attempt; judge reserve includes 3 protocol attempts; eval agents each up to 6 decisions (14 answer calls/case total); excludes dev spend and local index compute", EvalCases: p.Config.EvalN, EvalCells: 4, EvalAnswerCallsPerCase: 14}
-	lmeSpent, err := rundb.CommittedPico(p.Config.LMELedger)
-	if err != nil {
-		return e, err
-	}
-	judgeSpent, err := rundb.CommittedPico(p.Config.AnthropicLedger)
-	if err != nil {
-		return e, err
-	}
-	lmeLeft, judgeLeft := max(int64(0), p.lmeTotal-lmeSpent), max(int64(0), rundb.AnthropicTotalCapPico-judgeSpent)
-	e.LMERemainingUSD, e.AnthropicRemainingUSD = rundb.USD(lmeLeft), rundb.USD(judgeLeft)
+	e := Estimate{FinancialProtocol: rundb.FinancialProtocol, PlanID: string(p.ID), Cases: len(p.cases), ContextBytes: ContextBytes, Stages: map[string]StageEstimate{}, Assumptions: "heuristic, not a measured sample: 4 UTF-8 bytes/token; no cache discount; output tokens P2=2000, answer=512, judge=256; static=1 attempt; judge reserve includes 3 protocol attempts; eval agents each up to 6 decisions (14 answer calls/case total); excludes dev spend and local index compute", EvalCases: p.Config.EvalN, EvalCells: 4, EvalAnswerCallsPerCase: 14}
 	p2Reserve, err := p.price.Reserve(p.profile, runner.Request{Limits: p2Limits})
 	if err != nil {
 		return e, err
@@ -110,11 +98,8 @@ func (p *Plan) Estimate() (Estimate, error) {
 	devLME := int64(windows)*p2One + 2*int64(len(p.cases))*answerOne
 	devJudge := 2 * int64(len(p.cases)) * judgeOne
 	e.DevLMEEstimateUSD, e.DevJudgeEstimateUSD = rundb.USD(devLME), rundb.USD(devJudge)
-	e.RequiredLMECreditUSD = rundb.USD(devLME + int64(e.EvalCases)*lmePerCase)
+	e.EstimatedLMETotalUSD = rundb.USD(devLME + int64(e.EvalCases)*lmePerCase)
 	e.EvalLMEEstimateUSD, e.EvalJudgeEstimateUSD = rundb.USD(int64(e.EvalCases)*lmePerCase), rundb.USD(int64(e.EvalCases)*judgePerCase)
-	if lmePerCase > 0 && judgePerCase > 0 {
-		e.EvalAffordableCases = min(e.EvalCases, int(lmeLeft/lmePerCase), int(judgeLeft/judgePerCase))
-		e.EvalAffordableAfterDevEstimate = min(e.EvalCases, int(max(int64(0), lmeLeft-devLME)/lmePerCase), int(max(int64(0), judgeLeft-devJudge)/judgePerCase))
-	}
+
 	return e, nil
 }

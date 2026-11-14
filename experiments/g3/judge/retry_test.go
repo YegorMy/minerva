@@ -333,10 +333,7 @@ func TestG10StaleAnswerForeignTaskAndPacketsAreRefusedBeforeAnyCall(t *testing.T
 	if b.callCount() != 0 {
 		t.Fatalf("%d calls before refusal", b.callCount())
 	}
-	// no allocation: no run
-	if err := judge.Register(t.TempDir(), b, plan, ps, w.sel, judge.RunOptions{ProfileBytes: profileBytes}); err == nil {
-		t.Fatal("registered without an aggregate ledger")
-	}
+
 }
 
 func TestR4IdentityMustMatchTheExecutedImplementation(t *testing.T) {

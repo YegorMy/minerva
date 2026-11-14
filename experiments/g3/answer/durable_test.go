@@ -360,41 +360,6 @@ func TestG08CancelThenResumeDispatchesOnlyUnstartedTasks(t *testing.T) {
 	}
 }
 
-func TestG09SettleThenResumeCallsNothing(t *testing.T) {
-	f := newFx(t, fxOpts{nq: 3})
-	f.seal(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	b := newFake(f.profile)
-	o := f.opts()
-	o.Concurrency = 1
-	finished := 0
-	o.Faults.OnFinish = func(string) {
-		if finished++; finished == 2 {
-			cancel()
-		}
-	}
-	_, _ = answer.Run(ctx, f.dir, b, o)
-	done := b.callCount()
-	d, err := rundb.Open(f.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := d.Settle(answer.DefaultBudgetScope, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	d.Close()
-	rep, err := run(t, f, b, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if b.callCount() != done {
-		t.Fatalf("calls after settle: %d -> %d", done, b.callCount())
-	}
-	if rep.BudgetBlocked != 6-done || rep.AllocationState != rundb.AllocClosed {
-		t.Fatalf("report %+v (done %d)", rep, done)
-	}
-}
-
 func TestG08ConcurrencyIsBoundedByThePlan(t *testing.T) {
 	f := newFx(t, fxOpts{nq: 5})
 	f.seal(t)

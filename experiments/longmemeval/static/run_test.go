@@ -105,7 +105,7 @@ func fixtureCases(t *testing.T, n int) map[string][]Case {
 
 func bridgeConfig(t *testing.T, db *rundb.DB, cell string, be *fakeAnswer, capPico int64) armdb.Config {
 	t.Helper()
-	if _, err := db.EnsureRun(rundb.RunSpec{Scope: cell, Kind: "answer", PlanSHA: ident.HashBytes([]byte("test-plan-" + cell)), AllocationID: cell, StageCapPico: capPico, CallsCap: 20, Billing: rundb.BillingMetered, MaxAttempts: 1, Retry: []string{"transport"}}); err != nil {
+	if _, err := db.EnsureRun(rundb.RunSpec{Scope: cell, Kind: "answer", PlanSHA: ident.HashBytes([]byte("test-plan-" + cell)), StageCapPico: capPico, CallsCap: 20, Billing: rundb.BillingMetered, MaxAttempts: 1, Retry: []string{"transport"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Lease(cell, "test", time.Hour, time.Now()); err != nil {

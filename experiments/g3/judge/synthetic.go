@@ -13,8 +13,8 @@ import (
 )
 
 // The G12 synthetic critical cases on a real (API) judge. They go through the same metered
-// admission and funding as the judge stage, in their own scope with their own small calls cap
-// and their own allocation in the Anthropic ledger. A refusal of a case is a failure of that case,
+// admission and accounting as the judge stage, in their own scope with their own small calls cap
+// and their own budget in run.db. A refusal of a case is a failure of that case,
 // never a verdict; an unknown outcome is never re-sent; the result is bound to the judge id and
 // the case set and is written only when every case has a final outcome.
 const (
@@ -27,7 +27,7 @@ const (
 
 // syntheticRound is one named synthetic round: its scope, its calls cap and how many judge ids it
 // may hold. Exactly two exist: the legacy round ("") and temporal-v3. Both use the legacy anchor
-// parent and the stage judge-synthetic; the scope tells their allocations apart.
+// parent and the stage judge-synthetic; the scope tells their budgets apart.
 type syntheticRound struct {
 	name, scope string
 	callsCap    int
@@ -64,7 +64,7 @@ const (
 	// bindingKind marks the immutable JudgeID -> CasesSHA row of a version; it is not work.
 	bindingKind = "judge-synth-cases"
 	// legacySyntheticCasesSHA is the CasesSHA of the v1 case set. The scope's parent, and with it
-	// the RunSpec and the allocation of the first synthetic run, was derived from it; it stays
+	// the RunSpec of the first synthetic run, was derived from it; it stays
 	// the family anchor for every later case set, so nothing is migrated.
 	legacySyntheticCasesSHA = "e6d1318baef57007a0f61b5de2aa3799b56fefb02b4f0ea3e4133be52bcd216d"
 )
@@ -167,7 +167,7 @@ func isAnthropicSettings(settings []byte) bool {
 
 // RunSyntheticMetered sends the synthetic cases of the judge identified by o.ProfileBytes through
 // admission and returns the bound result. It is also the resume: finished cases replay without a
-// request. It needs o.Funding (anthropic), o.StageCapPico and o.PriceTable like Run, and
+// request. It needs o.StageCapPico and o.PriceTable like Run, and
 // registers nothing outside the synthetic scope of runDir.
 func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o RunOptions) (SyntheticResult, error) {
 	rd, plan, st, cases, err := syntheticStage(b, o)
@@ -192,12 +192,12 @@ func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o
 		}
 		ws = append(ws, w)
 	}
-	root, err := canonRoot(runDir)
+	_, err = canonRoot(runDir)
 	if err != nil {
 		if mkerr := os.MkdirAll(runDir, 0o700); mkerr != nil {
 			return SyntheticResult{}, ident.Fail(ident.CodeUnreadable, "run directory")
 		}
-		if root, err = canonRoot(runDir); err != nil {
+		if _, err = canonRoot(runDir); err != nil {
 			return SyntheticResult{}, err
 		}
 	}
@@ -206,7 +206,7 @@ func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o
 		return SyntheticResult{}, err
 	}
 	defer d.Close()
-	row, err := d.EnsureStandaloneRun(st.spec(plan))
+	_, err = d.EnsureStandaloneRun(st.spec(plan))
 	if err != nil {
 		return SyntheticResult{}, err
 	}
@@ -222,7 +222,7 @@ func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o
 	}
 	defer d.Unlease(rd.scope, owner)
 	// at most the original judge and one amendment, like the judge scope; a third id is refused
-	// before the allocation, any task or any request
+	// before any task or any request
 	existing, err := d.Tasks(rd.scope)
 	if err != nil {
 		return SyntheticResult{}, err
@@ -239,7 +239,7 @@ func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o
 		return SyntheticResult{}, ident.Fail(ident.CodeUsage, "judge amendment limit reached")
 	}
 	// the case set must be the one this judge id was recorded with, and what is still admissible
-	// must fit the scope cap next to every attempt already recorded; both before the allocation
+	// must fit the scope cap next to every attempt already recorded; both before registration
 	writeBinding, err := checkCaseBinding(existing, jid, rd.scope)
 	if err != nil {
 		return SyntheticResult{}, err
@@ -254,17 +254,6 @@ func RunSyntheticMetered(ctx context.Context, runDir string, b runner.Backend, o
 	}
 	if recorded+remaining > rd.callsCap {
 		return SyntheticResult{}, ident.Fail(ident.CodeBudget, "the synthetic calls cap cannot cover the remaining attempts of this case set")
-	}
-	a := st.allocation(plan.AnswerPlanID, root, row.InstanceID)
-	a.Funding = st.ledger(o)
-	if err := d.BindAllocation(a); err != nil {
-		return SyntheticResult{}, err
-	}
-	if _, err := rundb.SealAllocation(a, o.now()); err != nil {
-		return SyntheticResult{}, err
-	}
-	if err := rundb.VerifyAllocation(st.ledger(o).LedgerPath, a); err != nil {
-		return SyntheticResult{}, err
 	}
 	specs := []rundb.TaskSpec{{TaskID: marker, Kind: versionKind, Scope: rd.scope, QID: "-", RequestSHA: jid, State: rundb.StateUnrun}}
 	if writeBinding { // a legacy version never gets a binding afterwards
@@ -360,7 +349,7 @@ feed:
 }
 
 // syntheticStage runs every local check of a synthetic run (profile kind, case set, pricing
-// binding, funding, stage cap, reserve) without a database, a ledger or a request.
+// binding, local stage cap, reserve) without a database, a ledger or a request.
 func syntheticStage(b runner.Backend, o RunOptions) (syntheticRound, JudgePlan, stage, []SyntheticCase, error) {
 	rd, err := roundOf(o.SyntheticRound)
 	if err != nil {
@@ -420,10 +409,10 @@ func SyntheticStatus(runDir string) (RunReport, error) {
 	if r.Calls, err = d.Calls(scope); err != nil {
 		return r, err
 	}
-	r.CallsCap, r.AllocationState = run.CallsCap, run.AllocationState
-	if run.Funding.Source == rundb.FundingAnthropic {
+	r.CallsCap, r.Billing = run.CallsCap, run.Billing
+	if run.Billing == rundb.BillingMetered {
 		ex, xerr := d.Exposure(scope)
-		r.Funding, r.Exposure, err = rundb.FundingAnthropic, &ex, xerr
+		r.Exposure, err = &ex, xerr
 	}
 	return r, err
 }

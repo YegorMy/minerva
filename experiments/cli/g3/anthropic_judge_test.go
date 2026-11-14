@@ -30,13 +30,13 @@ import (
 const fakeKey = "test-dummy-anthropic-key-0000"
 
 type g3World struct {
-	dir, runDir, g3Ledger string
-	suiteArgs             []string
-	rawSrc                *g3fx.Source
+	dir, runDir string
+	suiteArgs   []string
+	rawSrc      *g3fx.Source
 }
 
 // newG3World runs the fake pipeline up to and including the answer stage (30 accepted answers)
-// against the G3 $40 ledger.
+// with a local answer budget.
 func newG3World(t *testing.T) *g3World {
 	t.Helper()
 	dir := t.TempDir()
@@ -67,7 +67,7 @@ func newG3World(t *testing.T) *g3World {
 	}
 	runDir := filepath.Join(dir, "run")
 	idList := indexAndRetrieveAll(t, dir, common, extFile, rawSrc, runDir)
-	profFile, resFile, ledger := filepath.Join(dir, "luna-high.json"), filepath.Join(dir, "answer-reserve.json"), filepath.Join(dir, "g3-ledger.jsonl")
+	profFile, resFile := filepath.Join(dir, "luna-high.json"), filepath.Join(dir, "answer-reserve.json")
 	writeFile(t, profFile, answerSettings())
 	sb, _ := os.ReadFile(profFile)
 	prof, err := profileFromSettings(sb)
@@ -77,17 +77,17 @@ func newG3World(t *testing.T) *g3World {
 	writeFile(t, resFile, reserveDoc(t, prof))
 	suiteArgs := []string{"--root", fx.Root, "--split", "cal", "--freeze-sha", string(fx.FreezeSHA)}
 	planArgs := append(append([]string{}, suiteArgs...), "--identity", idList, "--run", runDir, "--profile", profFile, "--reserve", resFile)
-	if _, _, err := exec(append(append([]string{"answer", "seal"}, planArgs...), "--ledger", ledger)...); err != nil {
+	if _, _, err := exec(append([]string{"answer", "seal"}, planArgs...)...); err != nil {
 		t.Fatal(err)
 	}
 	old := newAnswerBackend
 	newAnswerBackend = func([]byte, bool) (runner.Backend, error) { return &recording{p: prof}, nil }
 	defer func() { newAnswerBackend = old }()
-	runArgs := append(append([]string{}, suiteArgs...), "--run", runDir, "--profile", profFile, "--reserve", resFile, "--ledger", ledger)
+	runArgs := append(append([]string{}, suiteArgs...), "--run", runDir, "--profile", profFile, "--reserve", resFile)
 	if _, stderr, err := exec(append([]string{"answer", "run"}, runArgs...)...); err != nil {
 		t.Fatalf("answer run: %v %s", err, stderr)
 	}
-	return &g3World{dir: dir, runDir: runDir, g3Ledger: ledger, suiteArgs: suiteArgs, rawSrc: rawSrc}
+	return &g3World{dir: dir, runDir: runDir, suiteArgs: suiteArgs, rawSrc: rawSrc}
 }
 
 var blindRE = regexp.MustCompile(`\\?"blind_id\\?"\s*:\s*\\?"(b-[0-9a-f]+|syn[0-9]+)`)
@@ -177,27 +177,19 @@ func grepTree(t *testing.T, root, needle string) []string {
 	return hits
 }
 
-// parsedReport is the part of the settled report these tests read.
+// parsedReport is the financial portion these tests read.
 type parsedReport struct {
-	Attribution struct {
-		Total   int64 `json:"total_attributed_pico"`
-		Charged int64 `json:"charged_to_g3_budget_pico"`
-		By      map[string]struct {
-			Settled int64 `json:"SettledPico"`
-			Unknown int64 `json:"UnknownReservePico"`
-			Open    int64 `json:"OpenReservePico"`
-		} `json:"by_funding"`
-	} `json:"attribution"`
-	Scopes []struct {
+	Protocol string `json:"financial_protocol"`
+	Scopes   []struct {
 		Scope   string `json:"scope"`
-		Funding string `json:"funding_source"`
-		State   string `json:"allocation_state"`
+		Billing string `json:"billing"`
+		Calls   int    `json:"calls"`
 		Settled int64  `json:"settled_pico"`
 		Unknown int64  `json:"unknown_reserve_pico"`
 	} `json:"scopes"`
 }
 
-func TestAnthropicJudgeFakeEndToEndAdmissionSettleRestartReport(t *testing.T) {
+func TestAnthropicJudgeFakeEndToEndAdmissionRestartReport(t *testing.T) {
 	w := newG3World(t)
 	api := newFakeMessagesAPI(t)
 
@@ -252,7 +244,7 @@ func TestAnthropicJudgeFakeEndToEndAdmissionSettleRestartReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := append(append([]string{}, w.suiteArgs...), "--run", w.runDir, "--judge-profile", jprof, "--key-file", keyFile, "--price-table", ptFile, "--allow-hosted", "--concurrency", "1")
-	fund := []string{"--funding", "anthropic", "--anthropic-ledger", anthLedger, "--max-usd", "10"}
+	fund := []string{"--max-usd", "10"}
 	run := func(sub string, extra ...string) (string, string, error) {
 		return exec(append(append(append([]string{"judge", sub}, base...), fund...), extra...)...)
 	}
@@ -260,16 +252,11 @@ func TestAnthropicJudgeFakeEndToEndAdmissionSettleRestartReport(t *testing.T) {
 	// local validation comes first: nothing is written, nothing is sent, the key is not looked up
 	t.Setenv("MINERVA_ANTHROPIC_API_KEY", "")
 	bad := map[string][]string{
-		"no funding flags":      append([]string{"judge", "run"}, base...),
-		"no ledger":             append(append([]string{"judge", "run"}, base...), "--funding", "anthropic", "--max-usd", "10"),
-		"no max-usd":            append(append([]string{"judge", "run"}, base...), "--funding", "anthropic", "--anthropic-ledger", anthLedger),
-		"over the credit":       append(append([]string{"judge", "run"}, base...), "--funding", "anthropic", "--anthropic-ledger", anthLedger, "--max-usd", "101"),
-		"below one reserve":     append(append([]string{"judge", "run"}, base...), "--funding", "anthropic", "--anthropic-ledger", anthLedger, "--max-usd", "0.5"),
-		"relative ledger path":  append(append([]string{"judge", "run"}, base...), "--funding", "anthropic", "--anthropic-ledger", "ledger.jsonl", "--max-usd", "10"),
-		"g3 ledger as well":     append(append(append([]string{"judge", "run"}, base...), fund...), "--ledger", w.g3Ledger),
-		"unknown funding":       append(append([]string{"judge", "run"}, base...), "--funding", "voyage", "--anthropic-ledger", anthLedger, "--max-usd", "10"),
-		"missing key variable":  append(append([]string{"judge", "run"}, base...), fund...),
-		"max-usd not a decimal": append(append([]string{"judge", "run"}, base...), "--funding", "anthropic", "--anthropic-ledger", anthLedger, "--max-usd", "1e1"),
+		"no max-usd":        append([]string{"judge", "run"}, base...),
+		"above stage limit": append(append([]string{"judge", "run"}, base...), "--max-usd", "101"),
+		"below reserve":     append(append([]string{"judge", "run"}, base...), "--max-usd", "0.5"),
+		"missing key":       append(append([]string{"judge", "run"}, base...), fund...),
+		"nondecimal":        append(append([]string{"judge", "run"}, base...), "--max-usd", "1e1"),
 	}
 	for name, args := range bad {
 		out, stderr, err := exec(args...)
@@ -285,9 +272,6 @@ func TestAnthropicJudgeFakeEndToEndAdmissionSettleRestartReport(t *testing.T) {
 	}
 	if _, err := os.Stat(anthLedger); err == nil {
 		t.Fatal("a refused run wrote the anthropic ledger")
-	}
-	if countLines(t, w.g3Ledger, `"kind":"allocation"`) != 1 {
-		t.Fatal("a refused run wrote the G3 ledger")
 	}
 
 	// a first run is stopped after the 10th request reached the server (a crash, a ^C): that
@@ -309,24 +293,18 @@ func TestAnthropicJudgeFakeEndToEndAdmissionSettleRestartReport(t *testing.T) {
 	if n1 < 10 || n1 > 12 {
 		t.Fatalf("%d requests before the interruption", n1)
 	}
-	if countLines(t, w.g3Ledger, `"kind":"allocation"`) != 1 {
-		t.Fatalf("the judge allocation went to the G3 ledger")
-	}
-	if lineCount(anthLedger) != 1 || countLines(t, anthLedger, `"kind":"allocation"`) != 1 || !strings.Contains(readFile(t, anthLedger), `"cap_usd":"10"`) {
-		t.Fatalf("anthropic ledger: %s", readFile(t, anthLedger))
-	}
 
 	// restart (resume): finished tasks replay, the unknown reserve stays, nothing is sent twice
 	out, stderr, err := run("resume")
 	var st struct {
 		Total, Yes, No, Failed, Unknown, Calls int
-		Funding                                string `json:"funding"`
+		Billing                                string `json:"billing"`
 		Exposure                               struct{ SettledPico, UnknownReservePico, OpenReservePico int64 }
 	}
 	if json.Unmarshal([]byte(out), &st) != nil {
 		t.Fatalf("resume: %v %s %q", err, stderr, out)
 	}
-	if st.Funding != "anthropic" || st.Total != 30 || st.Calls != int(api.posts.Load()) || st.Calls < 29 || st.Calls > 32 {
+	if st.Billing != "metered" || st.Total != 30 || st.Calls != int(api.posts.Load()) || st.Calls < 29 || st.Calls > 32 {
 		t.Fatalf("resume report %+v after %d requests", st, api.posts.Load())
 	}
 	if st.Exposure.UnknownReservePico < reserve || st.Exposure.OpenReservePico != 0 || st.Exposure.SettledPico <= 0 {
@@ -345,54 +323,23 @@ func TestAnthropicJudgeFakeEndToEndAdmissionSettleRestartReport(t *testing.T) {
 		t.Fatalf("%d requests with a wrong path or key", api.badKey.Load())
 	}
 
-	// settle closes both allocations, each in its own ledger; the report attributes without double charging
-	settle := []string{"report", "--run", w.runDir, "--judge-plan", jplan, "--settle", "--ledger", w.g3Ledger, "--anthropic-ledger", anthLedger}
-	out, stderr, err = exec(settle...)
-	if err != nil {
-		t.Fatalf("settle: %v %s", err, stderr)
-	}
-	if countLines(t, w.g3Ledger, `"kind":"settlement"`) != 1 || countLines(t, w.g3Ledger, `"kind":"allocation"`) != 1 {
-		t.Fatalf("G3 ledger must hold the answer allocation and its settlement only:\n%s", readFile(t, w.g3Ledger))
-	}
-	if countLines(t, anthLedger, `"kind":"settlement"`) != 1 || countLines(t, anthLedger, `"kind":"allocation"`) != 1 {
-		t.Fatalf("anthropic ledger:\n%s", readFile(t, anthLedger))
-	}
+	before := cliJournal(t, w.runDir)
+	out, stderr, err = exec("report", "--run", w.runDir, "--judge-plan", jplan)
 	var rep parsedReport
-	if err := json.Unmarshal([]byte(out), &rep); err != nil {
-		t.Fatalf("report %q: %v", out, err)
+	if err != nil || json.Unmarshal([]byte(out), &rep) != nil || rep.Protocol != "rundb-local-budget/1" || len(rep.Scopes) != 2 {
+		t.Fatalf("report %s %v", out, err)
 	}
-	by := rep.Attribution.By
-	if by["anthropic"].Settled <= 0 || by["g3-openai"].Settled <= 0 {
-		t.Fatalf("attribution by funding: %+v", by)
-	}
-	a, g := by["anthropic"], by["g3-openai"]
-	if rep.Attribution.Total != a.Settled+a.Unknown+a.Open+g.Settled+g.Unknown+g.Open || rep.Attribution.Charged != g.Settled+g.Unknown+g.Open {
-		t.Fatalf("total_attributed %d charged_to_g3_budget %d (anthropic %+v g3 %+v): the anthropic stage must be attributed, not charged to the G3 budget",
-			rep.Attribution.Total, rep.Attribution.Charged, a, g)
-	}
-	var sawJudge bool
-	for _, s := range rep.Scopes {
-		if s.Scope == "g3-cal-judge" {
-			sawJudge = s.Funding == "anthropic" && s.State == "closed"
+	for _, sc := range rep.Scopes {
+		if sc.Billing != "metered" || sc.Settled <= 0 {
+			t.Fatalf("scope %+v", sc)
+		}
+		if sc.Scope == "g3-cal-judge" && (sc.Unknown != st.Exposure.UnknownReservePico || sc.Settled != st.Exposure.SettledPico) {
+			t.Fatal("judge accounting changed")
 		}
 	}
-	if !sawJudge {
-		t.Fatalf("scopes %+v", rep.Scopes)
+	if cliJournal(t, w.runDir) != before {
+		t.Fatal("report changed accounting")
 	}
-	// settling again is idempotent; a wrong anthropic ledger is a funding mismatch and writes nothing
-	if _, _, err := exec(settle...); err != nil || lineCount(anthLedger) != 2 {
-		t.Fatalf("second settle: %v", err)
-	}
-	wrong := append(append([]string{}, settle[:len(settle)-1]...), filepath.Join(w.dir, "elsewhere.jsonl"))
-	if _, _, err := exec(wrong...); err == nil {
-		t.Fatal("settled against another anthropic ledger")
-	}
-	// after settle nothing is sent again
-	posts := api.posts.Load()
-	if _, _, err := run("resume"); err == nil || api.posts.Load() != posts {
-		t.Fatalf("judge resume after settle: %v", err)
-	}
-
 	// the key is never printed, logged or persisted
 	if hits := grepTree(t, w.dir, fakeKey); len(hits) != 0 {
 		t.Fatalf("the key reached disk: %v", hits)
@@ -445,7 +392,7 @@ func TestAnthropicJudgeRefusalIsNotAVerdictEndToEnd(t *testing.T) {
 	os.MkdirAll(filepath.Dir(anthLedger), 0o700)
 	t.Setenv("MINERVA_ANTHROPIC_API_KEY", fakeKey)
 	args := append(append([]string{"judge", "run"}, w.suiteArgs...), "--run", w.runDir, "--judge-profile", jprof, "--key-file", keyFile, "--price-table", ptFile, "--allow-hosted",
-		"--funding", "anthropic", "--anthropic-ledger", anthLedger, "--max-usd", "10")
+		"--max-usd", "10")
 	out, _, err := exec(args...)
 	if err == nil {
 		t.Fatal("refusals must leave tasks without a verdict")
@@ -465,21 +412,21 @@ func TestAnthropicJudgeRefusalIsNotAVerdictEndToEnd(t *testing.T) {
 	}
 }
 
-func TestAnthropicJudgeHelpDocumentsFunding(t *testing.T) {
+func TestAnthropicJudgeHelpDocumentsLocalBudget(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "never-created")
 	for _, args := range [][]string{{"judge", "--help"}, {"judge", "run", "--help"}, {"judge", "resume", "-h"}} {
 		out, stderr, err := exec(args...)
 		if err != nil || stderr != "" {
 			t.Fatalf("%v: %v %q", args, err, stderr)
 		}
-		for _, w := range []string{"--funding", "anthropic", "--anthropic-ledger", "--max-usd", "--price-table", "MINERVA_ANTHROPIC_API_KEY", "never", "$100"} {
+		for _, w := range []string{"local", "--max-usd", "--price-table", "MINERVA_ANTHROPIC_API_KEY", "never", "100"} {
 			if !strings.Contains(out, w) {
 				t.Errorf("%v: help lacks %q", args, w)
 			}
 		}
 	}
 	out, _, _ := exec("report", "--help")
-	for _, w := range []string{"--anthropic-ledger", "charged_to_g3_budget", "attribut"} {
+	for _, w := range []string{"financial_protocol", "billing", "independent"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("report help lacks %q", w)
 		}

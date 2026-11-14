@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"time"
 
 	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/evalkit/rundb"
@@ -13,8 +12,8 @@ import (
 )
 
 // A standalone synthetic run is a run directory that holds the synthetic scope of a real judge
-// and no answer plan (judge synthetic creates it). It has its own small report and an explicit
-// settlement; nothing here needs an answer plan or touches the G3 ledger.
+// and no answer plan (judge synthetic creates it). It has its own small report and a local
+// budget; nothing here needs an answer plan or an external ledger.
 
 // IsStandaloneSynthetic says whether runDir really is a standalone synthetic run: the answer plan
 // is absent (as absence, not as any other error) and the run.db holds the synthetic scope and no
@@ -70,8 +69,8 @@ func requireOnlySynthetic(d *rundb.DB) (string, error) {
 
 // SyntheticReport is the budget state of a standalone synthetic run.
 type SyntheticReport struct {
-	Scopes      []ScopeAccount     `json:"scopes"`
-	Attribution *rundb.Attribution `json:"attribution,omitempty"`
+	Scopes            []ScopeAccount `json:"scopes"`
+	FinancialProtocol string         `json:"financial_protocol"`
 }
 
 // LoadSyntheticReport reads the synthetic scope; read-only, no model, key or network.
@@ -89,47 +88,5 @@ func LoadSyntheticReport(runDir string) (SyntheticReport, error) {
 	if err != nil {
 		return SyntheticReport{}, err
 	}
-	at, err := attributionOf([]ScopeAccount{sa})
-	return SyntheticReport{Scopes: []ScopeAccount{sa}, Attribution: at}, err
-}
-
-// SettleSynthetic closes the allocation of the synthetic scope under the run lease and writes one
-// settlement line to the Anthropic ledger recorded in the scope, bound to the sha of the report
-// body returns after the close. It is idempotent and never automatic: an amendment may still
-// need the allocation. anthropicLedger, when given, must equal the recorded path (else
-// rundb.ErrFundingMismatch, nothing closed). Unknown reserves stay held.
-func SettleSynthetic(runDir, anthropicLedger string, now time.Time, body func() ([]byte, error)) (rundb.SettleResult, error) {
-	d, err := rundb.Open(runDir)
-	if err != nil {
-		return rundb.SettleResult{}, err
-	}
-	defer d.Close()
-	scope, err := requireOnlySynthetic(d)
-	if err != nil {
-		return rundb.SettleResult{}, err
-	}
-	row, err := d.Run(scope)
-	if err != nil {
-		return rundb.SettleResult{}, ident.Fail(ident.CodeUsage, "no synthetic scope in this run directory")
-	}
-	if row.Funding.Source != rundb.FundingAnthropic {
-		return rundb.SettleResult{}, ident.Fail(ident.CodeBudget, "the synthetic scope is not funded from the anthropic ledger")
-	}
-	if anthropicLedger != "" && anthropicLedger != row.Funding.LedgerPath {
-		return rundb.SettleResult{}, rundb.ErrFundingMismatch
-	}
-	const owner = "g3-settle"
-	if err := d.Lease(scope, owner, 5*time.Minute, now); err != nil {
-		return rundb.SettleResult{}, err
-	}
-	defer d.Unlease(scope, owner)
-	r, err := d.Settle(scope, now)
-	if err != nil {
-		return rundb.SettleResult{}, err
-	}
-	b, err := body()
-	if err != nil {
-		return rundb.SettleResult{}, err
-	}
-	return r, rundb.SettleAllocation(r, r.Funding, string(ident.HashBytes(b)), now)
+	return SyntheticReport{Scopes: []ScopeAccount{sa}, FinancialProtocol: rundb.FinancialProtocol}, nil
 }

@@ -19,15 +19,16 @@ requests, metered Anthropic judge, aggregate JSON report. With ParentConfig, run
 only agent-raw/drill on the completed parent's stores and report all four cells.
 
 --config FILE   explicit benchmark, exposure, profiles, prompt, price tables, run
-                directory, ledger paths and separate P2/raw/hybrid/judge USD caps.
-                Agent follow-up: ParentConfig, new RunDir, LMERemainingUSD,
+                directory, FinancialProtocol:"rundb-local-budget/1" and separate
+                P2/raw/hybrid/judge USD caps.
+                Agent follow-up: ParentConfig, new RunDir, FinancialProtocol,
                 AgentRawMaxUSD, AgentDrillMaxUSD and JudgeMaxUSD; other inputs
-                and both ledgers are inherited from the completed parent.
+                are inherited from the completed parent.
                 Optional StaticJudgeReport points to its corrected 2-cell report.
                 Judge-only recovery: ParentConfig, new RunDir, JudgeOnly:true
                 and JudgeMaxUSD; reads saved finals and runs only new judgments.
 --dry-run       counts and heuristic stage estimates, reserve upper bounds, each
-                ledger's remaining credit, and an illustrative four-cell eval
+                stage cap, and an illustrative four-cell eval
                 projection. Reads inputs only: no database/file writes, key lookup,
                 model call, embedding or reranking. Estimates are not measured costs.
 --allow-hosted  required for execution: source text, questions and final answers go
@@ -36,9 +37,9 @@ only agent-raw/drill on the completed parent's stores and report all four cells.
 
 Default sample: 40 stratified cases from exposure.pilot_cases only, seed
 lme-m4b-dev/1. exposure.case_ids is the historical union excluded from evaluation;
-default eval size is 500 minus that union (53 exposed gives 447). LMERemainingUSD
-is required: explicitly name the approved credit of the NEW lme-openai rundb ledger.
-The closed E1 ledger is never written. Every phase is capped before paid work.
+default eval size is 500 minus that union (53 exposed gives 447). Every phase
+has an independent local cap before paid work; there is no global cross-store cap.
+Retired funding configs/run directories require their pinned legacy binary.
 P2Concurrency in the config defaults to 8 independent stores (range 1-8); P2
 stays sequential inside each store, and local indexes are built sequentially.
 Agent limits: 6 decisions including final, 16384 bytes/result, 49152 bytes total

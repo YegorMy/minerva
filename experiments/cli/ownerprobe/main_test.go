@@ -78,7 +78,7 @@ func TestIsolatedExtractionAndJudgeAreDurableAndReplayWithoutCalls(t *testing.T)
 	if e = os.WriteFile(price, []byte(priceRaw), 0600); e != nil {
 		t.Fatal(e)
 	}
-	base := []string{"--workspace", ws, "--runner-config", cfg, "--price-table", price, "--ledger", filepath.Join(ws, "funding.jsonl")}
+	base := []string{"--workspace", ws, "--runner-config", cfg, "--price-table", price}
 	extract := append(append([]string{}, base...), "--phase", "extract", "--run-dir", filepath.Join(ws, "extract"), "--max-usd", "0.45")
 	var out bytes.Buffer
 	if e = execute(context.Background(), append(extract, "--dry-run"), &out); e != nil {

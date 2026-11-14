@@ -2,56 +2,14 @@ package answer_test
 
 import (
 	"context"
-	"os"
-	"path/filepath"
-	"strings"
+
 	"testing"
-	"time"
 
 	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/evalkit/rundb"
+
 	"aluna/minerva/experiments/g3/answer"
 	"aluna/minerva/experiments/g3/store"
 )
-
-func TestRunNeedsTheAcknowledgedAllocation(t *testing.T) {
-	f := newFx(t, fxOpts{})
-	f.seal(t)
-	ledger := f.in.Budget.LedgerPath
-	orig, _ := os.ReadFile(ledger)
-	cases := map[string]func(){
-		"no ledger path": func() { f.in.Budget.LedgerPath = "" },
-		"missing ledger": func() { f.in.Budget.LedgerPath = filepath.Join(t.TempDir(), "none.jsonl") },
-		"changed instance": func() {
-			os.WriteFile(ledger, []byte(strings.Replace(string(orig), `"instance_id":"`, `"instance_id":"x`, 1)), 0o600)
-		},
-		"other root": func() {
-			os.WriteFile(ledger, []byte(strings.Replace(string(orig), `"canonical_root":"`, `"canonical_root":"/elsewhere`, 1)), 0o600)
-		},
-		"closed allocation": func() {
-			id := strings.Split(strings.Split(string(orig), `"allocation_id":"`)[1], `"`)[0]
-			if err := rundb.SettleAllocation(rundb.SettleResult{AllocationID: id}, rundb.ResolvedFunding{Source: rundb.FundingG3OpenAI, LedgerPath: ledger}, "r", time.Now()); err != nil {
-				t.Fatal(err)
-			}
-		},
-	}
-	for name, mod := range cases {
-		os.WriteFile(ledger, orig, 0o600)
-		f.in.Budget.LedgerPath = ledger
-		mod()
-		b := newFake(f.profile)
-		_, err := answer.Run(context.Background(), f.dir, b, f.opts())
-		if err == nil || b.callCount() != 0 {
-			t.Errorf("%s: run err=%v calls=%d", name, err, b.callCount())
-		}
-	}
-	os.WriteFile(ledger, orig, 0o600)
-	f.in.Budget.LedgerPath = ledger
-	b := newFake(f.profile)
-	if rep, err := answer.Run(context.Background(), f.dir, b, f.opts()); err != nil || rep.Accepted != 6 {
-		t.Fatalf("legitimate run %+v %v", rep, err)
-	}
-}
 
 func TestR2RunRefusesAnotherSuitePin(t *testing.T) {
 	f := newFx(t, fxOpts{})

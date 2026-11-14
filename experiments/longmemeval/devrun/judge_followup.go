@@ -10,7 +10,6 @@ import (
 	"aluna/minerva/experiments/e1/artifact"
 	"aluna/minerva/experiments/evalkit/arm"
 	"aluna/minerva/experiments/evalkit/arm/armdb"
-	"aluna/minerva/experiments/evalkit/ident"
 	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/longmemeval/static"
 	"aluna/minerva/runner"
@@ -47,6 +46,9 @@ func (p *Plan) runJudgeFollowup(ctx context.Context, judge runner.Backend, progr
 	if err := os.MkdirAll(p.Config.RunDir, 0700); err != nil {
 		return rep, err
 	}
+	if err := checkRunProtocol(p.Config.RunDir); err != nil {
+		return rep, err
+	}
 	if err := immutable(filepath.Join(p.Config.RunDir, "PLAN.sha256"), []byte(p.ID)); err != nil {
 		return rep, err
 	}
@@ -63,7 +65,7 @@ func (p *Plan) runJudgeFollowup(ctx context.Context, judge runner.Backend, progr
 		return rep, err
 	}
 	defer db.Close()
-	s, err := p.fund(db, "judge", p.judgeCap, 6*len(p.cases), 3, rundb.Funding{Source: rundb.FundingAnthropic, LedgerPath: p.Config.AnthropicLedger})
+	s, err := p.openStage(db, "judge", p.judgeCap, 6*len(p.cases), 3)
 	if err != nil {
 		return rep, err
 	}
@@ -95,27 +97,18 @@ func (p *Plan) runJudgeFollowup(ctx context.Context, judge runner.Backend, progr
 	rep.JudgeMoney.UnknownReservePico += p.inherited.JudgeMoney.UnknownReservePico
 	rep.JudgeMoney.OpenReservePico += p.inherited.JudgeMoney.OpenReservePico
 	tokensPerCorrect(&rep)
-	return p.settleFollowup(db, []stage{s}, rep)
+	return p.saveFollowup(rep)
 }
 
-func (p *Plan) settleFollowup(db *rundb.DB, stages []stage, rep Report) (Report, error) {
+// saveFollowup writes a report; every attempt was already accounted in its own transaction.
+func (p *Plan) saveFollowup(rep Report) (Report, error) {
+	rep.FinancialProtocol = rundb.FinancialProtocol
 	b, _ := json.Marshal(rep)
-	reportSHA := string(ident.HashBytes(b))
-	for _, s := range stages {
-		res, err := db.Settle(s.scope, time.Now())
-		if err != nil {
-			return rep, err
-		}
-		f, _ := s.allocation.Funding.Resolve()
-		if err = rundb.SettleAllocation(res, f, reportSHA, time.Now()); err != nil {
-			return rep, err
-		}
-	}
 	return rep, artifact.WriteFileSync(filepath.Join(p.Config.RunDir, "REPORT.json"), b)
 }
 
 func (p *Plan) estimateJudgeFollowup() (Estimate, error) {
-	e := Estimate{PlanID: string(p.ID), ParentPlanID: p.inherited.PlanID, Cases: len(p.cases), Stages: map[string]StageEstimate{}, Assumptions: "judge-only recovery; saved final answers; uncached input UTF-8 bytes/4 plus framing, output 256 tokens; reserves allow 3 protocol attempts; inherited P2/answers/judge committed once; no P2, answer, embedding or rerank calls"}
+	e := Estimate{FinancialProtocol: rundb.FinancialProtocol, PlanID: string(p.ID), ParentPlanID: p.inherited.PlanID, Cases: len(p.cases), Stages: map[string]StageEstimate{}, Assumptions: "judge-only recovery; saved final answers; uncached input UTF-8 bytes/4 plus framing, output 256 tokens; reserves allow 3 protocol attempts; inherited P2/answers/judge committed once; no P2, answer, embedding or rerank calls"}
 	rows, err := p.inheritedJudgeRows()
 	if err != nil {
 		return e, err
@@ -146,18 +139,8 @@ func (p *Plan) estimateJudgeFollowup() (Estimate, error) {
 	for _, cr := range p.inherited.Cells {
 		inherited += cr.Money.Total()
 	}
-	spent, err := rundb.CommittedPico(p.Config.AnthropicLedger)
-	if err != nil {
-		return e, err
-	}
 	e.InheritedLMEUSD, e.DevLMEEstimateUSD = rundb.USD(inherited), rundb.USD(inherited)
 	e.InheritedJudgeUSD, e.DevJudgeEstimateUSD = rundb.USD(p.inherited.JudgeMoney.Total()), rundb.USD(p.inherited.JudgeMoney.Total()+cost)
-	e.AnthropicRemainingUSD = rundb.USD(max(int64(0), rundb.AnthropicTotalCapPico-spent))
-	lmeSpent, err := rundb.CommittedPico(p.Config.LMELedger)
-	if err != nil {
-		return e, err
-	}
-	e.LMERemainingUSD = rundb.USD(max(int64(0), p.lmeTotal-lmeSpent))
 	e.Stages["judge"] = StageEstimate{Calls: calls, EstimatedUSD: rundb.USD(cost), ReserveUpperUSD: rundb.USD(int64(calls) * 3 * reserve), CapUSD: rundb.USD(p.judgeCap)}
 	return e, nil
 }

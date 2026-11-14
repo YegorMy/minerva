@@ -1,9 +1,6 @@
-// Package rundb is the durable execution store of one experimental run: a separate SQLite run.db with
-// run, task, attempt and ledger tables. It carries the claim_seq fence, attempt policy,
-// admission against a stage cap and a calls cap, unknown-outcome reserves and the allocation
-// lifecycle (open -> closed). It never contacts a model and never imports retrieval, answer
-// or judge code. The aggregate g3-budget ledger receives only allocation and settlement
-// lines, written by SealAllocation and SettleAllocation.
+// Package rundb stores one experimental run's tasks and durable attempts.
+// The run's caps and money ledger share the attempt transaction. Different run.db
+// files have independent budgets; reports only read their accounting.
 package rundb
 
 import (
@@ -41,12 +38,6 @@ const (
 	BillingLocal        = money.BillingLocal
 )
 
-// Allocation states.
-const (
-	AllocOpen   = "open"
-	AllocClosed = "closed"
-)
-
 // Ledger kinds.
 const (
 	KindReserve   = "reserve"
@@ -68,22 +59,19 @@ type RunSpec struct {
 	Scope        string // budget scope, also the run row id
 	Kind         string // answer | judge
 	PlanSHA      ident.SHA256
-	AllocationID string
 	StageCapPico int64 // metered ceiling: settled + unknown + open reserves + new <= cap
 	CallsCap     int   // total non-cancelled attempts in the scope (all versions share it)
 	Billing      Billing
 	MaxAttempts  int      // per task
 	Retry        []string // frozen whitelist of error codes that may be retried (same request)
 	Extra        string   // caller identity text (profile, prompt, reserve table...)
-	Funding      Funding  // zero or g3-openai: legacy (not part of the identity); anthropic: resolved and compared byte for byte
 }
 
 // RunRow is a stored scope.
 type RunRow struct {
 	RunSpec
-	AllocationState string
-	InstanceID      string
-	LeaseOwner      string
+	InstanceID string
+	LeaseOwner string
 }
 
 // TaskSpec registers one planned task.
@@ -149,33 +137,3 @@ type FinishIn struct {
 
 // Exposure is the money held or spent in a scope, in pico-USD.
 type Exposure = money.Exposure
-
-// SettleResult is what closing an allocation releases.
-type SettleResult struct {
-	AllocationID string
-	Exposure
-	ReleasedPico int64
-	Newly        bool            // false when the allocation was already closed
-	Funding      ResolvedFunding // the funding recorded in the scope identity (zero for legacy G3 scopes)
-}
-
-// ExecBinding pins the one canonical execution DB of an allocation.
-type ExecBinding struct {
-	CanonicalRoot string
-	RunDBID       string
-	InstanceID    string
-	ParentPlanID  ident.SHA256
-}
-
-// Allocation is an aggregate-ledger allocation for one scope and stage. Funding names the one
-// ledger the allocation lives in; its zero value is the legacy G3 behaviour.
-type Allocation struct {
-	Scope, Stage string
-	CapPico      int64
-	CallsCap     int
-	Binding      ExecBinding
-	Funding      Funding
-}
-
-// Funding defaults and g3-allocation domains are retained legacy compatibility policy.
-// New benchmark funding policies require their own sealed contract.

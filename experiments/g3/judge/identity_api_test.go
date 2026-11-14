@@ -79,15 +79,6 @@ func reserveOf(t testing.TB, p runner.Profile) int64 {
 
 const usd = 1_000_000_000_000
 
-func anthropicFunding(t testing.TB) rundb.Funding {
-	t.Helper()
-	dir := filepath.Join(t.TempDir(), "anthropic-budget")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	return rundb.Funding{Source: rundb.FundingAnthropic, LedgerPath: filepath.Join(dir, "ledger.jsonl")}
-}
-
 // apiJudge is a fake generator that reports an Anthropic profile.
 type apiJudge struct {
 	*fakeJudge
@@ -130,12 +121,11 @@ func apiWorld(t testing.TB, nq int, settings string) *world {
 	return w
 }
 
-func apiOpts(t testing.TB, settings string, f rundb.Funding, capPico int64, table []byte) judge.RunOptions {
+func apiOpts(t testing.TB, settings string, capPico int64, table []byte) judge.RunOptions {
 	t.Helper()
 	o := opts(t)
-	o.LedgerPath = ""
 	o.ProfileBytes = []byte(settings)
-	o.Funding, o.StageCapPico, o.PriceTable = f, capPico, table
+	o.StageCapPico, o.PriceTable = capPico, table
 	return o
 }
 
@@ -276,8 +266,8 @@ func TestPricingBindingIsCheckedBeforeAnyCall(t *testing.T) {
 	table := priceTable(t, p)
 	w := apiWorld(t, 1, haikuSettings)
 	plan, ps := pricedPlan(t, w, p, table)
-	f := anthropicFunding(t)
-	o := apiOpts(t, haikuSettings, f, 10*usd, table)
+
+	o := apiOpts(t, haikuSettings, 10*usd, table)
 	dir := t.TempDir()
 	b := newAPIJudge(p)
 	if err := judge.Register(dir, b, plan, ps, w.sel, o); err != nil {
@@ -298,22 +288,18 @@ func TestPricingBindingIsCheckedBeforeAnyCall(t *testing.T) {
 
 // ---- funding wiring ----
 
-func TestAPIJudgeFundingIsValidatedBeforeAnyWrite(t *testing.T) {
+func TestAPIJudgeLocalBudgetIsValidatedBeforeAnyWrite(t *testing.T) {
 	p := haikuProfile()
 	table := priceTable(t, p)
 	w := apiWorld(t, 1, haikuSettings)
 	plan, ps := pricedPlan(t, w, p, table)
-	f := anthropicFunding(t)
-	good := apiOpts(t, haikuSettings, f, 10*usd, table)
+
+	good := apiOpts(t, haikuSettings, 10*usd, table)
 	b := newAPIJudge(p)
 	cases := map[string]func(o *judge.RunOptions){
-		"legacy ledger beside anthropic funding": func(o *judge.RunOptions) { o.LedgerPath = filepath.Join(t.TempDir(), "g3.jsonl") },
-		"no stage cap":                           func(o *judge.RunOptions) { o.StageCapPico = 0 },
-		"cap below one reserve":                  func(o *judge.RunOptions) { o.StageCapPico = reserveOf(t, p) - 1 },
-		"no price table":                         func(o *judge.RunOptions) { o.PriceTable = nil },
-		"no funding":                             func(o *judge.RunOptions) { o.Funding = rundb.Funding{} },
-		"g3 funding for a priced judge":          func(o *judge.RunOptions) { o.Funding = rundb.Funding{Source: "g3-openai", LedgerPath: f.LedgerPath} },
-		"cap above the credit":                   func(o *judge.RunOptions) { o.StageCapPico = 101 * usd },
+		"no stage cap":          func(o *judge.RunOptions) { o.StageCapPico = 0 },
+		"cap below one reserve": func(o *judge.RunOptions) { o.StageCapPico = reserveOf(t, p) - 1 },
+		"no price table":        func(o *judge.RunOptions) { o.PriceTable = nil },
 	}
 	for name, mut := range cases {
 		o := good
@@ -322,8 +308,8 @@ func TestAPIJudgeFundingIsValidatedBeforeAnyWrite(t *testing.T) {
 		if err := judge.Register(dir, b, plan, ps, w.sel, o); err == nil {
 			t.Errorf("%s: registered", name)
 		}
-		if _, err := os.Stat(f.LedgerPath); err == nil {
-			t.Errorf("%s: wrote the anthropic ledger", name)
+		if _, err := os.Stat(filepath.Join(dir, "run.db")); !os.IsNotExist(err) {
+			t.Errorf("%s: invalid budget wrote run.db", name)
 		}
 	}
 	// an unpriced (CLI) plan with anthropic funding is refused as well: no metered judge without a binding
@@ -339,13 +325,13 @@ func TestAPIJudgeFundingIsValidatedBeforeAnyWrite(t *testing.T) {
 	}
 }
 
-func TestAPIJudgeRunsMeteredInTheAnthropicLedgerOnly(t *testing.T) {
+func TestAPIJudgeRunsMeteredInItsRunDB(t *testing.T) {
 	p := haikuProfile()
 	table := priceTable(t, p)
 	w := apiWorld(t, 1, haikuSettings)
 	plan, ps := pricedPlan(t, w, p, table)
-	f := anthropicFunding(t)
-	o := apiOpts(t, haikuSettings, f, 10*usd, table)
+
+	o := apiOpts(t, haikuSettings, 10*usd, table)
 	b := newAPIJudge(p)
 	b.respond = func(string, int) runner.Completion { return apiOK("yes") }
 	dir := t.TempDir()
@@ -353,17 +339,13 @@ func TestAPIJudgeRunsMeteredInTheAnthropicLedgerOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	rep := run(t, dir, b, plan, ps, w, o)
-	if rep.Yes != 5 || rep.Calls != 5 || rep.CallsCap != 705 || rep.Funding != "anthropic" || rep.Exposure == nil {
+	if rep.Yes != 5 || rep.Calls != 5 || rep.CallsCap != 705 || rep.Billing != rundb.BillingMetered || rep.Exposure == nil {
 		t.Fatalf("report %+v", rep)
 	}
 	tb := tableOf(t, table)
 	want, ok := tb.Cost(p, apiUsage(basis(runner.BillingChargeable, runner.EvidenceStopOK)))
 	if !ok || rep.Exposure.SettledPico != 5*want || rep.Exposure.OpenReservePico != 0 || rep.Exposure.UnknownReservePico != 0 {
 		t.Fatalf("exposure %+v want settled %d", rep.Exposure, 5*want)
-	}
-	raw, err := os.ReadFile(f.LedgerPath)
-	if err != nil || strings.Count(string(raw), `"kind":"allocation"`) != 1 || !strings.Contains(string(raw), `"funding_source":"anthropic"`) || !strings.Contains(string(raw), `"cap_usd":"10"`) {
-		t.Fatalf("anthropic ledger: %q %v", raw, err)
 	}
 	// resume replays: no call, no new money
 	run(t, dir, b, plan, ps, w, o)
@@ -373,12 +355,6 @@ func TestAPIJudgeRunsMeteredInTheAnthropicLedgerOnly(t *testing.T) {
 	st, err := judge.Status(dir, plan)
 	if err != nil || st.Yes != 5 {
 		t.Fatalf("status %+v %v", st, err)
-	}
-	// the run.db scope refuses to be reopened under another ledger (a copied DB is identity drift)
-	moved := o
-	moved.Funding = anthropicFunding(t)
-	if _, err := judge.Run(context.Background(), dir, b, plan, ps, w.sel, moved); ident.CodeOf(err) != ident.CodeIdentityDrift {
-		t.Fatalf("moved ledger: %v", err)
 	}
 	// the stage cap is part of the identity too
 	cap2 := o
@@ -411,8 +387,8 @@ func TestAPIJudgeSettlesByBillingCertainty(t *testing.T) {
 		}
 		return apiOK("yes")
 	}
-	f := anthropicFunding(t)
-	o := apiOpts(t, haikuSettings, f, 20*usd, table)
+
+	o := apiOpts(t, haikuSettings, 20*usd, table)
 	dir, _, _ := func() (string, int, int) {
 		d := t.TempDir()
 		if err := judge.Register(d, b, plan, ps, w.sel, o); err != nil {
@@ -463,8 +439,8 @@ func TestAPIJudgeAdmissionRefusalSendsNothing(t *testing.T) {
 	b.respond = func(string, int) runner.Completion {
 		return apiFail(runner.CodeHTTPStatus, basis(runner.BillingUncertain, runner.EvidenceHTTPErrorUnproven))
 	}
-	f := anthropicFunding(t)
-	o := apiOpts(t, haikuSettings, f, reserve+reserve/2, table) // room for one reserve, never two
+
+	o := apiOpts(t, haikuSettings, reserve+reserve/2, table) // room for one reserve, never two
 	o.Concurrency = 1
 	dir := t.TempDir()
 	if err := judge.Register(dir, b, plan, ps, w.sel, o); err != nil {
@@ -484,14 +460,13 @@ func TestAPIJudgeAdmissionRefusalSendsNothing(t *testing.T) {
 func TestSonnetReferenceSeparateResult(t *testing.T) {
 	hp, sp := haikuProfile(), sonnetProfile()
 	table := priceTable(t, hp, sp)
-	f := anthropicFunding(t)
 
 	// primary: Haiku refuses everything
 	w := apiWorld(t, 1, haikuSettings)
 	plan, ps := pricedPlan(t, w, hp, table)
 	prim := newAPIJudge(hp)
 	prim.respond = func(string, int) runner.Completion { return apiRefusalFree() }
-	po := apiOpts(t, haikuSettings, f, 20*usd, table)
+	po := apiOpts(t, haikuSettings, 20*usd, table)
 	dir := t.TempDir()
 	if err := judge.Register(dir, prim, plan, ps, w.sel, po); err != nil {
 		t.Fatal(err)
@@ -517,7 +492,7 @@ func TestSonnetReferenceSeparateResult(t *testing.T) {
 	}
 	ref := newAPIJudge(sp)
 	ref.respond = func(string, int) runner.Completion { return apiOK("yes") }
-	ro := apiOpts(t, sonnetSettings, f, 30*usd, table)
+	ro := apiOpts(t, sonnetSettings, 30*usd, table)
 	if err := judge.Register(dir, ref, rplan, rps, ws.sel, ro); err != nil {
 		t.Fatalf("Register reference: %v", err)
 	}
@@ -542,11 +517,6 @@ func TestSonnetReferenceSeparateResult(t *testing.T) {
 	}
 	if prim.callCount() != 5 || ref.callCount() != 5 {
 		t.Fatalf("primary %d calls, reference %d: no fallback, no cross-calls", prim.callCount(), ref.callCount())
-	}
-	// two allocations, one per stage, both in the anthropic ledger
-	raw, _ := os.ReadFile(f.LedgerPath)
-	if strings.Count(string(raw), `"kind":"allocation"`) != 2 || !strings.Contains(string(raw), `"stage":"judge-reference"`) || !strings.Contains(string(raw), `"stage":"judge"`) {
-		t.Fatalf("ledger: %s", raw)
 	}
 	// the primary plan cannot run on the reference backend, nor the reference plan on the primary's
 	if _, err := judge.Run(context.Background(), dir, ref, plan, ps, w.sel, po); err == nil {
@@ -602,7 +572,7 @@ func TestNoO2Transfer(t *testing.T) {
 	p := haikuProfile()
 	table := priceTable(t, p)
 	pplan, pps := pricedPlan(t, wa, p, table)
-	o := apiOpts(t, haikuSettings, anthropicFunding(t), 10*usd, table)
+	o := apiOpts(t, haikuSettings, 10*usd, table)
 	if err := judge.Register(cdir, newAPIJudge(p), pplan, pps, wa.sel, o); ident.CodeOf(err) != ident.CodeIdentityDrift {
 		t.Fatalf("API judge registered over the CLI scope: %v", err)
 	}
@@ -625,7 +595,7 @@ func TestBlindExportNoBackendModelArm(t *testing.T) {
 	}
 	b := newAPIJudge(p)
 	b.respond = func(string, int) runner.Completion { return apiOK("yes") }
-	o := apiOpts(t, haikuSettings, anthropicFunding(t), 20*usd, table)
+	o := apiOpts(t, haikuSettings, 20*usd, table)
 	dir := t.TempDir()
 	if err := judge.Register(dir, b, plan, ps, w.sel, o); err != nil {
 		t.Fatal(err)

@@ -11,7 +11,6 @@ import (
 	"aluna/minerva/experiments/cli/g3"
 	"aluna/minerva/experiments/cli/hivedocs"
 	"aluna/minerva/experiments/cli/lme"
-	"aluna/minerva/experiments/cli/ownerfunding"
 	"aluna/minerva/experiments/cli/owneringest"
 	"aluna/minerva/experiments/cli/ownerplan"
 	"aluna/minerva/experiments/cli/ownerprobe"
@@ -29,8 +28,7 @@ Commands:
   e1            Frozen E1 extraction and evaluation
   eval          Synthetic and retrieval evaluation
   owner plan    Offline owner corpus preparation and estimates
-  owner ingest  Frozen pilot/full ingestion and funding settlement
-  owner funding One-off bridge between native and experiment ledgers
+  owner ingest  Frozen pilot/full ingestion with store-local budgets
   owner hivedocs One-off local Hive document import and repair
   owner probe   Ten frozen windows, isolated extraction and replayable judge
 
@@ -67,8 +65,6 @@ func RunCLI(args []string, out, errOut io.Writer) int {
 			return ownerplan.RunCLI(args[2:], out, errOut)
 		case "ingest":
 			return owneringest.RunCLI(args[2:], out, errOut)
-		case "funding":
-			return ownerfunding.RunCLI(args[2:], out, errOut)
 		case "hivedocs":
 			return hivedocs.RunCLI(args[2:], out, errOut)
 		}

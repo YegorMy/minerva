@@ -41,9 +41,7 @@ func (in PlanInput) normalized() (PlanInput, error) {
 	if in.Budget.Billing == "" {
 		in.Budget.Billing = rundb.BillingMetered
 	}
-	if in.Budget.TotalCapPico == 0 {
-		in.Budget.TotalCapPico = 40_000_000_000_000
-	}
+
 	a := in.Attempts
 	switch {
 	case len(in.Cells) == 0 || len(in.Questions) == 0,
@@ -81,16 +79,8 @@ func retryStrings(p AttemptPolicy) []string {
 func (p AnswerPlan) scope() string { return p.Budget.Scope }
 
 func (p AnswerPlan) runSpec() rundb.RunSpec {
-	alloc := rundb.Allocation{Scope: p.Budget.Scope, Stage: p.Budget.Stage, CapPico: p.Budget.StageCapPico, CallsCap: p.Budget.CallsCap,
-		Binding: rundb.ExecBinding{ParentPlanID: p.PlanID}}
-	return rundb.RunSpec{Scope: p.Budget.Scope, Kind: "answer", PlanSHA: p.PlanID, AllocationID: alloc.ID(), StageCapPico: p.Budget.StageCapPico,
+	return rundb.RunSpec{Scope: p.Budget.Scope, Kind: "answer", PlanSHA: p.PlanID, StageCapPico: p.Budget.StageCapPico,
 		CallsCap: p.Budget.CallsCap, Billing: p.Budget.Billing, MaxAttempts: p.Attempts.MaxAttempts, Retry: retryStrings(p.Attempts), Extra: planExtra(p)}
-}
-
-// allocation is the aggregate allocation of the plan bound to one execution DB.
-func (p AnswerPlan) allocation(root, instance string) rundb.Allocation {
-	return rundb.Allocation{Scope: p.Budget.Scope, Stage: p.Budget.Stage, CapPico: p.Budget.StageCapPico, CallsCap: p.Budget.CallsCap,
-		Binding: rundb.ExecBinding{CanonicalRoot: root, RunDBID: "run-" + string(p.PlanID)[:16], InstanceID: instance, ParentPlanID: p.PlanID}}
 }
 
 func planBytes(p AnswerPlan) ([]byte, error) {
@@ -240,7 +230,7 @@ func writeSealed(path string, data []byte) error {
 	return artifact.SyncDir(dir)
 }
 
-// Seal writes run.db with every task, the allocation line, and last PLAN.json (0444, atomic,
+// Seal writes run.db with every task, and last PLAN.json (0444, atomic,
 // never overwritten). Refused plans (worst case over the stage cap, calls cap, drift, missing
 // retrieval) write nothing. A crash between steps is repaired by sealing again.
 func Seal(ctx context.Context, runDir string, in PlanInput) (AnswerPlan, error) {
@@ -264,16 +254,7 @@ func Seal(ctx context.Context, runDir string, in PlanInput) (AnswerPlan, error) 
 	if err := ctx.Err(); err != nil {
 		return AnswerPlan{}, err
 	}
-	if in.Budget.Billing == rundb.BillingMetered && in.Budget.LedgerPath == "" {
-		return AnswerPlan{}, ident.Fail(ident.CodeBudget, "a metered run needs the aggregate ledger for its allocation")
-	}
-	root, err := filepath.Abs(runDir)
-	if err == nil {
-		root, err = filepath.EvalSymlinks(root)
-	}
-	if err != nil {
-		return AnswerPlan{}, ident.Fail(ident.CodeUnreadable, "run directory")
-	}
+
 	_, dbExisted := os.Lstat(filepath.Join(runDir, "run.db"))
 	d, err := rundb.Open(runDir)
 	if err != nil {
@@ -289,7 +270,7 @@ func Seal(ctx context.Context, runDir string, in PlanInput) (AnswerPlan, error) 
 		return AnswerPlan{}, err
 	}
 	spec := plan.runSpec()
-	row, err := d.EnsureRun(spec)
+	_, err = d.EnsureRun(spec)
 	if err != nil {
 		return fail(err)
 	}
@@ -300,13 +281,7 @@ func Seal(ctx context.Context, runDir string, in PlanInput) (AnswerPlan, error) 
 	if err := d.AddTasks(specs); err != nil {
 		return fail(err)
 	}
-	if in.Budget.LedgerPath != "" {
-		a := plan.allocation(root, row.InstanceID)
-		a.Funding = rundb.Funding{LedgerPath: in.Budget.LedgerPath, TotalCapPico: in.Budget.TotalCapPico}
-		if _, err := rundb.SealAllocation(a, in.now()); err != nil {
-			return fail(err)
-		}
-	}
+
 	d.Close()
 	b, err := planBytes(plan)
 	if err != nil {

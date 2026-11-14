@@ -8,11 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"time"
 
 	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/answer"
 	"aluna/minerva/experiments/g3/judge"
 	"aluna/minerva/experiments/g3/question"
@@ -65,43 +62,23 @@ func (s profileShim) Generate(context.Context, runner.Request) runner.Completion
 	return runner.Completion{Status: runner.StatusFailed, ErrorCode: runner.CodeInvalidRequest}
 }
 
-// maxCreditUSD bounds --max-usd: the whole Anthropic credit.
-const maxCreditUSD = 100
+// maxJudgeCapUSD is the explicit limit of one judge stage, not a shared credit.
+const maxJudgeCapUSD = 100
 
-// judgeFunding validates the funding flags of judge run/resume against the profile kind and
-// returns the run options for them. Nothing is read from the environment and nothing is written.
-func judgeFunding(name string, f *fset, anthropic bool) (judge.RunOptions, error) {
-	o := judge.RunOptions{ProfileBytes: nil, LedgerPath: f.s("ledger")}
+// judgeBudget checks local caps and pricing without credentials or storage writes.
+func judgeBudget(name string, f *fset, anthropic bool) (judge.RunOptions, error) {
+	o := judge.RunOptions{}
 	if !anthropic {
-		for _, n := range []string{"anthropic-ledger", "max-usd", "price-table"} {
+		for _, n := range []string{"max-usd", "price-table"} {
 			if f.s(n) != "" {
 				return o, fmt.Errorf("%s: --%s belongs to an anthropic judge profile (try --help)", name, n)
 			}
 		}
-		if fs := f.s("funding"); fs != "" && fs != rundb.FundingG3OpenAI {
-			return o, fmt.Errorf("%s: --funding %s needs an anthropic judge profile (try --help)", name, fs)
-		}
-		if o.LedgerPath == "" {
-			return o, fmt.Errorf("%s: --ledger is required (try --help)", name)
-		}
 		return o, nil
 	}
-	if f.s("funding") != rundb.FundingAnthropic {
-		return o, fmt.Errorf("%s: an anthropic judge needs --funding anthropic (try --help)", name)
-	}
-	if f.s("ledger") != "" {
-		return o, fmt.Errorf("%s: --ledger is the G3 budget; an anthropic judge uses --anthropic-ledger only (try --help)", name)
-	}
-	led := f.s("anthropic-ledger")
-	if led == "" || !filepath.IsAbs(led) || filepath.Clean(led) != led {
-		return o, fmt.Errorf("%s: --anthropic-ledger must be an absolute clean path (try --help)", name)
-	}
-	if f.s("max-usd") == "" {
-		return o, fmt.Errorf("%s: --max-usd is required for an anthropic judge (try --help)", name)
-	}
 	capPico, err := pricetable.DecimalUSDToPico(f.s("max-usd"), true)
-	if err != nil || capPico <= 0 || capPico > maxCreditUSD*1_000_000_000_000 {
-		return o, fmt.Errorf("%s: --max-usd must be a plain decimal amount above 0 and at most %d (try --help)", name, maxCreditUSD)
+	if err != nil || capPico <= 0 || capPico > maxJudgeCapUSD*1_000_000_000_000 {
+		return o, fmt.Errorf("%s: --max-usd must be a plain decimal amount above 0 and at most %d (try --help)", name, maxJudgeCapUSD)
 	}
 	if f.s("price-table") == "" {
 		return o, fmt.Errorf("%s: --price-table is required for an anthropic judge (try --help)", name)
@@ -110,8 +87,7 @@ func judgeFunding(name string, f *fset, anthropic bool) (judge.RunOptions, error
 	if err != nil {
 		return o, err
 	}
-	o.LedgerPath = ""
-	o.Funding, o.StageCapPico, o.PriceTable = rundb.Funding{Source: rundb.FundingAnthropic, LedgerPath: led}, capPico, pt
+	o.StageCapPico, o.PriceTable = capPico, pt
 	return o, nil
 }
 
@@ -164,7 +140,7 @@ func judgeRun(ctx context.Context, resume bool, args []string, stdout, stderr io
 	if resume {
 		name = "judge resume"
 	}
-	f := newFset(name, []string{"root", "split", "freeze-sha", "run", "judge-profile", "key-file", "ledger", "funding", "anthropic-ledger", "max-usd", "price-table"},
+	f := newFset(name, []string{"root", "split", "freeze-sha", "run", "judge-profile", "key-file", "max-usd", "price-table"},
 		map[string]int{"concurrency": 0}, []string{"allow-hosted", "quiet"})
 	if err := f.parse(args, "root", "split", "freeze-sha", "run", "judge-profile", "key-file"); err != nil {
 		return err
@@ -174,7 +150,7 @@ func judgeRun(ctx context.Context, resume bool, args []string, stdout, stderr io
 		return err
 	}
 	anthropic := isAnthropicJudge(jp)
-	o, err := judgeFunding(name, f, anthropic)
+	o, err := judgeBudget(name, f, anthropic)
 	if err != nil {
 		return err
 	}
@@ -232,7 +208,7 @@ func judgeRun(ctx context.Context, resume bool, args []string, stdout, stderr io
 // that calibrate --synthetic reads, bound to the judge id and the case set.
 func judgeSynthetic(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	const name = "judge synthetic"
-	f := newFset(name, []string{"run", "judge-profile", "out", "ledger", "funding", "anthropic-ledger", "max-usd", "price-table", "round"},
+	f := newFset(name, []string{"run", "judge-profile", "out", "max-usd", "price-table", "round"},
 		map[string]int{"concurrency": 0}, []string{"allow-hosted", "quiet"})
 	if err := f.parse(args, "run", "judge-profile", "out"); err != nil {
 		return err
@@ -244,7 +220,7 @@ func judgeSynthetic(ctx context.Context, args []string, stdout, stderr io.Writer
 	if !isAnthropicJudge(jp) {
 		return fmt.Errorf("%s: only an anthropic judge profile runs synthetic cases here (try --help)", name)
 	}
-	o, err := judgeFunding(name, f, true)
+	o, err := judgeBudget(name, f, true)
 	if err != nil {
 		return err
 	}
@@ -502,88 +478,35 @@ func cmdCompare(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	return emit(stdout, rep)
 }
 
-// reportSynthetic is report for a standalone synthetic run (no answer plan): the budget state of the
-// synthetic scope and, with --settle, its explicit settlement in the recorded Anthropic ledger.
-// --ledger (the G3 budget) is refused: nothing here may touch it.
+// reportSynthetic reads a standalone scope without changing money or task state.
 func reportSynthetic(f *fset, stdout, stderr io.Writer) error {
-	for _, n := range []string{"judge-plan", "calibration", "stages", "guardrails", "root", "split", "freeze-sha", "ledger"} {
+	for _, n := range []string{"judge-plan", "calibration", "stages", "guardrails", "root", "split", "freeze-sha"} {
 		if f.s(n) != "" {
 			return fmt.Errorf("report: --%s does not apply to a standalone synthetic run (try --help)", n)
 		}
 	}
-	if f.s("anthropic-ledger") != "" && !f.b("settle") {
-		return errors.New("report: --anthropic-ledger only checks a settlement; it needs --settle (try --help)")
-	}
-	build := func() ([]byte, error) {
-		r, err := report.LoadSyntheticReport(f.s("run"))
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal(r)
-	}
-	if f.b("settle") {
-		if !f.b("quiet") {
-			fmt.Fprintln(stderr, "report: closing the synthetic allocation (idempotent)")
-		}
-		if _, err := report.SettleSynthetic(f.s("run"), f.s("anthropic-ledger"), time.Now(), build); err != nil {
-			return err
-		}
-	}
-	r, err := report.LoadSyntheticReport(f.s("run"))
+	rep, err := report.LoadSyntheticReport(f.s("run"))
 	if err != nil {
 		return err
 	}
-	if f.b("settle") {
-		b, _ := json.Marshal(r)
-		fmt.Fprintf(stderr, "report: settled, report_sha256 %s\n", ident.HashBytes(b))
-	}
-	return emit(stdout, r)
+	return emit(stdout, rep)
 }
 
 func cmdReport(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	f := reportFlags("report", "ledger", "anthropic-ledger")
-	f.bools["settle"] = f.fs.Bool("settle", false, "")
+	f := reportFlags("report")
 	if err := f.parse(args, "run"); err != nil {
 		return err
 	}
 	if report.IsStandaloneSynthetic(f.s("run")) {
 		return reportSynthetic(f, stdout, stderr)
 	}
-	if f.b("settle") != (f.s("ledger") != "") {
-		return errors.New("report: --settle and --ledger go together (try --help)")
-	}
-	if f.s("anthropic-ledger") != "" && !f.b("settle") {
-		return errors.New("report: --anthropic-ledger only checks a settlement; it needs --settle (try --help)")
-	}
-	build := func() (report.Report, error) {
-		in, err := loadReport(ctx, f)
-		if err != nil {
-			return report.Report{}, err
-		}
-		return in.build()
-	}
-	if f.b("settle") {
-		if !f.b("quiet") {
-			fmt.Fprintln(stderr, "report: closing the allocations (idempotent)")
-		}
-		_, err := report.SettleFunded(f.s("run"), f.s("ledger"), f.s("anthropic-ledger"), time.Now(), func() ([]byte, error) {
-			r, err := build()
-			if err != nil {
-				return nil, err
-			}
-			return json.Marshal(r)
-		})
-		if err != nil {
-			return err
-		}
-	}
-	rep, err := build()
+	in, err := loadReport(ctx, f)
 	if err != nil {
 		return err
 	}
-	if f.b("settle") {
-		b, _ := json.Marshal(rep)
-		fmt.Fprintf(stderr, "report: settled, report_sha256 %s\n", ident.HashBytes(b))
+	rep, err := in.build()
+	if err != nil {
+		return err
 	}
 	return emit(stdout, rep)
 }

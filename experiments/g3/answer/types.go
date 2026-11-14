@@ -36,11 +36,10 @@ const RendererVersion = "g3-answer-input/1"
 // DefaultStageCapPico is the $3 answer-stage sub-cap. Seal never raises it.
 const DefaultStageCapPico = 3_000_000_000_000
 
-// DefaultBudgetScope and DefaultStage name the answer allocation.
+// DefaultBudgetScope and DefaultStage name the answer budget.
 const (
 	DefaultBudgetScope = "g3-cal-answer"
-	// EvalBudgetScope is the answer allocation of the eval run (a second allocation under the cal
-	// scope in one ledger would be a different binding of the same scope and stage).
+	// EvalBudgetScope is the independent answer budget of the eval run.
 	EvalBudgetScope = "g3-eval-answer"
 	DefaultStage    = "answer"
 )
@@ -106,7 +105,7 @@ type AnswerPlan struct {
 	Tasks                                                                                                 []PlanTask
 }
 
-// BudgetPin is the sealed allocation identity of the plan.
+// BudgetPin is the sealed local budget identity of the plan.
 type BudgetPin struct {
 	Scope, Stage string
 	StageCapPico int64
@@ -140,14 +139,12 @@ type CellInput struct {
 	StoreID ident.SHA256
 }
 
-// BudgetInput is the allocation requested for the answer stage.
+// BudgetInput is the local budget of the answer stage.
 type BudgetInput struct {
 	Scope, Stage string
 	StageCapPico int64
 	CallsCap     int
 	Billing      rundb.Billing
-	LedgerPath   string // aggregate g3-budget ledger; "" writes no allocation line
-	TotalCapPico int64  // G3 total (default $40)
 }
 
 // PlanInput is everything Seal needs. Queries are safe questions; gold never enters.
@@ -180,7 +177,6 @@ type RunOptions struct {
 	Reserve      []byte
 	CodeSHA      ident.SHA256
 	Suite        question.SuitePin // must equal the sealed plan's pin
-	LedgerPath   string            // aggregate ledger holding this run's allocation (metered billing)
 	Owner        string
 	Concurrency  int // 0 = plan value; never above the plan's
 	Now          func() time.Time
@@ -200,6 +196,6 @@ type Faults struct {
 type RunReport struct {
 	Total, Accepted, Failed, ProtocolError, Unknown, Unrun, RetrievalFailed, BudgetBlocked int
 	Calls                                                                                  int
+	Billing                                                                                rundb.Billing
 	Exposure                                                                               rundb.Exposure
-	AllocationState                                                                        string
 }

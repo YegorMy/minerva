@@ -24,14 +24,14 @@ func TestJudgeRecoveryUsesSavedFinalsAndFeedsTheAgentFollowup(t *testing.T) {
 		t.Fatal("bad parent fixture")
 	}
 	before := map[string][]byte{}
-	for _, f := range []string{base.Config.LMELedger, filepath.Join(base.Config.RunDir, "PLAN.sha256"), filepath.Join(base.Config.RunDir, "REPORT.json"), filepath.Join(base.Config.RunDir, "run.db")} {
+	for _, f := range []string{filepath.Join(base.Config.RunDir, "PLAN.sha256"), filepath.Join(base.Config.RunDir, "REPORT.json"), filepath.Join(base.Config.RunDir, "run.db")} {
 		before[f], err = os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	cfg := filepath.Join(filepath.Dir(path), "judge-only.json")
-	writeTest(t, cfg, Config{ParentConfig: path, RunDir: "judge-only", JudgeOnly: true, JudgeMaxUSD: "10"})
+	writeTest(t, cfg, Config{FinancialProtocol: rundb.FinancialProtocol, ParentConfig: path, RunDir: "judge-only", JudgeOnly: true, JudgeMaxUSD: "10"})
 	p, err := Load(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -72,16 +72,15 @@ func TestJudgeRecoveryUsesSavedFinalsAndFeedsTheAgentFollowup(t *testing.T) {
 			t.Fatalf("parent/LME ledger changed: %s %v", filepath.Base(f), e)
 		}
 	}
-	committed, err := rundb.CommittedPico(p.Config.AnthropicLedger)
-	if err != nil || committed != r.JudgeMoney.Total() {
-		t.Fatalf("judge charged twice: %d %v", committed, err)
+	if scopeMoney(t, p, "judge") != r.JudgeMoney {
+		t.Fatal("judge charged twice")
 	}
-	ledger, _ := os.ReadFile(p.Config.AnthropicLedger)
+	ledger := moneyJournal(t, p)
 	if err = os.Remove(filepath.Join(p.Config.RunDir, "REPORT.json")); err != nil {
 		t.Fatal(err)
 	}
 	replayed, err := p.Run(context.Background(), Adapters{Judge: judge}, nil)
-	after, _ := os.ReadFile(p.Config.AnthropicLedger)
+	after := moneyJournal(t, p)
 	if err != nil || judge.calls != 8 || !reflect.DeepEqual(r, replayed) || !reflect.DeepEqual(ledger, after) {
 		t.Fatalf("replay paid: %v", err)
 	}
@@ -120,10 +119,10 @@ func TestJudgeRecoveryUsesSavedFinalsAndFeedsTheAgentFollowup(t *testing.T) {
 	if len(four.Cells) != 4 || four.ParentPlanID != r.PlanID || luna.p2 != 2 || luna.answers != 4 || judge.calls != 12 || !reflect.DeepEqual(four.Cells[static.Raw], r.Cells[static.Raw]) || !reflect.DeepEqual(four.Cells[static.Hybrid], r.Cells[static.Hybrid]) {
 		t.Fatal("agent phase lost repaired scores or repeated old work")
 	}
-	committed, err = rundb.CommittedPico(p.Config.AnthropicLedger)
-	if err != nil || committed != four.JudgeMoney.Total() {
+	if scopeMoney(t, agents, "judge").Total()+r.JudgeMoney.Total() != four.JudgeMoney.Total() {
 		t.Fatal("agent phase rebooked inherited judge money")
 	}
+
 }
 
 func TestJudgeRecoveryRetainsNonFinalAnswersInTheDenominator(t *testing.T) {
@@ -134,7 +133,7 @@ func TestJudgeRecoveryRetainsNonFinalAnswersInTheDenominator(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := filepath.Join(filepath.Dir(path), "judge-only.json")
-	writeTest(t, cfg, Config{ParentConfig: path, RunDir: "judge-only", JudgeOnly: true, JudgeMaxUSD: "10"})
+	writeTest(t, cfg, Config{FinancialProtocol: rundb.FinancialProtocol, ParentConfig: path, RunDir: "judge-only", JudgeOnly: true, JudgeMaxUSD: "10"})
 	p, err := Load(cfg)
 	if err != nil {
 		t.Fatal(err)

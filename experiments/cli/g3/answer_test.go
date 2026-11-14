@@ -21,7 +21,7 @@ func TestG14AnswerCommandsAreDocumentedAndReadOnly(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "never-created")
 	want := map[string][]string{
-		"answer": {"answer plan", "answer seal", "answer run", "answer resume", "answer status", "--profile", "--reserve", "--ledger", "--cap-usd", "PLAN.json", "0444", "never overwritten", "run.db", "Example", "Output", "--allow-hosted", "writes nothing"},
+		"answer": {"answer plan", "answer seal", "answer run", "answer resume", "answer status", "--profile", "--reserve", "local", "--cap-usd", "PLAN.json", "0444", "never overwritten", "run.db", "Example", "Output", "--allow-hosted", "writes nothing"},
 		"judge":  {"judge export-blind", "--key-file", "--judge-profile", "--out", "Example", "Output", "blind", "Privacy"},
 		"o2":     {"o2 export", "--n", "--store", "--key-file", "Example", "Output", "support", "--policy", "--per-cell", "--core-per-cell", "--cells", "cell-quota", "structural"},
 		"scope":  {"scope check", "--split-manifest", "--freeze-sha", "Example", "Output", "Privacy", "writes nothing", "arbiter_accepts", "only when > 0", "sealed arbiter (A) accept", "already accepted verdict"},
@@ -29,7 +29,7 @@ func TestG14AnswerCommandsAreDocumentedAndReadOnly(t *testing.T) {
 	for name, words := range want {
 		for _, flag := range []string{"-h", "--help"} {
 			for _, extra := range [][]string{nil, {"plan"}, {"export-blind"}, {"export"}} {
-				args := append(append([]string{name}, extra...), flag, "--out", missing, "--run", missing, "--ledger", missing, "--key-file", missing)
+				args := append(append([]string{name}, extra...), flag, "--out", missing, "--run", missing, "--key-file", missing)
 				out, stderr, err := exec(args...)
 				if err != nil || out == "" || stderr != "" {
 					t.Fatalf("%v: err=%v out=%d stderr=%q", args, err, len(out), stderr)
@@ -122,7 +122,7 @@ func TestG14FakeEndToEndAnswerAndBlindExport(t *testing.T) {
 	runDir := filepath.Join(dir, "run")
 	idList := indexAndRetrieveAll(t, dir, common, extFile, rawSrc, runDir)
 
-	profFile, resFile, ledger := filepath.Join(dir, "luna-high.json"), filepath.Join(dir, "answer-reserve.json"), filepath.Join(dir, "ledger.jsonl")
+	profFile, resFile := filepath.Join(dir, "luna-high.json"), filepath.Join(dir, "answer-reserve.json")
 	writeFile(t, profFile, answerSettings())
 	sb, _ := os.ReadFile(profFile)
 	prof, err := profileFromSettings(sb)
@@ -149,8 +149,8 @@ func TestG14FakeEndToEndAnswerAndBlindExport(t *testing.T) {
 		t.Fatalf("answer plan wrote files:\n%s\n---\n%s", before, after)
 	}
 
-	// seal: atomic, sealed, one allocation line
-	sealArgs := append(append([]string{"answer", "seal"}, planArgs...), "--ledger", ledger)
+	// seal: atomic, sealed plan and local budget
+	sealArgs := append([]string{"answer", "seal"}, planArgs...)
 	out, _, err = exec(sealArgs...)
 	if err != nil {
 		t.Fatalf("seal: %v", err)
@@ -171,16 +171,13 @@ func TestG14FakeEndToEndAnswerAndBlindExport(t *testing.T) {
 	if after, _ := os.ReadFile(filepath.Join(runDir, "PLAN.json")); !bytes.Equal(planBytes, after) {
 		t.Fatal("PLAN.json changed")
 	}
-	if lb, _ := os.ReadFile(ledger); strings.Count(string(lb), "\n") != 1 || !strings.Contains(string(lb), `"kind":"allocation"`) {
-		t.Fatalf("aggregate ledger: %q", lb)
-	}
 
 	// run with the fake generator
 	rec := &recording{p: prof}
 	old := newAnswerBackend
 	newAnswerBackend = func([]byte, bool) (runner.Backend, error) { return rec, nil }
 	defer func() { newAnswerBackend = old }()
-	runArgs := append(append([]string{}, suiteArgs...), "--run", runDir, "--profile", profFile, "--reserve", resFile, "--ledger", ledger)
+	runArgs := append(append([]string{}, suiteArgs...), "--run", runDir, "--profile", profFile, "--reserve", resFile)
 	out, stderr, err := exec(append([]string{"answer", "run"}, runArgs...)...)
 	if err != nil {
 		t.Fatalf("run: %v\n%s", err, stderr)
@@ -336,4 +333,28 @@ func indexAndRetrieveAll(t *testing.T, dir string, common func(cmd, storeDir, ce
 		ids = append(ids, idf)
 	}
 	return strings.Join(ids, ",")
+}
+
+func TestRetiredFinancialFlagsRefuseBeforeIO(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "absent")
+	for _, cmd := range [][]string{{"answer", "plan"}, {"answer", "seal"}, {"answer", "run"}, {"answer", "resume"}, {"judge", "run"}, {"judge", "resume"}, {"judge", "synthetic"}, {"report"}} {
+		flags := []string{"--ledger"}
+		switch cmd[0] {
+		case "answer":
+			flags = append(flags, "--total-cap-usd")
+		case "judge":
+			flags = append(flags, "--funding", "--anthropic-ledger")
+		case "report":
+			flags = append(flags, "--settle", "--anthropic-ledger")
+		}
+		for _, flag := range flags {
+			out, _, e := exec(append(append([]string{}, cmd...), flag, missing)...)
+			if e == nil || out != "" || !strings.Contains(e.Error(), "flag provided but not defined") {
+				t.Fatalf("%v %s: %s %v", cmd, flag, out, e)
+			}
+		}
+	}
+	if _, e := os.Stat(missing); !os.IsNotExist(e) {
+		t.Fatal("retired flag wrote files")
+	}
 }

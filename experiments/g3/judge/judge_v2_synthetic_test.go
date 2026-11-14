@@ -3,7 +3,7 @@ package judge_test
 import (
 	"context"
 	"fmt"
-	"os"
+
 	"sort"
 	"strings"
 	"testing"
@@ -50,18 +50,18 @@ func failAll(cases []judge.SyntheticCase, n int) map[string]int {
 }
 
 type synthEnv struct {
-	t     *testing.T
-	dir   string
-	f     rundb.Funding
+	t   *testing.T
+	dir string
+
 	table []byte
 }
 
 func newSynthEnv(t *testing.T) *synthEnv {
-	return &synthEnv{t: t, dir: t.TempDir(), f: anthropicFunding(t), table: priceTable(t, haikuProfile())}
+	return &synthEnv{t: t, dir: t.TempDir(), table: priceTable(t, haikuProfile())}
 }
 
 func (e *synthEnv) opts(settings string) judge.RunOptions {
-	return apiOpts(e.t, settings, e.f, 20*usd, e.table)
+	return apiOpts(e.t, settings, 20*usd, e.table)
 }
 
 // seedLegacy writes a v1-shaped scope (10 cases, no case binding) for the profile `settings`;
@@ -103,7 +103,7 @@ func (e *synthEnv) snapshot() string {
 		lines = append(lines, fmt.Sprintf("%s|%s|%s|%s|%s|%d", r.TaskID, r.Kind, r.QID, r.RequestSHA, r.State, len(atts)))
 	}
 	sort.Strings(lines)
-	led, _ := os.ReadFile(e.f.LedgerPath)
+	led := []byte(runLedger(e.t, e.dir))
 	return strings.Join(lines, "\n") + "\n--\n" + string(led)
 }
 
@@ -188,7 +188,6 @@ func TestJ2LegacyScopeStaysUsableForTheNewCaseSetAndKeepsItsRows(t *testing.T) {
 		t.Fatalf("%d legacy calls", e.calls())
 	}
 	legacyRows := e.rows("judge-synth")
-	led := mustRead(t, e.f.LedgerPath)
 	b := casesBackend(activeCases(t), nil)
 	res, err := e.run(haikuSettingsReformatted, b) // another judge version, same scope, parent, allocation
 	if err != nil {
@@ -196,9 +195,6 @@ func TestJ2LegacyScopeStaysUsableForTheNewCaseSetAndKeepsItsRows(t *testing.T) {
 	}
 	if res.Total != 16 || res.Passed != 16 || b.callCount() != 16 || e.calls() != 26 {
 		t.Fatalf("%+v calls=%d scope=%d", res, b.callCount(), e.calls())
-	}
-	if strings.Count(mustRead(t, e.f.LedgerPath), `"kind":"allocation"`) != strings.Count(led, `"kind":"allocation"`) {
-		t.Error("the allocation was rewritten")
 	}
 	// the legacy rows are untouched and get no binding afterwards
 	after := map[string]rundb.TaskRow{}

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/judge"
 	"aluna/minerva/runner"
 )
@@ -20,7 +19,7 @@ func TestBackendKindPricingAndFundingMustAgree(t *testing.T) {
 	bare, bps := w.build(t)
 	priced, pps := pricedPlan(t, w, p, table)
 	api, cli := newAPIJudge(p), newFakeJudge()
-	apiO := apiOpts(t, haikuSettings, anthropicFunding(t), 10*usd, table)
+	apiO := apiOpts(t, haikuSettings, 10*usd, table)
 	cliO := opts(t)
 	cliO.ProfileBytes = []byte(haikuSettings)
 	cases := map[string]struct {
@@ -69,5 +68,4 @@ func TestOnlyATieredPinnedEntryIsAnAnthropicReserve(t *testing.T) {
 	if _, err := judge.BindPricing(fakeProfile(), []byte(good)); err == nil {
 		t.Error("a CLI profile was bound")
 	}
-	_ = rundb.FundingAnthropic
 }

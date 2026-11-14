@@ -1,7 +1,6 @@
 package report_test
 
 import (
-	"path/filepath"
 	"testing"
 
 	"aluna/minerva/experiments/evalkit/ident"
@@ -19,10 +18,10 @@ func TestMissingAnswerPlanDoesNotHideOtherScopes(t *testing.T) {
 	defer d.Close()
 	// Models the DB of a mixed run whose PLAN.json was lost. The scopes remain authoritative.
 	for _, sc := range []string{"g3-cal-answer", judge.BudgetScope, judge.SyntheticScope} {
-		s := rundb.RunSpec{Scope: sc, Kind: "judge", PlanSHA: ident.HashBytes([]byte(sc)), AllocationID: sc, CallsCap: 10, Billing: rundb.BillingSubscription, MaxAttempts: 3}
+		s := rundb.RunSpec{Scope: sc, Kind: "judge", PlanSHA: ident.HashBytes([]byte(sc)), CallsCap: 10, Billing: rundb.BillingSubscription, MaxAttempts: 3}
 		if sc == judge.SyntheticScope {
 			s.Billing, s.StageCapPico = rundb.BillingMetered, 5_000_000_000_000
-			s.Funding = rundb.Funding{Source: rundb.FundingAnthropic, LedgerPath: filepath.Join(dir, "anthropic.jsonl")}
+
 		}
 		if sc == "g3-cal-answer" {
 			s.Kind = "answer"

@@ -31,32 +31,14 @@ func scopeAccount(d *rundb.DB, scope string) (ScopeAccount, error) {
 	if err != nil {
 		return ScopeAccount{}, err
 	}
-	sa := ScopeAccount{Scope: scope, AllocationState: run.AllocationState, Calls: calls, CallsCap: run.CallsCap,
-		SettledPico: ex.SettledPico, UnknownReservePico: ex.UnknownReservePico, OpenReservePico: ex.OpenReservePico, billing: run.Billing}
-	if rf, err := run.Funding.Resolve(); err == nil {
-		sa.funding = rf
-		if rf.IsAnthropic() {
-			sa.FundingSource = rf.Source
-		}
+	sa := ScopeAccount{Scope: scope, Calls: calls, CallsCap: run.CallsCap, Billing: run.Billing}
+	if run.Billing == rundb.BillingMetered {
+		cap := run.StageCapPico
+		sa.StageCapPico = &cap
+		sa.SettledPico, sa.UnknownReservePico, sa.OpenReservePico = &ex.SettledPico, &ex.UnknownReservePico, &ex.OpenReservePico
 	}
-	return sa, nil
-}
 
-// attributionOf attributes the metered scopes by funding source; nil when nothing is funded from
-// the Anthropic ledger (a legacy report stays byte for byte what it was).
-func attributionOf(scopes []ScopeAccount) (*rundb.Attribution, error) {
-	var stages []rundb.StageExposure
-	any := false
-	for _, s := range scopes {
-		any = any || s.funding.IsAnthropic()
-		stages = append(stages, rundb.StageExposure{Scope: s.Scope, Billing: s.billing, Funding: s.funding,
-			Exposure: rundb.Exposure{SettledPico: s.SettledPico, UnknownReservePico: s.UnknownReservePico, OpenReservePico: s.OpenReservePico}})
-	}
-	if !any {
-		return nil, nil
-	}
-	at, err := rundb.Attribute(stages)
-	return &at, err
+	return sa, nil
 }
 
 // LoadSnapshot reads the sealed answer plan and the run.db read-only: every planned task with

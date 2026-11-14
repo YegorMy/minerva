@@ -79,7 +79,7 @@ func SeedSyntheticForTest(ctx context.Context, runDir string, b runner.Backend, 
 	if err := os.MkdirAll(runDir, 0o700); err != nil {
 		return err
 	}
-	root, err := canonRoot(runDir)
+	_, err = canonRoot(runDir)
 	if err != nil {
 		return err
 	}
@@ -88,16 +88,8 @@ func SeedSyntheticForTest(ctx context.Context, runDir string, b runner.Backend, 
 		return err
 	}
 	defer d.Close()
-	row, err := d.EnsureRun(st.spec(plan))
+	_, err = d.EnsureRun(st.spec(plan))
 	if err != nil {
-		return err
-	}
-	a := st.allocation(plan.AnswerPlanID, root, row.InstanceID)
-	a.Funding = st.ledger(o)
-	if err := d.BindAllocation(a); err != nil {
-		return err
-	}
-	if _, err := rundb.SealAllocation(a, o.now()); err != nil {
 		return err
 	}
 	var specs []rundb.TaskSpec

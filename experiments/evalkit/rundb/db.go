@@ -29,8 +29,8 @@ const (
 
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS run(
-  id TEXT PRIMARY KEY, kind TEXT NOT NULL, plan_sha TEXT NOT NULL, allocation_id TEXT NOT NULL,
-  allocation_state TEXT NOT NULL DEFAULT 'open', identity_json TEXT NOT NULL, instance_id TEXT NOT NULL,
+  id TEXT PRIMARY KEY, kind TEXT NOT NULL, plan_sha TEXT NOT NULL,
+  identity_json TEXT NOT NULL, instance_id TEXT NOT NULL,
   lease_owner TEXT, lease_expires_at TEXT);
 CREATE TABLE IF NOT EXISTS task(
   task_id TEXT PRIMARY KEY, kind TEXT NOT NULL, budget_scope TEXT NOT NULL REFERENCES run(id), cell TEXT, qid_opaque TEXT NOT NULL,
@@ -43,9 +43,6 @@ CREATE TABLE IF NOT EXISTS attempt(
 CREATE TABLE IF NOT EXISTS ledger(
   seq INTEGER PRIMARY KEY AUTOINCREMENT, stage TEXT NOT NULL, attempt_id TEXT NOT NULL, kind TEXT NOT NULL,
   billing TEXT NOT NULL, delta_pico INTEGER, input_tokens INTEGER, output_tokens INTEGER, at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS alloc_binding(
-  scope TEXT PRIMARY KEY REFERENCES run(id), allocation_id TEXT NOT NULL, stage TEXT NOT NULL, cap_pico INTEGER NOT NULL,
-  calls_cap INTEGER NOT NULL, parent TEXT NOT NULL, run_db_id TEXT NOT NULL, root TEXT NOT NULL, instance TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS attempt_task ON attempt(task_id);
 CREATE INDEX IF NOT EXISTS ledger_attempt ON ledger(attempt_id);
 `
@@ -63,17 +60,37 @@ func dsn(path string, ro bool) string {
 	if ro {
 		return "file:" + path + "?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)"
 	}
-	return "file:" + path + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=busy_timeout(10000)&_txlock=immediate"
+	return "file:" + path + "?_pragma=foreign_keys(1)&_pragma=synchronous(FULL)&_pragma=busy_timeout(10000)&_txlock=immediate"
 }
 
-// Open opens (creating when absent, mode 0600) the run.db of runDir.
+// Open creates a local-budget run.db or opens the same financial protocol.
+// Legacy runs stay on their pinned binary; no automatic migration is performed.
 func Open(runDir string) (*DB, error) {
 	if err := os.MkdirAll(runDir, 0o700); err != nil {
 		return nil, ident.Fail(ident.CodeUnreadable, "run directory")
 	}
 	path := filepath.Join(runDir, dbFile)
-	if st, err := os.Lstat(path); err == nil && !st.Mode().IsRegular() {
-		return nil, ident.Fail(ident.CodePathEscape, dbFile)
+	fresh := true
+	if st, err := os.Lstat(path); err == nil {
+		if !st.Mode().IsRegular() {
+			return nil, ident.Fail(ident.CodePathEscape, dbFile)
+		}
+		fresh = st.Size() == 0
+		if !fresh {
+			if err := checkProtocol(path); err != nil {
+				return nil, err
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, ident.Fail(ident.CodeUnreadable, dbFile)
+	}
+	if fresh {
+		// An empty bootstrap may be retried, but never overwrite journaled state.
+		for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+			if _, err := os.Lstat(path + suffix); !os.IsNotExist(err) {
+				return nil, errFinancialProtocol
+			}
+		}
 	}
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
@@ -85,18 +102,36 @@ func Open(runDir string) (*DB, error) {
 		return nil, ident.Fail(ident.CodeUnreadable, dbFile)
 	}
 	sdb.SetMaxOpenConns(1)
-	if _, err := sdb.Exec(schemaSQL); err != nil {
+	d := &DB{db: sdb, dir: runDir}
+	if fresh {
+		// Commit the version and schema to the main file before enabling WAL.
+		// Immutable preflight must also recognize a new DB while another handle is live.
+		err = d.tx(func(tx *sql.Tx) error {
+			if _, e := tx.Exec(schemaSQL); e != nil {
+				return e
+			}
+			_, e := tx.Exec(fmt.Sprintf("PRAGMA application_id=%d; PRAGMA user_version=%d", applicationID, schemaVersion))
+			return e
+		})
+	}
+	if err == nil {
+		_, err = sdb.Exec("PRAGMA journal_mode=WAL")
+	}
+	if err != nil {
 		sdb.Close()
 		return nil, ident.Fail(ident.CodeUnreadable, dbFile)
 	}
-	return &DB{db: sdb, dir: runDir}, nil
+	return d, nil
 }
 
-// OpenReadOnly opens an existing run.db for reading only.
+// OpenReadOnly reads an existing run.db of the current financial protocol.
 func OpenReadOnly(runDir string) (*DB, error) {
 	path := filepath.Join(runDir, dbFile)
 	if st, err := os.Lstat(path); err != nil || !st.Mode().IsRegular() {
 		return nil, ident.Fail(ident.CodeUnreadable, dbFile)
+	}
+	if err := checkProtocol(path); err != nil {
+		return nil, err
 	}
 	sdb, err := sql.Open("sqlite", dsn(path, true))
 	if err != nil {
@@ -146,42 +181,26 @@ func parseTime(s string) time.Time {
 // ---- runs ----
 
 type specDoc struct {
-	Scope        string
-	Kind         string
-	PlanSHA      ident.SHA256
-	AllocationID string
-	StageCapPico int64
-	CallsCap     int
-	Billing      Billing
-	MaxAttempts  int
-	Retry        []string
-	Extra        string
-	// Funding is stored only for the Anthropic ledger, so that the identity of every legacy
-	// scope stays byte for byte what it was.
-	Funding *ResolvedFunding `json:",omitempty"`
+	FinancialProtocol string
+	Scope             string
+	Kind              string
+	PlanSHA           ident.SHA256
+	StageCapPico      int64
+	CallsCap          int
+	Billing           Billing
+	MaxAttempts       int
+	Retry             []string
+	Extra             string
 }
 
-func docOf(s RunSpec) (specDoc, error) {
-	r := append([]string{}, s.Retry...)
-	d := specDoc{Scope: s.Scope, Kind: s.Kind, PlanSHA: s.PlanSHA, AllocationID: s.AllocationID, StageCapPico: s.StageCapPico, CallsCap: s.CallsCap,
-		Billing: s.Billing, MaxAttempts: s.MaxAttempts, Retry: r, Extra: s.Extra}
-	rf, err := s.Funding.Resolve()
-	if err != nil {
-		return d, ident.Fail(ident.CodeUsage, "run funding")
-	}
-	if rf.IsLedgerBound() {
-		d.Funding = &rf
-	}
-	return d, nil
+func docOf(s RunSpec) specDoc {
+	return specDoc{FinancialProtocol: FinancialProtocol, Scope: s.Scope, Kind: s.Kind, PlanSHA: s.PlanSHA, StageCapPico: s.StageCapPico, CallsCap: s.CallsCap,
+		Billing: s.Billing, MaxAttempts: s.MaxAttempts, Retry: append([]string{}, s.Retry...), Extra: s.Extra}
 }
 
 func specOf(d specDoc) RunSpec {
-	s := RunSpec{Scope: d.Scope, Kind: d.Kind, PlanSHA: d.PlanSHA, AllocationID: d.AllocationID, StageCapPico: d.StageCapPico, CallsCap: d.CallsCap,
+	return RunSpec{Scope: d.Scope, Kind: d.Kind, PlanSHA: d.PlanSHA, StageCapPico: d.StageCapPico, CallsCap: d.CallsCap,
 		Billing: d.Billing, MaxAttempts: d.MaxAttempts, Retry: d.Retry, Extra: d.Extra}
-	if d.Funding != nil {
-		s.Funding = Funding(*d.Funding)
-	}
-	return s
 }
 
 func randHex() string {
@@ -202,11 +221,7 @@ func (d *DB) ensureRun(s RunSpec, standalone bool) (RunRow, error) {
 	if s.Scope == "" || s.MaxAttempts < 1 || s.CallsCap < 1 || s.StageCapPico < 0 || (s.Billing != BillingMetered && s.Billing != BillingSubscription && s.Billing != BillingLocal) {
 		return RunRow{}, ident.Fail(ident.CodeUsage, "run spec")
 	}
-	doc, err := docOf(s)
-	if err != nil {
-		return RunRow{}, err
-	}
-	b, err := json.Marshal(doc)
+	b, err := json.Marshal(docOf(s))
 	if err != nil {
 		return RunRow{}, err
 	}
@@ -236,8 +251,8 @@ func (d *DB) ensureRun(s RunSpec, standalone bool) (RunRow, error) {
 		var have string
 		switch e := tx.QueryRow(`SELECT identity_json FROM run WHERE id=?`, s.Scope).Scan(&have); {
 		case e == sql.ErrNoRows:
-			_, e = tx.Exec(`INSERT INTO run(id,kind,plan_sha,allocation_id,identity_json,instance_id) VALUES(?,?,?,?,?,?)`,
-				s.Scope, s.Kind, string(s.PlanSHA), s.AllocationID, string(b), randHex())
+			_, e = tx.Exec(`INSERT INTO run(id,kind,plan_sha,identity_json,instance_id) VALUES(?,?,?,?,?)`,
+				s.Scope, s.Kind, string(s.PlanSHA), string(b), randHex())
 			return e
 		case e != nil:
 			return e
@@ -257,13 +272,16 @@ func (d *DB) Run(scope string) (RunRow, error) {
 	var r RunRow
 	var idj string
 	var owner sql.NullString
-	err := d.db.QueryRow(`SELECT identity_json, allocation_state, instance_id, lease_owner FROM run WHERE id=?`, scope).Scan(&idj, &r.AllocationState, &r.InstanceID, &owner)
+	err := d.db.QueryRow(`SELECT identity_json, instance_id, lease_owner FROM run WHERE id=?`, scope).Scan(&idj, &r.InstanceID, &owner)
 	if err != nil {
 		return r, ident.Fail(ident.CodeUnreadable, "run "+scope)
 	}
 	var sd specDoc
 	if json.Unmarshal([]byte(idj), &sd) != nil {
 		return r, ident.Fail(ident.CodeStrictJSON, "run identity")
+	}
+	if sd.FinancialProtocol != FinancialProtocol {
+		return r, errFinancialProtocol
 	}
 	r.RunSpec, r.LeaseOwner = specOf(sd), owner.String
 	return r, nil
@@ -365,124 +383,8 @@ func (d *DB) Calls(scope string) (int, error) {
 	return n, err
 }
 
-// allocBinding is what an Anthropic-funded scope recorded about its own allocation when it was
-// sealed; the per-admission ledger guard compares the current ledger line with it.
-type allocBinding struct {
-	id, scope, stage, parent, dbID, root, instance string
-	capPico                                        int64
-	callsCap                                       int
-}
-
-// BindAllocation records the allocation of an Anthropic-funded scope (idempotent; any different
-// binding for the scope is identity_drift). It is a no-op for legacy G3 funding. Call it before
-// SealAllocation: admission refuses a scope that has no recorded binding.
-func (d *DB) BindAllocation(a Allocation) error {
-	rf, err := a.Funding.Resolve()
-	if err != nil || a.ID() == "" {
-		return ident.Fail(ident.CodeUsage, "allocation funding")
-	}
-	if !rf.IsLedgerBound() {
-		return nil
-	}
-	want := allocBinding{id: a.ID(), scope: a.Scope, stage: a.Stage, parent: string(a.Binding.ParentPlanID), dbID: a.Binding.RunDBID, root: a.Binding.CanonicalRoot,
-		instance: a.Binding.InstanceID, capPico: a.CapPico, callsCap: a.CallsCap}
-	root, rerr := filepath.Abs(d.dir)
-	if rerr == nil {
-		root, rerr = filepath.EvalSymlinks(root)
-	}
-	if rerr != nil {
-		return ident.Fail(ident.CodeUnreadable, "run directory")
-	}
-	return d.tx(func(tx *sql.Tx) error {
-		// the binding must describe the run it funds: allocation id, money and calls terms,
-		// parent plan, resolved funding, instance and this run directory, all taken from the run
-		// itself; an incompatible bind returns here and leaves no row
-		var idj, instance string
-		if err := tx.QueryRow(`SELECT identity_json, instance_id FROM run WHERE id=?`, a.Scope).Scan(&idj, &instance); err != nil {
-			return ident.Fail(ident.CodeUsage, "allocation scope")
-		}
-		var sd specDoc
-		if json.Unmarshal([]byte(idj), &sd) != nil {
-			return ident.Fail(ident.CodeStrictJSON, "run identity")
-		}
-		if sd.Funding == nil || *sd.Funding != rf || sd.AllocationID != want.id || sd.StageCapPico != a.CapPico || sd.CallsCap != a.CallsCap ||
-			sd.PlanSHA != a.Binding.ParentPlanID || instance != a.Binding.InstanceID || root != a.Binding.CanonicalRoot {
-			return ident.Fail(ident.CodeIdentityDrift, "allocation does not match the run it funds: "+a.Scope)
-		}
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO alloc_binding(scope,allocation_id,stage,cap_pico,calls_cap,parent,run_db_id,root,instance) VALUES(?,?,?,?,?,?,?,?,?)`,
-			want.scope, want.id, want.stage, want.capPico, want.callsCap, want.parent, want.dbID, want.root, want.instance); err != nil {
-			return ident.Fail(ident.CodeUsage, "allocation scope")
-		}
-		got, err := loadBinding(tx, want.scope)
-		if err != nil || got == nil || *got != want {
-			return ident.Fail(ident.CodeIdentityDrift, "allocation binding "+want.scope)
-		}
-		return nil
-	})
-}
-
-func loadBinding(q interface {
-	QueryRow(string, ...any) *sql.Row
-}, scope string) (*allocBinding, error) {
-	var b allocBinding
-	err := q.QueryRow(`SELECT allocation_id,scope,stage,cap_pico,calls_cap,parent,run_db_id,root,instance FROM alloc_binding WHERE scope=?`, scope).
-		Scan(&b.id, &b.scope, &b.stage, &b.capPico, &b.callsCap, &b.parent, &b.dbID, &b.root, &b.instance)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &b, nil
-}
-
-// funding reads the Anthropic funding recorded in the scope of a task (nil for legacy scopes).
-func (d *DB) funding(taskID string) (*ResolvedFunding, string) {
-	var idj, scope string
-	if d.db.QueryRow(`SELECT r.identity_json, r.id FROM task t JOIN run r ON r.id=t.budget_scope WHERE t.task_id=?`, taskID).Scan(&idj, &scope) != nil {
-		return nil, ""
-	}
-	var sd specDoc
-	if json.Unmarshal([]byte(idj), &sd) != nil {
-		return nil, ""
-	}
-	return sd.Funding, scope
-}
-
-// Admit grants one dispatch in a single immediate transaction. For an Anthropic-funded scope the
-// whole admission also runs under the ledger lock and first checks the $100 ceiling against
-// everything in that ledger, whoever wrote it.
+// Admit grants one dispatch and reserves its cost in the same transaction.
 func (d *DB) Admit(in AdmitIn) (Admission, error) {
-	f, fscope := d.funding(in.TaskID)
-	if f == nil {
-		return d.admit(in, nil)
-	}
-	binding, berr := loadBinding(d.db, fscope) // read before the transaction: one connection per handle
-	if berr != nil {
-		return Admission{}, berr
-	}
-	var adm Admission
-	root, rerr := filepath.Abs(d.dir)
-	if rerr == nil {
-		root, rerr = filepath.EvalSymlinks(root)
-	}
-	if rerr != nil {
-		return Admission{}, ident.Fail(ident.CodeUnreadable, "run directory")
-	}
-	err := withLedgerLock(f.LedgerPath, func() error {
-		var e error
-		adm, e = d.admit(in, func(string) error { return ledgerGuard(*f, binding, root) })
-		return e
-	})
-	if err != nil {
-		return Admission{}, err
-	}
-	return adm, nil
-}
-
-// admit is Admit; pre, when set, runs inside the transaction after the allocation check and
-// refuses with a budget error (the task becomes budget_blocked) or fails closed with its own.
-func (d *DB) admit(in AdmitIn, pre func(scope string) error) (Admission, error) {
 	var adm Admission
 	var blocked error
 	err := d.tx(func(tx *sql.Tx) error {
@@ -491,8 +393,8 @@ func (d *DB) admit(in AdmitIn, pre func(scope string) error) (Admission, error) 
 		if err := tx.QueryRow(`SELECT budget_scope,state,claim_seq FROM task WHERE task_id=?`, in.TaskID).Scan(&scope, &st, &claim); err != nil {
 			return ident.Fail(ident.CodeUsage, "task "+in.TaskID)
 		}
-		var idj, alloc string
-		if err := tx.QueryRow(`SELECT identity_json, allocation_state FROM run WHERE id=?`, scope).Scan(&idj, &alloc); err != nil {
+		var idj string
+		if err := tx.QueryRow(`SELECT identity_json FROM run WHERE id=?`, scope).Scan(&idj); err != nil {
 			return ident.Fail(ident.CodeUsage, "run "+scope)
 		}
 		var sd specDoc
@@ -530,16 +432,6 @@ func (d *DB) admit(in AdmitIn, pre func(scope string) error) (Admission, error) 
 			}
 			blocked = ident.Fail(ident.CodeBudget, why)
 			return nil
-		}
-		if alloc != AllocOpen {
-			return block("allocation closed")
-		}
-		if pre != nil {
-			if perr := pre(scope); ident.CodeOf(perr) == ident.CodeBudget {
-				return block("ledger")
-			} else if perr != nil {
-				return perr
-			}
 		}
 		var calls int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM attempt a JOIN task t ON t.task_id=a.task_id WHERE t.budget_scope=? AND a.status!=?`, scope, StatusCancelled).Scan(&calls); err != nil {
@@ -699,41 +591,6 @@ func (d *DB) Reconcile(attemptID string, costPico int64, now time.Time) error {
 			return err
 		}
 	})
-}
-
-// Settle closes the allocation of a scope and reports what it releases; it is idempotent.
-func (d *DB) Settle(scope string, now time.Time) (SettleResult, error) {
-	var res SettleResult
-	err := d.tx(func(tx *sql.Tx) error {
-		var alloc, state, idj string
-		if err := tx.QueryRow(`SELECT allocation_id, allocation_state, identity_json FROM run WHERE id=?`, scope).Scan(&alloc, &state, &idj); err != nil {
-			return ident.Fail(ident.CodeUsage, "run "+scope)
-		}
-		var sd specDoc
-		_ = json.Unmarshal([]byte(idj), &sd)
-		if state == AllocOpen {
-			if _, err := tx.Exec(`UPDATE run SET allocation_state=? WHERE id=?`, AllocClosed, scope); err != nil {
-				return err
-			}
-			res.Newly = true
-		}
-		ex, err := money.RunExposure(context.Background(), tx, scope)
-		if err != nil {
-			return err
-		}
-		res.AllocationID, res.Exposure = alloc, ex
-		if sd.Funding != nil {
-			res.Funding = *sd.Funding
-		}
-		if sd.Billing == BillingMetered {
-			res.ReleasedPico = sd.StageCapPico - ex.Total()
-			if res.ReleasedPico < 0 {
-				res.ReleasedPico = 0
-			}
-		}
-		return nil
-	})
-	return res, err
 }
 
 // ---- lease ----

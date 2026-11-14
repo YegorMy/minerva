@@ -22,7 +22,8 @@ func TestEvalkitFrozenAnswerBytes(t *testing.T) {
 	if _, err := answer.Run(context.Background(), f.dir, backend, opts); err != nil {
 		t.Fatal(err)
 	}
-	ledgerBefore, err := os.ReadFile(f.in.Budget.LedgerPath)
+	dbPath := filepath.Join(f.dir, "run.db")
+	ledgerBefore, err := os.ReadFile(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,16 +60,36 @@ func TestEvalkitFrozenAnswerBytes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if name == "evalkit-read.json" {
+			// Historical payload, request, score and cost bytes stay pinned. Only the
+			// explicitly retired financial metadata is projected out of this comparison.
+			var historical, current map[string]any
+			if json.Unmarshal(want, &historical) != nil || json.Unmarshal(got, &current) != nil {
+				t.Fatal("invalid golden")
+			}
+			delete(historical["Status"].(map[string]any), "AllocationState")
+			delete(current["Status"].(map[string]any), "Billing")
+			oldScope := historical["Snapshot"].(map[string]any)["Scopes"].([]any)[0].(map[string]any)
+			newScope := current["Snapshot"].(map[string]any)["Scopes"].([]any)[0].(map[string]any)
+			delete(oldScope, "allocation_state")
+			if newScope["billing"] != "metered" || newScope["stage_cap_pico"] != float64(plan.Budget.StageCapPico) {
+				t.Fatal("missing local budget metadata")
+			}
+			delete(newScope, "billing")
+			delete(newScope, "stage_cap_pico")
+			got, _ = json.Marshal(current)
+			want, _ = json.Marshal(historical)
+		}
 		if !bytes.Equal(got, want) {
 			t.Errorf("frozen %s changed", name)
 		}
 	}
-	ledgerAfter, err := os.ReadFile(f.in.Budget.LedgerPath)
+	ledgerAfter, err := os.ReadFile(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(ledgerBefore, ledgerAfter) {
-		t.Fatal("read-only APIs changed the aggregate ledger")
+		t.Fatal("read-only APIs changed run.db")
 	}
 	if backend.callCount() != len(plan.Tasks) {
 		t.Fatal("read-only APIs called the backend")

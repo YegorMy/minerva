@@ -3,10 +3,11 @@ package judge_test
 import (
 	"context"
 	"os"
-	"strings"
+
 	"testing"
 
 	"aluna/minerva/experiments/evalkit/ident"
+	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/judge"
 	"aluna/minerva/runner"
 )
@@ -16,7 +17,7 @@ import (
 
 func synthOpts(t testing.TB, settings string, capPico int64, table []byte) judge.RunOptions {
 	t.Helper()
-	return apiOpts(t, settings, anthropicFunding(t), capPico, table)
+	return apiOpts(t, settings, capPico, table)
 }
 
 // synthBackend answers every case by its blind id; flip names cases answered wrongly.
@@ -62,13 +63,9 @@ func TestSyntheticMeteredBindsJudgeAndCases(t *testing.T) {
 	if b.callCount() != len(cases) {
 		t.Fatalf("%d calls for %d cases", b.callCount(), len(cases))
 	}
-	raw, _ := os.ReadFile(o.Funding.LedgerPath)
-	if strings.Count(string(raw), `"kind":"allocation"`) != 1 || !strings.Contains(string(raw), `"stage":"judge-synthetic"`) || !strings.Contains(string(raw), `"budget_scope":"g3-cal-judge-synth"`) {
-		t.Fatalf("ledger: %s", raw)
-	}
 	// the synthetic scope has its own small calls cap and is metered like the judge
 	st, err := judge.SyntheticStatus(dir)
-	if err != nil || st.CallsCap != judge.SyntheticCallsCap || st.Calls != len(cases) || st.Funding != "anthropic" || st.Exposure == nil || st.Exposure.SettledPico <= 0 || st.Exposure.UnknownReservePico != 0 {
+	if err != nil || st.CallsCap != judge.SyntheticCallsCap || st.Calls != len(cases) || st.Billing != rundb.BillingMetered || st.Exposure == nil || st.Exposure.SettledPico <= 0 || st.Exposure.UnknownReservePico != 0 {
 		t.Fatalf("synthetic scope %+v %v", st, err)
 	}
 	// restart: the same call replays, nothing is sent again, the same result comes back
@@ -121,11 +118,11 @@ func TestSyntheticMeteredAdmissionRefusalSendsNothingAndWritesNoResult(t *testin
 	}
 }
 
-func TestSyntheticMeteredValidatesFundingFirst(t *testing.T) {
+func TestSyntheticMeteredValidatesLocalBudgetFirst(t *testing.T) {
 	p := haikuProfile()
 	table := priceTable(t, p)
 	for name, mut := range map[string]func(o *judge.RunOptions){
-		"no funding":  func(o *judge.RunOptions) { o.Funding.Source = "" },
+
 		"no cap":      func(o *judge.RunOptions) { o.StageCapPico = 0 },
 		"no table":    func(o *judge.RunOptions) { o.PriceTable = nil },
 		"cli profile": func(o *judge.RunOptions) { o.ProfileBytes = []byte(`{"profile":"haiku"}`) },
@@ -142,11 +139,7 @@ func TestSyntheticMeteredValidatesFundingFirst(t *testing.T) {
 		if b.callCount() != 0 {
 			t.Errorf("%s: %d calls", name, b.callCount())
 		}
-		if name != "no funding" && name != "cli profile" {
-			if _, err := os.Stat(o.Funding.LedgerPath); err == nil {
-				t.Errorf("%s: wrote the ledger", name)
-			}
-		}
+
 	}
 }
 
@@ -216,20 +209,20 @@ func TestCalibrateRefusesAForeignOrUnboundSyntheticResult(t *testing.T) {
 func TestSyntheticMeteredThirdJudgeVersionIsRefused(t *testing.T) {
 	p := haikuProfile()
 	table := priceTable(t, p)
-	f := anthropicFunding(t)
+
 	dir := t.TempDir()
-	seedV1Synthetic(t, dir, apiOpts(t, haikuSettings, f, 20*usd, table))
-	if _, err := judge.RunSyntheticMetered(context.Background(), dir, synthBackend(t, nil), apiOpts(t, haikuSettingsReformatted, f, 20*usd, table)); err != nil {
+	seedV1Synthetic(t, dir, apiOpts(t, haikuSettings, 20*usd, table))
+	if _, err := judge.RunSyntheticMetered(context.Background(), dir, synthBackend(t, nil), apiOpts(t, haikuSettingsReformatted, 20*usd, table)); err != nil {
 		t.Fatal(err)
 	}
-	before, _ := os.ReadFile(f.LedgerPath)
+	before := runLedger(t, dir)
 	b := synthBackend(t, nil)
 	third := haikuSettings + " "
-	_, err := judge.RunSyntheticMetered(context.Background(), dir, b, apiOpts(t, third, f, 20*usd, table))
+	_, err := judge.RunSyntheticMetered(context.Background(), dir, b, apiOpts(t, third, 20*usd, table))
 	if ident.CodeOf(err) != ident.CodeUsage || b.callCount() != 0 {
 		t.Fatalf("third version: %v (%d calls)", err, b.callCount())
 	}
-	if after, _ := os.ReadFile(f.LedgerPath); string(after) != string(before) {
+	if after := runLedger(t, dir); after != before {
 		t.Fatal("a refused third version wrote the ledger")
 	}
 	st, _ := judge.SyntheticStatus(dir)
@@ -237,10 +230,10 @@ func TestSyntheticMeteredThirdJudgeVersionIsRefused(t *testing.T) {
 		t.Fatalf("calls %d", st.Calls)
 	}
 	// the known amendment still replays; the legacy version is bound to the v1 case set and is not rerun with the v2 one
-	if _, err := judge.RunSyntheticMetered(context.Background(), dir, synthBackend(t, nil), apiOpts(t, haikuSettingsReformatted, f, 20*usd, table)); err != nil {
+	if _, err := judge.RunSyntheticMetered(context.Background(), dir, synthBackend(t, nil), apiOpts(t, haikuSettingsReformatted, 20*usd, table)); err != nil {
 		t.Fatalf("known version: %v", err)
 	}
-	if _, err := judge.RunSyntheticMetered(context.Background(), dir, synthBackend(t, nil), apiOpts(t, haikuSettings, f, 20*usd, table)); ident.CodeOf(err) != ident.CodeIdentityDrift {
+	if _, err := judge.RunSyntheticMetered(context.Background(), dir, synthBackend(t, nil), apiOpts(t, haikuSettings, 20*usd, table)); ident.CodeOf(err) != ident.CodeIdentityDrift {
 		t.Fatalf("the legacy version with the v2 set: %v", err)
 	}
 }

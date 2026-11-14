@@ -201,7 +201,7 @@ func newEnv(t *testing.T, o opts) *env {
 	e.db = db
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.EnsureRun(rundb.RunSpec{Scope: e.scope, Kind: "answer", PlanSHA: ident.HashBytes([]byte("plan")),
-		AllocationID: "alloc-1", StageCapPico: o.stageCap, CallsCap: o.callsCap, Billing: rundb.BillingMetered,
+		StageCapPico: o.stageCap, CallsCap: o.callsCap, Billing: rundb.BillingMetered,
 		MaxAttempts: 1 + o.maxTech, Retry: []string{"transport"}, Extra: "profile-1"}); err != nil {
 		t.Fatal(err)
 	}

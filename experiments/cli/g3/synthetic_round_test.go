@@ -44,7 +44,7 @@ func newRoundCLI(t *testing.T) *roundCLI {
 }
 
 func (r *roundCLI) synth(run, out string, extra ...string) error {
-	args := append([]string{"judge", "synthetic", "--run", run, "--judge-profile", r.jp, "--price-table", r.pt, "--funding", "anthropic", "--anthropic-ledger", r.ledger,
+	args := append([]string{"judge", "synthetic", "--run", run, "--judge-profile", r.jp, "--price-table", r.pt,
 		"--max-usd", "5", "--allow-hosted", "--concurrency", "1", "--out", out}, extra...)
 	_, _, err := exec(args...)
 	return err
@@ -56,7 +56,7 @@ func (r *roundCLI) scopeState(run string) (scope, state string) {
 	var rep struct {
 		Scopes []struct {
 			Scope string `json:"scope"`
-			State string `json:"allocation_state"`
+			State string `json:"billing"`
 			Calls int    `json:"calls"`
 			Cap   int    `json:"calls_cap"`
 		} `json:"scopes"`
@@ -67,7 +67,7 @@ func (r *roundCLI) scopeState(run string) (scope, state string) {
 	return rep.Scopes[0].Scope, rep.Scopes[0].State
 }
 
-func TestJudgeSyntheticRoundTemporalV3EndToEndReportAndIndependentSettlement(t *testing.T) {
+func TestJudgeSyntheticRoundTemporalV3EndToEndIndependentBudgets(t *testing.T) {
 	r := newRoundCLI(t)
 	if err := r.synth(r.run1, filepath.Join(r.dir, "r1.json")); err != nil {
 		t.Fatal(err)
@@ -75,15 +75,11 @@ func TestJudgeSyntheticRoundTemporalV3EndToEndReportAndIndependentSettlement(t *
 	if err := r.synth(r.run2, filepath.Join(r.dir, "r2.json"), "--round", "temporal-v3"); err != nil {
 		t.Fatalf("round temporal-v3: %v", err)
 	}
-	if sc, st := r.scopeState(r.run1); sc != "g3-cal-judge-synth" || st != "open" {
+	if sc, st := r.scopeState(r.run1); sc != "g3-cal-judge-synth" || st != "metered" {
 		t.Fatalf("run-1: %s %s", sc, st)
 	}
-	if sc, st := r.scopeState(r.run2); sc != "g3-cal-judge-synth-r2" || st != "open" {
+	if sc, st := r.scopeState(r.run2); sc != "g3-cal-judge-synth-r2" || st != "metered" {
 		t.Fatalf("run-2: %s %s", sc, st)
-	}
-	led := readFile(t, r.ledger)
-	if strings.Count(led, `"kind":"allocation"`) != 2 {
-		t.Fatalf("ledger: %s", led)
 	}
 	// the result file keeps the JSON shape of the legacy round: no scope member
 	a, _ := os.ReadFile(filepath.Join(r.dir, "r1.json"))
@@ -95,25 +91,14 @@ func TestJudgeSyntheticRoundTemporalV3EndToEndReportAndIndependentSettlement(t *
 	if _, has := mb["scope"]; has {
 		t.Error("the result carries a scope member")
 	}
-	// settling run-1 does not touch run-2, and the other way round
-	if _, _, err := exec("report", "--run", r.run1, "--settle", "--anthropic-ledger", r.ledger); err != nil {
+	before1, before2 := cliJournal(t, r.run1), cliJournal(t, r.run2)
+	if _, _, err := exec("report", "--run", r.run1); err != nil {
 		t.Fatal(err)
 	}
-	if _, st := r.scopeState(r.run1); st != "closed" {
-		t.Fatal("run-1 not closed")
+	if cliJournal(t, r.run1) != before1 || cliJournal(t, r.run2) != before2 {
+		t.Fatal("report changed a round journal")
 	}
-	if _, st := r.scopeState(r.run2); st != "open" {
-		t.Fatal("settling run-1 closed run-2")
-	}
-	if _, _, err := exec("report", "--run", r.run2, "--settle", "--anthropic-ledger", r.ledger); err != nil {
-		t.Fatal(err)
-	}
-	if _, st := r.scopeState(r.run2); st != "closed" {
-		t.Fatal("run-2 not closed")
-	}
-	if strings.Count(readFile(t, r.ledger), `"kind":"settlement"`) != 2 {
-		t.Fatalf("ledger: %s", readFile(t, r.ledger))
-	}
+
 }
 
 func TestJudgeSyntheticRoundIsValidatedAndBoundToItsRunDir(t *testing.T) {
@@ -135,11 +120,11 @@ func TestJudgeSyntheticRoundIsValidatedAndBoundToItsRunDir(t *testing.T) {
 	if err := r.synth(r.run1, filepath.Join(r.dir, "r1.json")); err != nil {
 		t.Fatal(err)
 	}
-	posts, ledger := r.api.posts.Load(), readFile(t, r.ledger)
+	posts, ledger := r.api.posts.Load(), cliJournal(t, r.run1)
 	if err := r.synth(r.run1, filepath.Join(r.dir, "wrong.json"), "--round", "temporal-v3"); err == nil {
 		t.Fatal("the legacy run dir accepted round temporal-v3")
 	}
-	if r.api.posts.Load() != posts || readFile(t, r.ledger) != ledger {
+	if r.api.posts.Load() != posts || cliJournal(t, r.run1) != ledger {
 		t.Fatal("a wrong round sent a request or wrote the ledger")
 	}
 	if sc, _ := r.scopeState(r.run1); sc != "g3-cal-judge-synth" {

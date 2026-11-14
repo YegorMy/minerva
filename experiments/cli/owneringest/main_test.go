@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/extractcfg"
 	"aluna/minerva/extraction"
+	"aluna/minerva/internal/storage/sqlite"
 	"aluna/minerva/model"
 	"aluna/minerva/pricetable"
 	"aluna/minerva/runner"
@@ -26,9 +28,9 @@ import (
 )
 
 type fixture struct {
-	dir, planDir, runDir, ledger, price string
-	p                                   *plan
-	be                                  *countingBackend
+	dir, planDir, runDir, price string
+	p                           *plan
+	be                          *countingBackend
 }
 type countingBackend struct {
 	profile runner.Profile
@@ -67,12 +69,8 @@ func newFixture(t *testing.T) *fixture {
 	x := &fixture{dir: t.TempDir()}
 	x.planDir = filepath.Join(x.dir, "plan")
 	x.runDir = filepath.Join(x.dir, "run")
-	x.ledger = filepath.Join(x.dir, "lme.jsonl")
 	x.price = filepath.Join(x.dir, "price.json")
 	if err := os.Mkdir(x.planDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(x.ledger, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	export := filepath.Join(x.dir, "export")
@@ -170,7 +168,7 @@ func newFixture(t *testing.T) *fixture {
 	if err = os.WriteFile(filepath.Join(x.planDir, "sol-owner-pilot-scope.txt"), []byte(strings.Join(scope, "\n")+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	x.p, err = load(x.planDir, x.runDir, x.ledger, x.price)
+	x.p, err = load(x.planDir, x.runDir, x.price)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,30 +177,11 @@ func newFixture(t *testing.T) *fixture {
 func (x *fixture) run(t *testing.T, phase string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	err := execute(context.Background(), []string{"--plan-dir", x.planDir, "--run-dir", x.runDir, "--lme-ledger", x.ledger, "--price-table", x.price, "--phase", phase, "--allow-hosted"}, &out, x.be)
+	err := execute(context.Background(), []string{"--plan-dir", x.planDir, "--run-dir", x.runDir, "--price-table", x.price, "--phase", phase, "--allow-hosted"}, &out, x.be)
 	return out.String(), err
 }
-func lines(t *testing.T, path string) []map[string]any {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out []map[string]any
-	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-		if line == "" {
-			continue
-		}
-		var v map[string]any
-		if json.Unmarshal([]byte(line), &v) != nil {
-			t.Fatal("invalid ledger")
-		}
-		out = append(out, v)
-	}
-	return out
-}
 
-func TestPilotFullReplaySettlesOneLedgerExactlyOnce(t *testing.T) {
+func TestPilotFullReplayAccountsInOneNativeLedger(t *testing.T) {
 	x := newFixture(t)
 	dbBefore, err := os.ReadFile(filepath.Join(x.p.Store, "minerva.db"))
 	if err != nil {
@@ -211,7 +190,7 @@ func TestPilotFullReplaySettlesOneLedgerExactlyOnce(t *testing.T) {
 	if _, err := x.run(t, "prepare"); err != nil {
 		t.Fatal(err)
 	}
-	if x.be.calls.Load() != 0 || len(lines(t, x.ledger)) != 0 {
+	if x.be.calls.Load() != 0 {
 		t.Fatal("prepare spent")
 	}
 	dbAfter, err := os.ReadFile(filepath.Join(x.p.Store, "minerva.db"))
@@ -227,34 +206,13 @@ func TestPilotFullReplaySettlesOneLedgerExactlyOnce(t *testing.T) {
 			t.Fatalf("%s: %v", phase, err)
 		}
 	}
-	if x.be.calls.Load() != 20 || len(lines(t, x.ledger)) != 1 {
-		t.Fatalf("replayed calls=%d ledger=%v", x.be.calls.Load(), lines(t, x.ledger))
+	if x.be.calls.Load() != 20 {
+		t.Fatalf("replayed calls=%d", x.be.calls.Load())
 	}
-	first, err := x.run(t, "settle")
-	if err != nil {
-		t.Fatal(err)
+	s := nativeExposure(t, x)
+	if s.SettledPico != 400_000_000 || s.UnknownReservePico != 0 || s.OpenReservePico != 0 {
+		t.Fatalf("exposure %+v", s)
 	}
-	second, err := x.run(t, "settle")
-	if err != nil || first != second {
-		t.Fatal("settlement not replayed")
-	}
-	var s settlement
-	if json.Unmarshal([]byte(first), &s) != nil || s.Result.SettledPico != 400_000_000 || s.Result.UnknownReservePico != 0 || s.Result.OpenReservePico != 0 || s.Result.ReleasedPico != stageCap-s.Result.Total() {
-		t.Fatalf("exposure %s", first)
-	}
-	if len(lines(t, x.ledger)) != 2 {
-		t.Fatal("aggregate duplicated")
-	}
-	if _, err = x.run(t, "full"); err == nil || x.be.calls.Load() != 20 {
-		t.Fatal("closed allocation dispatched")
-	}
-	if err = os.Remove(filepath.Join(x.runDir, "SETTLEMENT.json")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = x.run(t, "full"); err == nil || x.be.calls.Load() != 20 {
-		t.Fatal("aggregate closure alone did not block dispatch")
-	}
-
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(x.p.Store, "minerva.db")+"?mode=ro&immutable=1")
 	if err != nil {
 		t.Fatal(err)
@@ -266,28 +224,12 @@ func TestPilotFullReplaySettlesOneLedgerExactlyOnce(t *testing.T) {
 			t.Fatalf("%s=%d %v", table, n, err)
 		}
 	}
-	runDB, err := sql.Open("sqlite", "file:"+filepath.Join(x.runDir, "run.db")+"?mode=ro&immutable=1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer runDB.Close()
-	var n int
-	if err = runDB.QueryRow("SELECT count(*) FROM attempt").Scan(&n); err != nil || n != 0 {
-		t.Fatal("duplicated per-attempt accounting")
+	if _, err = os.Stat(filepath.Join(x.runDir, "run.db")); !os.IsNotExist(err) {
+		t.Fatal("created duplicate accounting database", err)
 	}
 }
 
-func TestAggregateCapAndIdentityDriftRefuseBeforeCalls(t *testing.T) {
-	t.Run("cap", func(t *testing.T) {
-		x := newFixture(t)
-		a := rundb.Allocation{Scope: "previous", Stage: "other", CapPico: 56_000_000_000_000, CallsCap: 1, Funding: x.p.funding, Binding: rundb.ExecBinding{CanonicalRoot: x.dir, RunDBID: "other.db", InstanceID: "other", ParentPlanID: ident.HashBytes([]byte("previous"))}}
-		if _, err := rundb.SealAllocation(a, time.Now()); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := x.run(t, "pilot"); err == nil || x.be.calls.Load() != 0 || len(lines(t, x.ledger)) != 1 {
-			t.Fatal("cap overrun")
-		}
-	})
+func TestPlanIdentityDriftRefusesBeforeCalls(t *testing.T) {
 	t.Run("drift", func(t *testing.T) {
 		x := newFixture(t)
 		if _, err := x.run(t, "pilot"); err != nil {
@@ -300,13 +242,13 @@ func TestAggregateCapAndIdentityDriftRefuseBeforeCalls(t *testing.T) {
 		}
 		f.WriteString("\n")
 		f.Close()
-		if _, err = x.run(t, "pilot"); err == nil || x.be.calls.Load() != 16 || len(lines(t, x.ledger)) != 1 {
+		if _, err = x.run(t, "pilot"); err == nil || x.be.calls.Load() != 16 {
 			t.Fatal("identity drift allocated/spent")
 		}
 	})
 }
 
-func TestUnknownReserveAndLostSettlementReplyArePreserved(t *testing.T) {
+func TestUnknownReserveSurvivesReplay(t *testing.T) {
 	x := newFixture(t)
 	x.be.unknown = true
 	if _, err := x.run(t, "pilot"); err == nil {
@@ -315,41 +257,14 @@ func TestUnknownReserveAndLostSettlementReplyArePreserved(t *testing.T) {
 	if _, err := x.run(t, "pilot"); err == nil || x.be.calls.Load() != 16 {
 		t.Fatal("unknown resent")
 	}
-	if os.Geteuid() != 0 {
-		if err := os.Chmod(x.ledger, 0400); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := x.p.settle(context.Background()); err == nil {
-			t.Fatal("expected aggregate write failure")
-		}
-		if _, err := os.Stat(filepath.Join(x.runDir, "SETTLEMENT.json")); err != nil {
-			t.Fatal("snapshot not saved before aggregate write")
-		}
-		if _, err := x.run(t, "pilot"); err == nil || x.be.calls.Load() != 16 {
-			t.Fatal("pending settlement allowed paid work")
-		}
-		if err := os.Chmod(x.ledger, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	s, err := x.p.settle(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s.Result.UnknownReservePico != 16_704_000_000 || s.Result.OpenReservePico != 0 || s.Result.SettledPico != 300_000_000 {
+	s := nativeExposure(t, x)
+	if s.UnknownReservePico != 16_704_000_000 || s.OpenReservePico != 0 || s.SettledPico != 300_000_000 {
 		t.Fatalf("unknown exposure %+v", s)
 	}
-	ledgerBefore, _ := os.ReadFile(x.ledger)
-	// Repeat after a successful aggregate append whose acknowledgement was lost:
-	// the exact saved snapshot is reused without a new aggregate line.
-	again, err := x.p.settle(context.Background())
-	if err != nil || again != s {
-		t.Fatalf("settlement replay %v", err)
+	if again := nativeExposure(t, x); again != s {
+		t.Fatal("reading accounting changed money")
 	}
-	ledgerAfter, _ := os.ReadFile(x.ledger)
-	if !bytes.Equal(ledgerBefore, ledgerAfter) {
-		t.Fatal("second settlement line")
-	}
+
 }
 
 func TestCancelRestartRetainsUnknownsAndFinishesUnstarted(t *testing.T) {
@@ -383,23 +298,24 @@ func TestCancelRestartRetainsUnknownsAndFinishesUnstarted(t *testing.T) {
 	if _, err := x.run(t, "full"); err == nil || x.be.calls.Load() != 20 {
 		t.Fatal("full did not preserve unknowns and finish remaining")
 	}
-	s, err := x.p.settle(context.Background())
-	if err != nil || s.Result.UnknownReservePico != 16*16_704_000_000 || s.Result.OpenReservePico != 0 || s.Result.SettledPico != 80_000_000 {
-		t.Fatalf("cancel/restart money %+v %v", s, err)
+	s := nativeExposure(t, x)
+	if s.UnknownReservePico != 16*16_704_000_000 || s.OpenReservePico != 0 || s.SettledPico != 80_000_000 {
+		t.Fatalf("cancel/restart money %+v", s)
 	}
+
 }
 
 func TestHelpFlagsAndHostedOptInAreSafe(t *testing.T) {
 	for _, help := range []string{"--help", "-h"} {
 		var out bytes.Buffer
-		if err := execute(context.Background(), []string{help}, &out, nil); err != nil || !strings.Contains(out.String(), "one allocation $5") {
+		if err := execute(context.Background(), []string{help}, &out, nil); err != nil || !strings.Contains(out.String(), "one native ledger capped at $5") {
 			t.Fatalf("help %v", err)
 		}
 	}
 	x := newFixture(t)
 	var out bytes.Buffer
-	args := []string{"--plan-dir", x.planDir, "--run-dir", x.runDir, "--lme-ledger", x.ledger, "--price-table", x.price, "--phase", "pilot"}
-	if err := execute(context.Background(), args, &out, x.be); !errors.Is(err, model.ErrDenied) || x.be.calls.Load() != 0 || len(lines(t, x.ledger)) != 0 {
+	args := []string{"--plan-dir", x.planDir, "--run-dir", x.runDir, "--price-table", x.price, "--phase", "pilot"}
+	if err := execute(context.Background(), args, &out, x.be); !errors.Is(err, model.ErrDenied) || x.be.calls.Load() != 0 {
 		t.Fatal("missing opt-in spent")
 	}
 	if err := execute(context.Background(), []string{"--SECRET_FLAG"}, &out, nil); err == nil || strings.Contains(err.Error(), "SECRET_FLAG") {
@@ -415,25 +331,46 @@ func readPriceForTest(b []byte) (string, error) {
 	return p.PriceTableID(), nil
 }
 
-func TestMissingProductLedgerCannotReleaseFundedMoney(t *testing.T) {
+func nativeExposure(t *testing.T, x *fixture) rundb.Exposure {
+	t.Helper()
+	ro, e := sqlite.OpenReadOnly(context.Background(), x.p.Store, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer ro.Close()
+	v, e := ro.LedgerTotalsInSpace(context.Background(), auth, "owner", x.p.scope())
+	if e != nil {
+		t.Fatal(e)
+	}
+	return rundb.Exposure{SettledPico: v.MeteredPicoUSD, UnknownReservePico: v.UnknownReservedPico, OpenReservePico: v.OpenReservedPico}
+}
+
+func TestRetiredBridgeRefusesBeforeNativeStoreWrites(t *testing.T) {
 	x := newFixture(t)
-	path := filepath.Join(x.p.Store, "minerva.db")
-	pristine, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
+	if e := os.MkdirAll(x.runDir, 0700); e != nil {
+		t.Fatal(e)
 	}
-	if _, err = x.run(t, "pilot"); err != nil {
-		t.Fatal(err)
+	if e := os.WriteFile(filepath.Join(x.runDir, "ALLOCATION.json"), []byte(`{}`), 0600); e != nil {
+		t.Fatal(e)
 	}
-	// A store restored independently of its aggregate ledger has lost accounting.
-	// Treat this as unresolved exposure; never settle the allocation as free.
-	if err = os.WriteFile(path, pristine, 0600); err != nil {
-		t.Fatal(err)
+	dbPath := filepath.Join(x.p.Store, "minerva.db")
+	before, e := os.ReadFile(dbPath)
+	if e != nil {
+		t.Fatal(e)
 	}
-	if _, err = x.p.settle(context.Background()); err == nil {
-		t.Fatal("missing accounting was settled as zero")
+	if _, e = x.run(t, "pilot"); e == nil || !strings.Contains(e.Error(), "financial protocol") {
+		t.Fatalf("retired run: %v", e)
 	}
-	if len(lines(t, x.ledger)) != 1 {
-		t.Fatal("funded money released after lost accounting")
+	after, e := os.ReadFile(dbPath)
+	if e != nil || !bytes.Equal(before, after) || x.be.calls.Load() != 0 {
+		t.Fatal("archive changed native store")
+	}
+	if _, e = os.Stat(filepath.Join(x.runDir, "PLAN-ID.json")); !os.IsNotExist(e) {
+		t.Fatal("retired run wrote new identity")
+	}
+	for _, args := range [][]string{{"--lme-ledger", "retired"}, {"--phase", "settle"}} {
+		if e := execute(context.Background(), args, io.Discard, x.be); e == nil {
+			t.Fatal("retired arguments accepted")
+		}
 	}
 }

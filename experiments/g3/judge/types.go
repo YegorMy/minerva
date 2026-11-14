@@ -27,7 +27,7 @@ const (
 	MaxAttempts = 3
 
 	// ReferenceScope is the separate scope of a reference judge (the Sonnet secondary
-	// reference): its own plan, calls cap, sub-cap, allocation and results. It is never a
+	// reference): its own plan, calls cap, sub-cap and results. It is never a
 	// fallback for the primary judge.
 	ReferenceScope    = "g3-cal-judge-ref"
 	ReferenceStage    = "judge-reference"

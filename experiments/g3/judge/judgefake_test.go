@@ -94,7 +94,7 @@ func failed(code runner.ErrorCode) runner.Completion {
 
 func opts(t testing.TB) judge.RunOptions {
 	t.Helper()
-	return judge.RunOptions{ProfileBytes: profileBytes, LedgerPath: t.TempDir() + "/ledger.jsonl", Owner: "test", Now: func() time.Time { return t0 }, Sleep: func(time.Duration) {}}
+	return judge.RunOptions{ProfileBytes: profileBytes, Owner: "test", Now: func() time.Time { return t0 }, Sleep: func(time.Duration) {}}
 }
 
 func stateCounts(t testing.TB, outs []judge.Outcome) map[judge.OutcomeState]int {

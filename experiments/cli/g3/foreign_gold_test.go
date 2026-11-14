@@ -46,7 +46,7 @@ func TestForeignGoldAndSupport(t *testing.T) {
 	runDir := filepath.Join(dir, "run")
 	idList := indexAndRetrieveAll(t, dir, common, extFile, rawSrc, runDir)
 
-	profFile, resFile, ledger := filepath.Join(dir, "luna-high.json"), filepath.Join(dir, "answer-reserve.json"), filepath.Join(dir, "ledger.jsonl")
+	profFile, resFile := filepath.Join(dir, "luna-high.json"), filepath.Join(dir, "answer-reserve.json")
 	writeFile(t, profFile, answerSettings())
 	sb, _ := os.ReadFile(profFile)
 	prof, err := profileFromSettings(sb)
@@ -73,8 +73,8 @@ func TestForeignGoldAndSupport(t *testing.T) {
 		t.Fatalf("answer plan wrote files:\n%s\n---\n%s", before, after)
 	}
 
-	// seal: atomic, sealed, one allocation line
-	sealArgs := append(append([]string{"answer", "seal"}, planArgs...), "--ledger", ledger)
+	// seal: atomic, sealed plan and local budget
+	sealArgs := append([]string{"answer", "seal"}, planArgs...)
 	out, _, err = exec(sealArgs...)
 	if err != nil {
 		t.Fatalf("seal: %v", err)
@@ -95,16 +95,13 @@ func TestForeignGoldAndSupport(t *testing.T) {
 	if after, _ := os.ReadFile(filepath.Join(runDir, "PLAN.json")); !bytes.Equal(planBytes, after) {
 		t.Fatal("PLAN.json changed")
 	}
-	if lb, _ := os.ReadFile(ledger); strings.Count(string(lb), "\n") != 1 || !strings.Contains(string(lb), `"kind":"allocation"`) {
-		t.Fatalf("aggregate ledger: %q", lb)
-	}
 
 	// run with the fake generator
 	rec := &recording{p: prof}
 	old := newAnswerBackend
 	newAnswerBackend = func([]byte, bool) (runner.Backend, error) { return rec, nil }
 	defer func() { newAnswerBackend = old }()
-	runArgs := append(append([]string{}, suiteArgs...), "--run", runDir, "--profile", profFile, "--reserve", resFile, "--ledger", ledger)
+	runArgs := append(append([]string{}, suiteArgs...), "--run", runDir, "--profile", profFile, "--reserve", resFile)
 	out, stderr, err := exec(append([]string{"answer", "run"}, runArgs...)...)
 	if err != nil {
 		t.Fatalf("run: %v\n%s", err, stderr)

@@ -6,7 +6,7 @@ import (
 	"aluna/minerva/runner"
 	"context"
 	"fmt"
-	"os"
+
 	"testing"
 )
 
@@ -41,7 +41,7 @@ func TestLegacyFlatTableCannotFundAnthropic(t *testing.T) {
 			p = p.WithPricing(binding)
 			b := newAPIJudge(prof)
 			b.respond = func(string, int) runner.Completion { return apiOK("yes") }
-			o := apiOpts(t, haikuSettings, anthropicFunding(t), 100, raw)
+			o := apiOpts(t, haikuSettings, 100, raw)
 			dir := t.TempDir()
 			if err := judge.Register(dir, b, p, ps, w.sel, o); err != nil {
 				return
@@ -49,45 +49,6 @@ func TestLegacyFlatTableCannotFundAnthropic(t *testing.T) {
 			rep, err := judge.Run(context.Background(), dir, b, p, ps, w.sel, o)
 			if b.callCount() != 0 {
 				t.Fatalf("API calls with 1-pico reserve and 100-pico subcap: %d exposure=%+v err=%v", b.callCount(), rep.Exposure, err)
-			}
-		})
-	}
-}
-
-func TestLedgerLossStopsFurtherCalls(t *testing.T) {
-	for _, mode := range []string{"missing", "empty"} {
-		t.Run(mode, func(t *testing.T) {
-			prof := haikuProfile()
-			table := priceTable(t, prof)
-			w := apiWorld(t, 1, haikuSettings)
-			p, ps := pricedPlan(t, w, prof, table)
-			f := anthropicFunding(t)
-			o := apiOpts(t, haikuSettings, f, 10*usd, table)
-			o.Concurrency = 1
-			b := newAPIJudge(prof)
-			first := true
-			b.respond = func(string, int) runner.Completion {
-				if first {
-					first = false
-					var err error
-					if mode == "missing" {
-						err = os.Remove(f.LedgerPath)
-					} else {
-						err = os.WriteFile(f.LedgerPath, nil, 0600)
-					}
-					if err != nil {
-						panic(err)
-					}
-				}
-				return apiOK("yes")
-			}
-			dir := t.TempDir()
-			if err := judge.Register(dir, b, p, ps, w.sel, o); err != nil {
-				t.Fatal(err)
-			}
-			_, err := judge.Run(context.Background(), dir, b, p, ps, w.sel, o)
-			if b.callCount() != 1 {
-				t.Fatalf("%d calls after ledger %s, want only the already admitted first call; err=%v", b.callCount(), mode, err)
 			}
 		})
 	}

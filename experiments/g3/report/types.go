@@ -1,5 +1,5 @@
 // Package report is the read side of the G3 cal run: the coverage diagnostics, the execution
-// snapshot, the S1 comparison and the settlement of the allocations. It contacts no model and
+// snapshot and the S1 comparison. It contacts no model and
 // reads no key; the snapshot is built from durable artifacts only.
 package report
 
@@ -107,7 +107,7 @@ type StageCost struct {
 	KnownPico int64
 	Unknown   bool
 	LatencyMS *int64
-	InputSHA  ident.SHA256 // hash binding of the allocation to its source report
+	InputSHA  ident.SHA256 // hash binding of a stage cost to its source report
 }
 
 // GuardrailDisposition records the disposition of one guardrail defect class.
@@ -119,18 +119,14 @@ type GuardrailDisposition struct {
 
 // ScopeAccount is the budget state of one scope inside the run.db.
 type ScopeAccount struct {
-	Scope              string `json:"scope"`
-	AllocationState    string `json:"allocation_state"`
-	Calls              int    `json:"calls"`
-	CallsCap           int    `json:"calls_cap"`
-	SettledPico        int64  `json:"settled_pico"`
-	UnknownReservePico int64  `json:"unknown_reserve_pico"`
-	OpenReservePico    int64  `json:"open_reserve_pico"`
-	// FundingSource is set only for an Anthropic-funded scope; legacy scopes keep their JSON.
-	FundingSource string `json:"funding_source,omitempty"`
-
-	billing rundb.Billing
-	funding rundb.ResolvedFunding
+	Billing            rundb.Billing `json:"billing"`
+	StageCapPico       *int64        `json:"stage_cap_pico,omitempty"`
+	Scope              string        `json:"scope"`
+	Calls              int           `json:"calls"`
+	CallsCap           int           `json:"calls_cap"`
+	SettledPico        *int64        `json:"settled_pico"`
+	UnknownReservePico *int64        `json:"unknown_reserve_pico"`
+	OpenReservePico    *int64        `json:"open_reserve_pico"`
 }
 
 // ExecutionSnapshot is read-only: built from durable artifacts, no models, keys or globals.
@@ -227,17 +223,15 @@ type CalibrationSummary struct {
 
 // Report is the comparison. It carries counts, hashes and codes only.
 type Report struct {
-	PolicyID    ident.SHA256           `json:"policy_id"`
-	JudgeID     ident.SHA256           `json:"judge_id"`
-	PlanID      ident.SHA256           `json:"plan_id"`
-	TotalTasks  int                    `json:"total_tasks"`
-	Cells       []CellRow              `json:"cells"`
-	Pairs       []PairRow              `json:"pairs"`
-	Selection   Selection              `json:"selection"`
-	Guardrails  []GuardrailDisposition `json:"guardrails"`
-	Calibration CalibrationSummary     `json:"calibration"`
-	Scopes      []ScopeAccount         `json:"scopes"`
-	// Attribution appears when a stage is funded from the Anthropic ledger: total_attributed is
-	// the sum of all metered stages, charged_to_g3_budget only the g3-openai part.
-	Attribution *rundb.Attribution `json:"attribution,omitempty"`
+	FinancialProtocol string                 `json:"financial_protocol"`
+	PolicyID          ident.SHA256           `json:"policy_id"`
+	JudgeID           ident.SHA256           `json:"judge_id"`
+	PlanID            ident.SHA256           `json:"plan_id"`
+	TotalTasks        int                    `json:"total_tasks"`
+	Cells             []CellRow              `json:"cells"`
+	Pairs             []PairRow              `json:"pairs"`
+	Selection         Selection              `json:"selection"`
+	Guardrails        []GuardrailDisposition `json:"guardrails"`
+	Calibration       CalibrationSummary     `json:"calibration"`
+	Scopes            []ScopeAccount         `json:"scopes"`
 }

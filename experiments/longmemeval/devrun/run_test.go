@@ -3,6 +3,7 @@ package devrun
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -15,7 +16,7 @@ import (
 	"time"
 
 	embedfake "aluna/minerva/embed/fake"
-	"aluna/minerva/experiments/evalkit/ident"
+
 	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/answer"
 	lme "aluna/minerva/experiments/longmemeval"
@@ -57,7 +58,7 @@ func fixture(t *testing.T) (*Plan, string) {
 	}
 	ids := slices.Clone(m.SampleIDs)
 	writeTest(t, filepath.Join(dir, "exposure.json"), Exposure{Schema: "lme-exposure/1", CaseIDs: ids, PilotCases: ids[:2]})
-	config := Config{BenchmarkRoot: root, ExposureFile: filepath.Join(dir, "exposure.json"), RunDir: filepath.Join(dir, "run"), LunaProfile: filepath.Join(dir, "luna.json"), LunaPriceTable: filepath.Join(dir, "luna-price.json"), JudgeProfile: filepath.Join(dir, "judge.json"), JudgePriceTable: filepath.Join(dir, "judge-price.json"), EmbedProfile: filepath.Join(dir, "embed.json"), RerankProfile: filepath.Join(dir, "rerank.json"), PromptFile: filepath.Join(dir, "prompt.txt"), LMELedger: filepath.Join(dir, "lme.jsonl"), AnthropicLedger: filepath.Join(dir, "anthropic.jsonl"), P2MaxUSD: "1", RawMaxUSD: "1", HybridMaxUSD: "1", JudgeMaxUSD: "10", N: 2}
+	config := Config{BenchmarkRoot: root, ExposureFile: filepath.Join(dir, "exposure.json"), RunDir: filepath.Join(dir, "run"), LunaProfile: filepath.Join(dir, "luna.json"), LunaPriceTable: filepath.Join(dir, "luna-price.json"), JudgeProfile: filepath.Join(dir, "judge.json"), JudgePriceTable: filepath.Join(dir, "judge-price.json"), EmbedProfile: filepath.Join(dir, "embed.json"), RerankProfile: filepath.Join(dir, "rerank.json"), PromptFile: filepath.Join(dir, "prompt.txt"), FinancialProtocol: rundb.FinancialProtocol, P2MaxUSD: "1", RawMaxUSD: "1", HybridMaxUSD: "1", JudgeMaxUSD: "10", N: 2}
 	writeTest(t, config.LunaProfile, map[string]any{"provider": "openai-compatible", "base_url": "http://127.0.0.1:1/v1", "model": "gpt-6-luna", "model_revision": "synthetic", "max_output_tokens": 16000, "schema_mode": "native", "reasoning_effort": "high", "api_key_env": "UNSET_SYNTHETIC_KEY"})
 	writeTest(t, config.JudgeProfile, map[string]any{"provider": "anthropic", "model": "claude-haiku-5-5", "max_output_tokens": 16384, "reasoning_effort": "medium", "schema_mode": "native", "api_key_env": "UNSET_SYNTHETIC_JUDGE_KEY"})
 	profile := func(path string) runner.Profile {
@@ -85,7 +86,6 @@ func fixture(t *testing.T) (*Plan, string) {
 	}
 	path := filepath.Join(dir, "config.json")
 	config.P2Concurrency = 1
-	config.LMERemainingUSD = "35.82"
 	writeTest(t, path, config)
 	pl, err := Load(path)
 	if err != nil {
@@ -190,8 +190,7 @@ func TestDevPipelineAndCompletedReplay(t *testing.T) {
 			t.Fatalf("%s: %+v", cell, cr)
 		}
 	}
-	beforeL, _ := os.ReadFile(p.Config.LMELedger)
-	beforeJ, _ := os.ReadFile(p.Config.AnthropicLedger)
+	beforeL := moneyJournal(t, p)
 	// Reproduce interruption after money settlement but before final report publication.
 	if err = os.Remove(filepath.Join(p.Config.RunDir, "REPORT.json")); err != nil {
 		t.Fatal(err)
@@ -200,15 +199,14 @@ func TestDevPipelineAndCompletedReplay(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(r, r2) || l.calls != 6 || j.calls != 4 {
 		t.Fatalf("replay: %+v %v calls=%d/%d", r2, err, l.calls, j.calls)
 	}
-	afterL, _ := os.ReadFile(p.Config.LMELedger)
-	afterJ, _ := os.ReadFile(p.Config.AnthropicLedger)
-	if !bytes.Equal(beforeL, afterL) || !bytes.Equal(beforeJ, afterJ) {
+	afterL := moneyJournal(t, p)
+	if !bytes.Equal(beforeL, afterL) {
 		t.Fatal("replay changed money")
 	}
-	committed, err := rundb.CommittedPico(p.Config.LMELedger)
-	if err != nil || committed != r.P2Money.Total()+r.Cells[static.Raw].Money.Total()+r.Cells[static.Hybrid].Money.Total() {
-		t.Fatalf("LME settlement %d err=%v", committed, err)
+	if scopeMoney(t, p, static.Raw) != r.Cells[static.Raw].Money || scopeMoney(t, p, static.Hybrid) != r.Cells[static.Hybrid].Money || scopeMoney(t, p, "judge") != r.JudgeMoney {
+		t.Fatal("report differs from local journals")
 	}
+
 }
 
 func TestInterruptedP2ResumesWithoutPayingForTheAcceptedWindowAgain(t *testing.T) {
@@ -276,10 +274,10 @@ func TestUnknownAnswerKeepsReserveAndFullDenominator(t *testing.T) {
 	if cr.Correct != 1 || cr.Denominator != 2 || cr.Money.UnknownReservePico == 0 || len(cr.NonFinal) == 0 || cr.TokensPerCorrect != nil || j.calls != 3 {
 		t.Fatalf("unknown result: %+v judge=%d", cr, j.calls)
 	}
-	spent, err := rundb.CommittedPico(p.Config.LMELedger)
-	if err != nil || spent < cr.Money.Total() {
-		t.Fatalf("unknown released: %d %v", spent, err)
+	if actual := scopeMoney(t, p, static.Raw); actual != cr.Money {
+		t.Fatalf("unknown released: %+v", actual)
 	}
+
 }
 
 func TestJudgeDoesNotAcceptDuplicateVerdictFields(t *testing.T) {
@@ -306,10 +304,10 @@ func TestEstimateAndExposureAreOffline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.EvalCases != 497 || e.EvalCells != 4 || e.EvalAnswerCallsPerCase != 14 || e.LMERemainingUSD != "35.82" || len(e.Stages) != 4 {
+	if e.EvalCases != 497 || e.EvalCells != 4 || e.EvalAnswerCallsPerCase != 14 || e.FinancialProtocol != rundb.FinancialProtocol || len(e.Stages) != 4 {
 		t.Fatalf("estimate %+v", e)
 	}
-	for _, f := range []string{p.Config.RunDir, p.Config.LMELedger, p.Config.AnthropicLedger} {
+	for _, f := range []string{p.Config.RunDir} {
 		if _, err = os.Stat(f); !os.IsNotExist(err) {
 			t.Fatalf("dry read wrote %s", f)
 		}
@@ -368,9 +366,8 @@ func TestSelectionUsesPilotOnlyAndCoversStrata(t *testing.T) {
 	}
 }
 
-func TestGlobalAllocationRefusalPrecedesModelCalls(t *testing.T) {
+func TestIndependentStageCapsDoNotShareGlobalCredit(t *testing.T) {
 	p, path := fixture(t)
-	p.Config.LMERemainingUSD = "60"
 	p.Config.P2MaxUSD, p.Config.RawMaxUSD, p.Config.HybridMaxUSD = "40", "40", "40"
 	writeTest(t, path, p.Config)
 	var err error
@@ -379,12 +376,12 @@ func TestGlobalAllocationRefusalPrecedesModelCalls(t *testing.T) {
 		t.Fatalf("stage caps must be checked by ledger admission: %v", err)
 	}
 	a, l, j := adapters(t, p)
-	if _, err := p.Run(context.Background(), a, nil); ident.CodeOf(err) != ident.CodeBudget || l.calls != 0 || j.calls != 0 {
-		t.Fatalf("budget refusal err=%v calls=%d/%d", err, l.calls, j.calls)
+	if _, err := p.Run(context.Background(), a, nil); err != nil || l.calls != 6 || j.calls != 4 {
+		t.Fatalf("independent caps err=%v calls=%d/%d", err, l.calls, j.calls)
 	}
 }
 
-func TestLMECreditMustBeExplicit(t *testing.T) {
+func TestFinancialProtocolMustBeExplicit(t *testing.T) {
 	_, path := fixture(t)
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -394,10 +391,10 @@ func TestLMECreditMustBeExplicit(t *testing.T) {
 	if err = json.Unmarshal(b, &c); err != nil {
 		t.Fatal(err)
 	}
-	delete(c, "LMERemainingUSD")
+	delete(c, "FinancialProtocol")
 	writeTest(t, path, c)
-	if _, err = Load(path); err == nil || !strings.Contains(err.Error(), "LMERemainingUSD") {
-		t.Fatalf("missing credit accepted: %v", err)
+	if _, err = Load(path); err == nil || !strings.Contains(err.Error(), "FinancialProtocol") {
+		t.Fatalf("missing protocol accepted: %v", err)
 	}
 }
 
@@ -441,5 +438,109 @@ func TestP2RunsIndependentCasesInParallelBeforeSerialIndexes(t *testing.T) {
 	close(be.release)
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func moneyJournal(t *testing.T, p *Plan) []byte {
+	t.Helper()
+	d, e := rundb.OpenReadOnly(p.Config.RunDir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer d.Close()
+	var b bytes.Buffer
+	if e = d.ExportLedger(&b); e != nil {
+		t.Fatal(e)
+	}
+	return b.Bytes()
+}
+func scopeMoney(t *testing.T, p *Plan, cell string) rundb.Exposure {
+	t.Helper()
+	d, e := rundb.OpenReadOnly(p.Config.RunDir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer d.Close()
+	v, e := d.Exposure(string(p.ID) + ":" + cell)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return v
+}
+
+func TestRetiredFinancialConfigAndRunRefuseBeforeWrites(t *testing.T) {
+	_, path := fixture(t)
+	raw, e := os.ReadFile(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var fields map[string]any
+	if json.Unmarshal(raw, &fields) != nil {
+		t.Fatal("config")
+	}
+	for _, field := range []string{"LMELedger", "AnthropicLedger", "LMERemainingUSD"} {
+		fields[field] = "retired"
+		writeTest(t, path, fields)
+		if _, e := Load(path); e == nil || !strings.Contains(e.Error(), "retired allocation/funding") {
+			t.Fatalf("%s: %v", field, e)
+		}
+		delete(fields, field)
+	}
+	for _, kind := range []string{"base", "agents", "judge"} {
+		t.Run(kind, func(t *testing.T) {
+			p, path := fixture(t)
+			a, l, j := adapters(t, p)
+			if kind != "base" {
+				if _, e := p.Run(context.Background(), a, nil); e != nil {
+					t.Fatal(e)
+				}
+				cfg := filepath.Join(filepath.Dir(path), "archive-child.json")
+				if kind == "agents" {
+					followupConfig(t, path, cfg)
+				} else {
+					writeTest(t, cfg, Config{FinancialProtocol: rundb.FinancialProtocol, ParentConfig: path, RunDir: "judge-child", JudgeOnly: true, JudgeMaxUSD: "10"})
+				}
+				var e error
+				p, e = Load(cfg)
+				if e != nil {
+					t.Fatal(e)
+				}
+			}
+			if e := os.MkdirAll(p.Config.RunDir, 0700); e != nil {
+				t.Fatal(e)
+			}
+			sqlBytes, e := os.ReadFile("../../g3/rundb/testdata/evalkit-8d5fdeb.sql")
+			if e != nil {
+				t.Fatal(e)
+			}
+			dbPath := filepath.Join(p.Config.RunDir, "run.db")
+			db, e := sql.Open("sqlite", dbPath)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if _, e = db.Exec(string(sqlBytes)); e != nil {
+				t.Fatal(e)
+			}
+			if e = db.Close(); e != nil {
+				t.Fatal(e)
+			}
+			before, e := os.ReadFile(dbPath)
+			if e != nil {
+				t.Fatal(e)
+			}
+			calls := l.calls + j.calls
+			if _, e := p.Run(context.Background(), a, nil); e == nil || !strings.Contains(e.Error(), "financial protocol") {
+				t.Fatalf("archive accepted: %v", e)
+			}
+			after, e := os.ReadFile(dbPath)
+			if e != nil || !bytes.Equal(before, after) || l.calls+j.calls != calls {
+				t.Fatal("archive or paid work changed", e)
+			}
+			for _, name := range []string{"PLAN.sha256", "REPORT.json", "run.db-wal", "run.db-shm", "run.db-journal"} {
+				if _, e := os.Stat(filepath.Join(p.Config.RunDir, name)); !os.IsNotExist(e) {
+					t.Fatalf("archive created %s: %v", name, e)
+				}
+			}
+		})
 	}
 }

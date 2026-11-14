@@ -13,6 +13,7 @@ import (
 
 	"aluna/minerva/experiments/e1/artifact"
 	"aluna/minerva/experiments/evalkit/ident"
+	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/answer"
 	lme "aluna/minerva/experiments/longmemeval"
 	"aluna/minerva/extraction"
@@ -25,15 +26,14 @@ import (
 
 const ContextBytes = 49152
 
-// Config names explicit inputs. Paths resolve relative to the config file. Caps are USD
-// decimals. LMERemainingUSD is the approved credit of the new ledger, excluding history.
+// Config names explicit inputs and independent local stage caps in USD decimals.
+// Paths resolve relative to the config file; no shared funding credit is implied.
 type Config struct {
+	FinancialProtocol                                          string
 	BenchmarkRoot, ExposureFile, RunDir                        string
 	LunaProfile, LunaPriceTable, JudgeProfile, JudgePriceTable string
 	EmbedProfile, RerankProfile, PromptFile                    string
-	LMELedger, AnthropicLedger                                 string
 	P2MaxUSD, RawMaxUSD, HybridMaxUSD, JudgeMaxUSD             string
-	LMERemainingUSD                                            string
 	Seed                                                       string
 	N, EvalN                                                   int
 	P2Concurrency                                              int
@@ -68,7 +68,6 @@ type Plan struct {
 	price, judgePrice                  *pricetable.Table
 	template                           morpheus.RequestTemplate
 	p2Cap, rawCap, hybridCap, judgeCap int64
-	lmeTotal                           int64
 	pins                               map[string]string
 	parent                             *Plan
 	inherited                          Report
@@ -89,8 +88,23 @@ func readJSON(path string, dst any) ([]byte, error) {
 // Load reads inputs only. It never opens a database, reads credentials or calls a service.
 func Load(path string) (*Plan, error) {
 	var c Config
-	if _, err := readJSON(path, &c); err != nil {
+	raw, err := artifact.ReadFileLimited(path, 256<<20)
+	if err != nil {
 		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &fields)
+	for key := range fields {
+		switch strings.ToLower(key) {
+		case "lmeledger", "anthropicledger", "lmeremainingusd":
+			return nil, errors.New("LME dev: retired allocation/funding protocol; use FinancialProtocol and independent stage caps in a new run directory")
+		}
+	}
+	if err := artifact.DecodeKnown(raw, &c); err != nil {
+		return nil, fmt.Errorf("LME dev: invalid %s", filepath.Base(path))
+	}
+	if c.FinancialProtocol != rundb.FinancialProtocol {
+		return nil, errors.New("LME dev: FinancialProtocol must be " + rundb.FinancialProtocol + "; old funded runs stay on their pinned binary")
 	}
 	if c.ParentConfig != "" {
 		return loadFollowup(path, c)
@@ -104,7 +118,7 @@ func Load(path string) (*Plan, error) {
 func loadBase(path string, cfg Config) (*Plan, error) {
 	p := &Plan{Config: cfg, pins: map[string]string{}}
 	c := &p.Config
-	for _, s := range []*string{&c.BenchmarkRoot, &c.ExposureFile, &c.RunDir, &c.LunaProfile, &c.LunaPriceTable, &c.JudgeProfile, &c.JudgePriceTable, &c.EmbedProfile, &c.RerankProfile, &c.PromptFile, &c.LMELedger, &c.AnthropicLedger} {
+	for _, s := range []*string{&c.BenchmarkRoot, &c.ExposureFile, &c.RunDir, &c.LunaProfile, &c.LunaPriceTable, &c.JudgeProfile, &c.JudgePriceTable, &c.EmbedProfile, &c.RerankProfile, &c.PromptFile} {
 		if *s == "" {
 			return nil, errors.New("LME dev: all input paths are required")
 		}
@@ -129,10 +143,6 @@ func loadBase(path string, cfg Config) (*Plan, error) {
 		return nil, errors.New("LME dev: invalid sample size")
 	}
 	var err error
-	p.lmeTotal, err = pricetable.DecimalUSDToPico(c.LMERemainingUSD, false)
-	if err != nil || p.lmeTotal <= 0 || p.lmeTotal > 100_000_000_000_000 {
-		return nil, errors.New("LME dev: LMERemainingUSD must explicitly name a positive approved credit of at most $100")
-	}
 	for _, pair := range []struct {
 		s   string
 		dst *int64

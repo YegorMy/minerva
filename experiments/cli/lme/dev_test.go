@@ -18,7 +18,7 @@ func TestDevHelpAndArgumentErrorsDoNoIO(t *testing.T) {
 		if err := runDev(context.Background(), []string{"--config", config, h}, &out, io.Discard); err != nil {
 			t.Fatal(err)
 		}
-		for _, word := range []string{"--dry-run", "--allow-hosted", "--quiet", "49152", "LMERemainingUSD", "required", "447", "unknown", "Unknown", "correct", "ParentConfig", "AgentRawMaxUSD", "AgentDrillMaxUSD", "16384", "6 decisions", "bootstrap", "JudgeOnly", "saved finals", "StaticJudgeReport"} {
+		for _, word := range []string{"--dry-run", "--allow-hosted", "--quiet", "49152", "FinancialProtocol", "required", "447", "unknown", "Unknown", "correct", "ParentConfig", "AgentRawMaxUSD", "AgentDrillMaxUSD", "16384", "6 decisions", "bootstrap", "JudgeOnly", "saved finals", "StaticJudgeReport"} {
 			if !strings.Contains(out.String(), word) {
 				t.Errorf("help missing %s", word)
 			}

@@ -1,5 +1,11 @@
 # Owner bulk Batch queue
 
+The funding commands below document the allocation-era A/B run. Keep it on its
+pinned `minerva-lab-5349c49` and matching native executable. The current lab uses
+`rundb-local-budget/1`: `owner funding` is removed, native stores enforce their
+own caps, and reports only read totals. Do not rebuild binaries for the archived
+run or point a new financial protocol at its run directories.
+
 One-off local driver over the native Batch CLI. Each corpus has one driver and
 the existing `writer.mutex`/`pause` protocol. Native storage owns admission,
 reserves, unknown outcomes, accounting and apply; this script never edits them.
@@ -104,10 +110,10 @@ It prepares only new `PROVIDER-b-NNN` directories, requires the original approve
 probe, and writes `PROVIDER-b.p2done` after draining A and B. No pilot is sent
 again. Other corpora may continue using ledger A.
 
-Use a reviewed new laboratory executable for funding. Before starting B:
+For that archived run, use its pinned laboratory executable. Before starting B:
 
 ```sh
-LAB=/abs/reviewed/minerva-lab
+LAB=/abs/pinned/minerva-lab-5349c49
 "$LAB" owner funding --phase allocate --data "$BM/store-big" --space owner \
   --stage p2-night-b --cap-usd 40 --product-ledger big-p2-night-b \
   --ledger "$BM/ledger.jsonl" --run-dir "$BM/funding/p2-night-b"

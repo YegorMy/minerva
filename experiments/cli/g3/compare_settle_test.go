@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"aluna/minerva/experiments/evalkit/ident"
+	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/g3fx"
 	"aluna/minerva/runner"
 )
@@ -18,15 +19,15 @@ import (
 func TestCommandsAreDocumentedAndReadOnly(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "never-created")
 	want := map[string][]string{
-		"judge":     {"judge run", "judge resume", "judge status", "--ledger", "705", "Example", "Output", "Privacy", "g3-eval-judge", "scheduled"},
+		"judge":     {"judge run", "judge resume", "judge status", "local", "705", "Example", "Output", "Privacy", "g3-eval-judge", "scheduled"},
 		"calibrate": {"--owner-labels", "--synthetic", "--sonnet-labels", "Sonnet", "exploratory", "Example", "Output", "Privacy", "fp_coverage"},
 		"compare":   {"--calibration", "--judge-plan", "47", "Example", "Output", "Privacy", "different"},
-		"report":    {"--settle", "--ledger", "idempotent", "Example", "Output", "Privacy", "resume"},
+		"report":    {"read-only", "local", "idempotent", "Example", "Output", "Privacy", "resume"},
 	}
 	for name, words := range want {
 		for _, flag := range []string{"-h", "--help"} {
 			for _, extra := range [][]string{nil, {"run"}, {"status"}} {
-				args := append(append([]string{name}, extra...), flag, "--out", missing, "--run", missing, "--ledger", missing, "--judge-plan", missing)
+				args := append(append([]string{name}, extra...), flag, "--out", missing, "--run", missing, "--judge-plan", missing)
 				out, stderr, err := exec(args...)
 				if err != nil || out == "" || stderr != "" {
 					t.Fatalf("%v: err=%v out=%d stderr=%q", args, err, len(out), stderr)
@@ -85,21 +86,9 @@ func (f *fakeJudgeBackend) Generate(ctx context.Context, req runner.Request) run
 
 func (f *fakeJudgeBackend) n() int { f.mu.Lock(); defer f.mu.Unlock(); return f.calls }
 
-func countLines(t *testing.T, path string, sub string) int {
-	t.Helper()
-	b, _ := os.ReadFile(path)
-	n := 0
-	for _, l := range strings.Split(string(b), "\n") {
-		if strings.Contains(l, sub) {
-			n++
-		}
-	}
-	return n
-}
-
 // Fake end to end: synthetic suite -> five cells -> answers (fake) -> blind export and O2 ->
-// judge (fake) -> calibrate -> compare -> report --settle. Nothing leaves the process.
-func TestFakeEndToEndThroughCompareAndSettle(t *testing.T) {
+// judge (fake) -> calibrate -> compare -> read-only report. Nothing leaves the process.
+func TestFakeEndToEndThroughCompareAndReport(t *testing.T) {
 	dir := t.TempDir()
 	emb, rr := embedServer(t), rerankServer(t)
 	embCfg, rrCfg := filepath.Join(dir, "emb.json"), filepath.Join(dir, "rr.json")
@@ -128,7 +117,7 @@ func TestFakeEndToEndThroughCompareAndSettle(t *testing.T) {
 	}
 	runDir := filepath.Join(dir, "run")
 	idList := indexAndRetrieveAll(t, dir, common, extFile, rawSrc, runDir)
-	profFile, resFile, ledger := filepath.Join(dir, "luna-high.json"), filepath.Join(dir, "answer-reserve.json"), filepath.Join(dir, "ledger.jsonl")
+	profFile, resFile := filepath.Join(dir, "luna-high.json"), filepath.Join(dir, "answer-reserve.json")
 	writeFile(t, profFile, answerSettings())
 	sb, _ := os.ReadFile(profFile)
 	prof, err := profileFromSettings(sb)
@@ -138,14 +127,14 @@ func TestFakeEndToEndThroughCompareAndSettle(t *testing.T) {
 	writeFile(t, resFile, reserveDoc(t, prof))
 	suiteArgs := []string{"--root", fx.Root, "--split", "cal", "--freeze-sha", string(fx.FreezeSHA)}
 	planArgs := append(append([]string{}, suiteArgs...), "--identity", idList, "--run", runDir, "--profile", profFile, "--reserve", resFile)
-	if _, _, err := exec(append(append([]string{"answer", "seal"}, planArgs...), "--ledger", ledger)...); err != nil {
+	if _, _, err := exec(append([]string{"answer", "seal"}, planArgs...)...); err != nil {
 		t.Fatal(err)
 	}
 	rec := &recording{p: prof}
 	oldA := newAnswerBackend
 	newAnswerBackend = func([]byte, bool) (runner.Backend, error) { return rec, nil }
 	defer func() { newAnswerBackend = oldA }()
-	runArgs := append(append([]string{}, suiteArgs...), "--run", runDir, "--profile", profFile, "--reserve", resFile, "--ledger", ledger)
+	runArgs := append(append([]string{}, suiteArgs...), "--run", runDir, "--profile", profFile, "--reserve", resFile)
 	if _, stderr, err := exec(append([]string{"answer", "run"}, runArgs...)...); err != nil {
 		t.Fatalf("answer run: %v %s", err, stderr)
 	}
@@ -164,11 +153,7 @@ func TestFakeEndToEndThroughCompareAndSettle(t *testing.T) {
 	oldJ := newJudgeBackend
 	newJudgeBackend = func([]byte, bool) (runner.Backend, error) { return fj, nil }
 	defer func() { newJudgeBackend = oldJ }()
-	jargs := append(append([]string{}, suiteArgs...), "--run", runDir, "--judge-profile", jprof, "--key-file", keyFile, "--ledger", ledger)
-	// the answer ledger holds one allocation; a judge run without a ledger is refused before any call
-	if _, _, err := exec(append(append([]string{"judge", "run"}, suiteArgs...), "--run", runDir, "--judge-profile", jprof, "--key-file", keyFile)...); err == nil || fj.n() != 0 {
-		t.Fatalf("judge run without a ledger: %v (%d calls)", err, fj.n())
-	}
+	jargs := append(append([]string{}, suiteArgs...), "--run", runDir, "--judge-profile", jprof, "--key-file", keyFile)
 	out, stderr, err := exec(append([]string{"judge", "run"}, jargs...)...)
 	if err != nil {
 		t.Fatalf("judge run: %v\n%s", err, stderr)
@@ -187,9 +172,7 @@ func TestFakeEndToEndThroughCompareAndSettle(t *testing.T) {
 			t.Fatalf("judge output leaks %q", leak)
 		}
 	}
-	if countLines(t, ledger, `"kind":"allocation"`) != 2 {
-		t.Fatalf("ledger: answer and judge allocations expected")
-	}
+
 	if _, _, err := exec(append([]string{"judge", "resume"}, jargs...)...); err != nil || fj.n() != 30 {
 		t.Fatalf("resume: %v (%d calls)", err, fj.n())
 	}
@@ -270,30 +253,49 @@ func TestFakeEndToEndThroughCompareAndSettle(t *testing.T) {
 		t.Fatalf("different final judges compared: %v", err)
 	}
 
-	// report is read-only; --settle closes the allocations once
-	lines := countLines(t, ledger, "")
+	// Repeated reports preserve the journal; resume replays without a new call.
+	before := cliJournal(t, runDir)
 	repArgs := []string{"report", "--run", runDir, "--judge-plan", jplan, "--calibration", calf}
-	out, _, err = exec(repArgs...)
-	if err != nil || !strings.Contains(out, `"allocation_state": "open"`) || countLines(t, ledger, "") != lines {
-		t.Fatalf("report %q %v", out, err)
+	for i := 0; i < 2; i++ {
+		out, _, err = exec(repArgs...)
+		if err != nil || !strings.Contains(out, `"billing": "metered"`) || cliJournal(t, runDir) != before {
+			t.Fatalf("report %q %v", out, err)
+		}
+		var rep map[string]any
+		if json.Unmarshal([]byte(out), &rep) != nil {
+			t.Fatal("invalid report")
+		}
+		for _, scope := range rep["scopes"].([]any) {
+			sc := scope.(map[string]any)
+			if sc["billing"] == "subscription" {
+				for _, key := range []string{"settled_pico", "unknown_reserve_pico", "open_reserve_pico"} {
+					if sc[key] != nil {
+						t.Fatalf("subscription has USD value: %v", sc)
+					}
+				}
+			}
+		}
+
 	}
-	settle := append(append([]string{}, repArgs...), "--settle", "--ledger", ledger)
-	if _, _, err := exec(settle...); err != nil {
-		t.Fatalf("settle: %v", err)
-	}
-	if countLines(t, ledger, `"kind":"settlement"`) != 2 {
-		t.Fatalf("settlement lines: %d", countLines(t, ledger, `"kind":"settlement"`))
-	}
-	out, _, err = exec(settle...)
-	if err != nil || countLines(t, ledger, `"kind":"settlement"`) != 2 || !strings.Contains(out, `"allocation_state": "closed"`) {
-		t.Fatalf("second settle: %v %q", err, out)
-	}
-	// after settle nothing is sent again
 	calls, acalls := fj.n(), len(rec.inputs)
-	if _, _, err := exec(append([]string{"judge", "resume"}, jargs...)...); err == nil || fj.n() != calls {
-		t.Fatalf("judge resume after settle: %v", err)
+	if _, _, err = exec(append([]string{"judge", "resume"}, jargs...)...); err != nil || fj.n() != calls {
+		t.Fatal("judge replay", err)
 	}
-	if _, _, err := exec(append([]string{"answer", "resume"}, runArgs...)...); err == nil || len(rec.inputs) != acalls {
-		t.Fatalf("answer resume after settle: %v", err)
+	if _, _, err = exec(append([]string{"answer", "resume"}, runArgs...)...); err != nil || len(rec.inputs) != acalls {
+		t.Fatal("answer replay", err)
 	}
+}
+
+func cliJournal(t *testing.T, dir string) string {
+	t.Helper()
+	d, e := rundb.OpenReadOnly(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer d.Close()
+	var b bytes.Buffer
+	if e = d.ExportLedger(&b); e != nil {
+		t.Fatal(e)
+	}
+	return b.String()
 }

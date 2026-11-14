@@ -10,7 +10,7 @@ go build -o /tmp/minerva-lab ./cmd/minerva-lab
 After a separate owner GO, the same command with `--allow-hosted` instead of
 `--dry-run` imports persistent case stores, drives P2, builds local indexes, answers
 raw/c20_evraw with the shared Arm executor at 49152 bytes, prepares blinded LME
-judge requests, and uses `attempt.RunTask` plus metered Anthropic funding.
+judge requests, and uses `attempt.RunTask` plus metered Anthropic accounting in run.db.
 Progress goes to stderr; `--quiet` suppresses it. JSON stdout contains counts and
 money, never questions, gold, source text or answers.
 
@@ -28,9 +28,7 @@ Example config (all paths can be absolute or relative to this file):
   "EmbedProfile": "embedding.json",
   "RerankProfile": "reranker.json",
   "PromptFile": "extract.txt",
-  "LMELedger": "../lme-openai/ledger.jsonl",
-  "AnthropicLedger": "../anthropic-budget/ledger.jsonl",
-  "LMERemainingUSD": "60",
+  "FinancialProtocol": "rundb-local-budget/1",
   "P2MaxUSD": "25",
   "RawMaxUSD": "2",
   "HybridMaxUSD": "2",
@@ -41,8 +39,14 @@ Example config (all paths can be absolute or relative to this file):
 }
 ```
 
-`LMERemainingUSD` is required and has no default. Stage allocations are checked
-against the approved credit and existing ledger exposure by `SealAllocation`.
+`FinancialProtocol` is required. Each database enforces its own explicit caps with
+per-attempt accounting in the same transaction as the work. Summaries only read
+costs; they do not enforce a global cap across independent databases. Retired
+funding configs and run.db files are refused before writes. Inspect or finish
+those archived runs with their pinned legacy binary; start a new directory for
+this protocol. No automatic migration rewrites historical identities or receipts.
+Rollback uses the legacy binary for legacy directories; keep the matching new
+binary for local-budget runs. Never share a run directory across protocols.
 The caps above are a proposal, not authorization to spend. `LunaPriceTable` is a
 root `price-table/1` or `/2` for the **effective** Luna-high profile. It must cover
 69632 input bytes (64 KiB plus framing) and 16000 output tokens with a sufficient
@@ -68,17 +72,16 @@ These are **not measured costs**. Stage reserve upper bounds are separate; judge
 bounds include up to three protocol attempts. The illustrative four-cell eval
 projection assumes up to six decisions per agent arm (14 answer calls and four
 judge calls per case). It extrapolates P2 from dev and excludes dev spend and local
-compute; affordable cases are a heuristic, not a promise or a live limit.
+compute. The total is an estimate, not an additional global budget.
 
-Every stage allocation is sealed before paid work. P2 divides its cap by measured
+Every stage cap is pinned before paid work. P2 divides its cap by measured
 window counts across stores before starting; those sub-caps sum exactly to the
 stage cap. P2 runs up to eight independent case stores concurrently (configurable
 `P2Concurrency`, 1–8, default 8), with Morpheus still sequential inside each store.
 Index construction remains sequential to limit load on the shared local server.
-Product-store ledgers account for P2 attempts; their **aggregate**
-settlement goes into `lme-openai` without recharging attempts. Raw/hybrid share one
-run.db with a separate scope per cell. Anthropic has its own ledger and $100 ceiling.
-The E1 LME ledger stays closed history and is never used for new money.
+Product-store ledgers account for P2 attempts. Raw/hybrid and judge use one
+run.db with a separate local cap per scope. Reports sum known/open/unknown money
+without allocating or settling it in an external ledger.
 
 Restart with the same config. Accepted attempts replay; unknown attempts keep their
 reserves and are not resent. A completed report is saved as `REPORT.json`.
@@ -96,7 +99,7 @@ After the base run completes, estimate an agent-only follow-up with the same
 {
   "ParentConfig": "m4b-dev.json",
   "RunDir": "agent-followup",
-  "LMERemainingUSD": "60",
+  "FinancialProtocol": "rundb-local-budget/1",
   "AgentRawMaxUSD": "2",
   "AgentDrillMaxUSD": "2",
   "JudgeMaxUSD": "5"
@@ -106,12 +109,12 @@ After the base run completes, estimate an agent-only follow-up with the same
 These caps are an example; execution with `--allow-hosted` needs a separate owner
 GO. The completed parent `PLAN.sha256` and `REPORT.json` must match its config.
 The new plan pins their identity, agent schema/policy and limits. Benchmark,
-profiles, prices, source pins and ledger paths come from the parent. Ready indexes
+profiles, prices and source pins come from the parent. Ready indexes
 are checked against its answer journal before any paid work; no stores, blobs or
-ledgers are copied, and indexes are not rebuilt. P2 holes remain the same.
+journals are copied, and indexes are not rebuilt. P2 holes remain the same.
 
 Only the two new cells and their judgments run. Each cell has a new scope and USD
-cap in the shared `lme-openai` ledger; already committed parent costs remain there.
+cap in the new run.db; parent costs remain in their original databases.
 Each case gets 6 model decisions including final, one technical transport retry
 per decision, 16384 bytes per result and 49152 delivered bytes total. Both cells
 start with a bounded retrieval of the question (raw search / belief recall);
@@ -130,6 +133,7 @@ If answers completed but judging failed, recover only the judgments in a new run
 {
   "ParentConfig": "m4b-dev.json",
   "RunDir": "judge-recovery",
+  "FinancialProtocol": "rundb-local-budget/1",
   "JudgeOnly": true,
   "JudgeMaxUSD": "5"
 }
@@ -138,7 +142,7 @@ If answers completed but judging failed, recover only the judgments in a new run
 Use `dev --config m4b-judge-recovery.json --dry-run` to price the saved final
 requests offline; `--allow-hosted` execution needs the owner's separate GO. This
 phase constructs only the judge adapter, reads the original answer journal
-read-only, and funds only a new Anthropic judge scope. It does not open product
+read-only, and caps only a new Anthropic judge scope. It does not open product
 stores, run P2, answer again, embed or rerank. The new report preserves P2 and
 answer usage/costs, replaces old judgment scores/reasons with the new judgments,
 and includes old plus new judge expense once. The original report is unchanged.

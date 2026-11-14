@@ -18,7 +18,7 @@ Usage:
   minerva-lab g3 source project|project verify|scope    G3 source projection: build and verify source-only stores, write split scope files
   minerva-lab g3 calibrate                             owner-gated calibration of the final judge (slice 3)
   minerva-lab g3 compare                               S1 comparison of the five cells (slice 3, read-only)
-  minerva-lab g3 report [--settle]                     run report; --settle closes the allocations (slice 3)
+  minerva-lab g3 report                                read-only run report (slice 3)
   minerva-lab g3 --help | -h        print this help (every command also accepts --help and -h)
 
 CELL is raw, memory:terra, memory:luna, hybrid:terra or hybrid:luna. Retrieval uses only the
@@ -138,13 +138,13 @@ const answerHelp = `minerva-lab g3 answer - the cal answer stage: plan, seal, ru
 
 Usage:
   minerva-lab g3 answer plan   SUITE --identity FILE[,FILE...] --run DIR --profile FILE [--reserve FILE] [BUDGET]
-  minerva-lab g3 answer seal   SUITE --identity FILE[,FILE...] --run DIR --profile FILE [--reserve FILE] [BUDGET] [--ledger FILE]
-  minerva-lab g3 answer run    SUITE --run DIR --profile FILE [--reserve FILE] --ledger FILE [--allow-hosted] [--concurrency N] [--quiet]
+  minerva-lab g3 answer seal   SUITE --identity FILE[,FILE...] --run DIR --profile FILE [--reserve FILE] [BUDGET]
+  minerva-lab g3 answer run    SUITE --run DIR --profile FILE [--reserve FILE] [--allow-hosted] [--concurrency N] [--quiet]
   minerva-lab g3 answer resume (same as run)
   minerva-lab g3 answer status --run DIR
 
 SUITE is --root DIR --split S --freeze-sha SHA. BUDGET is [--billing metered|subscription]
-[--cap-usd 3] [--total-cap-usd 40] [--calls-cap 470].
+[--cap-usd 3] [--calls-cap 470].
 
 Flags:
   --run DIR       the run directory holding the retrieval records (from retrieve) and, after seal,
@@ -152,8 +152,6 @@ Flags:
   --profile FILE  the answerer settings file; its exact bytes are the profile identity
   --reserve FILE  the AnswerReserve price-table/1 for that profile (metered billing). It must apply to a
                   64 KiB input plus framing and 16000 output tokens and may not be below the worst-case cost
-  --ledger FILE   aggregate g3-budget ledger; required for metered seal (appends one allocation line) and for
-                  run/resume, which verify the allocation's root, run.db instance and plan and refuse a copy
   A cal plan holds exactly the five cells and the full declared denominator; there is no partial mode.
   --cap-usd       answer-stage sub-cap, default 3; seal refuses when attempts x tasks x reserve exceeds it
                   and never raises it
@@ -162,7 +160,7 @@ Flags:
 
 plan   preflights the plan from the durable retrieval records and writes nothing: task counts,
        dispatchable and retrieval_failed rows, reserve, worst case, whether seal would be refused.
-seal   writes run.db with every task, appends the allocation line and last PLAN.json (mode 0444,
+seal   writes run.db with every task and last PLAN.json (mode 0444,
        atomic, never overwritten): all rows are kept, including retrieval_failed ones. A repeated
        seal fails and changes nothing.
 run    dispatches each never-dispatched task once through admission (at most 2 attempts per task,
@@ -173,11 +171,13 @@ run    dispatches each never-dispatched task once through admission (at most 2 a
        query) is refused before any call.
 status reads run.db and prints counts; it needs no network and no key.
 
-Output (stdout, JSON): counts by task state, calls and exposure in pico-USD. Progress goes to
+Financial protocol: rundb-local-budget/1. Caps and per-attempt money live in run.db.
+Independent databases have independent caps. Retired run directories require their pinned legacy binary.
+Output (stdout, JSON): counts by task state, calls, billing and exposure in pico-USD. Progress goes to
 stderr. Exit status 1 if any task is not accepted.
 Example:
   minerva-lab g3 answer seal --root ./g3 --split cal --freeze-sha "$SHA" --identity raw.json,hybrid.json \
-    --run ./run --profile luna-high.json --reserve answer-reserve.json --ledger ./g3-budget/ledger.jsonl
+    --run ./run --profile luna-high.json --reserve answer-reserve.json
   minerva-lab g3 answer run --root ./g3 --split cal --freeze-sha "$SHA" --run ./run --profile luna-high.json \
     --reserve answer-reserve.json --allow-hosted
 Privacy: stdout has counts and hashes only; questions, answers and payloads stay in run.db and the
@@ -190,40 +190,31 @@ Usage:
   minerva-lab g3 judge export-blind --root DIR --split S --freeze-sha SHA --run DIR --judge-profile FILE
                                 --key-file FILE [--create-key] [--price-table FILE] --out DIR [--quiet]
   minerva-lab g3 judge run          --root DIR --split S --freeze-sha SHA --run DIR --judge-profile FILE
-                                --key-file FILE --ledger FILE [--concurrency N] [--allow-hosted] [--quiet]
-  minerva-lab g3 judge run          ... --judge-profile API.json --price-table FILE --funding anthropic
-                                --anthropic-ledger FILE --max-usd USD [--concurrency N] --allow-hosted
+                                --key-file FILE [--concurrency N] [--allow-hosted] [--quiet]
+  minerva-lab g3 judge run          ... --judge-profile API.json --price-table FILE
+                                --max-usd USD [--concurrency N] --allow-hosted
   minerva-lab g3 judge resume       (same flags as run; registers nothing new)
   minerva-lab g3 judge status       --run DIR --judge-plan FILE
-  minerva-lab g3 judge synthetic    --run DIR --judge-profile API.json --price-table FILE --funding anthropic
-                                --anthropic-ledger FILE --max-usd USD --allow-hosted [--concurrency N] [--round temporal-v3] --out FILE
+  minerva-lab g3 judge synthetic    --run DIR --judge-profile API.json --price-table FILE
+                                --max-usd USD --allow-hosted [--concurrency N] [--round temporal-v3] --out FILE
 
 Flags:
   --run DIR            answer run directory; only accepted answers get a packet and a judge task
   --judge-profile FILE judge runner profile settings: the exact bytes are part of the judge identity
   --key-file FILE      the private blind key (mode 0600); only its commitment is public.
                        --create-key creates it when missing; an existing key is never replaced
-  --ledger FILE        aggregate budget ledger: judge run acknowledges the allocation there first and
-                       every call verifies it; a settled allocation refuses new calls
   --judge-plan FILE    private JUDGE-PLAN.json written by export-blind or o2 export
   --out DIR            new output directory (never overwritten, written atomically)
-  --funding SOURCE     anthropic: an API judge (provider anthropic) paid from the separate Anthropic
-                       credit; required for such a profile and not accepted for any other. Without it the
-                       legacy behaviour is unchanged: the subscription judge, allocation in --ledger
-  --anthropic-ledger FILE  the one Anthropic ledger (absolute path, e.g. .hive-workspace/anthropic-budget/
-                       ledger.jsonl). The allocation and its settlement go there and nowhere else; the G3
-                       $40 ledger gets no line of the API judge, and --ledger may not be combined with it.
-                       The path is part of the run identity: a copied run.db with another ledger is refused
-  --max-usd USD        this batch's own sub-cap (plain decimal, above 0, at most 100). Open sub-caps +
-                       settled + unknown reserves of every consumer of the ledger stay within $100
+  --max-usd USD        this stage's local cap (plain decimal, above 0, at most 100).
+                       Required for an API profile; independent runs have independent caps.
   --price-table FILE   price-table/2 pricing the judge profile (hard reserve per call); export-blind and
                        o2 export bind it into the plan, run and resume must give the same table
 
 synthetic sends the pre-written G12 critical cases through the real judge (renderer, parser and the
-same metered admission as run: hard reserve per call inside --max-usd and the $100, settle by billing
+same metered admission as run: hard reserve per call inside --max-usd, accounted by billing
 certainty) in its own scope g3-cal-judge-synth with its own calls cap (the legacy round has a shared cap of 60 calls and
 at most two judge versions; the active case set must fit the attempts still left) and its own
-allocation in the Anthropic ledger. --run DIR is the run.db directory.
+budget in run.db. --run DIR is the run.db directory.
 A refusal of a case is a failed case, never a verdict; it is not retried and no case is re-sent after a
 restart: running the same command again replays the finished cases without a request. The result file
 (--out, never overwritten, 0444) is the one calibrate --synthetic reads, bound to the judge id and the
@@ -232,7 +223,7 @@ refuses an unbound one. If a case has no final outcome (budget) no result is wri
 plumbing only: it makes no semantic claim. Only an anthropic profile is accepted here.
 --round NAME picks the synthetic round; without it the legacy round above runs, unchanged. The one
 other round is temporal-v3: scope g3-cal-judge-synth-r2 with its own calls cap (48 = 16 cases x 3
-attempts), one judge version and its own allocation in the same Anthropic ledger. A run directory
+attempts), one judge version and its own local budget in run.db. A run directory
 belongs to the round that created it (resume with the same --round; the other round is refused,
 nothing is written); an unknown round is refused with
 no database or ledger write, no key lookup and no provider call (the profile and price table are read first).
@@ -253,20 +244,23 @@ of the judge is allowed. resume is the same call: finished tasks replay without 
 An API judge (provider anthropic, e.g. claude-haiku-5-5, effort medium, native schema) is metered:
 before every call the hard reserve of the price table (the 1M-token context cap as the prompt bound
 plus max_output_tokens, at the dearest tier) is reserved atomically inside --max-usd, the calls cap
-and the $100 of the ledger; a refusal sends nothing. After the response the real cost is booked from
+and its local budget; a refusal sends nothing. After the response the real cost is booked from
 the typed billing basis: chargeable books the tariff, free_proven books 0, uncertain keeps the reserve
 as unknown until reconciled. A capped retry never creates new budget and a restart keeps unknown
 reserves. A refusal is a failed task (never a verdict, never retried, no fallback); unknown_outcome is
 never re-sent. The key is read from MINERVA_ANTHROPIC_API_KEY (never ANTHROPIC_API_KEY) only by the
 backend, after all local checks, and is never printed, logged or stored. The judge profile is the exact
 bytes; an API profile is a new judge identity, and the CLI judge's calibration is not transferred.
-Output (stdout, JSON): counts of yes, no, unparsed, failed, unknown, unrun, budget_blocked, calls.
+Financial protocol: rundb-local-budget/1. Money is recorded with each attempt in run.db;
+there is no external funding ledger or settlement step. Subscription calls remain unpriced.
+Retired run directories require their pinned legacy binary.
+Output (stdout, JSON): counts of yes, no, unparsed, failed, unknown, unrun, budget_blocked, calls, billing and exposure.
 Example:
   minerva-lab g3 judge run --root ./g3 --split cal --freeze-sha "$SHA" --run ./run \
-    --judge-profile haiku-cli.json --key-file ./private/blind.key --ledger ./g3-budget/ledger.jsonl
+    --judge-profile haiku-cli.json --key-file ./private/blind.key
   minerva-lab g3 judge run --root ./g3 --split cal --freeze-sha "$SHA" --run ./run \
     --judge-profile haiku-api.json --price-table ./price-table.json --key-file ./private/blind.key \
-    --allow-hosted --funding anthropic --anthropic-ledger "$PWD/.hive-workspace/anthropic-budget/ledger.jsonl" --max-usd 5
+    --allow-hosted --max-usd 5
 Privacy: the blind export carries gold claims for the judge; keep the private directory private.
 `
 
@@ -323,33 +317,23 @@ Example:
 Privacy: no questions, gold, answers or conversation text are printed.
 `
 
-const reportHelp = `minerva-lab g3 report - the run report; --settle closes the allocations.
+const reportHelp = `minerva-lab g3 report - read-only run report.
 
 Usage:
   minerva-lab g3 report --run DIR [--judge-plan FILE] [same flags as compare] [--quiet]
-  minerva-lab g3 report --run DIR ... --settle --ledger FILE [--anthropic-ledger FILE]
 
-Without --judge-plan the report is answer-side only. Read-only unless --settle is given.
---settle closes the allocation of the answer scope and of the judge scope under the run lease
-(a run in progress refuses it), then appends one settlement line per allocation to the aggregate
-ledger, bound to the sha of the final report. It is idempotent: a second call writes nothing.
-After it, answer resume and judge resume refuse new calls; late results can still be reconciled
-and unknown reserves stay held.
-Each allocation is settled in the one ledger recorded in its scope: the answer scope in --ledger, an
-API judge scope in its Anthropic ledger. --anthropic-ledger only checks that recorded path (a
-different one is refused before anything is closed); it never selects a ledger.
-A standalone synthetic run (a --run directory made by judge synthetic, with no answer plan) is reported
-and settled the same way: report --run DIR shows the synthetic scope; report --run DIR --settle
-[--anthropic-ledger FILE] closes it explicitly (never automatic: an amendment may still need it)
-in its recorded Anthropic ledger. --ledger (the G3 budget) is refused there. A run.db that holds other
-scopes but lost its answer plan is not routed this way: it is an error, never a synthetic-only report.
-Output (stdout, JSON): the report, including each scope's allocation state, calls and exposure. When
-a stage is funded from the Anthropic ledger it also carries an attribution: total_attributed_pico is
-the sum of all metered stages, charged_to_g3_budget_pico only the g3-openai part, and the anthropic
-part is its own line in by_funding (attributed to this run, paid from the Anthropic credit). A
-subscription stage stays unpriced: its USD is unknown, never zero and never API dollars.
+Without --judge-plan the report is answer-side only. Reads run.db without writing money;
+per-attempt accounting is already durable. Repeated reports are idempotent and do not
+change admission; resume replays completed tasks without new calls. Unknown reserves stay held.
+Financial protocol: rundb-local-budget/1. Independent run databases have independent caps;
+there is no global cross-database cap. Retired runs require their pinned legacy binary.
+A standalone synthetic run (made by judge synthetic, with no answer plan) reports its one
+synthetic scope. A run.db with other scopes but a lost answer plan is refused.
+Output (stdout, JSON): financial_protocol and each scope's billing, local stage cap, calls,
+settled money and unknown/open reserves. A subscription stage stays unpriced: its USD is
+unknown, never zero and never API dollars. No credentials or provider calls are needed.
 Example:
-  minerva-lab g3 report --run ./run --judge-plan ./out/o2/private/JUDGE-PLAN.json --settle --ledger ./g3-budget/ledger.jsonl
+  minerva-lab g3 report --run ./run --judge-plan ./out/o2/private/JUDGE-PLAN.json
 Privacy: no questions, gold, answers or conversation text are printed.
 `
 

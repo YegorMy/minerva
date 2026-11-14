@@ -85,14 +85,15 @@ type CellReport struct {
 }
 
 type Report struct {
-	ParentPlanID string `json:",omitempty"`
-	PlanID       string
-	JudgeLabel   string
-	Cases        int
-	P2Money      rundb.Exposure
-	P2Holes      int
-	Cells        map[string]CellReport
-	JudgeMoney   rundb.Exposure
+	FinancialProtocol string `json:"financial_protocol"`
+	ParentPlanID      string `json:",omitempty"`
+	PlanID            string
+	JudgeLabel        string
+	Cases             int
+	P2Money           rundb.Exposure
+	P2Holes           int
+	Cells             map[string]CellReport
+	JudgeMoney        rundb.Exposure
 }
 
 func immutable(path string, b []byte) error {
@@ -109,36 +110,33 @@ func immutable(path string, b []byte) error {
 	return artifact.WriteFileSync(path, b)
 }
 
-type stage struct {
-	allocation rundb.Allocation
-	scope      string
+// checkRunProtocol refuses an existing archive before plan/report files can be written.
+// Missing databases are left absent until inherited source checks have passed.
+func checkRunProtocol(dir string) error {
+	if _, err := os.Lstat(filepath.Join(dir, "run.db")); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	d, err := rundb.OpenReadOnly(dir)
+	if err != nil {
+		return err
+	}
+	return d.Close()
 }
 
-func (p *Plan) fund(db *rundb.DB, name string, cap int64, calls, attempts int, funding rundb.Funding) (stage, error) {
+type stage struct{ scope string }
+
+func (p *Plan) openStage(db *rundb.DB, name string, cap int64, calls, attempts int) (stage, error) {
 	s := stage{scope: string(p.ID) + ":" + name}
-	root, err := filepath.EvalSymlinks(p.Config.RunDir)
-	if err != nil {
-		return s, err
-	}
-	s.allocation = rundb.Allocation{Scope: s.scope, Stage: name, CapPico: cap, CallsCap: max(1, calls), Funding: funding, Binding: rundb.ExecBinding{CanonicalRoot: root, RunDBID: "run.db", ParentPlanID: p.ID}}
-	r, err := db.EnsureRun(rundb.RunSpec{Scope: s.scope, Kind: name, PlanSHA: p.ID, AllocationID: s.allocation.ID(), StageCapPico: cap, CallsCap: max(1, calls), Billing: rundb.BillingMetered, MaxAttempts: attempts, Retry: []string{"malformed_json", "schema_violation"}, Extra: string(p.ID), Funding: funding})
-	if err != nil {
-		return s, err
-	}
-	s.allocation.Binding.InstanceID = r.InstanceID
-	if _, err = rundb.SealAllocation(s.allocation, time.Now()); err != nil {
-		return s, err
-	}
-	if err = db.BindAllocation(s.allocation); err != nil {
-		return s, err
-	}
-	return s, nil
+	_, err := db.EnsureRun(rundb.RunSpec{Scope: s.scope, Kind: name, PlanSHA: p.ID, StageCapPico: cap, CallsCap: max(1, calls), Billing: rundb.BillingMetered, MaxAttempts: attempts, Retry: []string{"malformed_json", "schema_violation"}, Extra: string(p.ID)})
+	return s, err
 }
 
 // Run executes the fixed plan. Paid work stays in Morpheus and the shared Arm/attempt
 // executors; on restart their journals decide what can run. Progress carries counts only.
 func (p *Plan) Run(ctx context.Context, a Adapters, progress func(string, int)) (Report, error) {
-	rep := Report{PlanID: string(p.ID), JudgeLabel: "Haiku-judged LME (not official score)", Cases: len(p.cases), Cells: map[string]CellReport{}}
+	rep := Report{FinancialProtocol: rundb.FinancialProtocol, PlanID: string(p.ID), JudgeLabel: "Haiku-judged LME (not official score)", Cases: len(p.cases), Cells: map[string]CellReport{}}
 	if a.Judge == nil || model.RunnerProfileDigest(a.Judge.Profile()) != model.RunnerProfileDigest(p.judgeProfile) {
 		return rep, errors.New("LME dev: missing or different adapters")
 	}
@@ -157,10 +155,13 @@ func (p *Plan) Run(ctx context.Context, a Adapters, progress func(string, int)) 
 	if err := os.MkdirAll(p.Config.RunDir, 0700); err != nil {
 		return rep, err
 	}
+	if err := checkRunProtocol(p.Config.RunDir); err != nil {
+		return rep, err
+	}
 	if err := immutable(filepath.Join(p.Config.RunDir, "PLAN.sha256"), []byte(p.ID)); err != nil {
 		return rep, err
 	}
-	// A completed run has closed allocations. Its saved report is the restart result.
+	// A completed run returns its saved report without dispatching more work.
 	if b, err := os.ReadFile(filepath.Join(p.Config.RunDir, "REPORT.json")); err == nil {
 		if err = json.Unmarshal(b, &rep); err != nil {
 			return rep, err
@@ -172,42 +173,27 @@ func (p *Plan) Run(ctx context.Context, a Adapters, progress func(string, int)) 
 		return rep, err
 	}
 	defer db.Close()
-	funding := rundb.Funding{Source: rundb.FundingLMEOpenAI, LedgerPath: p.Config.LMELedger, TotalCapPico: p.lmeTotal}
-	judgeFunding := rundb.Funding{Source: rundb.FundingAnthropic, LedgerPath: p.Config.AnthropicLedger}
-	for _, path := range []string{funding.LedgerPath, judgeFunding.LedgerPath} {
-		if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			return rep, err
-		}
-	}
-	windows := 0
-	for _, c := range p.cases {
-		windows += c.Windows
-	}
-	p2Stage, err := p.fund(db, "p2", p.p2Cap, windows, 1, funding)
-	if err != nil {
-		return rep, err
-	}
 	stages := map[string]stage{}
 	for _, cell := range []string{static.Raw, static.Hybrid} {
 		cap := p.rawCap
 		if cell == static.Hybrid {
 			cap = p.hybridCap
 		}
-		stages[cell], err = p.fund(db, cell, cap, len(p.cases), 1, funding)
+		stages[cell], err = p.openStage(db, cell, cap, len(p.cases), 1)
 		if err != nil {
 			return rep, err
 		}
 	}
-	judgeStage, err := p.fund(db, "judge", p.judgeCap, 6*len(p.cases), 3, judgeFunding)
+	judgeStage, err := p.openStage(db, "judge", p.judgeCap, 6*len(p.cases), 3)
 	if err != nil {
 		return rep, err
 	}
 	// Lease already holds the existing process flock across every phase of this run.
 	owner := "lme-dev"
-	if err = db.Lease(p2Stage.scope, owner, time.Hour, time.Now()); err != nil {
+	if err = db.Lease(stages[static.Raw].scope, owner, time.Hour, time.Now()); err != nil {
 		return rep, err
 	}
-	defer db.Unlease(p2Stage.scope, owner)
+	defer db.Unlease(stages[static.Raw].scope, owner)
 	if _, err = db.RecoverRunning(time.Now()); err != nil {
 		return rep, err
 	}
@@ -315,25 +301,8 @@ launch:
 		return rep, err
 	}
 	tokensPerCorrect(&rep)
-	// Product-store ledgers remain P2's per-attempt source of truth. Only their aggregate
-	// exposure is settled into the common stage allocation; it is never charged twice.
-	rf, _ := funding.Resolve()
-	p2Settle := rundb.SettleResult{AllocationID: p2Stage.allocation.ID(), Exposure: rep.P2Money, ReleasedPico: max(int64(0), p.p2Cap-rep.P2Money.Total()), Funding: rf}
+	// P2 remains authoritative in its product stores; this report only reads their totals.
 	b, _ := json.Marshal(rep)
-	reportSHA := string(ident.HashBytes(b))
-	if err = rundb.SettleAllocation(p2Settle, rf, reportSHA, time.Now()); err != nil {
-		return rep, err
-	}
-	for _, s := range []stage{stages[static.Raw], stages[static.Hybrid], judgeStage} {
-		res, e := db.Settle(s.scope, time.Now())
-		if e != nil {
-			return rep, e
-		}
-		f, _ := s.allocation.Funding.Resolve()
-		if e = rundb.SettleAllocation(res, f, reportSHA, time.Now()); e != nil {
-			return rep, e
-		}
-	}
 	if err = artifact.WriteFileSync(filepath.Join(p.Config.RunDir, "REPORT.json"), b); err != nil {
 		return rep, err
 	}

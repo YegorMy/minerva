@@ -94,9 +94,7 @@ func TestEvalScopeCapIsThreeTimesScheduledEvenWithFewAcceptedAnswers(t *testing.
 	if got, err := judge.ScopeCallsCap(cdir); err != nil || got != 705 {
 		t.Fatalf("cal cap %d %v", got, err)
 	}
-	if rowOf(t, cdir, judge.BudgetScope).AllocationID == r.AllocationID {
-		t.Error("eval and cal share an allocation id")
-	}
+
 }
 
 func TestEvalScopeSealedCapRejectsResumeDriftAndStaysWithMoreVersionsOrAnswers(t *testing.T) {
@@ -168,14 +166,14 @@ func TestEvalSchedulesAreValidatedBeforeAnyWriteOrAdmission(t *testing.T) {
 }
 
 // the eval scope next to an existing cal allocation, in ONE anthropic ledger: both counted, both settled
-func TestEvalAndCalAllocationsShareOneLedgerAndSettleSeparately(t *testing.T) {
+func TestEvalAndCalHaveIndependentLocalBudgets(t *testing.T) {
 	p := haikuProfile()
 	table := priceTable(t, p)
-	f := anthropicFunding(t)
+
 	run1 := func(w *world, dir string) judge.JudgePlan {
 		w.id = judge.DefaultIdentity([]byte(haikuSettings))
 		plan, ps := pricedPlan(t, w, p, table)
-		o := apiOpts(t, haikuSettings, f, 10*usd, table)
+		o := apiOpts(t, haikuSettings, 10*usd, table)
 		b := newAPIJudge(p)
 		b.respond = func(string, int) runner.Completion { return apiOK("yes") }
 		if err := judge.Register(dir, b, plan, ps, w.sel, o); err != nil {
@@ -188,38 +186,12 @@ func TestEvalAndCalAllocationsShareOneLedgerAndSettleSeparately(t *testing.T) {
 	calPlan := run1(newWorld(t, 2), calDir)
 	evalW := evalWorld(t, 2, 6) // 10 scheduled, 6 accepted
 	evalPlan := run1(evalW, evalDir)
-	led := mustRead(t, f.LedgerPath)
-	if strings.Count(led, `"kind":"allocation"`) != 2 || !strings.Contains(led, `"budget_scope":"g3-cal-judge"`) || !strings.Contains(led, `"budget_scope":"`+judge.EvalScope+`"`) {
-		t.Fatalf("one ledger, two allocations expected: %s", led)
-	}
 	cs, err1 := judge.Status(calDir, calPlan)
 	es, err2 := judge.Status(evalDir, evalPlan)
 	if err1 != nil || err2 != nil || cs.Calls != 10 || es.Calls != 6 || cs.CallsCap != 705 || es.CallsCap != 30 || es.Exposure == nil || cs.Exposure == nil {
 		t.Fatalf("cal %+v eval %+v (%v %v)", cs, es, err1, err2)
 	}
-	// settle the eval allocation: the cal one stays open
-	d, err := rundb.Open(evalDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := d.Settle(judge.EvalScope, t0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := rundb.SettleAllocation(r, r.Funding, "report-sha", t0); err != nil {
-		t.Fatal(err)
-	}
-	d.Close()
-	if es, _ = judge.Status(evalDir, evalPlan); es.AllocationState != rundb.AllocClosed {
-		t.Errorf("eval not closed: %+v", es)
-	}
-	if cs, _ = judge.Status(calDir, calPlan); cs.AllocationState != rundb.AllocOpen {
-		t.Errorf("settling eval closed cal: %+v", cs)
-	}
-	led = mustRead(t, f.LedgerPath)
-	if strings.Count(led, `"kind":"settlement"`) != 1 || strings.Count(led, `"kind":"allocation"`) != 2 {
-		t.Errorf("ledger after settling eval: %s", led)
-	}
+
 }
 
 // E05: the sealed r2 result (JudgeID of the v3 profile, CasesSHA b2db506a..., 16/16) is reusable only as it is.

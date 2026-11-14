@@ -115,7 +115,7 @@ func runArm(t *testing.T, be *recorder, pack string) (arm.Outcome, []byte) {
 	}
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.EnsureRun(rundb.RunSpec{Scope: scope, Kind: "answer", PlanSHA: ident.HashBytes([]byte("plan")),
-		AllocationID: "alloc-1", StageCapPico: 1_000_000_000_000, CallsCap: 10, Billing: rundb.BillingMetered,
+		StageCapPico: 1_000_000_000_000, CallsCap: 10, Billing: rundb.BillingMetered,
 		MaxAttempts: 1, Retry: []string{"transport"}, Extra: "p"}); err != nil {
 		t.Fatal(err)
 	}

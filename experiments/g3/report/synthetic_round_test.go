@@ -13,7 +13,7 @@ import (
 // or the r2 round); two synthetic scopes or a foreign scope are never a synthetic report.
 
 func runSpecFor(scope string) rundb.RunSpec {
-	return rundb.RunSpec{Scope: scope, Kind: "judge", PlanSHA: ident.HashBytes([]byte("plan")), AllocationID: "alloc-" + scope, StageCapPico: 1, CallsCap: 10,
+	return rundb.RunSpec{Scope: scope, Kind: "judge", PlanSHA: ident.HashBytes([]byte("plan")), StageCapPico: 1, CallsCap: 10,
 		Billing: rundb.BillingSubscription, MaxAttempts: 3, Retry: []string{"transport"}}
 }
 

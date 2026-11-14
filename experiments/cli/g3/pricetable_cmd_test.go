@@ -204,7 +204,7 @@ func TestJudgeSyntheticEndToEndAndCalibrateBinding(t *testing.T) {
 	runDir := filepath.Join(dir, "synth-run")
 	res1, res2 := filepath.Join(dir, "res", "synthetic-1.json"), filepath.Join(dir, "res", "synthetic-2.json")
 	base := []string{"judge", "synthetic", "--run", runDir, "--judge-profile", jprof, "--price-table", pt, "--allow-hosted", "--concurrency", "1",
-		"--funding", "anthropic", "--anthropic-ledger", anthLedger, "--max-usd", "5"}
+		"--max-usd", "5"}
 
 	// local validation first: no key, no funding, an existing --out: nothing sent, nothing written
 	t.Setenv("MINERVA_ANTHROPIC_API_KEY", "")
@@ -244,9 +244,7 @@ func TestJudgeSyntheticEndToEndAndCalibrateBinding(t *testing.T) {
 	if !strings.Contains(out, string(r.JudgeID)) {
 		t.Fatalf("stdout does not show the result: %q", out)
 	}
-	if lineCount(anthLedger) != 1 || !strings.Contains(readFile(t, anthLedger), `"stage":"judge-synthetic"`) {
-		t.Fatalf("ledger: %s", readFile(t, anthLedger))
-	}
+
 	// resume after a restart: no request, the same result bytes in a new file
 	if _, _, err := exec(append(append([]string{}, base...), "--out", res2)...); err != nil {
 		t.Fatal(err)

@@ -5,6 +5,7 @@ import (
 	"sort"
 
 	"aluna/minerva/experiments/evalkit/ident"
+	"aluna/minerva/experiments/evalkit/rundb"
 	"aluna/minerva/experiments/g3/answer"
 	"aluna/minerva/experiments/g3/judge"
 	"aluna/minerva/experiments/g3/store"
@@ -298,12 +299,8 @@ func compare(p ComparisonPolicy, snap ExecutionSnapshot, jp *judge.JudgePlan, ou
 		}
 	}
 
-	rep := Report{PolicyID: p.ID(), JudgeID: jid, PlanID: ap.PlanID, TotalTasks: len(ap.Tasks), Guardrails: append([]GuardrailDisposition{}, snap.Guardrails...),
+	rep := Report{FinancialProtocol: rundb.FinancialProtocol, PolicyID: p.ID(), JudgeID: jid, PlanID: ap.PlanID, TotalTasks: len(ap.Tasks), Guardrails: append([]GuardrailDisposition{}, snap.Guardrails...),
 		Scopes: append([]ScopeAccount{}, snap.Scopes...), Pairs: []PairRow{}}
-	var aerr error
-	if rep.Attribution, aerr = attributionOf(snap.Scopes); aerr != nil {
-		return Report{}, aerr
-	}
 	for _, c := range cells {
 		rep.Cells = append(rep.Cells, *c)
 	}
