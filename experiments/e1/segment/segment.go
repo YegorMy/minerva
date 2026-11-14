@@ -1,49 +1,32 @@
-// Package segment implements segmentation/1: a pure, deterministic function that cuts the
-// ordered visible parts of one context into extraction segments whose wire input (the
-// frozen e1-opus-input-format/1 JSON) never exceeds a byte limit.
+// Package segment adapts production segmentation/1 to laboratory artifacts.
 package segment
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
-	"unicode/utf8"
 
 	"aluna/minerva/experiments/e1/artifact"
+	core "aluna/minerva/extraction/segment"
 )
 
 // SpecVersion names the segmentation spec; its canonical text and hash go into the G3 manifest.
-const SpecVersion = "segmentation/1"
+const SpecVersion = core.SpecVersion
 
 // DefaultSegmentBytes is the default wire-byte limit of one segment.
-const DefaultSegmentBytes = 16384
+const DefaultSegmentBytes = core.DefaultSegmentBytes
 
 // Statuses of Build. A context without visible parts is never an empty successful segment.
 const (
-	StatusOK    = "ok"
-	StatusEmpty = "empty"
+	StatusOK    = core.StatusOK
+	StatusEmpty = core.StatusEmpty
 )
 
 // SpecText is the canonical text of segmentation/1. Changing a byte changes SpecSHA256.
-const SpecText = `segmentation/1
-input: ordered visible parts of one context; each part has event_id, revision, part_index, role, speaker, time and canonical UTF-8 text bytes.
-limit: segment_bytes (default 16384) counted on the full wire JSON of the segment, as produced by encoding/json with HTML escaping off and no trailing newline: {"conversation_id":..,"context_id":..,"events":[..]}; measured, never estimated.
-fill: parts are taken in order; a part joins the open segment if the wire still fits, otherwise a new segment starts. No overlap, no summaries, no reordering.
-slicing: a part whose single event does not fit an empty segment is cut into non-overlapping slices on UTF-8 rune boundaries. A new segment starts at the part; every slice but the last fills its segment as far as the limit allows (largest prefix that fits, found on measured bytes); the last slice's segment stays open for the following parts.
-alias: the wire event_id is "<event_id>#<revision>/<part_index>" for a whole part and "<event_id>#<revision>/<part_index>@<start>-<end>" (byte offsets into the whole part) for a slice. Aliases are unique inside a segment.
-coverage: the slices of each visible part, in order, are contiguous and their union is exactly the bytes of the part.
-ids: segment_id is "<context_id>/s<NN>" with NN the 1-based segment number, zero-padded to at least two digits.
-errors: a slice that cannot hold one rune plus framing is an error. A context without visible parts has status empty and no segments.
-`
+const SpecText = core.SpecText
 
 // SpecSHA256 is the hash of SpecText.
-func SpecSHA256() string {
-	h := sha256.Sum256([]byte(SpecText))
-	return hex.EncodeToString(h[:])
-}
+func SpecSHA256() string { return core.SpecSHA256() }
 
 // ErrTooSmall is returned when one rune of a part plus the JSON framing cannot fit segment_bytes.
 var ErrTooSmall = errors.New("segmentation: segment_bytes too small for one rune plus framing")
@@ -82,173 +65,36 @@ type Result struct {
 
 // Alias returns the wire event_id of a part or of a slice of it.
 func Alias(eventID string, revision int64, part int, sliced bool, start, end int) string {
-	a := eventID + "#" + strconv.FormatInt(revision, 10) + "/" + strconv.Itoa(part)
-	if sliced {
-		a += "@" + strconv.Itoa(start) + "-" + strconv.Itoa(end)
-	}
-	return a
-}
-
-type builder struct {
-	conv, ctx string
-	limit     int
-	empty     int // size of the wire with no events
-	cur       []artifact.WireEvent
-	curMeta   []Event
-	curSize   int
-	segs      []Segment
-	parts     []Part
-}
-
-func (b *builder) wireEvent(p Part, alias string, text []byte) artifact.WireEvent {
-	return artifact.WireEvent{EventID: alias, Role: p.Role, Speaker: p.Speaker, Time: p.Time, Text: string(text)}
-}
-
-func eventLen(e artifact.WireEvent) (int, error) {
-	raw, err := artifact.Marshal(e)
-	return len(raw), err
-}
-
-// sizeWith returns the wire size if ev were appended to the current segment.
-func (b *builder) sizeWith(ev artifact.WireEvent) (int, error) {
-	n, err := eventLen(ev)
-	if err != nil {
-		return 0, err
-	}
-	s := b.curSize + n
-	if len(b.cur) > 0 {
-		s++ // comma
-	}
-	return s, nil
-}
-
-func (b *builder) add(ev artifact.WireEvent, meta Event, size int) {
-	b.cur = append(b.cur, ev)
-	b.curMeta = append(b.curMeta, meta)
-	b.curSize = size
-}
-
-func (b *builder) flush() error {
-	if len(b.cur) == 0 {
-		return nil
-	}
-	wire, err := artifact.MarshalWire(artifact.WireConversation{ConversationID: b.conv, ContextID: b.ctx, Events: b.cur})
-	if err != nil {
-		return err
-	}
-	if len(wire) != b.curSize || len(wire) > b.limit {
-		return fmt.Errorf("segmentation: internal size mismatch (%d, computed %d, limit %d)", len(wire), b.curSize, b.limit)
-	}
-	id := fmt.Sprintf("%s/s%02d", b.ctx, len(b.segs)+1)
-	b.segs = append(b.segs, Segment{ID: id, Wire: wire, Events: b.curMeta})
-	b.cur, b.curMeta, b.curSize = nil, nil, b.empty
-	return nil
+	return core.Alias(eventID, revision, part, sliced, start, end)
 }
 
 // Build cuts parts into segments. contextID is also used as conversation_id in the wire.
 func Build(contextID string, parts []Part, segmentBytes int) (Result, error) {
-	if contextID == "" {
-		return Result{}, errors.New("segmentation: empty context id")
-	}
-	if segmentBytes <= 0 {
-		return Result{}, errors.New("segmentation: segment_bytes must be positive")
-	}
+	input := make([]core.Part, len(parts))
 	for i, p := range parts {
-		if p.EventID == "" || p.Revision <= 0 || p.PartIndex < 0 || len(p.Text) == 0 || !utf8.Valid(p.Text) {
-			return Result{}, fmt.Errorf("segmentation: part %d is not a visible UTF-8 text part", i)
-		}
+		input[i] = core.Part(p)
 	}
-	if len(parts) == 0 {
-		return Result{Status: StatusEmpty}, nil
+	got, err := core.Build(contextID, input, segmentBytes)
+	if err == core.ErrTooSmall {
+		return Result{}, ErrTooSmall
 	}
-	emptyWire, err := artifact.MarshalWire(artifact.WireConversation{ConversationID: contextID, ContextID: contextID})
 	if err != nil {
 		return Result{}, err
 	}
-	b := &builder{conv: contextID, ctx: contextID, limit: segmentBytes, empty: len(emptyWire), curSize: len(emptyWire), parts: parts}
-	for pos, p := range parts {
-		whole := b.wireEvent(p, Alias(p.EventID, p.Revision, p.PartIndex, false, 0, 0), p.Text)
-		meta := Event{Alias: whole.EventID, PartPos: pos, Start: 0, End: len(p.Text)}
-		if size, err := b.sizeWith(whole); err != nil {
-			return Result{}, err
-		} else if size <= b.limit {
-			b.add(whole, meta, size)
-			continue
-		}
-		if err := b.flush(); err != nil {
-			return Result{}, err
-		}
-		if size, err := b.sizeWith(whole); err != nil {
-			return Result{}, err
-		} else if size <= b.limit {
-			b.add(whole, meta, size)
-			continue
-		}
-		if err := b.slice(pos, p); err != nil {
-			return Result{}, err
-		}
-	}
-	if err := b.flush(); err != nil {
-		return Result{}, err
-	}
-	res := Result{Status: StatusOK, Segments: b.segs}
-	if err := Verify(contextID, parts, res); err != nil {
-		return Result{}, err
-	}
-	return res, nil
-}
-
-// slice cuts part p, which does not fit an empty segment, into measured slices. The current
-// segment is empty when slice is called.
-func (b *builder) slice(pos int, p Part) error {
-	start := 0
-	for start < len(p.Text) {
-		ev := func(end int) artifact.WireEvent {
-			return b.wireEvent(p, Alias(p.EventID, p.Revision, p.PartIndex, true, start, end), p.Text[start:end])
-		}
-		snap := func(e int) int {
-			for e > start && e < len(p.Text) && !utf8.RuneStart(p.Text[e]) {
-				e--
-			}
-			return e
-		}
-		fits := func(end int) (bool, error) {
-			if end == start {
-				return true, nil
-			}
-			s, err := b.sizeWith(ev(end))
-			return s <= b.limit, err
-		}
-		lo, hi := start, min(len(p.Text), start+b.limit)
-		for lo < hi {
-			mid := (lo + hi + 1) / 2
-			ok, err := fits(snap(mid))
-			if err != nil {
-				return err
-			}
-			if ok {
-				lo = mid
-			} else {
-				hi = mid - 1
-			}
-		}
-		end := snap(lo)
-		if end == start {
-			return ErrTooSmall
-		}
-		size, err := b.sizeWith(ev(end))
-		if err != nil {
-			return err
-		}
-		b.add(ev(end), Event{Alias: ev(end).EventID, PartPos: pos, Start: start, End: end, Sliced: true}, size)
-		start = end
-		if start < len(p.Text) {
-			if err := b.flush(); err != nil {
-				return err
+	result := Result{Status: got.Status}
+	if got.Segments != nil {
+		result.Segments = make([]Segment, len(got.Segments))
+		for i, s := range got.Segments {
+			result.Segments[i] = Segment{ID: s.ID, Wire: s.Wire}
+			if s.Events != nil {
+				result.Segments[i].Events = make([]Event, len(s.Events))
+				for j, e := range s.Events {
+					result.Segments[i].Events[j] = Event(e)
+				}
 			}
 		}
 	}
-	return nil
+	return result, nil
 }
 
 // Verify checks a Result against its input: wire sizes within a single limit are not known
