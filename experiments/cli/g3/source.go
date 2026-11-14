@@ -8,8 +8,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"aluna/minerva/projection"
 )
@@ -105,6 +107,9 @@ func cmdSource(ctx context.Context, args []string, out, _ io.Writer) error {
 	if err := validateSource(name, o); err != nil {
 		return err
 	}
+	// The product command cancelled on SIGTERM as well as Interrupt; keep that for this path only.
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
+	defer stop()
 	return runSource(ctx, out, name, o)
 }
 
