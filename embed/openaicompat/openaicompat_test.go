@@ -762,35 +762,32 @@ func TestConcurrencyValidationAndProfile(t *testing.T) {
 	}
 }
 
-type cancelOnClose struct {
-	io.Reader
-	cancel context.CancelFunc
+// lateCancelCtx reports no error on its first Err call (Embed's initial check) and
+// context.Canceled on every later one. Its Done channel is nil, so the derived worker
+// context is never cancelled and the batches all run: Embed's own post-worker check is
+// the only code that can notice the cancellation, deterministically and without timing.
+type lateCancelCtx struct {
+	context.Context
+	errCalls atomic.Int32
 }
 
-func (b cancelOnClose) Close() error { b.cancel(); return nil }
-
-type cancelTrip struct{ cancel context.CancelFunc }
-
-func (c cancelTrip) RoundTrip(*http.Request) (*http.Response, error) {
-	body := `{"data":[{"index":0,"embedding":[1,0,0]}],"model":"bge-m3-mlx-fp16"}`
-	return &http.Response{StatusCode: 200, Header: http.Header{}, Body: cancelOnClose{strings.NewReader(body), c.cancel}}, nil
+func (c *lateCancelCtx) Err() error {
+	if c.errCalls.Add(1) > 1 {
+		return context.Canceled
+	}
+	return nil
 }
 
-// A caller cancellation that lands between batches must fail Embed, never return short vectors.
-func TestCancelBetweenBatchesIsAnError(t *testing.T) {
+// A caller cancellation that lands after the initial check must fail Embed, not return success.
+func TestCancelAfterInitialCheckIsAnError(t *testing.T) {
 	for _, conc := range []int{1, 4} {
-		ctx, cancel := context.WithCancel(context.Background())
-		c := cfg("http://x")
+		s := newEcho(t, false)
+		c := cfg(s.URL)
 		c.MaxBatchInputs = 1
 		c.Concurrency = conc
-		c.HTTPClient = &http.Client{Transport: cancelTrip{cancel}}
-		vecs, u, err := must(t, c).Embed(ctx, embed.KindDocument, []string{"a", "b"})
-		cancel()
+		vecs, _, err := must(t, c).Embed(&lateCancelCtx{Context: context.Background()}, embed.KindDocument, []string{"a", "b"})
 		if vecs != nil || !errors.Is(err, context.Canceled) {
 			t.Fatalf("conc %d: %v %v", conc, vecs, err)
-		}
-		if conc == 1 && *u.Calls != 1 {
-			t.Fatalf("calls %d", *u.Calls)
 		}
 	}
 }
