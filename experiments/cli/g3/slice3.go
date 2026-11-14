@@ -53,7 +53,7 @@ var newJudgeBackend = func(settings []byte, allowHosted bool) (runner.Backend, e
 	return rconfig.New(s, rconfig.Options{AllowHosted: allowHosted})
 }
 
-// profileShim lets the funding checks see the effective profile without a key and without a
+// profileShim lets budget checks see the effective profile without a key and without a
 // backend: it can never generate.
 type profileShim struct{ p runner.Profile }
 
@@ -204,7 +204,7 @@ func judgeRun(ctx context.Context, resume bool, args []string, stdout, stderr io
 }
 
 // judgeSynthetic runs the G12 synthetic critical cases on the real (API) judge through the same
-// metered admission and funding as judge run, in their own scope, and writes the result file
+// local metered admission as judge run, in their own scope, and writes the result file
 // that calibrate --synthetic reads, bound to the judge id and the case set.
 func judgeSynthetic(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	const name = "judge synthetic"

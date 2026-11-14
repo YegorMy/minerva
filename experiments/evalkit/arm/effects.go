@@ -56,27 +56,16 @@ type CallResult struct {
 
 // ModelCaller performs exactly one model attempt. Call is idempotent per attempt id: a
 // repeated id returns the recorded result (or unknown if the first attempt has none)
-// and never pays again. A non-nil error is infrastructure failure.
+// and never pays again. Call records accounting before returning its result.
+// A non-nil error is infrastructure failure.
 type ModelCaller interface {
 	Call(ctx context.Context, att AttemptRef, req ModelRequest) (CallResult, error)
 }
-
-// SettleStatus is how an admitted attempt ended.
-type SettleStatus string
-
-// Settle statuses. An unknown attempt keeps its reservation.
-const (
-	SettleCommitted SettleStatus = "committed"
-	SettleFailed    SettleStatus = "failed"
-	SettleUnknown   SettleStatus = "unknown"
-)
 
 // Admission gates EVERY paid attempt. Admit is idempotent per attempt id.
 type Admission interface {
 	// Admit reserves budget for the attempt. ErrNotAdmitted ends the task budget_blocked.
 	Admit(ctx context.Context, att AttemptRef, requestSHA256 string, inputBytes int) error
-	// Settle records how the attempt ended. SettleUnknown keeps the reserve held.
-	Settle(ctx context.Context, att AttemptRef, status SettleStatus) error
 }
 
 // ToolCall is one tool execution against the pinned snapshot. Target is the resolved

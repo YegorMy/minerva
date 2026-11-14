@@ -184,14 +184,14 @@ func TestTechnicalRetries(t *testing.T) {
 	}
 }
 
-// Unknown is terminal: never resent, the reserve stays held, no dependent turn runs, and
+// Unknown is terminal: never resent, no dependent turn runs, and
 // a rerun returns the same terminal without paying again.
-func TestUnknownIsTerminalAndHeld(t *testing.T) {
+func TestUnknownIsTerminal(t *testing.T) {
 	s := spec(6, 3, 100, 1000, 100, true)
 	w := newWorld(map[int][]arm.CallResult{1: {st(arm.CallUnknown), toolP("search", `{}`)}}, -1, nil)
 	out := run(t, w, s)
-	if out.Code != arm.OutcomeUnknown || w.Model.Paid != 1 || len(w.Adm.Held) != 1 {
-		t.Fatalf("code=%s paid=%d held=%v", out.Code, w.Model.Paid, w.Adm.Held)
+	if out.Code != arm.OutcomeUnknown || w.Model.Paid != 1 {
+		t.Fatalf("code=%s paid=%d", out.Code, w.Model.Paid)
 	}
 	if again := run(t, w, s); again.Code != arm.OutcomeUnknown || w.Model.Paid != 1 || len(w.Tools.Dispatched) != 1 {
 		t.Errorf("unknown resent or a dependent turn ran: %+v", again)

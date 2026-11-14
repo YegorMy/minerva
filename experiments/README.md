@@ -63,6 +63,24 @@ run.db files/configs are refused before writes; keep their pinned binaries for
 inspection or completion. Start a new directory for the new protocol. Native
 Minerva store schemas are unchanged by this financial transition.
 
+New E1 extraction and answer runs use `e1-local-budget/1` in their freeze/manifest
+and keep work plus money in each run's `work.db`. `ledger_path` is historical
+read-only metadata. Source exports, model requests, prompts and scoring stay
+independent of financial storage. See [E1 evaluation](e1/evaluation/README.md).
+
+The shared `money` package owns arithmetic and monetary effects. Native attempts
+write the product store; G3/LME attempts write their `run.db`; E1 attempts write
+`work.db`. Each start/reserve and result/accounting pair commits together. The
+arm executor has no second settlement step after its model caller returns.
+Reports and JSONL exports only read those histories. A combined report sums
+known spend, open reserves and unknown reserves separately, once per authoritative
+attempt history; it never adds a native expense to its historical funding copy.
+Subscription usage and CLI USD equivalents remain informational, without priced
+USD exposure. Historical allocation/JSONL runs stay on their pinned binaries;
+new binaries neither convert nor resume them automatically. The separate Python
+`ownerbench` retains its own JSONL ledger and caps; this Go transition does not
+migrate that tool or its private data.
+
 ## Synthetic evaluation
 
 `minerva-lab eval` runs versioned synthetic suites through the public Go API only,
