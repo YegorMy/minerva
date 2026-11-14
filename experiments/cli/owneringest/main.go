@@ -88,7 +88,7 @@ func execute(ctx context.Context, args []string, out io.Writer, backend runner.B
 	phase := f.String("phase", "prepare", "prepare (no writes), pilot, full, settle")
 	hosted := f.Bool("allow-hosted", false, "explicit permission for paid phases; sends source text to the configured provider")
 	if err := f.Parse(args); errors.Is(err, flag.ErrHelp) {
-		fmt.Fprintln(out, "Usage: minerva-lab owner ingest --plan-dir DIR --run-dir DIR --lme-ledger FILE --price-table FILE [--phase prepare|pilot|full|settle] [--allow-hosted]\n\nOne owner ChatGPT store: pilot16 windows then full, K16, one allocation $5 under the existing $60 ceiling. prepare is the default and writes nothing; it reads pins, source metadata and sol-owner-pilot-scope.txt (whole conversations, 10..20 windows). Paid phases require --allow-hosted. Repeat the same phase/paths after interruption: accepted outputs replay; unknowns are not resent. full requires a saved pilot report. No automatic retries, embeddings or index builds.\nsettle performs no model calls: recover the idle store, snapshot ONE common ledger, save SETTLEMENT.json durably and settle its aggregate once. Unknown/open reserves stay charged; only unused cap is released. Saved settlement blocks further paid phases. Allocation stays open between pilot/full and after cancellation/failure. run.db has allocation identity only, no duplicated per-attempt charges.\nJSON stdout and private metadata files (0600, directory0700) contain IDs/counts/money, never source/model text. No progress logging. Errors exit nonzero; holes also exit nonzero after saving the report. --help/-h are side-effect-free.\n\nExample: minerva-lab owner ingest --plan-dir ./dry-run-v1 --run-dir ./ingest --lme-ledger ./ledger.jsonl --price-table ./price.json --phase prepare")
+		fmt.Fprintln(out, usageText)
 		f.SetOutput(out)
 		f.PrintDefaults()
 		return nil
@@ -496,3 +496,12 @@ func replaceJSON(path string, v any) error {
 	}
 	return artifact.SyncDir(filepath.Dir(path))
 }
+
+// usageText is the --help text.
+const usageText = `Usage: minerva-lab owner ingest --plan-dir DIR --run-dir DIR --lme-ledger FILE --price-table FILE [--phase prepare|pilot|full|settle] [--allow-hosted]
+
+One owner ChatGPT store: pilot16 windows then full, K16, one allocation $5 under the existing $60 ceiling. prepare is the default and writes nothing; it reads pins, source metadata and sol-owner-pilot-scope.txt (whole conversations, 10..20 windows). Paid phases require --allow-hosted. Repeat the same phase/paths after interruption: accepted outputs replay; unknowns are not resent. full requires a saved pilot report. No automatic retries, embeddings or index builds.
+settle performs no model calls: recover the idle store, snapshot ONE common ledger, save SETTLEMENT.json durably and settle its aggregate once. Unknown/open reserves stay charged; only unused cap is released. Saved settlement blocks further paid phases. Allocation stays open between pilot/full and after cancellation/failure. run.db has allocation identity only, no duplicated per-attempt charges.
+JSON stdout and private metadata files (0600, directory0700) contain IDs/counts/money, never source/model text. No progress logging. Errors exit nonzero; holes also exit nonzero after saving the report. --help/-h are side-effect-free.
+
+Example: minerva-lab owner ingest --plan-dir ./dry-run-v1 --run-dir ./ingest --lme-ledger ./ledger.jsonl --price-table ./price.json --phase prepare`
