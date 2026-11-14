@@ -37,8 +37,7 @@ existing boundaries and compatibility facades. The compiler dependency test
 `TestProductDoesNotImportLaboratory` checks both the public library and product
 CLI against transitive imports of `experiments`. Gold/retrieval separation checks
 remain in place. The Python [owner benchmark](ownerbench/README.md) is a separate
-laboratory tool; the [Hive index helper](cli/hivedocs/write_index.py) is also
-invoked explicitly. The Go dispatcher does not launch legacy Go executables.
+laboratory tool, invoked explicitly. The Go dispatcher does not launch legacy Go executables.
 
 ## Existing runs
 

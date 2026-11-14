@@ -9,7 +9,6 @@ import (
 	"aluna/minerva/experiments/cli/e1"
 	evalcli "aluna/minerva/experiments/cli/eval"
 	"aluna/minerva/experiments/cli/g3"
-	"aluna/minerva/experiments/cli/hivedocs"
 	"aluna/minerva/experiments/cli/lme"
 	"aluna/minerva/experiments/cli/owneringest"
 	"aluna/minerva/experiments/cli/ownerplan"
@@ -29,7 +28,6 @@ Commands:
   eval          Synthetic and retrieval evaluation
   owner plan    Offline owner corpus preparation and estimates
   owner ingest  Frozen pilot/full ingestion with store-local budgets
-  owner hivedocs One-off local Hive document import and repair
   owner probe   Ten frozen windows, isolated extraction and replayable judge
 
 Run minerva-lab owner probe --help for syntax and privacy details.
@@ -65,8 +63,6 @@ func RunCLI(args []string, out, errOut io.Writer) int {
 			return ownerplan.RunCLI(args[2:], out, errOut)
 		case "ingest":
 			return owneringest.RunCLI(args[2:], out, errOut)
-		case "hivedocs":
-			return hivedocs.RunCLI(args[2:], out, errOut)
 		}
 	}
 	fmt.Fprintln(errOut, "unknown laboratory command; run minerva-lab --help")

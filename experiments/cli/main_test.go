@@ -12,7 +12,7 @@ func TestHelpAndDispatchHaveNoSideEffects(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	paths := []string{
-		"", "owner", "owner probe", "owner plan", "owner ingest", "owner hivedocs", "eval",
+		"", "owner", "owner probe", "owner plan", "owner ingest", "eval",
 		"e1", "e1 export-json", "e1 export-minerva", "e1 extract", "e1 summary",
 		"e1 eval-inspect", "e1 eval-prepare", "e1 eval-answer", "e1 eval-blind", "e1 eval-score",
 		"g3", "g3 index", "g3 retrieve", "g3 preflight", "g3 plan",
