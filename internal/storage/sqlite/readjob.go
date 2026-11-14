@@ -88,7 +88,7 @@ func (s *ReadStore) ReadJobSnapshot(ctx context.Context, auth model.Auth, jobID 
 					if derr != nil {
 						return derr
 					}
-					ws.Dispositions = body.Dispositions
+					ws.Items, ws.Evidence = report.CountDispositions(body.Dispositions)
 					ws.Precision = &report.PrecisionAggregates{ValidFrom: map[string]int{}, OccurredAt: map[string]int{}}
 					for _, m := range body.Members {
 						ws.Precision.ValidFrom[precisionName(m.Member.Write.ValidFromPrecision)]++

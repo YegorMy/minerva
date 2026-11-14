@@ -212,6 +212,35 @@ func add(m map[string]int, k string, n int) {
 	}
 }
 
+// CountDispositions folds one window's dispositions into item and evidence counts, so a
+// snapshot never has to hold the dispositions themselves.
+func CountDispositions(ds []model.MappingDisposition) (ItemCounts, EvidenceOutcomes) {
+	items := ItemCounts{ByReason: map[string]int{}, ByCause: map[string]int{}, Notes: map[string]int{}}
+	ev := EvidenceOutcomes{ByCause: map[string]int{}}
+	for _, d := range ds {
+		if !d.Rejected {
+			items.Accepted++
+			ev.Resolved++
+			for _, n := range d.Notes {
+				items.Notes[string(n)]++
+			}
+			continue
+		}
+		items.Rejected++
+		items.ByReason[string(d.Reason)]++
+		if d.Cause != "" {
+			items.ByCause[string(d.Cause)]++
+		}
+		if d.Reason == model.ReasonEvidenceUnresolved {
+			ev.Unresolved++
+			if d.Cause != "" {
+				ev.ByCause[string(d.Cause)]++
+			}
+		}
+	}
+	return items, ev
+}
+
 // BuildReport is a pure function of the snapshot and the meta: it reads nothing and carries no
 // source, prompt, output or Statement text. A window whose body is unavailable is a hole with
 // its identity and contributes no distribution; DeclaredFreeze nil leaves the freeze absent.
@@ -275,26 +304,21 @@ func BuildReport(s JobSnapshot, m ReportMeta) (Report, error) {
 		if o.MapperID != "" {
 			mappers[o.MapperID] = true
 		}
-		for _, d := range w.Dispositions {
-			if !d.Rejected {
-				c.Items.Accepted++
-				c.EvidenceOutcomes.Resolved++
-				for _, n := range d.Notes {
-					c.Items.Notes[string(n)]++
-				}
-				continue
-			}
-			c.Items.Rejected++
-			c.Items.ByReason[string(d.Reason)]++
-			if d.Cause != "" {
-				c.Items.ByCause[string(d.Cause)]++
-			}
-			if d.Reason == model.ReasonEvidenceUnresolved {
-				c.EvidenceOutcomes.Unresolved++
-				if d.Cause != "" {
-					c.EvidenceOutcomes.ByCause[string(d.Cause)]++
-				}
-			}
+		c.Items.Accepted += w.Items.Accepted
+		c.Items.Rejected += w.Items.Rejected
+		c.EvidenceOutcomes.Resolved += w.Evidence.Resolved
+		c.EvidenceOutcomes.Unresolved += w.Evidence.Unresolved
+		for k, n := range w.Items.ByReason {
+			add(c.Items.ByReason, k, n)
+		}
+		for k, n := range w.Items.ByCause {
+			add(c.Items.ByCause, k, n)
+		}
+		for k, n := range w.Items.Notes {
+			add(c.Items.Notes, k, n)
+		}
+		for k, n := range w.Evidence.ByCause {
+			add(c.EvidenceOutcomes.ByCause, k, n)
 		}
 		if w.Precision != nil {
 			for k, n := range w.Precision.ValidFrom {
