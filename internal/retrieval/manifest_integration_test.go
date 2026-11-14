@@ -18,10 +18,19 @@ func TestManifestPinsLexicalAndVectorBuildsWithoutText(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	plan, err := h.engine.Manifest(ctx, owner, "personal", model.ProjectionProfile{})
-	if err != nil || plan.Validate() != nil || len(plan.Chunks) == 0 {
+	if err != nil || plan.Validate() != nil || plan.Chunks == 0 {
 		t.Fatalf("plan: %+v %v", plan, err)
 	}
-	for _, d := range plan.Chunks {
+	inventory, err := h.engine.InspectChunks(ctx, owner, "personal", plan.Projection)
+	if err != nil || int64(len(inventory.Chunks)) != plan.Chunks || inventory.SHA256 == plan.SHA256 {
+		t.Fatalf("inventory/v2 plan: %+v %v", inventory, err)
+	}
+	paged := retrieval.New(&changingScan{IndexStore: h.store, pageSize: 1}, h.service, fake.New())
+	pagedPlan, err := paged.Manifest(ctx, owner, "personal", plan.Projection)
+	if err != nil || pagedPlan.SHA256 != plan.SHA256 {
+		t.Fatal("digest depends on scan page size", err)
+	}
+	for _, d := range inventory.Chunks {
 		q, err := h.service.OpenSpan(ctx, owner, d.SourceSpans[0])
 		if err != nil {
 			t.Fatal(err)
@@ -40,7 +49,7 @@ func TestManifestPinsLexicalAndVectorBuildsWithoutText(t *testing.T) {
 	}
 	for _, kind := range []model.GenerationKind{model.GenerationLexical, model.GenerationVector} {
 		gen, err := h.engine.Build(ctx, owner, model.BuildRequest{SpaceID: "personal", Kind: kind, ExpectedManifestSHA256: plan.SHA256})
-		if err != nil || gen.Documents == nil || *gen.Documents != int64(len(plan.Chunks)) {
+		if err != nil || gen.Documents == nil || *gen.Documents != plan.Chunks {
 			t.Fatalf("build %s: %+v %v", kind, gen, err)
 		}
 		again, err := h.engine.Manifest(ctx, owner, "personal", plan.Projection)
@@ -52,7 +61,7 @@ func TestManifestPinsLexicalAndVectorBuildsWithoutText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bad, err := h.engine.Build(ctx, owner, model.BuildRequest{SpaceID: "personal", Kind: model.GenerationLexical, ExpectedActive: old.ID, ExpectedManifestSHA256: strings.Repeat("0", 64)})
+	bad, err := h.engine.Build(ctx, owner, model.BuildRequest{SpaceID: "personal", Kind: model.GenerationLexical, ExpectedActive: old.ID, ExpectedManifestSHA256: inventory.SHA256})
 	if !errors.Is(err, model.ErrConflict) || bad.State != model.GenerationFailed {
 		t.Fatalf("wrong manifest accepted: %+v %v", bad, err)
 	}

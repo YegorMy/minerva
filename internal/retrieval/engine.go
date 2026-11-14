@@ -202,9 +202,9 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 		}
 		gen.State, gen.FailReason = model.GenerationFailed, reason
 	}()
-	var collector *manifestCollector
+	var collector *manifestStream
 	if req.ExpectedManifestSHA256 != "" {
-		collector = newManifestCollector(req.SpaceID, projector.profile, gen.CorpusWatermark, gen.ControlWatermark)
+		collector = newManifestStream()
 	}
 	seal := model.Seal{}
 	cur := model.SourceCursor{}
@@ -279,7 +279,7 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 		cur = *batch.Next
 	}
 	if collector != nil {
-		manifest, manifestErr := collector.finish()
+		manifest, manifestErr := collector.finish(model.ChunkManifestSummary{SpaceID: req.SpaceID, Projection: projector.profile, CorpusWatermark: gen.CorpusWatermark, ControlWatermark: gen.ControlWatermark})
 		if manifestErr != nil {
 			return gen, manifestErr
 		}

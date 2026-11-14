@@ -80,7 +80,8 @@ func Open(ctx context.Context, root string, blobs app.BlobStore, gates ...policy
 		return nil, fmt.Errorf("database must not be a symlink")
 	}
 	u := url.URL{Scheme: "file", Path: path}
-	s.db, err = sql.Open("sqlite", u.String()+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)&_pragma=secure_delete(1)")
+	// Automatic PASSIVE checkpoints bound retained WAL after reset, not a WAL pinned by readers.
+	s.db, err = sql.Open("sqlite", u.String()+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)&_pragma=secure_delete(1)&_pragma=wal_autocheckpoint(1000)&_pragma=journal_size_limit(67108864)")
 	if err != nil {
 		return nil, err
 	}

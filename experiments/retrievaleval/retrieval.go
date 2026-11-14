@@ -49,7 +49,7 @@ type CorpusIndex struct {
 	ErrorCode   string                     `json:"error_code,omitempty"`
 	ErrorReason string                     `json:"error_reason,omitempty"`
 	CorpusID    string                     `json:"corpus_id"`
-	Manifest    model.ChunkManifest        `json:"chunk_manifest"`
+	Manifest    model.ChunkManifestSummary `json:"chunk_manifest"`
 	Generations []model.GenerationManifest `json:"generations"`
 	BuildMS     float64                    `json:"build_ms"`
 	Usage       model.Usage                `json:"provider_usage"`
@@ -416,7 +416,7 @@ func prepareRetrieval(ctx context.Context, e *environment, c Corpus, expected st
 		if err != nil {
 			return index, err
 		}
-		if gen.State != model.GenerationReady || gen.Documents == nil || *gen.Documents != int64(len(plan.Chunks)) {
+		if gen.State != model.GenerationReady || gen.Documents == nil || *gen.Documents != plan.Chunks {
 			return index, errors.New("incomplete_generation")
 		}
 		if kind == model.GenerationVector && (gen.Vectors == nil || *gen.Vectors != *gen.Documents) {

@@ -196,16 +196,26 @@ func (s *Service) ActiveEvidenceGeneration(ctx context.Context, auth model.Auth,
 	return s.engine.ActiveGeneration(ctx, auth, space, kind)
 }
 
-// PlanEvidenceIndex returns the complete canonical chunk manifest a build of space
+// PlanEvidenceIndex returns the v2 chunk stream SHA-256 and count a build of space
 // under projection would produce, without embedding, registering profiles or
 // writing an index. An empty projection selects the pinned default, as in Build.
 // Pass the manifest's SHA256 as BuildRequest.ExpectedManifestSHA256 to make a
 // build refuse to publish anything else.
-func (s *Service) PlanEvidenceIndex(ctx context.Context, auth model.Auth, space string, projection model.ProjectionProfile) (model.ChunkManifest, error) {
+func (s *Service) PlanEvidenceIndex(ctx context.Context, auth model.Auth, space string, projection model.ProjectionProfile) (model.ChunkManifestSummary, error) {
+	if s.engine == nil {
+		return model.ChunkManifestSummary{}, fmt.Errorf("evidence index unavailable: %w", model.ErrInvalid)
+	}
+	return s.engine.Manifest(ctx, auth, space, projection)
+}
+
+// InspectEvidenceChunks returns the legacy v1, DocumentID-sorted inventory for
+// explicit scope inspection. It is bounded to 100,000 descriptors / 64 MiB of JSON;
+// use PlanEvidenceIndex for builds of larger stores. It never returns source text.
+func (s *Service) InspectEvidenceChunks(ctx context.Context, auth model.Auth, space string, projection model.ProjectionProfile) (model.ChunkManifest, error) {
 	if s.engine == nil {
 		return model.ChunkManifest{}, fmt.Errorf("evidence index unavailable: %w", model.ErrInvalid)
 	}
-	return s.engine.Manifest(ctx, auth, space, projection)
+	return s.engine.InspectChunks(ctx, auth, space, projection)
 }
 
 // SearchEvidence selects and ranks evidence routes. Hits carry span refs

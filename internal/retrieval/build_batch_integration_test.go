@@ -92,7 +92,7 @@ func (h *harness) planChunks(t *testing.T) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return len(plan.Chunks)
+	return int(plan.Chunks)
 }
 
 func sum(xs []int) (s int) {
@@ -174,7 +174,7 @@ func TestBuildFlushesAtByteCap(t *testing.T) {
 	if perFlush >= 256 || perFlush < 2 {
 		t.Fatalf("test sizing broken: %d per flush", perFlush)
 	}
-	total := len(plan.Chunks)
+	total := int(plan.Chunks)
 	var want []int
 	for rest := total; rest > 0; {
 		n := min(rest, perFlush)
@@ -234,10 +234,10 @@ func TestBuildPinnedManifestAcrossPagesWithBatching(t *testing.T) {
 	}
 	emb := &countingEmbedder{Embedder: fake.New()}
 	gen, err := buildVector(t, h, emb, model.BuildRequest{ExpectedManifestSHA256: plan.SHA256})
-	if err != nil || gen.State != model.GenerationReady || *gen.Documents != int64(len(plan.Chunks)) {
+	if err != nil || gen.State != model.GenerationReady || *gen.Documents != plan.Chunks {
 		t.Fatalf("pinned build: %+v %v", gen, err)
 	}
-	if got := emb.calls(); len(got) != 1 || got[0] != len(plan.Chunks) {
+	if got := emb.calls(); len(got) != 1 || got[0] != int(plan.Chunks) {
 		t.Fatalf("embed calls %v across pages", got)
 	}
 	t.Logf("embed calls: %v", emb.calls())

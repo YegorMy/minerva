@@ -241,18 +241,35 @@ a separately selected real embedding profile and a fixed corpus/chunk manifest.
 
 ## Shared chunk manifest
 
-`Engine.Manifest` (public wrapper `Service.PlanEvidenceIndex`) performs a complete
-owner-authorized scan without registering profiles or creating generations. It
-uses the same projector as Build, checks every source epoch and rechecks the
-watermarks after EOF. The result contains a full projection profile and sorted
-chunk descriptors with exact spans and source/lexical hashes; it contains no text.
-The shared model helper fixes its canonical encoding and SHA-256.
+`Engine.Manifest` (`Service.PlanEvidenceIndex`) scans authorized sources without
+writing profiles or generations. It returns the `minerva.chunk-manifest/v2`
+summary: projection, source/control epoch, chunk count and SHA-256. It retains
+only the running digest and previous source span, with no total chunk/JSON cap.
+Existing per-source scan and projector bounds still apply.
 
-`BuildRequest.ExpectedManifestSHA256`, when nonempty, pins that exact source set,
-projection and epoch. Build computes the manifest from the documents it actually
-writes, compares before publishing, and retains the old active generation on
-mismatch. Invalid digest syntax fails before side effects. Manifest planning and
-pinned builds cap descriptors at 100,000 entries and 64 MiB of summed descriptor
-JSON bytes; they fail rather than skip excess entries. Ordinary unpinned M0b
-builds retain their existing limits. A failed pinned build may already have made
+The v2 digest hashes the schema plus newline, each typed `ChunkDescriptor` as
+`encoding/json` plus newline in `(event_id, revision, part_index, start, end)`
+order, then the typed `ChunkManifestSummary` JSON plus newline with SHA256 omitted.
+The final summary includes the count; nil projection stemmers encode as `[]`.
+Scan page and write batch boundaries do not participate. Source bytes, document
+IDs, projection IDs and chunk boundaries are unchanged. The digest deliberately
+differs from v1; old build pins must be replanned, never silently resumed.
+
+`BuildRequest.ExpectedManifestSHA256` pins the exact source set, projection and
+epoch. Build hashes the documents it writes and compares before publishing;
+a mismatch leaves the previous active generation intact. Invalid digest syntax
+fails before side effects. An unsuccessful pinned build may already have made
 embedding calls; provider work is not rolled back.
+
+`Service.InspectEvidenceChunks` retains the v1 DocumentID-sorted inventory for
+explicit G3/LME scope inspection. Its 100,000-descriptor / 64 MiB JSON bounds,
+canonical encoding and source identity formula remain unchanged. Build and the
+CLI never retain that inventory.
+
+SQLite writer connections use automatic PASSIVE checkpoints at 1,000 WAL pages
+and a 64 MiB `journal_size_limit`. This limits the retained WAL after reset;
+readers can still pin a larger active WAL. No blocking TRUNCATE runs in the build
+path; the FULL synchronous durability policy is unchanged. See the official
+[automatic checkpoint](https://www.sqlite.org/pragma.html#pragma_wal_autocheckpoint)
+and [journal size limit](https://www.sqlite.org/pragma.html#pragma_journal_size_limit)
+documentation.

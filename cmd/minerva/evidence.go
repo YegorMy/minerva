@@ -98,8 +98,9 @@ type buildReceipt struct {
 }
 
 type manifestReceipt struct {
+	Schema string `json:"schema"`
 	SHA256 string `json:"sha256"`
-	Chunks int    `json:"chunks"`
+	Chunks int64  `json:"chunks"`
 }
 
 type generationEntry struct {
@@ -192,7 +193,7 @@ func runEvidenceBuild(ctx context.Context, svc *minerva.Service, auth model.Auth
 	if err != nil {
 		return rec, err
 	}
-	rec = buildReceipt{Space: o.space, Manifest: manifestReceipt{SHA256: plan.SHA256, Chunks: len(plan.Chunks)}}
+	rec = buildReceipt{Space: o.space, Manifest: manifestReceipt{Schema: plan.Schema, SHA256: plan.SHA256, Chunks: plan.Chunks}}
 	kinds := []model.GenerationKind{model.GenerationLexical}
 	if emb != nil {
 		kinds = append(kinds, model.GenerationVector)

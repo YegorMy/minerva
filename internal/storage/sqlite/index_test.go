@@ -973,3 +973,45 @@ func TestPutDocumentsRejectsBeliefTargets(t *testing.T) {
 		})
 	}
 }
+
+func TestWriterWALPolicySurvivesReopen(t *testing.T) {
+	f := newFx(t)
+	for i := 0; i < 2; i++ {
+		for pragma, want := range map[string]int{"wal_autocheckpoint": 1000, "journal_size_limit": 64 << 20, "synchronous": 2} {
+			var got int
+			if err := f.s.db.QueryRowContext(f.ctx, "PRAGMA "+pragma).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Fatalf("%s after open %d: %d want %d", pragma, i, got, want)
+			}
+		}
+		if i == 0 {
+			f.reopen()
+		}
+	}
+}
+
+func TestDocumentBatchSupportCacheChecksEachRangeAndReloadsNextBatch(t *testing.T) {
+	f := newFx(t)
+	f.imp("a", "art", map[string][]string{"e": {"alpha beta"}})
+	p := f.proj()
+	g := f.begin("a", model.GenerationLexical, p.ID, "")
+	first := f.doc("a", "e", p.ID, "alpha", 1, "alpha")
+	second := f.doc("a", "e", p.ID, "beta", 1, "beta")
+	second.SourceSpans[0].Start, second.SourceSpans[0].End = 6, 10
+	second.ID = model.IndexDocumentID(second)
+	bad := second
+	bad.SourceSpans = append([]model.SpanRef(nil), second.SourceSpans...)
+	bad.SourceSpans[0].End = 11
+	bad.ID = model.IndexDocumentID(bad)
+	is(t, f.s.PutDocuments(f.ctx, owner, "a", g.ID, []model.IndexDocument{first, bad}), model.ErrInvalid, "cached source still checks range")
+	if n := count(t, f.s, "SELECT count(*) FROM index_documents"); n != 0 {
+		t.Fatal("invalid batch partially committed", n)
+	}
+	if err := f.s.PutDocuments(f.ctx, owner, "a", g.ID, []model.IndexDocument{first, second}); err != nil {
+		t.Fatal(err)
+	}
+	f.imp("a", "art2", map[string][]string{"e": {"alpha gamma"}})
+	is(t, f.s.PutDocuments(f.ctx, owner, "a", g.ID, []model.IndexDocument{second}), model.ErrConflict, "next batch must reload current revision")
+}

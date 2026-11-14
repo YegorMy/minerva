@@ -132,7 +132,7 @@ func TestEvidenceLexicalBuildAndSearch(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &rec); err != nil {
 		t.Fatal(err)
 	}
-	if rec.Space != "personal" || len(rec.Manifest.SHA256) != 64 || rec.Manifest.Chunks < 1 || len(rec.Generations) != 1 {
+	if rec.Space != "personal" || rec.Manifest.Schema != model.ChunkManifestStreamSchema || len(rec.Manifest.SHA256) != 64 || rec.Manifest.Chunks < 1 || len(rec.Generations) != 1 {
 		t.Fatalf("receipt %+v", rec)
 	}
 	g := rec.Generations[0]

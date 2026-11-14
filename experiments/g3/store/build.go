@@ -82,7 +82,7 @@ func observe(ctx context.Context, svc Service, b StoreBinding) (observation, err
 	if !b.Scope.ScopeSHA.Valid() || len(b.Scope.Conversations) == 0 {
 		return observation{}, ident.Fail(ident.CodeScopeMismatch, "binding")
 	}
-	m, err := svc.PlanEvidenceIndex(ctx, b.Auth, b.SpaceID, model.ProjectionProfile{})
+	m, err := svc.InspectEvidenceChunks(ctx, b.Auth, b.SpaceID, model.ProjectionProfile{})
 	if err != nil {
 		return observation{}, ident.Fail(ident.CodeUnreadable, "source manifest")
 	}
