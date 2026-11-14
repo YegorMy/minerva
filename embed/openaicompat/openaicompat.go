@@ -62,6 +62,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -70,6 +71,8 @@ import (
 )
 
 const (
+	maxConcurrency        = 16
+	defaultConcurrency    = 1
 	defaultMaxBatchInputs = 64
 	defaultMaxBatchBytes  = 16 << 10
 	defaultTimeout        = 60 * time.Second
@@ -102,6 +105,11 @@ type Config struct {
 	// oMLX bge-m3); 0 disables it. See the package documentation.
 	TruncationTokens int
 
+	// Concurrency is the number of embedding requests Embed keeps in flight (default 1,
+	// max 16). It changes speed only: results, the profile and usage of a successful call are identical;
+	// on error the call count may include already-sent concurrent requests.
+	Concurrency int
+
 	Timeout        time.Duration // per HTTP attempt, default 60s
 	MaxRetries     int           // default 2 (0 selects the default; use a negative value for no retries)
 	RetryBaseDelay time.Duration // default 500ms; tests may shrink it
@@ -113,19 +121,20 @@ type Config struct {
 
 // Embedder is safe for concurrent use.
 type Embedder struct {
-	profile    model.EmbeddingProfile
-	endpoint   string
-	model      string
-	dims       int
-	maxRunes   int
-	maxInputs  int
-	maxBytes   int
-	truncTok   int64
-	timeout    time.Duration
-	maxRetries int
-	retryBase  time.Duration
-	apiKey     string
-	client     *http.Client
+	profile     model.EmbeddingProfile
+	endpoint    string
+	model       string
+	dims        int
+	maxRunes    int
+	maxInputs   int
+	maxBytes    int
+	truncTok    int64
+	concurrency int
+	timeout     time.Duration
+	maxRetries  int
+	retryBase   time.Duration
+	apiKey      string
+	client      *http.Client
 }
 
 func invalid(format string, args ...any) error {
@@ -153,20 +162,23 @@ func New(cfg Config) (*Embedder, error) {
 		return nil, invalid("MaxTokens must be positive")
 	case cfg.MaxInputRunes <= 0:
 		return nil, invalid("MaxInputRunes must be positive")
-	case cfg.MaxBatchInputs < 0 || cfg.MaxBatchBytes < 0 || cfg.TruncationTokens < 0 || cfg.Timeout < 0 || cfg.RetryBaseDelay < 0:
+	case cfg.MaxBatchInputs < 0 || cfg.MaxBatchBytes < 0 || cfg.TruncationTokens < 0 || cfg.Concurrency < 0 || cfg.Timeout < 0 || cfg.RetryBaseDelay < 0:
 		return nil, invalid("batch, timeout and delay limits must not be negative")
+	case cfg.Concurrency > maxConcurrency:
+		return nil, invalid("Concurrency must be at most %d", maxConcurrency)
 	}
 	e := &Embedder{
-		endpoint:   strings.TrimRight(cfg.BaseURL, "/") + "/embeddings",
-		model:      cfg.Model,
-		dims:       cfg.Dimensions,
-		maxRunes:   cfg.MaxInputRunes,
-		maxInputs:  orInt(cfg.MaxBatchInputs, defaultMaxBatchInputs),
-		maxBytes:   orInt(cfg.MaxBatchBytes, defaultMaxBatchBytes),
-		truncTok:   int64(cfg.TruncationTokens),
-		timeout:    cfg.Timeout,
-		maxRetries: cfg.MaxRetries,
-		retryBase:  cfg.RetryBaseDelay,
+		endpoint:    strings.TrimRight(cfg.BaseURL, "/") + "/embeddings",
+		model:       cfg.Model,
+		dims:        cfg.Dimensions,
+		maxRunes:    cfg.MaxInputRunes,
+		maxInputs:   orInt(cfg.MaxBatchInputs, defaultMaxBatchInputs),
+		maxBytes:    orInt(cfg.MaxBatchBytes, defaultMaxBatchBytes),
+		truncTok:    int64(cfg.TruncationTokens),
+		concurrency: orInt(cfg.Concurrency, defaultConcurrency),
+		timeout:     cfg.Timeout,
+		maxRetries:  cfg.MaxRetries,
+		retryBase:   cfg.RetryBaseDelay,
 	}
 	if e.timeout == 0 {
 		e.timeout = defaultTimeout
@@ -261,7 +273,6 @@ func (e *Embedder) Embed(ctx context.Context, kind string, texts []string) ([][]
 		zero := int64(0)
 		return [][]float32{}, usage(&zero), nil
 	}
-	out := make([][]float32, 0, len(texts))
 	m := &meter{known: true}
 	finish := func(err error) ([][]float32, model.Usage, error) {
 		calls = m.calls
@@ -270,47 +281,103 @@ func (e *Embedder) Embed(ctx context.Context, kind string, texts []string) ([][]
 		}
 		return nil, usage(nil), err
 	}
+	// Batch boundaries are fixed up front, so the result does not depend on concurrency.
+	var spans [][2]int
 	for start := 0; start < len(texts); {
 		end, size := start, 0
 		for end < len(texts) && end-start < e.maxInputs && (end == start || size+len(texts[end]) <= e.maxBytes) {
 			size += len(texts[end])
 			end++
 		}
-		batch := texts[start:end]
-		vecs, tok, err := e.embedBatch(ctx, m, batch)
-		if err != nil {
-			return finish(err)
-		}
-		if e.truncTok > 0 {
-			if tok == nil || *tok < 0 {
-				return finish(invalid("cannot verify truncation"))
-			}
-			if *tok >= e.truncTok {
-				if len(batch) == 1 {
-					return finish(invalid("input %d may exceed model token limit", start))
-				}
-				// Discard the batch: its vectors may include a truncated item.
-				vecs = vecs[:0:0]
-				for i, t := range batch {
-					v, tk, err := e.embedBatch(ctx, m, []string{t})
-					if err != nil {
-						return finish(err)
-					}
-					if tk == nil || *tk < 0 {
-						return finish(invalid("cannot verify truncation"))
-					}
-					if *tk >= e.truncTok {
-						return finish(invalid("input %d may exceed model token limit", start+i))
-					}
-					vecs = append(vecs, v...)
-				}
-			}
-		}
-		out = append(out, vecs...)
+		spans = append(spans, [2]int{start, end})
 		start = end
+	}
+	results := make([][][]float32, len(spans))
+	wctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		wg       sync.WaitGroup
+		once     sync.Once
+		firstErr error
+		jobs     = make(chan int)
+	)
+	for w := min(e.concurrency, len(spans)); w > 0; w-- {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				if wctx.Err() != nil {
+					continue
+				}
+				vecs, err := e.embedSpan(wctx, m, texts, spans[i][0], spans[i][1])
+				if err != nil {
+					once.Do(func() { firstErr = err; cancel() })
+					continue
+				}
+				results[i] = vecs
+			}
+		}()
+	}
+feed:
+	for i := range spans {
+		select {
+		case jobs <- i:
+		case <-wctx.Done():
+			break feed
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	if firstErr != nil {
+		return finish(firstErr)
+	}
+	if cerr := ctx.Err(); cerr != nil {
+		return finish(cerr)
+	}
+	out := make([][]float32, 0, len(texts))
+	for _, r := range results {
+		out = append(out, r...)
+	}
+	if len(out) != len(texts) {
+		return finish(invalid("internal: incomplete embedding result"))
 	}
 	calls = m.calls
 	return out, usage(m.total()), nil
+}
+
+// embedSpan embeds texts[start:end] as one batch, with the truncation check.
+func (e *Embedder) embedSpan(ctx context.Context, m *meter, texts []string, start, end int) ([][]float32, error) {
+	batch := texts[start:end]
+	vecs, tok, err := e.embedBatch(ctx, m, batch)
+	if err != nil {
+		return nil, err
+	}
+	if e.truncTok > 0 {
+		if tok == nil || *tok < 0 {
+			return nil, invalid("cannot verify truncation")
+		}
+		if *tok >= e.truncTok {
+			if len(batch) == 1 {
+				return nil, invalid("input %d may exceed model token limit", start)
+			}
+			// Discard the batch: its vectors may include a truncated item.
+			vecs = vecs[:0:0]
+			for i, t := range batch {
+				v, tk, err := e.embedBatch(ctx, m, []string{t})
+				if err != nil {
+					return nil, err
+				}
+				if tk == nil || *tk < 0 {
+					return nil, invalid("cannot verify truncation")
+				}
+				if *tk >= e.truncTok {
+					return nil, invalid("input %d may exceed model token limit", start+i)
+				}
+				vecs = append(vecs, v...)
+			}
+		}
+	}
+	return vecs, nil
 }
 
 // meter accounts HTTP attempts and token consumption. calls counts every
@@ -321,13 +388,28 @@ func (e *Embedder) Embed(ctx context.Context, kind string, texts []string) ([][]
 // validation) makes total consumption unknown. No assumption is made that a
 // rejected request cost zero tokens.
 type meter struct {
+	mu       sync.Mutex // Embed workers share one meter
 	calls    int64
 	tokens   int64
 	known    bool
 	overflow bool
 }
 
+func (m *meter) call() {
+	m.mu.Lock()
+	m.calls++
+	m.mu.Unlock()
+}
+
+func (m *meter) unknown() {
+	m.mu.Lock()
+	m.known = false
+	m.mu.Unlock()
+}
+
 func (m *meter) add(tok *int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	switch {
 	case tok == nil:
 		m.known = false
@@ -356,12 +438,12 @@ func (e *Embedder) embedBatch(ctx context.Context, m *meter, batch []string) ([]
 		retryable := false
 		switch {
 		case err != nil:
-			m.known = false
+			m.unknown()
 			retryable = true
 		case status == http.StatusOK:
 			vecs, tok, perr := e.parse(raw, len(batch))
 			if perr != nil || tok == nil {
-				m.known = false
+				m.unknown()
 			} else {
 				m.add(tok)
 			}
@@ -370,7 +452,7 @@ func (e *Embedder) embedBatch(ctx context.Context, m *meter, batch []string) ([]
 			}
 			return vecs, tok, perr
 		default:
-			m.known = false
+			m.unknown()
 			retryable = status == 429 || status == 500 || status == 502 || status == 503 || status == 504
 		}
 		if cerr := ctx.Err(); cerr != nil {
@@ -409,7 +491,7 @@ func (e *Embedder) attempt(ctx context.Context, m *meter, body []byte) (raw []by
 	if e.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+e.apiKey)
 	}
-	m.calls++
+	m.call()
 	resp, err := e.client.Do(req)
 	if err != nil {
 		return nil, 0, -1, errors.New("transport error")

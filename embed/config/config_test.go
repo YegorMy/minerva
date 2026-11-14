@@ -42,6 +42,10 @@ func TestParseAndValidate(t *testing.T) {
 		{"neg max tokens", mut(`"max_tokens":8192`, `"max_tokens":-1`), false},
 		{"zero max runes", mut(`"max_input_runes":4000`, `"max_input_runes":0`), false},
 		{"neg truncation", mut(`"max_tokens"`, `"truncation_tokens":-1,"max_tokens"`), false},
+		{"concurrency", mut(`"max_tokens"`, `"concurrency":16,"max_tokens"`), true},
+		{"neg concurrency", mut(`"max_tokens"`, `"concurrency":-1,"max_tokens"`), false},
+		{"big concurrency", mut(`"max_tokens"`, `"concurrency":17,"max_tokens"`), false},
+		{"voyage concurrency", `{"provider":"voyage","model":"voyage-4","dimensions":4,"concurrency":2}`, false},
 		{"no revision", mut(`"model_revision":"r",`, ``), false},
 		{"no tokenizer", mut(`"tokenizer":"t",`, ``), false},
 	}

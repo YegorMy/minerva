@@ -46,6 +46,7 @@ type Settings struct {
 	QueryPrep        string `json:"query_prep"`
 	DocumentPrep     string `json:"document_prep"`
 	APIKeyEnv        string `json:"api_key_env"`
+	Concurrency      int    `json:"concurrency"`
 }
 
 func invalid(format string, a ...any) error {
@@ -74,7 +75,7 @@ func (s Settings) Validate() error {
 	}
 	switch s.Provider {
 	case ProviderVoyage:
-		if s.BaseURL != "" || s.ModelRevision != "" || s.Normalized || s.Tokenizer != "" || s.MaxTokens != 0 || s.MaxInputRunes != 0 || s.TruncationTokens != 0 || s.QueryPrep != "" || s.DocumentPrep != "" {
+		if s.BaseURL != "" || s.ModelRevision != "" || s.Normalized || s.Tokenizer != "" || s.MaxTokens != 0 || s.MaxInputRunes != 0 || s.TruncationTokens != 0 || s.QueryPrep != "" || s.DocumentPrep != "" || s.Concurrency != 0 {
 			return invalid("voyage accepts only provider, model, dimensions and api_key_env")
 		}
 		if s.Model == "" || s.Dimensions <= 0 {
@@ -93,6 +94,9 @@ func (s Settings) Validate() error {
 		}
 		if s.TruncationTokens < 0 {
 			return invalid("truncation_tokens must not be negative")
+		}
+		if s.Concurrency < 0 || s.Concurrency > 16 {
+			return invalid("concurrency must be between 0 and 16")
 		}
 	default:
 		return invalid("provider must be openai-compatible or voyage")
@@ -148,7 +152,7 @@ func New(s Settings, o Options) (embed.Embedder, error) {
 		BaseURL: s.BaseURL, Provider: ProviderOpenAICompatible, Model: s.Model, ModelRevision: s.ModelRevision,
 		Dimensions: s.Dimensions, Normalized: s.Normalized, Tokenizer: s.Tokenizer, MaxTokens: s.MaxTokens,
 		QueryPrep: s.QueryPrep, DocumentPrep: s.DocumentPrep, MaxInputRunes: s.MaxInputRunes,
-		TruncationTokens: s.TruncationTokens, APIKeyEnv: s.APIKeyEnv, LookupEnv: o.LookupEnv, HTTPClient: o.HTTPClient,
+		TruncationTokens: s.TruncationTokens, Concurrency: s.Concurrency, APIKeyEnv: s.APIKeyEnv, LookupEnv: o.LookupEnv, HTTPClient: o.HTTPClient,
 	})
 	if err != nil {
 		return nil, invalid("adapter rejected the settings or the API key environment variable is unset")
