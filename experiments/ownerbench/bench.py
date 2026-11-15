@@ -162,9 +162,13 @@ def render(items, handles, truncated=False, status=None):
     return "\n".join(lines) if items else f"(no results: {status})" if status else "(no results)"
 
 
+class RuntimeLost(RuntimeError):
+    pass
+
+
 class RuntimeClient:
     """One sequential read session. No restart/retry after a lost response."""
-    def __init__(self, minerva, store, embedding_config=None, timeout=300):
+    def __init__(self, minerva, store, embedding_config=None, timeout=330):
         args = [minerva, "--data", store, "serve", "--stdio"]
         if embedding_config:
             args += ["--embedding-config", embedding_config]
@@ -195,7 +199,7 @@ class RuntimeClient:
 
     def request(self, method, params):
         if self.closed:
-            raise RuntimeError("Minerva runtime is closed")
+            raise RuntimeLost("Minerva runtime is closed")
         self.seq += 1
         try:
             frame = json.dumps({"id": self.seq, "method": method, "params": params}).encode() + b"\n"
@@ -209,7 +213,7 @@ class RuntimeClient:
             return res.get("result"), res["elapsed_ms"]
         except Exception:
             self.close()
-            raise RuntimeError("Minerva runtime request failed; session stopped") from None
+            raise RuntimeLost("Minerva runtime request failed; session stopped") from None
 
     def close(self):
         if self.closed:
@@ -453,16 +457,34 @@ def ask_record(cfg, q, res, rating, note, **extra):
             "rating": rating, "note": note.strip(), **extra}
 
 
+def bench_question(client, cfg, money, question, quiet=False):
+    runtime = getattr(cfg, "runtime", None)
+    if runtime is not None and runtime.closed:
+        # A lost tool reply interrupts that question. Start a new session only
+        # for the next question, before its first paid turn; never retry a call.
+        cfg.runtime = RuntimeClient(cfg.minerva, cfg.store, cfg.embedding_config)
+    try:
+        return ask_question(client, cfg, money, question, quiet=quiet)
+    except RuntimeLost:
+        append(cfg.log, {"kind": "tool_error", "ts": datetime.now(timezone.utc).isoformat(),
+                         "question": question, "label": cfg.label, "store": cfg.store,
+                         "model": getattr(cfg, "model", MODEL), "error": "minerva_runtime_lost"})
+        print("Minerva runtime lost: question interrupted; continuing with the next question.")
+        return None
+
+
 def cmd_ask(client, cfg, money, inp=input):
     while True:
         q = inp("вопрос> ").strip()
         if not q:
             return
         try:
-            res = ask_question(client, cfg, money, q)
+            res = bench_question(client, cfg, money, q)
         except CapStop as e:
             print(f"STOP: {e}")
             return
+        if res is None:
+            continue
         show(res)
         r = inp("оценка: 1 верно / 2 частично / 3 неверно, заметка (опционально): ").strip()
         rating, _, note = r.partition(" ")
@@ -480,10 +502,12 @@ def cmd_batch(client, cfg, money, inp=input):
     done = []
     for i, q in enumerate(qs, 1):
         try:
-            res = ask_question(client, cfg, money, q, quiet=True)
+            res = bench_question(client, cfg, money, q, quiet=True)
         except CapStop as e:
             print(f"STOP: {e}")
             break
+        if res is None:
+            continue
         append(cfg.log, {"kind": "batch", "ts": datetime.now(timezone.utc).isoformat(), "question": q,
                          "answer": res["answer"], "handles_cited": res["cited"], "label": cfg.label,
                          "model": res["metrics"]["model"], "store": cfg.store, "metrics": res["metrics"]})
@@ -504,10 +528,12 @@ def cmd_replay(client, cfg, money, inp=input):
     new = []
     for i, r in enumerate(old, 1):
         try:
-            res = ask_question(client, cfg, money, r["question"], quiet=True)
+            res = bench_question(client, cfg, money, r["question"], quiet=True)
         except CapStop as e:
             print(f"STOP: {e}")
             break
+        if res is None:
+            continue
         progress(i, len(old), res)
         new.append((r, res))
     rng = random.Random(cfg.seed)

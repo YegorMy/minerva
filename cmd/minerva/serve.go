@@ -34,7 +34,7 @@ func runServe(ctx context.Context, in io.ReadCloser, out io.Writer, data string,
 	if emb != nil {
 		opts = append(opts, minerva.WithEmbedder(emb))
 	}
-	svc, err := minerva.OpenReadOnly(ctx, data, opts...)
+	svc, err := minerva.OpenReadRuntime(ctx, data, opts...)
 	if err != nil {
 		return errors.New("cannot open read session")
 	}

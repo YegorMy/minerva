@@ -137,40 +137,14 @@ func (s *Store) QueryVectors(ctx context.Context, auth model.Auth, space, gen st
 	if err := checkVector(ep, vec); err != nil {
 		return page, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT doc_rowid,distance FROM "+vecTable(gen)+" WHERE embedding MATCH ? AND k=? ORDER BY distance", encodeVec(vec), k)
+	var ids []int64
+	if s.vectorRAM != nil && ep.Metric == "cosine" {
+		ids, err = s.ramVectorIDs(ctx, tx, space, m, ep, vec, k)
+	} else {
+		ids, err = sqlVectorIDs(ctx, tx, gen, vec, k)
+	}
 	if err != nil {
 		return page, err
-	}
-	// vec0 allows only a single ORDER BY distance, so the (distance, doc rowid) tie-break is applied
-	// here, after vec0 has chosen its k rows. Known limitation: ties at the k boundary are cut by
-	// vec0 before this tie-break, so which tied document survives is not guaranteed.
-	type nn struct {
-		id   int64
-		dist float64
-	}
-	var found []nn
-	for rows.Next() {
-		var r nn
-		if err := rows.Scan(&r.id, &r.dist); err != nil {
-			rows.Close()
-			return page, err
-		}
-		found = append(found, r)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return page, err
-	}
-	sort.SliceStable(found, func(i, j int) bool {
-		if found[i].dist != found[j].dist {
-			return found[i].dist < found[j].dist
-		}
-		return found[i].id < found[j].id
-	})
-	ids := make([]int64, len(found))
-	for i, f := range found {
-		ids[i] = f.id
 	}
 	page.Hits, err = s.indexHits(ctx, tx, auth, space, m.Kind, ids)
 	if err != nil {
@@ -179,4 +153,36 @@ func (s *Store) QueryVectors(ctx context.Context, auth model.Auth, space, gen st
 	page.Examined = len(ids)
 	page.Exhausted = len(ids) < k
 	return page, nil
+}
+
+func sqlVectorIDs(ctx context.Context, tx querier, gen string, vec []float32, k int) ([]int64, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT doc_rowid,distance FROM "+vecTable(gen)+" WHERE embedding MATCH ? AND k=? ORDER BY distance", encodeVec(vec), k)
+	if err != nil {
+		return nil, err
+	}
+	// vec0 allows only a single ORDER BY distance, so the (distance, doc rowid) tie-break is applied
+	// here, after vec0 has chosen its k rows. Known limitation: ties at the k boundary are cut by
+	// vec0 before this tie-break, so which tied document survives is not guaranteed.
+	var found []vectorNeighbor
+	for rows.Next() {
+		var r vectorNeighbor
+		if err := rows.Scan(&r.id, &r.dist); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		found = append(found, r)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(found, func(i, j int) bool {
+		return nearerVector(found[i], found[j])
+	})
+	ids := make([]int64, len(found))
+	for i, f := range found {
+		ids[i] = f.id
+	}
+	return ids, nil
 }

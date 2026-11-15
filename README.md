@@ -381,6 +381,15 @@ run sequentially with a default 5m timeout (`--timeout`). Close the session befo
 opening any writer. The ownerbench harness can reuse it with `--transport stdio`;
 `--transport cli` keeps the previous process-per-tool path for comparison.
 
+The server uses `OpenReadRuntime`: the first cosine query loads the entire
+requested generation's float32 vectors, row IDs and norms into RAM, one generation
+per kind (belief and evidence). This first load is included in request timing;
+later requests reuse it. Canonical text, permissions and current heads remain in
+SQLite and are checked as before. Cosine precision and the 512-candidate retrieval
+limit are unchanged; no ANN or quantization. At a tied k boundary RAM chooses
+the smallest row IDs; vec0's previous boundary choice was unspecified. Other
+metrics keep the SQL path. `OpenReadOnly` keeps the SQL scan for comparison.
+
 `belief_vector` additionally requires `WithEmbedder`. `ActiveBeliefGeneration`
 returns the generation ID for replacement. The separate whole-Statement projection
 has a 64 KiB default limit; it fails on oversized or unverified input instead of

@@ -15,6 +15,18 @@ import (
 // writes, and no blob storage or source adapters are opened. Retrieval may still
 // call an explicitly configured embedder or reranker.
 func OpenReadOnly(ctx context.Context, dataDir string, options ...Option) (*Service, error) {
+	return openReadOnly(ctx, dataDir, false, options...)
+}
+
+// OpenReadRuntime holds the same read-only store lock as OpenReadOnly, and lazily
+// loads all cosine vectors of each queried generation into RAM. At most one
+// generation per vector kind is retained; canonical data and access checks are
+// still read from SQLite. Close the runtime before opening any writer.
+func OpenReadRuntime(ctx context.Context, dataDir string, options ...Option) (*Service, error) {
+	return openReadOnly(ctx, dataDir, true, options...)
+}
+
+func openReadOnly(ctx context.Context, dataDir string, vectorRAM bool, options ...Option) (*Service, error) {
 	c, err := openConfig(options)
 	if err != nil {
 		return nil, err
@@ -23,7 +35,12 @@ func OpenReadOnly(ctx context.Context, dataDir string, options ...Option) (*Serv
 	if err != nil {
 		return nil, err
 	}
-	repo, err := ro.ContentStore(ctx)
+	var repo *sqlite.Store
+	if vectorRAM {
+		repo, err = ro.ContentRuntime(ctx)
+	} else {
+		repo, err = ro.ContentStore(ctx)
+	}
 	if err != nil {
 		ro.Close()
 		return nil, err

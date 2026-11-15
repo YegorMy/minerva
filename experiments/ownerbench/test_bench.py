@@ -290,6 +290,7 @@ class T(unittest.TestCase):
 
 FAKE_STDIO = '''#!/usr/bin/env python3
 import sys, json, time
+from pathlib import Path
 mode = sys.argv[sys.argv.index("--data")+1]
 if mode == "notready": sys.exit(1)
 print(json.dumps({"ready":"minerva-read/1"}), flush=True)
@@ -297,9 +298,13 @@ ex = json.load(open(__file__ + ".json"))
 for line in sys.stdin:
     q = json.loads(line)
     if mode == "timeout": time.sleep(60)
+    once = mode == "once" and not Path(__file__ + ".once").exists()
+    if mode == "once":
+        Path(__file__ + ".once").touch()
+        with open(__file__ + ".calls", "a") as f: f.write(json.dumps(q["params"]) + "\\n")
     key = {"memory.recall":"recall", "memory.evidence":"evidence", "evidence.open":"open"}[q["method"]]
     r = ex[key]
-    print(json.dumps({"id": q["id"] + (mode == "mismatch"), "result":r["result"], "elapsed_ms":r["elapsed_ms"]}), flush=True)
+    print(json.dumps({"id": q["id"] + (mode == "mismatch" or once), "result":r["result"], "elapsed_ms":r["elapsed_ms"]}), flush=True)
 '''
 
 class RuntimeTests(unittest.TestCase):
@@ -328,6 +333,24 @@ class RuntimeTests(unittest.TestCase):
         runtime.close()
         self.assertIsNotNone(runtime.proc.poll())
         self.assertFalse(runtime.reader.is_alive())
+
+    def test_batch_skips_lost_question_and_restarts_for_next(self):
+        runtime = bench.RuntimeClient(str(self.bin), "once")
+        cfg = types.SimpleNamespace(minerva=str(self.bin), store="once", space="owner", max_tool_calls=10,
+                                    embedding_config=None, runtime=runtime, from_labels="A", label="B", log=str(self.d / "log"))
+        self.addCleanup(lambda: cfg.runtime.close())
+        Path(cfg.log).write_text("".join(json.dumps({"kind":"ask", "label":"A", "question":q}) + "\n" for q in ("q1","q2")))
+        client = FakeClient([script("q1")[0]] + script("q2"))
+        money = bench.Money(self.d / "ledger", 5, 30)
+        bench.cmd_batch(client, cfg, money, inp=lambda p: "1")
+        rows = [json.loads(l) for l in Path(cfg.log).read_text().splitlines()][2:]
+        self.assertEqual([(r["kind"],r["question"]) for r in rows], [("tool_error","q1"),("batch","q2"),("ask","q2")])
+        calls = [json.loads(l)["queries"] for l in Path(str(self.bin) + ".calls").read_text().splitlines()]
+        self.assertEqual(calls, [["q1"],["q2"]])
+        self.assertNotEqual(runtime.proc.pid, cfg.runtime.proc.pid)
+        self.assertIsNotNone(runtime.proc.poll())
+        self.assertEqual(len(client.calls), 3)
+        self.assertEqual(len((self.d / "ledger").read_text().splitlines()), 3)
 
     def test_lost_reply_stops_without_restart(self):
         for mode in ("timeout", "mismatch"):

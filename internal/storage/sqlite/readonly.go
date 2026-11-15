@@ -169,6 +169,20 @@ func (s *ReadStore) ContentStore(ctx context.Context) (*Store, error) {
 	return s.st, nil
 }
 
+// ContentRuntime enables vector RAM only on an immutable content reader holding
+// the shared writer lock. Status readers and writable Stores cannot enable it.
+func (s *ReadStore) ContentRuntime(ctx context.Context) (*Store, error) {
+	if s.st.lock == nil {
+		return nil, model.ErrDenied
+	}
+	repo, err := s.ContentStore(ctx)
+	if err != nil {
+		return nil, err
+	}
+	repo.vectorRAM = &vectorRAM{}
+	return repo, nil
+}
+
 // ReadTx runs fn inside ONE read transaction: every read of fn sees the same snapshot.
 func (s *ReadStore) ReadTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})

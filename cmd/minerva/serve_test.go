@@ -7,6 +7,7 @@ import (
 	"io"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,7 +19,14 @@ func TestServeMatchesReadTools(t *testing.T) {
 	e := newEvEnv(t)
 	ctx := context.Background()
 	auth := model.Auth{Principal: "local-owner", Owner: true, Writable: true}
-	svc, err := minerva.Open(ctx, e.data)
+	var calls atomic.Int64
+	server := embedServer(t, &calls)
+	cfg := e.config(localCfg(server.URL))
+	emb, err := loadEmbedder(cfg, false, "build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := minerva.Open(ctx, e.data, minerva.WithEmbedder(emb))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,10 +46,13 @@ func TestServeMatchesReadTools(t *testing.T) {
 	if _, err = svc.BuildBeliefIndex(ctx, auth, model.BuildRequest{SpaceID: "personal", Kind: model.GenerationBeliefLexical}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = svc.BuildBeliefIndex(ctx, auth, model.BuildRequest{SpaceID: "personal", Kind: model.GenerationBeliefVector}); err != nil {
+		t.Fatal(err)
+	}
 	if err = svc.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = e.run("evidence", "build", "--space", "personal", "--progress", "never"); err != nil {
+	if _, _, err = e.run("evidence", "build", "--space", "personal", "--progress", "never", "--embedding-config", cfg); err != nil {
 		t.Fatal(err)
 	}
 	cases := []struct {
@@ -49,10 +60,10 @@ func TestServeMatchesReadTools(t *testing.T) {
 		params any
 		args   []string
 	}{
-		{"memory.recall", model.RecallRequest{SpaceID: "personal", Queries: []string{"kingfisher"}}, []string{"memory", "recall"}},
+		{"memory.recall", model.RecallRequest{SpaceID: "personal", Queries: []string{"kingfisher"}}, []string{"memory", "recall", "--embedding-config", cfg}},
 		{"memory.evidence", model.EvidenceRequest{Ref: receipt.Ref}, []string{"memory", "evidence"}},
 		{"evidence.open", span, []string{"evidence", "open"}},
-		{"evidence.search", map[string]any{"space_id": "personal", "query": "зимородок", "quotes": true, "max_items": 8}, []string{"evidence", "search", "--space", "personal", "--query", "зимородок", "--max-items", "8", "--quotes"}},
+		{"evidence.search", map[string]any{"space_id": "personal", "query": "зимородок", "quotes": true, "max_items": 8}, []string{"evidence", "search", "--space", "personal", "--query", "зимородок", "--max-items", "8", "--quotes", "--embedding-config", cfg}},
 	}
 	var input, output bytes.Buffer
 	var want []any
@@ -81,8 +92,11 @@ func TestServeMatchesReadTools(t *testing.T) {
 	// A failed request must not echo its payload or desynchronize the next call.
 	input.WriteString("{\"id\":5,\"method\":\"PRIVATE\",\"params\":{}}\n{\"id\":6,\"method\":\"evidence.open\",\"params\":{\"PRIVATE\":1}}\n")
 	before := storeBytes(t, e.data)
-	if err = runServe(ctx, io.NopCloser(&input), &output, e.data, commandOptions{timeout: time.Second}, nil); err != nil {
+	if err = runServe(ctx, io.NopCloser(&input), &output, e.data, commandOptions{timeout: time.Second}, emb); err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(output.String(), "PRIVATE") {
+		t.Fatal("payload echoed")
 	}
 	d := json.NewDecoder(&output)
 	var ready map[string]string
@@ -104,9 +118,6 @@ func TestServeMatchesReadTools(t *testing.T) {
 		if d.Decode(&res) != nil || res.ID != i || res.Error != "invalid" {
 			t.Fatalf("refusal %+v", res)
 		}
-	}
-	if strings.Contains(output.String(), "PRIVATE") {
-		t.Fatal("payload echoed")
 	}
 	if !reflect.DeepEqual(before, storeBytes(t, e.data)) {
 		t.Fatal("read session changed store")
