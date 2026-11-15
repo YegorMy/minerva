@@ -24,7 +24,7 @@ fit the pinned69632-byte price bound. The private PLAN.json contains source/fact
 text and refs. Only count/estimate metadata is printed. Prepare allocates nothing,
 reads no credentials and does not change the store; its output directory must be new.
 
-Fresh B runs use a standalone run.db scope with its own $1.50 cap (legacy plans retain $2; no external ledger), existing
+Fresh B runs use a standalone run.db scope with its own $1.50 cap (no external ledger); owner-gists/1 plans are refused, so prepare a new run directory, existing
 rundb/attempt admission, max1 paid attempt/group and up to16 parallel calls. Waves
 join before canonical writes; temporary reserve pressure retries admission after
 settlement. No model retry for unknown/invalid output. Accepted output is durable
