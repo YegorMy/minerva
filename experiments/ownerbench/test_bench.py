@@ -288,5 +288,60 @@ class T(unittest.TestCase):
         self.assertIsNone(sp._t) if not sp.enabled else None
         self.assertFalse(bench.Spinner(enabled=False).enabled)
 
+FAKE_STDIO = '''#!/usr/bin/env python3
+import sys, json, time
+mode = sys.argv[sys.argv.index("--data")+1]
+if mode == "notready": sys.exit(1)
+print(json.dumps({"ready":"minerva-read/1"}), flush=True)
+ex = json.load(open(__file__ + ".json"))
+for line in sys.stdin:
+    q = json.loads(line)
+    if mode == "timeout": time.sleep(60)
+    key = {"memory.recall":"recall", "memory.evidence":"evidence", "evidence.open":"open"}[q["method"]]
+    r = ex[key]
+    print(json.dumps({"id": q["id"] + (mode == "mismatch"), "result":r["result"], "elapsed_ms":r["elapsed_ms"]}), flush=True)
+'''
+
+class RuntimeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.d = Path(self.tmp.name)
+        self.bin = self.d / "runtime"
+        self.bin.write_text(FAKE_STDIO)
+        self.bin.chmod(0o755)
+        self.bin.with_suffix(".json").write_text(FIX.read_text())
+
+    def test_session_reused_handles_restart(self):
+        runtime = bench.RuntimeClient(str(self.bin), "ok")
+        self.addCleanup(runtime.close)
+        cfg = types.SimpleNamespace(minerva=str(self.bin), store="ok", space="owner", max_tool_calls=10,
+                                    embedding_config=None, runtime=runtime)
+        money = bench.Money(self.d / "ledger", 5, 30)
+        pid = runtime.proc.pid
+        for _ in range(2):
+            result = bench.ask_question(FakeClient(script()), cfg, money, "q", quiet=True)
+            self.assertEqual(result["cited"], ["h1"])
+            self.assertEqual(runtime.proc.pid, pid)
+            self.assertIsNone(runtime.proc.poll())
+        self.assertEqual(runtime.seq, 2)
+        runtime.close()
+        self.assertIsNotNone(runtime.proc.poll())
+        self.assertFalse(runtime.reader.is_alive())
+
+    def test_lost_reply_stops_without_restart(self):
+        for mode in ("timeout", "mismatch"):
+            with self.subTest(mode=mode):
+                runtime = bench.RuntimeClient(str(self.bin), mode, timeout=5)
+                runtime.timeout = 0.05
+                with self.assertRaisesRegex(RuntimeError, "session stopped"):
+                    runtime.request("memory.recall", {})
+                self.assertIsNotNone(runtime.proc.poll())
+                self.assertFalse(runtime.reader.is_alive())
+                with self.assertRaisesRegex(RuntimeError, "closed"):
+                    runtime.request("memory.recall", {})
+        with self.assertRaisesRegex(RuntimeError, "did not become ready"):
+            bench.RuntimeClient(str(self.bin), "notready", timeout=1)
+
 if __name__ == "__main__":
     unittest.main()

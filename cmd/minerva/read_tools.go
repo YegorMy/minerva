@@ -96,7 +96,11 @@ func readToolRequest(path string, req any) error {
 		return model.ErrInvalid
 	}
 	defer f.Close()
-	d := json.NewDecoder(io.LimitReader(f, maxMemoryFile+1))
+	return decodeReadRequest(f, req)
+}
+
+func decodeReadRequest(r io.Reader, req any) error {
+	d := json.NewDecoder(io.LimitReader(r, maxMemoryFile+1))
 	d.DisallowUnknownFields()
 	if d.Decode(req) != nil || d.Decode(new(any)) != io.EOF || d.InputOffset() > maxMemoryFile {
 		return model.ErrInvalid

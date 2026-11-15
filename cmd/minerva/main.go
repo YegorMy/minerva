@@ -45,6 +45,7 @@ type commandOptions struct {
 	embeddingConfig, strategy                                   string
 	maxItems                                                    int
 	allowHosted, quotes                                         bool
+	stdio                                                       bool
 	configPath, requestPath, captureDir                         string
 	timeout, callTimeout                                        time.Duration
 	// extract run|status|resume
@@ -60,6 +61,11 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 	f := flag.NewFlagSet(name, flag.ContinueOnError)
 	f.SetOutput(io.Discard) // flag errors can contain user-provided secret values.
 	switch name {
+	case "serve":
+		f.BoolVar(&o.stdio, "stdio", false, "serve sequential read requests over JSON Lines on stdin/stdout (required)")
+		f.StringVar(&o.embeddingConfig, "embedding-config", "", "embedding profile JSON matching the vector indexes, at most 64 KiB")
+		f.BoolVar(&o.allowHosted, "allow-hosted", false, "permit a hosted embedding endpoint; sends query text to that service")
+		f.DurationVar(&o.timeout, "timeout", 300*time.Second, "timeout per request")
 	case "memory index build":
 		f.StringVar(&o.space, "space", "", "namespace to index (required)")
 		f.StringVar(&o.embeddingConfig, "embedding-config", "", "loopback embedding profile JSON, at most 64 KiB (required)")
@@ -197,7 +203,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 			return err
 		}
 	}
-	if (name == "evidence build" || name == "evidence search" || name == "memory recall") && o.embeddingConfig != "" {
+	if (name == "evidence build" || name == "evidence search" || name == "memory recall" || name == "serve") && o.embeddingConfig != "" {
 		purpose := "search"
 		if name == "evidence build" {
 			purpose = "build"
@@ -214,6 +220,9 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if name == "serve" {
+		return runServe(ctx, os.Stdin, out, *data, o, emb)
+	}
 	if name == "memory recall" || name == "memory evidence" || name == "evidence open" {
 		return runReadTool(ctx, out, *data, name, o, emb)
 	}
@@ -349,6 +358,10 @@ func validate(name string, o commandOptions) error {
 	}
 	var pairs [][2]string
 	switch name {
+	case "serve":
+		if !o.stdio || o.timeout <= 0 {
+			return errors.New("serve requires --stdio and a positive --timeout")
+		}
 	case "memory index build":
 		pairs = append(pairs, [2]string{o.space, "space"}, [2]string{o.embeddingConfig, "embedding-config"})
 	case "import recover":

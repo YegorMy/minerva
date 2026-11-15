@@ -253,7 +253,11 @@ type searchSpan struct {
 }
 
 func runEvidenceSearch(ctx context.Context, svc *minerva.Service, auth model.Auth, o commandOptions) (searchOutput, error) {
-	res, err := svc.SearchEvidence(ctx, auth, model.SearchEvidenceRequest{SpaceID: o.space, Query: o.query, MaxItems: o.maxItems, Strategy: model.SearchStrategy(o.strategy)})
+	return searchEvidence(ctx, svc, auth, model.SearchEvidenceRequest{SpaceID: o.space, Query: o.query, MaxItems: o.maxItems, Strategy: model.SearchStrategy(o.strategy)}, o.quotes)
+}
+
+func searchEvidence(ctx context.Context, svc *minerva.Service, auth model.Auth, req model.SearchEvidenceRequest, quotes bool) (searchOutput, error) {
+	res, err := svc.SearchEvidence(ctx, auth, req)
 	if err != nil {
 		return searchOutput{}, err
 	}
@@ -266,7 +270,7 @@ func runEvidenceSearch(ctx context.Context, svc *minerva.Service, auth model.Aut
 		hit := searchHit{Rank: h.Rank, Routes: h.Routes, Spans: []searchSpan{}}
 		for _, sp := range h.Spans {
 			s := searchSpan{SpanRef: sp}
-			if o.quotes {
+			if quotes {
 				q, err := svc.OpenSpan(ctx, auth, sp)
 				if err != nil {
 					return searchOutput{}, errors.New("cannot open a hit span for --quotes")

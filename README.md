@@ -369,6 +369,18 @@ refused; close/recover the writable service before invoking tools. Public
 `OpenReadOnly` accepts the same retrieval options as `Open`; SQLite rejects writes.
 Belief-index construction still uses the public Go API above.
 
+`minerva --data ./data serve --stdio --embedding-config matching.json` keeps that
+read-only session open until EOF or SIGINT/SIGTERM. It first emits
+`{"ready":"minerva-read/1"}`, then accepts one JSON object per line (up to 1 MiB):
+`{"id":1,"method":"memory.recall","params":{"space_id":"personal","queries":["editor preference"]}}`.
+The four methods are `memory.recall`, `memory.evidence`, `evidence.open` and
+`evidence.search`. Params use the native request types; search also accepts
+`quotes` and returns the existing evidence-search CLI shape. Replies carry the
+same positive `id`, `result` and `elapsed_ms`, or a fixed `error` code. Requests
+run sequentially with a default 5m timeout (`--timeout`). Close the session before
+opening any writer. The ownerbench harness can reuse it with `--transport stdio`;
+`--transport cli` keeps the previous process-per-tool path for comparison.
+
 `belief_vector` additionally requires `WithEmbedder`. `ActiveBeliefGeneration`
 returns the generation ID for replacement. The separate whole-Statement projection
 has a 64 KiB default limit; it fails on oversized or unverified input instead of

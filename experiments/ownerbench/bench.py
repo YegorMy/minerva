@@ -2,7 +2,7 @@
 
 Run through the wrapper .hive-workspace/owner-bench/bench (see README.md). Data lives in --workdir, never in this tree.
 """
-import argparse, json, os, random, re, subprocess, sys, tempfile, threading, time
+import argparse, json, os, queue, random, re, subprocess, sys, tempfile, threading, time
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -162,12 +162,85 @@ def render(items, handles, truncated=False, status=None):
     return "\n".join(lines) if items else f"(no results: {status})" if status else "(no results)"
 
 
+class RuntimeClient:
+    """One sequential read session. No restart/retry after a lost response."""
+    def __init__(self, minerva, store, embedding_config=None, timeout=300):
+        args = [minerva, "--data", store, "serve", "--stdio"]
+        if embedding_config:
+            args += ["--embedding-config", embedding_config]
+        self.timeout, self.seq, self.closed = timeout, 0, False
+        self.lines = queue.Queue()
+        self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
+        try:
+            if self._receive() != {"ready": "minerva-read/1"}:
+                raise RuntimeError("Minerva runtime did not become ready")
+        except Exception:
+            self.close()
+            raise RuntimeError("Minerva runtime did not become ready") from None
+
+    def _read(self):
+        try:
+            for line in self.proc.stdout:
+                self.lines.put(line)
+        finally:
+            self.lines.put(None)
+
+    def _receive(self):
+        line = self.lines.get(timeout=self.timeout)
+        if line is None:
+            raise RuntimeError("Minerva runtime closed")
+        return json.loads(line)
+
+    def request(self, method, params):
+        if self.closed:
+            raise RuntimeError("Minerva runtime is closed")
+        self.seq += 1
+        try:
+            frame = json.dumps({"id": self.seq, "method": method, "params": params}).encode() + b"\n"
+            self.proc.stdin.write(frame)
+            self.proc.stdin.flush()
+            res = self._receive()
+            if not isinstance(res, dict) or res.get("id") != self.seq or "elapsed_ms" not in res:
+                raise ValueError()
+            if bool("result" in res) == bool("error" in res):
+                raise ValueError()
+            return res.get("result"), res["elapsed_ms"]
+        except Exception:
+            self.close()
+            raise RuntimeError("Minerva runtime request failed; session stopped") from None
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            self.proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            self.proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+        self.reader.join()
+        self.proc.stdout.close()
+
+
 class Tools:
-    def __init__(self, minerva, store, space, embedding_config=None):
+    def __init__(self, minerva, store, space, embedding_config=None, runtime=None):
         self.bin, self.store, self.space, self.handles = minerva, store, space, Handles()
         self.emb = ["--embedding-config", embedding_config] if embedding_config else []
+        self.runtime = runtime
 
-    def _run(self, args, req=None):
+    def _run(self, args, req=None, search_params=None):
+        if self.runtime is not None:
+            return self.runtime.request(".".join(args[:2]), search_params if search_params is not None else req)
         t0 = time.monotonic()
         path = None
         try:
@@ -215,7 +288,8 @@ class Tools:
             res, ms = self._run(["evidence", "open"], self.handles.refs[h])
         elif name == "search":
             res, ms = self._run(["evidence", "search", "--space", self.space, "--query", q,
-                                 "--max-items", "8", "--quotes"] + self.emb)
+                                 "--max-items", "8", "--quotes"] + self.emb,
+                                search_params={"space_id": self.space, "query": q, "max_items": 8, "quotes": True})
         else:
             return f"tool failed: {name}", 0
         if res is None:
@@ -293,7 +367,7 @@ def ask_question(client, cfg, money, question, quiet=False):
 
 
 def _ask(client, cfg, money, question, quiet, spin):
-    tools = Tools(cfg.minerva, cfg.store, cfg.space, cfg.embedding_config)
+    tools = Tools(cfg.minerva, cfg.store, cfg.space, cfg.embedding_config, getattr(cfg, "runtime", None))
     today = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%Y-%m-%d")
     system = SYSTEM.format(today=today)
     model = getattr(cfg, "model", MODEL)
@@ -466,6 +540,8 @@ def main(argv=None):
     for name in ("ask", "replay", "batch"):
         p = sub.add_parser(name)
         p.add_argument("--minerva", default=None, help="default: minerva/bin/minerva-aa27b53 if present, else 'minerva'")
+        p.add_argument("--transport", choices=("cli", "stdio"), default="cli",
+                       help="cli: one process per tool (compatible default); stdio: one read session for the whole command")
         p.add_argument("--store", default=None, help="default: <workdir>/store")
         p.add_argument("--space", default="owner")
         p.add_argument("--embedding-config", default=None, help="default: <workdir>/embedding.json if present")
@@ -496,7 +572,15 @@ def main(argv=None):
     import anthropic
     client = anthropic.Anthropic(api_key=os.environ["MINERVA_ANTHROPIC_API_KEY"])
     money = Money(cfg.ledger, cfg.cap_usd, cfg.total_cap_usd, cfg.model)
-    {"ask": cmd_ask, "replay": cmd_replay, "batch": cmd_batch}[cfg.cmd](client, cfg, money)
+    cfg.runtime = None
+    try:
+        if cfg.transport == "stdio":
+            # Verify store/runtime readiness before the first paid model turn.
+            cfg.runtime = RuntimeClient(cfg.minerva, cfg.store, cfg.embedding_config)
+        {"ask": cmd_ask, "replay": cmd_replay, "batch": cmd_batch}[cfg.cmd](client, cfg, money)
+    finally:
+        if cfg.runtime is not None:
+            cfg.runtime.close()
 
 
 if __name__ == "__main__":
