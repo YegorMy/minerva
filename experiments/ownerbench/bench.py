@@ -620,6 +620,197 @@ def cmd_replay(client, cfg, money, inp=input):
                          "preferred": mapping.get(pick, "equal"), "choice": pick})
 
 
+# ---- nuggets: owner-written key points per question; Haiku judges coverage; pre-registered decision rule ----
+JUDGE_SYSTEM = ("You grade an answer against required key points (nuggets). For each nugget decide whether the answer "
+                "states it (paraphrase is fine; a missing, vague or contradicting statement does not count). Also count "
+                "unsupported claims: specific factual claims in the answer that cite no handle like [h3] or that contradict "
+                "a nugget. Reply with JSON only: {\"covered\": [true or false per nugget, in order], \"unsupported_claims\": N}.")
+JUDGE_TOKENS = 1000
+
+
+def parse_questions(text):
+    """Questions file: '# id' line, then the question text, then '- nugget' lines. Text before the first '# ' is ignored."""
+    qs, cur = [], None
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("# "):
+            cur = {"id": line[2:].strip(), "q": "", "nuggets": []}
+            qs.append(cur)
+        elif line.startswith("- ") and cur is not None:
+            cur["nuggets"].append(line[2:].strip())
+        elif line and cur is not None:
+            cur["q"] = (cur["q"] + " " + line).strip()
+    for q in qs:
+        if not q["id"] or not q["q"] or not q["nuggets"]:
+            sys.exit(f"questions file: '{q['id']}' needs a question text and at least one '- nugget' line")
+    if len({q["id"] for q in qs}) != len(qs):
+        sys.exit("questions file: duplicate ids")
+    return qs
+
+
+def log_rows(path, kind, label):
+    if not Path(path).exists():
+        return []
+    rows = [json.loads(l) for l in Path(path).read_text().splitlines() if l.strip()]
+    return [r for r in rows if r.get("kind") == kind and r.get("label") == label]
+
+
+def cmd_nuggets_run(client, cfg, money):
+    arms = [a for a in cfg.arms.split(",") if a]
+    if not arms or any(a not in ARMS for a in arms):
+        sys.exit(f"--arms: comma list of {', '.join(ARMS)}")
+    sets = [(a, a) for a in arms] + ([(f"{cfg.aa}-aa", cfg.aa)] if cfg.aa else [])  # (arm_key, arm); A/A = extra repeat set
+    qs = parse_questions(Path(cfg.questions).read_text())
+    done = {(r["q_id"], r["arm_key"], r["rep"]) for r in log_rows(cfg.log, "nug_answer", cfg.label)}
+    todo = [(q, key, arm, rep) for q in qs for key, arm in sets for rep in range(cfg.repeat) if (q["id"], key, rep) not in done]
+    for i, (q, key, arm, rep) in enumerate(todo, 1):
+        cfg.arm = arm
+        try:
+            res = bench_question(client, cfg, money, q["q"], quiet=True)
+        except CapStop as e:
+            print(f"STOP: {e}")
+            return
+        if res is None:
+            continue
+        append(cfg.log, {"kind": "nug_answer", "ts": datetime.now(timezone.utc).isoformat(), "label": cfg.label,
+                         "q_id": q["id"], "q": q["q"], "nuggets": q["nuggets"], "arm_key": key, "arm": arm, "rep": rep,
+                         "answer": res["answer"], "handles_cited": res["cited"], "qid": res["qid"], "store": cfg.store,
+                         "model": res["metrics"]["model"], "metrics": res["metrics"]})
+        print(f"[{i}/{len(todo)}] {q['id']} {key} #{rep}: ${res['metrics']['cost_usd']}")
+
+
+def parse_judge(text, n):  # -> (covered list, unsupported int) or None
+    m = re.search(r"\{.*\}", text, re.S)
+    try:
+        d = json.loads(m.group(0))
+        cov, uns = d["covered"], d["unsupported_claims"]
+    except (AttributeError, ValueError, KeyError, TypeError):
+        return None
+    if not (isinstance(cov, list) and len(cov) == n and all(isinstance(c, bool) for c in cov)):
+        return None
+    if not (isinstance(uns, int) and not isinstance(uns, bool) and uns >= 0):
+        return None
+    return cov, uns
+
+
+def judge_call(client, money, model, prompt):
+    reserve = money.check(len(JUDGE_SYSTEM) + len(prompt))
+    try:
+        with client.messages.stream(model=model, max_tokens=JUDGE_TOKENS, system=JUDGE_SYSTEM,
+                                    messages=[{"role": "user", "content": prompt}]) as stream:
+            msg = stream.get_final_message()
+    except Exception:
+        money.book({"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}, reserve, error=True)
+        raise
+    u = usage_of(msg.usage)
+    money.book(u, cost_of(u, model))
+    return "".join(b.text for b in msg.content if b.type == "text")
+
+
+def cmd_nuggets_judge(client, cfg, money):
+    done = {(r["q_id"], r["arm_key"], r["rep"]) for r in log_rows(cfg.log, "nug_judge", cfg.label) if r.get("ok")}
+    todo = [r for r in log_rows(cfg.log, "nug_answer", cfg.label) if (r["q_id"], r["arm_key"], r["rep"]) not in done]
+    for i, r in enumerate(todo, 1):
+        nug = "\n".join(f"{k}. {n}" for k, n in enumerate(r["nuggets"], 1))
+        prompt = f"Question:\n{r['q']}\n\nNuggets:\n{nug}\n\nAnswer:\n{r['answer']}"
+        try:
+            parsed = parse_judge(judge_call(client, money, cfg.model, prompt), len(r["nuggets"]))
+        except CapStop as e:
+            print(f"STOP: {e}")
+            return
+        rec = {"kind": "nug_judge", "ts": datetime.now(timezone.utc).isoformat(), "label": cfg.label, "q_id": r["q_id"],
+               "arm_key": r["arm_key"], "rep": r["rep"], "model": cfg.model, "ok": parsed is not None}
+        if parsed:
+            rec["covered"], rec["unsupported"] = parsed
+        append(cfg.log, rec)
+        print(f"[{i}/{len(todo)}] {r['q_id']} {r['arm_key']} #{r['rep']}: {'ok' if parsed else 'unparsed'}")
+
+
+def wald(seq):
+    """Pre-registered rule over per-question results (+1 win, -1 loss; ties already dropped), in question order."""
+    w = l = 0
+    for x in seq:
+        w, l = w + (x > 0), l + (x < 0)
+        if l <= 2 and w >= 5 + 2 * l:  # 5-0, 7-1, 9-2
+            return "лучше", w, l
+        if (l == 3 and w <= 1) or (l == 4 and 2 <= w <= 3):
+            return "не лучше", w, l
+    return "не решено", w, l
+
+
+def nugget_stats(log, label):
+    """-> (question ids in order, {arm_key: {q_id: [coverage per rep]}}, {arm_key: [unsupported per answer]})"""
+    ans = {(r["q_id"], r["arm_key"], r["rep"]): r for r in log_rows(log, "nug_answer", label)}
+    qids, cov, uns = [], {}, {}
+    for r in log_rows(log, "nug_judge", label):
+        if not r.get("ok") or (r["q_id"], r["arm_key"], r["rep"]) not in ans:
+            continue
+        if r["q_id"] not in qids:
+            qids.append(r["q_id"])
+        cov.setdefault(r["arm_key"], {}).setdefault(r["q_id"], []).append(sum(r["covered"]) / len(r["covered"]))
+        uns.setdefault(r["arm_key"], []).append(r["unsupported"])
+    return qids, cov, uns
+
+
+def mean(xs):
+    return sum(xs) / len(xs) if xs else 0.0
+
+
+def cmd_nuggets_report(cfg):
+    qids, cov, uns = nugget_stats(cfg.log, cfg.label)
+    arm_mean = {k: mean([c for v in cov[k].values() for c in v]) for k in cov}
+    for k in cov:
+        print(f"{k}: answers {len(uns[k])}, mean coverage {arm_mean[k]:.3f}, mean unsupported claims {mean(uns[k]):.2f}")
+    aa = next((k for k in cov if k.endswith("-aa")), None)
+    aa_diff = abs(arm_mean[aa[:-3]] - arm_mean[aa]) if aa and aa[:-3] in cov else None
+    if aa_diff is not None:
+        print(f"A/A ({aa[:-3]} vs {aa}): coverage difference {aa_diff:.3f}")
+    out = {"arm_mean": arm_mean, "aa_diff": aa_diff}
+    for arm in ("all", "facts"):
+        if arm not in cov or "raw" not in cov:
+            continue
+        qm = lambda k: {q: mean(v) for q, v in cov[k].items()}
+        a, b = qm(arm), qm("raw")
+        d = [(q, a[q] - b[q]) for q in qids if q in a and q in b]
+        wins, losses = [q for q, x in d if x > 1e-9], [q for q, x in d if x < -1e-9]
+        sign = {q: (1 if x > 1e-9 else -1) for q, x in d if abs(x) > 1e-9}
+        verdict, w, l = wald([sign[q] for q in qids if q in sign])
+        diff = arm_mean[arm] - arm_mean["raw"]
+        noise = "n/a" if aa_diff is None else "yes" if abs(diff) > aa_diff else "no (within A/A noise)"
+        print(f"{arm} vs raw: coverage difference {diff:+.3f}; exceeds A/A: {noise}; questions {len(d)}, "
+              f"wins {len(wins)}, losses {len(losses)}, ties {len(d) - len(wins) - len(losses)}; decision: {verdict} ({w}-{l})")
+        print(f"  win ids: {', '.join(wins) or '-'}; loss ids: {', '.join(losses) or '-'}")
+        out[arm] = {"verdict": verdict, "wins": wins, "losses": losses, "diff": diff}
+    return out
+
+
+def cmd_nuggets_blind(cfg, inp=input):
+    """Owner rates n random answer pairs (all vs raw, repeat 0) blind; his choice is logged next to the judge's view."""
+    ans = {(r["q_id"], r["arm_key"], r["rep"]): r for r in log_rows(cfg.log, "nug_answer", cfg.label)}
+    done = {r["q_id"] for r in log_rows(cfg.log, "nug_blind", cfg.label)}
+    qids = sorted(q for q, k, rep in ans if k == "all" and rep == 0 and (q, "raw", 0) in ans and q not in done)
+    rng = random.Random(cfg.seed)
+    rng.shuffle(qids)
+    _, cov, _ = nugget_stats(cfg.log, cfg.label)
+    agree = total = 0
+    for q in qids[:cfg.n]:
+        a, r = ans[(q, "all", 0)], ans[(q, "raw", 0)]
+        mapping = {"1": "all", "2": "raw"} if rng.random() < 0.5 else {"1": "raw", "2": "all"}
+        print(f"\n=== {a['q']}\nключи: " + "; ".join(a["nuggets"]))
+        for k in ("1", "2"):
+            print(f"--- ответ {k}:\n{(a if mapping[k] == 'all' else r)['answer']}")
+        pick = inp("что лучше: 1 / 2 / равно: ").strip()
+        preferred = mapping.get(pick, "equal")
+        append(cfg.log, {"kind": "nug_blind", "ts": datetime.now(timezone.utc).isoformat(), "label": cfg.label, "q_id": q,
+                         "mapping": mapping, "choice": pick, "preferred": preferred})
+        if preferred != "equal" and q in cov.get("all", {}) and q in cov.get("raw", {}):
+            ja, jr = cov["all"][q][0], cov["raw"][q][0]
+            if ja != jr:
+                total += 1
+                agree += (ja > jr) == (preferred == "all")
+    print(f"согласие с судьёй: {agree} из {total}")
+
+
 def resolve_workdir(path):
     wd = Path(path).expanduser().resolve()
     tracked = (ROOT / "minerva").resolve()
@@ -632,7 +823,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--workdir", default=str(DEFAULT_WORKDIR), help="private data dir: log.jsonl, ledger.jsonl, store, embedding.json")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("ask", "replay", "batch"):
+    for name in ("ask", "replay", "batch", "nuggets-run"):
         p = sub.add_parser(name)
         p.add_argument("--minerva", default=None, help="default: minerva/bin/minerva-aa27b53 if present, else 'minerva'")
         p.add_argument("--transport", choices=("cli", "stdio"), default="cli",
@@ -641,8 +832,9 @@ def main(argv=None):
         p.add_argument("--space", default="owner")
         p.add_argument("--embedding-config", default=None, help="default: <workdir>/embedding.json if present")
         p.add_argument("--model", default=MODEL, choices=list(PRICES))
-        p.add_argument("--label", default="B" if name == "replay" else "A")
-        p.add_argument("--arm", choices=ARMS, default="all", help="raw: search+open_span only; facts: recall without notes; all")
+        p.add_argument("--label", default=None if name == "nuggets-run" else "B" if name == "replay" else "A")
+        if name != "nuggets-run":
+            p.add_argument("--arm", choices=ARMS, default="all", help="raw: search+open_span only; facts: recall without notes; all")
         p.add_argument("--max-tool-calls", type=int, default=10)
         p.add_argument("--cap-usd", type=float, default=5)
         p.add_argument("--total-cap-usd", type=float, default=30)
@@ -652,28 +844,55 @@ def main(argv=None):
             p.add_argument("--seed", type=int, default=0)
         if name == "batch":
             p.add_argument("--from-labels", default="A,S")
+        if name == "nuggets-run":
+            p.add_argument("--questions", required=True, help="questions file: '# id', question text, '- nugget' lines")
+            p.add_argument("--arms", default="raw,facts,all")
+            p.add_argument("--repeat", type=int, default=2)
+            p.add_argument("--aa", default="raw", help="arm re-run as the A/A noise set ('' = none)")
+    p = sub.add_parser("nuggets-judge")
+    p.add_argument("--label", required=True)
+    p.add_argument("--model", default="claude-haiku-5-5", choices=list(PRICES))
+    p.add_argument("--cap-usd", type=float, default=5)
+    p.add_argument("--total-cap-usd", type=float, default=30)
+    p.add_argument("--ledger", default=None, help="default: <workdir>/ledger.jsonl")
+    p = sub.add_parser("nuggets-report")
+    p.add_argument("--label", required=True)
+    p = sub.add_parser("nuggets-blind")
+    p.add_argument("--label", required=True)
+    p.add_argument("--n", type=int, default=10)
+    p.add_argument("--seed", type=int, default=0)
     cfg = ap.parse_args(argv)
     wd = resolve_workdir(cfg.workdir)
     cfg.workdir = str(wd)
-    cfg.store = cfg.store or str(wd / "store")
-    if cfg.embedding_config is None and (wd / "embedding.json").exists():
-        cfg.embedding_config = str(wd / "embedding.json")
-    cfg.minerva = cfg.minerva or (str(DEFAULT_MINERVA) if DEFAULT_MINERVA.exists() else "minerva")
+    cfg.log = str(wd / "log.jsonl")
+    if cfg.cmd == "nuggets-report":
+        return cmd_nuggets_report(cfg)
+    if cfg.cmd == "nuggets-blind":
+        return cmd_nuggets_blind(cfg)
+    if cfg.cmd == "nuggets-run" and not cfg.label:
+        ap.error("--label is required")
     cfg.ledger = cfg.ledger or str(wd / "ledger.jsonl")
+    if cfg.cmd != "nuggets-judge":
+        cfg.store = cfg.store or str(wd / "store")
+        if cfg.embedding_config is None and (wd / "embedding.json").exists():
+            cfg.embedding_config = str(wd / "embedding.json")
+        cfg.minerva = cfg.minerva or (str(DEFAULT_MINERVA) if DEFAULT_MINERVA.exists() else "minerva")
     if cfg.cmd == "replay" and cfg.replay_log is None:
         cfg.replay_log = str(wd / "log.jsonl")
-    cfg.log = str(wd / "log.jsonl")
     if "MINERVA_ANTHROPIC_API_KEY" not in os.environ:
         sys.exit("MINERVA_ANTHROPIC_API_KEY is not set in this shell")
     import anthropic
     client = anthropic.Anthropic(api_key=os.environ["MINERVA_ANTHROPIC_API_KEY"])
-    money = Money(cfg.ledger, cfg.cap_usd, cfg.total_cap_usd, cfg.model)
+    money = Money(cfg.ledger, cfg.cap_usd, cfg.total_cap_usd, cfg.model,
+                  {"nuggets-run": "nuggets-answer", "nuggets-judge": "nuggets-judge"}.get(cfg.cmd))
     cfg.runtime = None
     try:
+        if cfg.cmd == "nuggets-judge":
+            return cmd_nuggets_judge(client, cfg, money)
         if cfg.transport == "stdio":
             # Verify store/runtime readiness before the first paid model turn.
             cfg.runtime = RuntimeClient(cfg.minerva, cfg.store, cfg.embedding_config)
-        {"ask": cmd_ask, "replay": cmd_replay, "batch": cmd_batch}[cfg.cmd](client, cfg, money)
+        {"ask": cmd_ask, "replay": cmd_replay, "batch": cmd_batch, "nuggets-run": cmd_nuggets_run}[cfg.cmd](client, cfg, money)
     finally:
         if cfg.runtime is not None:
             cfg.runtime.close()

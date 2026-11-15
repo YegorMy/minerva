@@ -34,3 +34,38 @@ Run via the wrapper (not tracked, lives next to the private data):
   if present, `--minerva minerva/bin/minerva-aa27b53` if present else `minerva`, replay `--log <workdir>/log.jsonl`.
 - `log.jsonl` is private (questions, answers, ratings); `*.jsonl` is gitignored here as a safety net.
 - Tests (fakes only, no network): `python3 -I -m unittest discover -s . -p 'test_bench*.py'` from this directory.
+
+## Nugget measurement (arms comparison)
+
+You write the questions file by hand, before you see any answer. Plain text, one block per question:
+
+    # fake-1
+    Where does the fictional owner keep the zebra? (the question may span several lines)
+    - zebra is kept in the garage
+    - it has been there since 2020
+
+    # fake-2
+    What colour is the fictional kettle?
+    - red
+
+`# id` starts a block (ids unique), the lines up to the first `- ` are the question, each `- ` line is one nugget
+(a statement a correct answer must contain). Text before the first `# ` is ignored.
+
+    bench nuggets-run --questions FILE --arms raw,facts,all --repeat 2 --aa raw --label X --model claude-sonnet-5-5
+    bench nuggets-judge --label X [--model claude-haiku-5-5]
+    bench nuggets-report --label X
+    bench nuggets-blind --label X --n 10
+
+- `nuggets-run`: answers every question in every arm `--repeat` times, plus the same number of extra `--aa` answers
+  (arm key `raw-aa`, the noise set). Non-interactive; it takes the usual `--transport/--store/--cap-usd/--total-cap-usd/--ledger`
+  and books to the same ledger (stage `nuggets-answer`). Rerun the same command to resume: a (question, arm key, rep)
+  already in `log.jsonl` is skipped; a cap stop leaves a clean partial state.
+- `nuggets-judge`: one Haiku call per answer: `{"covered": [bool per nugget], "unsupported_claims": N}` (unsupported = specific
+  factual claims without a cited handle `[hN]` or contradicting a nugget). Booked with stage `nuggets-judge`; resumable (only
+  unparsed answers are retried).
+- `nuggets-report`: per arm key mean coverage and unsupported claims; A/A difference; then `all vs raw` and `facts vs raw`:
+  per question the mean coverage over reps, ties dropped, questions taken in file order and the sequential rule applied:
+  "лучше" at 5-0, 7-1 or 9-2; "не лучше" at 3 losses with 0-1 wins or 4 losses with 2-3 wins; otherwise "не решено".
+  It also says whether the arm difference exceeds the A/A difference. Output is numbers and question ids only.
+- `nuggets-blind`: shows you `--n` random (all, raw) answer pairs, arms hidden and in random order, logs your pick
+  (`kind: nug_blind`) and prints how often it agrees with the judge. Already rated questions are skipped.
