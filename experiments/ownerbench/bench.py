@@ -323,6 +323,8 @@ class Tools:
     def _call(self, name, inp):
         """Never echoes request content on failure."""
         q, h = inp.get("query"), inp.get("handle")
+        if name not in [t["name"] for t in tools_for(self.arm)]:  # arm allowlist, checked before any Minerva call
+            return f"tool failed: {name} is not available", 0
         if name in ("evidence", "open_span"):
             h = parse_handle(h)
             if h not in self.handles.refs:
@@ -660,10 +662,12 @@ def cmd_nuggets_run(client, cfg, money):
     if not arms or any(a not in ARMS for a in arms):
         sys.exit(f"--arms: comma list of {', '.join(ARMS)}")
     sets = [(a, a) for a in arms] + ([(f"{cfg.aa}-aa", cfg.aa)] if cfg.aa else [])  # (arm_key, arm); A/A = extra repeat set
+    if len({k for k, _ in sets}) != len(sets):
+        sys.exit("--arms/--aa: duplicate arm key (each arm may be listed once; the A/A set is named '<arm>-aa')")
     qs = parse_questions(Path(cfg.questions).read_text())
     done = {(r["q_id"], r["arm_key"], r["rep"]) for r in log_rows(cfg.log, "nug_answer", cfg.label)}
-    todo = [(q, key, arm, rep) for q in qs for key, arm in sets for rep in range(cfg.repeat) if (q["id"], key, rep) not in done]
-    for i, (q, key, arm, rep) in enumerate(todo, 1):
+    todo = [(i, q, key, arm, rep) for i, q in enumerate(qs) for key, arm in sets for rep in range(cfg.repeat) if (q["id"], key, rep) not in done]
+    for n, (qi, q, key, arm, rep) in enumerate(todo, 1):
         cfg.arm = arm
         try:
             res = bench_question(client, cfg, money, q["q"], quiet=True)
@@ -673,10 +677,10 @@ def cmd_nuggets_run(client, cfg, money):
         if res is None:
             continue
         append(cfg.log, {"kind": "nug_answer", "ts": datetime.now(timezone.utc).isoformat(), "label": cfg.label,
-                         "q_id": q["id"], "q": q["q"], "nuggets": q["nuggets"], "arm_key": key, "arm": arm, "rep": rep,
+                         "q_id": q["id"], "q_index": qi, "q": q["q"], "nuggets": q["nuggets"], "arm_key": key, "arm": arm, "rep": rep,
                          "answer": res["answer"], "handles_cited": res["cited"], "qid": res["qid"], "store": cfg.store,
                          "model": res["metrics"]["model"], "metrics": res["metrics"]})
-        print(f"[{i}/{len(todo)}] {q['id']} {key} #{rep}: ${res['metrics']['cost_usd']}")
+        print(f"[{n}/{len(todo)}] {q['id']} {key} #{rep}: ${res['metrics']['cost_usd']}")
 
 
 def parse_judge(text, n):  # -> (covered list, unsupported int) or None
@@ -709,7 +713,10 @@ def judge_call(client, money, model, prompt):
 
 def cmd_nuggets_judge(client, cfg, money):
     done = {(r["q_id"], r["arm_key"], r["rep"]) for r in log_rows(cfg.log, "nug_judge", cfg.label) if r.get("ok")}
-    todo = [r for r in log_rows(cfg.log, "nug_answer", cfg.label) if (r["q_id"], r["arm_key"], r["rep"]) not in done]
+    uniq = {}
+    for r in log_rows(cfg.log, "nug_answer", cfg.label):  # one unit per (question, arm key, rep); old duplicates ignored
+        uniq.setdefault((r["q_id"], r["arm_key"], r["rep"]), r)
+    todo = [r for k, r in uniq.items() if k not in done]
     for i, r in enumerate(todo, 1):
         nug = "\n".join(f"{k}. {n}" for k, n in enumerate(r["nuggets"], 1))
         prompt = f"Question:\n{r['q']}\n\nNuggets:\n{nug}\n\nAnswer:\n{r['answer']}"
@@ -739,17 +746,23 @@ def wald(seq):
 
 
 def nugget_stats(log, label):
-    """-> (question ids in order, {arm_key: {q_id: [coverage per rep]}}, {arm_key: [unsupported per answer]})"""
-    ans = {(r["q_id"], r["arm_key"], r["rep"]): r for r in log_rows(log, "nug_answer", label)}
-    qids, cov, uns = [], {}, {}
-    for r in log_rows(log, "nug_judge", label):
-        if not r.get("ok") or (r["q_id"], r["arm_key"], r["rep"]) not in ans:
-            continue
-        if r["q_id"] not in qids:
-            qids.append(r["q_id"])
-        cov.setdefault(r["arm_key"], {}).setdefault(r["q_id"], []).append(sum(r["covered"]) / len(r["covered"]))
-        uns.setdefault(r["arm_key"], []).append(r["unsupported"])
-    return qids, cov, uns
+    """-> (question ids in file order, {arm_key: {q_id: [coverage per rep]}}, {arm_key: [unsupported per answer]}, {arm_key: {(q_id, rep)}})"""
+    ans = {}
+    for r in log_rows(log, "nug_answer", label):
+        ans.setdefault((r["q_id"], r["arm_key"], r["rep"]), r)
+    judges = {}
+    for r in log_rows(log, "nug_judge", label):  # one judgment per unit; the first ok one counts
+        k = (r["q_id"], r["arm_key"], r["rep"])
+        if r.get("ok") and k in ans:
+            judges.setdefault(k, r)
+    index = {k[0]: ans[k].get("q_index", 0) for k in judges}
+    qids = sorted(index, key=lambda q: index[q])  # sorted() is stable: ties keep log order
+    cov, uns, units = {}, {}, {}
+    for (q, key, rep), r in judges.items():
+        cov.setdefault(key, {}).setdefault(q, []).append(sum(r["covered"]) / len(r["covered"]))
+        uns.setdefault(key, []).append(r["unsupported"])
+        units.setdefault(key, set()).add((q, rep))
+    return qids, cov, uns, units
 
 
 def mean(xs):
@@ -757,7 +770,7 @@ def mean(xs):
 
 
 def cmd_nuggets_report(cfg):
-    qids, cov, uns = nugget_stats(cfg.log, cfg.label)
+    qids, cov, uns, units = nugget_stats(cfg.log, cfg.label)
     arm_mean = {k: mean([c for v in cov[k].values() for c in v]) for k in cov}
     for k in cov:
         print(f"{k}: answers {len(uns[k])}, mean coverage {arm_mean[k]:.3f}, mean unsupported claims {mean(uns[k]):.2f}")
@@ -776,6 +789,11 @@ def cmd_nuggets_report(cfg):
         sign = {q: (1 if x > 1e-9 else -1) for q, x in d if abs(x) > 1e-9}
         verdict, w, l = wald([sign[q] for q in qids if q in sign])
         diff = arm_mean[arm] - arm_mean["raw"]
+        if verdict == "лучше":  # final rule: Wald AND the difference must exceed the A/A difference
+            if aa_diff is not None and abs(diff) <= aa_diff:
+                verdict = "не решено (в пределах шума A/A)"
+            elif aa is None or units[aa] != units["raw"]:
+                verdict += " (предварительно: A/A неполный)"
         noise = "n/a" if aa_diff is None else "yes" if abs(diff) > aa_diff else "no (within A/A noise)"
         print(f"{arm} vs raw: coverage difference {diff:+.3f}; exceeds A/A: {noise}; questions {len(d)}, "
               f"wins {len(wins)}, losses {len(losses)}, ties {len(d) - len(wins) - len(losses)}; decision: {verdict} ({w}-{l})")
@@ -791,7 +809,7 @@ def cmd_nuggets_blind(cfg, inp=input):
     qids = sorted(q for q, k, rep in ans if k == "all" and rep == 0 and (q, "raw", 0) in ans and q not in done)
     rng = random.Random(cfg.seed)
     rng.shuffle(qids)
-    _, cov, _ = nugget_stats(cfg.log, cfg.label)
+    _, cov, _, _ = nugget_stats(cfg.log, cfg.label)
     agree = total = 0
     for q in qids[:cfg.n]:
         a, r = ans[(q, "all", 0)], ans[(q, "raw", 0)]

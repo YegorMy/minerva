@@ -86,6 +86,15 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(t.call("recall", {"query": "x"})[0].count("\n") + 1, 16)
         self.assertEqual(t.requests[0][1]["max_items"], 8)
 
+    def test_raw_arm_refuses_recall_and_evidence_at_dispatch(self):
+        t = FakeRuntimeTools([item(1, "fact", occurred_at="2026-05-01T00:00:00Z")], arm="raw")
+        for name, inp in (("recall", {"query": "x"}), ("evidence", {"handle": "h1"})):
+            out, _ = t.call(name, inp)
+            self.assertEqual(out, f"tool failed: {name} is not available")
+        self.assertEqual(t.requests, [])  # never reached Minerva
+        self.assertEqual([r["status"] for r in t.trace], ["error", "error"])
+        FakeRuntimeTools([], arm="facts").call("recall", {"query": "x"})  # other arms still dispatch
+
     def test_arm_tool_sets_and_prompt(self):
         names = lambda arm: [t["name"] for t in bench.tools_for(arm)]
         self.assertEqual(names("raw"), ["open_span", "search"])

@@ -75,6 +75,17 @@ class RunTests(Base):
         quiet(bench.cmd_nuggets_run, c, self.cfg, money)
         self.assertEqual((c.calls, self.rows("nug_answer")), ([], []))
 
+    def test_duplicate_arm_keys_refused_before_any_call(self):
+        for arms, aa in (("raw,raw", ""), ("raw,raw-aa", "raw")):
+            self.cfg.arms, self.cfg.aa = arms, aa
+            c = FakeClient(script() * 8)
+            with self.assertRaises(SystemExit): quiet(bench.cmd_nuggets_run, c, self.cfg, self.money)
+            self.assertEqual(c.calls, [])
+
+    def test_rows_carry_file_order(self):
+        quiet(bench.cmd_nuggets_run, FakeClient(script() * 6), self.cfg, self.money)
+        self.assertEqual(sorted({(r["q_id"], r["q_index"]) for r in self.rows("nug_answer")}), [("q1", 0), ("q2", 1)])
+
     def test_no_aa(self):
         self.cfg.aa = ""
         quiet(bench.cmd_nuggets_run, FakeClient(script() * 4), self.cfg, self.money)
@@ -116,8 +127,9 @@ def put(log, rows):
         for r in rows: f.write(json.dumps(r) + "\n")
 
 
-def judged(log, q, key, rep, covered, uns=0, label="N"):
+def judged(log, q, key, rep, covered, uns=0, label="N", idx=None):
     put(log, [{"kind": "nug_answer", "label": label, "q_id": q, "arm_key": key, "rep": rep, "q": "Q" + q,
+               "q_index": int(q[1:]) if idx is None else idx,
                "nuggets": ["n"] * len(covered), "answer": f"A-{key}-{q}"},
               {"kind": "nug_judge", "label": label, "q_id": q, "arm_key": key, "rep": rep, "ok": True,
                "covered": covered, "unsupported": uns}])
@@ -145,6 +157,7 @@ class ReportTests(Base):
             judged(log, q, "raw", 0, [True, False])
             judged(log, q, "raw", 1, [False, False])  # raw mean 0.25
             judged(log, q, "raw-aa", 0, [True, False], uns=1)
+            judged(log, q, "raw-aa", 1, [True, False], uns=1)
             judged(log, q, "all", 0, [True, True] if i < 6 else [True, False], uns=2)
             judged(log, q, "all", 1, [True, True] if i < 6 else [False, False])  # tie q6 (0.25 vs 0.25)
         judged(log, "q1", "raw", 0, [True, True], label="other")  # other label ignored
@@ -172,6 +185,46 @@ class ReportTests(Base):
             out = bench.cmd_nuggets_report(types.SimpleNamespace(log=log, label="N"))
         self.assertEqual(out["facts"]["verdict"], "не лучше")
         self.assertIn("A/A (raw vs raw-aa): coverage difference 0.000", buf.getvalue())
+
+    def report(self):
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            out = bench.cmd_nuggets_report(types.SimpleNamespace(log=self.cfg.log, label="N"))
+        return out, buf.getvalue()
+
+    def test_order_is_file_order_not_judge_order(self):
+        log = self.cfg.log
+        for i in (2, 3, 4, 5, 6, 1):  # judge rows arrive q2..q6, q1; file outcomes: q1 loses, q2-q6 win
+            for rep in (0, 1):
+                judged(log, f"q{i}", "raw", rep, [True, True] if i == 1 else [False, False])
+                judged(log, f"q{i}", "raw-aa", rep, [False, False])
+                judged(log, f"q{i}", "all", rep, [False, False] if i == 1 else [True, True])
+        out, _ = self.report()
+        self.assertEqual(out["all"]["verdict"], "не решено")  # L,W,W,W,W,W = 5-1; arrival order would give 5-0 "лучше"
+
+    def test_better_needs_to_exceed_aa_noise(self):
+        log = self.cfg.log  # 5 wins, 0 losses (Wald: лучше), but arm difference 0.25 < A/A difference 0.5
+        for i in range(1, 6):
+            judged(log, f"q{i}", "raw", 0, [True, False]); judged(log, f"q{i}", "all", 0, [True, True])
+            judged(log, f"q{i}", "raw-aa", 0, [False, False])
+            judged(log, f"q{i}", "all", 1, [True, False]) ; judged(log, f"q{i}", "raw", 1, [True, False]); judged(log, f"q{i}", "raw-aa", 1, [False, False])
+        out, text = self.report()
+        self.assertEqual(out["all"]["verdict"], "не решено (в пределах шума A/A)")
+        self.assertIn("decision: не решено (в пределах шума A/A)", text)
+
+    def test_better_with_incomplete_aa_is_provisional(self):
+        log = self.cfg.log
+        for i in range(1, 6):
+            judged(log, f"q{i}", "raw", 0, [False, False]); judged(log, f"q{i}", "all", 0, [True, True])
+        out, _ = self.report()  # no A/A at all
+        self.assertEqual(out["all"]["verdict"], "лучше (предварительно: A/A неполный)")
+        for i in range(1, 6): judged(log, f"q{i}", "raw-aa", 0, [False, False])
+        self.assertEqual(self.report()[0]["all"]["verdict"], "лучше")  # complete A/A, difference 1.0 > 0
+
+    def test_duplicate_judge_rows_count_once(self):
+        log = self.cfg.log
+        judged(log, "q1", "raw", 0, [True, True]); judged(log, "q1", "raw", 0, [False, False], uns=9)
+        _, cov, uns, _ = bench.nugget_stats(log, "N")
+        self.assertEqual((cov["raw"]["q1"], uns["raw"]), ([1.0], [0]))
 
     def test_main_report_needs_no_key(self):
         judged(self.cfg.log, "q1", "raw", 0, [True]); judged(self.cfg.log, "q1", "all", 0, [True])
