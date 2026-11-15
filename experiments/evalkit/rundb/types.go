@@ -12,12 +12,13 @@ import (
 	"aluna/minerva/runner"
 )
 
-// State is the durable state of a task. All eight are distinct.
+// State is the durable state of a task. Queued remote work retains its open reserve.
 type State string
 
 const (
 	StateUnrun           State = "unrun"
 	StateRunning         State = "running"
+	StateQueued          State = "queued"
 	StateAccepted        State = "accepted"
 	StateFailed          State = "failed"
 	StateProtocolError   State = "protocol_error"

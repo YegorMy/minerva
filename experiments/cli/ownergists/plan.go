@@ -27,7 +27,7 @@ const instructions = `Create a concise factual retelling of these adjacent sourc
 var schema = []byte(`{"type":"object","properties":{"summary":{"type":"string","minLength":1,"maxLength":6000},"fact_ids":{"type":"array","items":{"type":"string"},"maxItems":8},"evidence":{"type":"array","items":{"type":"object","properties":{"alias":{"type":"string"},"quote":{"type":"string","minLength":1,"maxLength":200}},"required":["alias","quote"],"additionalProperties":false},"minItems":1,"maxItems":8}},"required":["summary","fact_ids","evidence"],"additionalProperties":false}`)
 var limits = runner.Limits{MaxInputBytes: 69632, MaxOutputBytes: 64 << 10, MaxOutputTokens: 16000}
 
-const gistCap int64 = 2_000_000_000_000 // Legacy plans keep their original cap.
+const gistCap int64 = 2_000_000_000_000 // Fallback for archived owner-gists/2 plans.
 const freshCap int64 = 1_500_000_000_000
 
 var errRetiredPlan = errors.New("owner-gists/1 plan used the retired external funding protocol; prepare a new run directory (owner-gists/2)")
@@ -52,6 +52,7 @@ type group struct {
 	Order                 int    `json:",omitempty"`
 	Prompt                string `json:",omitempty"`
 	Resolver              string `json:",omitempty"`
+	ConfigID              string `json:",omitempty"`
 }
 type plan struct {
 	Version                           string
@@ -242,6 +243,8 @@ func makeGroup(ctx context.Context, st *sqlite.Store, meta *sql.DB, works []mode
 		}
 		if g.Context == "" {
 			g.Context = wire.ContextID
+		} else if g.Context != wire.ContextID {
+			return g, model.ErrConflict
 		}
 		g.Works = append(g.Works, we)
 		g.Slices = append(g.Slices, cp.Window.Slices...)
@@ -302,7 +305,7 @@ func makeGroup(ctx context.Context, st *sqlite.Store, meta *sql.DB, works []mode
 	}
 	bound := min(64<<10, 69632-len(instructions)-len(schema)-4096)
 	if len(raw) > bound {
-		return g, model.ErrInvalid
+		return g, errGroupSize
 	}
 	// Round-robin keeps facts from every window, bounded by measured input bytes.
 	seen := map[model.MemoryRef]bool{}

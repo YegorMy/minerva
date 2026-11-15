@@ -391,6 +391,34 @@ func (d *DB) Admit(in AdmitIn) (Admission, error) {
 	var adm Admission
 	var blocked error
 	err := d.tx(func(tx *sql.Tx) error {
+		var err error
+		adm, blocked, err = d.admitTx(tx, in, nil)
+		return err
+	})
+	if err != nil {
+		return Admission{}, err
+	}
+	if blocked != nil {
+		return Admission{}, blocked
+	}
+	return adm, nil
+}
+
+// admissionBudget is transaction-local; QueueBatch reads scope totals once and
+// advances them after each successful reservation. It is never a money cache.
+type admissionBudget struct {
+	scope    string
+	calls    int
+	exposure money.Exposure
+}
+
+// admitTx is the same admission path for synchronous and queued work. A budget
+// refusal is returned separately so Admit can retain its historical blocked row;
+// QueueBatch instead rolls the entire admission set back.
+func (d *DB) admitTx(tx *sql.Tx, in AdmitIn, budget *admissionBudget) (Admission, error, error) {
+	var adm Admission
+	var blocked error
+	err := func() error {
 		var scope, st string
 		var claim int64
 		if err := tx.QueryRow(`SELECT budget_scope,state,claim_seq FROM task WHERE task_id=?`, in.TaskID).Scan(&scope, &st, &claim); err != nil {
@@ -437,18 +465,35 @@ func (d *DB) Admit(in AdmitIn) (Admission, error) {
 			return nil
 		}
 		var calls int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM attempt a JOIN task t ON t.task_id=a.task_id WHERE t.budget_scope=? AND a.status!=?`, scope, StatusCancelled).Scan(&calls); err != nil {
+		if budget != nil {
+			if budget.scope != scope {
+				return ident.Fail(ident.CodeIdentityDrift, "batch budget scope")
+			}
+			calls = budget.calls
+		} else if err := tx.QueryRow(`SELECT COUNT(*) FROM attempt a JOIN task t ON t.task_id=a.task_id WHERE t.budget_scope=? AND a.status!=?`, scope, StatusCancelled).Scan(&calls); err != nil {
 			return err
 		}
 		if calls >= sd.CallsCap {
 			return block("calls cap")
 		}
 		if sd.Billing == BillingMetered {
-			ex, err := money.RunExposure(context.Background(), tx, scope)
-			if err != nil {
-				return err
+			var ex money.Exposure
+			if budget != nil {
+				ex = budget.exposure
+			} else {
+				var err error
+				ex, err = money.RunExposure(context.Background(), tx, scope)
+				if err != nil {
+					return err
+				}
 			}
-			if !ex.Allows(reserve, sd.StageCapPico) {
+			if budget != nil {
+				// Subtraction avoids overflowing a sum of many queued reserves.
+				total := ex.Total()
+				if total < 0 || total > sd.StageCapPico || reserve < 0 || reserve > sd.StageCapPico-total {
+					return block("stage cap")
+				}
+			} else if !ex.Allows(reserve, sd.StageCapPico) {
 				return block("stage cap")
 			}
 		}
@@ -460,15 +505,16 @@ func (d *DB) Admit(in AdmitIn) (Admission, error) {
 		if _, err := tx.Exec(`UPDATE task SET state=?, claim_seq=? WHERE task_id=?`, string(StateRunning), adm.ClaimSeq, in.TaskID); err != nil {
 			return err
 		}
-		return money.ReserveRun(context.Background(), tx, scope, adm.AttemptID, sd.Billing, reserve, in.Now)
-	})
-	if err != nil {
-		return Admission{}, err
-	}
-	if blocked != nil {
-		return Admission{}, blocked
-	}
-	return adm, nil
+		if err := money.ReserveRun(context.Background(), tx, scope, adm.AttemptID, sd.Billing, reserve, in.Now); err != nil {
+			return err
+		}
+		if budget != nil {
+			budget.calls++
+			budget.exposure.OpenReservePico += reserve
+		}
+		return nil
+	}()
+	return adm, blocked, err
 }
 
 // Finish applies the outcome of an admitted attempt if the fence still matches.
@@ -543,11 +589,13 @@ func nullStr(s string) any {
 	return s
 }
 
-// RecoverRunning turns every running attempt into unknown. Call it only while holding the lease.
+// RecoverRunning turns synchronous running attempts into unknown. Durable queued
+// work belongs to the remote provider and keeps its reservation across restarts.
+// Call only while holding the lease.
 func (d *DB) RecoverRunning(now time.Time) (int, error) {
 	n := 0
 	err := d.tx(func(tx *sql.Tx) error {
-		rows, err := tx.Query(`SELECT a.id, a.task_id, t.budget_scope, r.identity_json FROM attempt a JOIN task t ON t.task_id=a.task_id JOIN run r ON r.id=t.budget_scope WHERE a.status='running'`)
+		rows, err := tx.Query(`SELECT a.id, a.task_id, t.budget_scope, r.identity_json FROM attempt a JOIN task t ON t.task_id=a.task_id JOIN run r ON r.id=t.budget_scope WHERE a.status='running' AND t.state!='queued'`)
 		if err != nil {
 			return err
 		}
