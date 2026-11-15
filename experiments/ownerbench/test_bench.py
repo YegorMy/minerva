@@ -41,6 +41,10 @@ else:
     print(json.dumps(ex["open"]))
 '''
 
+def logrows(path, tool_calls=False):  # log.jsonl rows, tool_call trace rows only when asked
+    rows = [json.loads(l) for l in Path(path).read_text().splitlines() if l.strip()]
+    return [r for r in rows if tool_calls or r["kind"] != "tool_call"]
+
 class Ev:
     def __init__(s, text): s.type, s.text = "text", text
 class Blk:
@@ -89,7 +93,7 @@ class T(unittest.TestCase):
         self.assertEqual(m["usage"], {"input": 400, "output": 70, "cache_read": 1000, "cache_write": 200})
         self.assertAlmostEqual(m["cost_usd"], 400*4e-6 + 70*20e-6 + 1000*0.2e-6 + 200*5e-6, places=4)
         tr = c.calls[1]["messages"][-1]["content"][0]["content"]
-        self.assertTrue(tr.startswith("[h1 факт] (2026-11-04T00:00:00Z ~day)"))
+        self.assertTrue(tr.startswith("[h1 факт] (2026-11-04T00:00:00Z ~day) {fact, user}"))
         lines = (self.d / "ledger.jsonl").read_text().splitlines()
         self.assertEqual(len(lines), 2)
 
@@ -101,11 +105,11 @@ class T(unittest.TestCase):
         self.assertEqual(t.handles.refs["h1"], {"kind": "belief", "id": "b0", "revision": 1})
         t = bench.Tools(self.cfg.minerva, self.cfg.store, "owner")
         out, ms = t.call("recall", {"query": "river"})
-        self.assertEqual(out, "[h1 факт] (2026-11-04T00:00:00Z ~day) kingfisher river preference")
+        self.assertEqual(out, "[h1 факт] (2026-11-04T00:00:00Z ~day) {fact, user} kingfisher river preference")
         ev, ms = t.call("evidence", {"handle": "h1"})   # request must carry the exact ref from recall
         seen = (Path(self.cfg.minerva + ".seen")).read_text().splitlines()[-1]
         self.assertIn('"ref": {"kind": "belief", "id": "bel_b660b3357b008cb0bfa63253ceb84f0d", "revision": 1}', seen)
-        self.assertEqual(ev, "[h2 цитата] (1970-01-01T00:00:10Z) user: вопрос про зимородок на реке"); self.assertEqual(ms, 1)
+        self.assertEqual(ev, "[h2 цитата] (1970-01-01T00:00:10Z) {chatgpt, ctx_c62b5f38} user: вопрос про зимородок на реке"); self.assertEqual(ms, 1)
         span = t.handles.refs["h2"]
         self.assertEqual(span["utf8_end"], 52)
         op, _ = t.call("open_span", {"handle": "h2"})   # request is the SpanRef itself
@@ -144,7 +148,7 @@ class T(unittest.TestCase):
         t = bench.Tools(self.cfg.minerva, self.cfg.store, "owner")
         out, ms = t.call("search", {"query": "river"})
         self.assertEqual(out.splitlines(), ["[h1 цитата] (2026-05-01T00:00:00Z ~day) user: snippet 1",
-                                            "[h2 цитата] (no date) assistant: snippet 77",
+                                            "[h2 цитата] (дата неизвестна) assistant: snippet 77",
                                             "[h3 цитата] (2026-05-01T00:00:00Z ~day) user: snippet 3"])
         self.assertEqual(t.handles.refs["h1"], {"event_id": "sx1", "revision": 1, "part_index": 1, "utf8_start": 0, "utf8_end": 5})
         self.assertEqual(t.handles.refs["h3"]["part_index"], 3)
@@ -205,7 +209,7 @@ class T(unittest.TestCase):
         for l in (self.d / "ls.jsonl").read_text().splitlines(): self.assertEqual(json.loads(l)["model"], "claude-sonnet-5-5")
         answers = iter(["вопрос", "1", ""])
         bench.cmd_ask(c, cfg, money, inp=lambda p: next(answers))
-        self.assertEqual(json.loads(Path(cfg.log).read_text().splitlines()[0])["model"], "claude-sonnet-5-5")
+        self.assertEqual(logrows(cfg.log)[0]["model"], "claude-sonnet-5-5")
 
     def test_default_model_is_opus(self):
         c = FakeClient(script())
@@ -246,7 +250,7 @@ class T(unittest.TestCase):
         c = FakeClient(script())
         answers = iter(["что было?", "2 почти верно", ""])
         bench.cmd_ask(c, self.cfg, self.money, inp=lambda p: next(answers))
-        r = json.loads(Path(self.cfg.log).read_text().splitlines()[0])
+        r = logrows(self.cfg.log)[0]
         self.assertEqual((r["question"], r["rating"], r["note"], r["label"], r["handles_cited"]),
                          ("что было?", "2", "почти верно", "A", ["h1"]))
         self.assertIn("metrics", r)
@@ -256,7 +260,7 @@ class T(unittest.TestCase):
         old.write_text(json.dumps({"kind": "ask", "label": "A", "question": "q1", "answer": "old"}) + "\n")
         cfg = types.SimpleNamespace(**{**vars(self.cfg), "label": "B", "replay_log": str(old), "seed": 1})
         bench.cmd_replay(FakeClient(script()), cfg, self.money, inp=lambda p: "1")
-        r = json.loads(Path(cfg.log).read_text().splitlines()[0])
+        r = logrows(cfg.log)[0]
         self.assertEqual(r["kind"], "replay"); self.assertEqual(sorted(r["mapping"].values()), ["A", "B"])
         self.assertEqual(r["preferred"], r["mapping"]["1"])
 
@@ -268,13 +272,13 @@ class T(unittest.TestCase):
         cfg = types.SimpleNamespace(**{**vars(self.cfg), "label": "B", "from_labels": "A,S"})
         seen = []
         def inp(p):
-            seen.append([json.loads(l)["kind"] for l in Path(cfg.log).read_text().splitlines()][6:])
+            seen.append([r["kind"] for r in logrows(cfg.log)][6:])
             return "2 ок" if len(seen) == 1 else ""
         c = FakeClient(script("a") + script("b"))
         bench.cmd_batch(c, cfg, self.money, inp=inp)
         self.assertEqual(len(c.calls), 4)  # 2 unique questions x 2 turns
         self.assertEqual(seen[0], ["batch", "batch"])  # both batch records written before first rating
-        rows = [json.loads(l) for l in Path(cfg.log).read_text().splitlines()][6:]
+        rows = logrows(cfg.log)[6:]
         self.assertEqual([r["kind"] for r in rows], ["batch", "batch", "ask", "ask"])
         self.assertEqual([r["question"] for r in rows[2:]], ["q1", "q2"])
         self.assertTrue(all(r["batch"] and r["label"] == "B" for r in rows[2:]))
@@ -344,7 +348,7 @@ class RuntimeTests(unittest.TestCase):
         client = FakeClient([script("q1")[0]] + script("q2"))
         money = bench.Money(self.d / "ledger", 5, 30)
         bench.cmd_batch(client, cfg, money, inp=lambda p: "1")
-        rows = [json.loads(l) for l in Path(cfg.log).read_text().splitlines()][2:]
+        rows = logrows(cfg.log)[2:]
         self.assertEqual([(r["kind"],r["question"]) for r in rows], [("tool_error","q1"),("batch","q2"),("ask","q2")])
         calls = [json.loads(l)["queries"] for l in Path(str(self.bin) + ".calls").read_text().splitlines()]
         self.assertEqual(calls, [["q1"],["q2"]])

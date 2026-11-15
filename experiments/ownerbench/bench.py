@@ -28,17 +28,22 @@ ROOT = Path(__file__).resolve().parents[3]  # aluna root (minerva/experiments/ow
 DEFAULT_WORKDIR = ROOT / ".hive-workspace" / "owner-bench"
 DEFAULT_MINERVA = ROOT / "minerva" / "bin" / "minerva-aa27b53"
 SYSTEM = ("You answer the owner's questions about their own history using only the tools provided "
-          "(recall, evidence, open_span, search). Today's date (the question date) is {today} (Europe/Moscow); "
+          "({tools}). Today's date (the question date) is {today} (Europe/Moscow); "
           "dates matter, so reason about them explicitly. Cite the handles you were shown, like [h3]. "
-          "Handles are typed: [hN факт] comes from recall and can be passed to evidence; "
-          "[hN цитата] comes from search/evidence and can be passed to open_span. "
+          "{handles}"
           "If the memory does not contain the answer, say so plainly. Answer in the language of the question.")
+HANDLES_ALL = ("Handles are typed: [hN факт] comes from recall and can be passed to evidence; "
+               "[hN цитата] comes from search/evidence and can be passed to open_span. ")
+HANDLES_RAW = "Handles are quotes [hN цитата] from search; pass them to open_span. "
+ARMS = ("raw", "facts", "all")
+NO_DATE = "дата неизвестна"
 TOOLS = [
-    {"name": "recall", "description": ("Semantic search over extracted FACTS about the owner (beliefs). Returns fact handles [hN факт] "
-                                              "with dates. Use first for what/when/preferences."),
+    {"name": "recall", "description": ("Semantic search over extracted RECORDS (facts, decisions, plans, notes/retellings) from the "
+                                       "owner's chats AND from agent sessions and documents. Returns handles [hN факт] with a date "
+                                       "(or 'дата неизвестна') and {record kind, author, source} in braces. Use first for what/when/preferences."),
      "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
-    {"name": "evidence", "description": ("For a FACT handle only: shows the quotes from source messages that "
-                                                "support the fact (each a quote handle)."),
+    {"name": "evidence", "description": ("For a record handle [hN факт] only: shows the quotes from source messages that "
+                                         "support it (each a quote handle)."),
      "input_schema": {"type": "object", "properties": {"handle": {"type": "string"}}, "required": ["handle"]}},
     {"name": "open_span", "description": ("For a QUOTE handle only: opens the exact source text of that quote."),
      "input_schema": {"type": "object", "properties": {"handle": {"type": "string"}}, "required": ["handle"]}},
@@ -47,6 +52,15 @@ TOOLS = [
                                               "use when facts are missing or you need exact wording."),
      "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
 ]
+
+
+def tools_for(arm):  # raw: only search + open_span
+    return [t for t in TOOLS if arm != "raw" or t["name"] in ("search", "open_span")]
+
+
+def system_prompt(today, arm):
+    names = ", ".join(t["name"] for t in tools_for(arm))
+    return SYSTEM.format(today=today, tools=names, handles=HANDLES_RAW if arm == "raw" else HANDLES_ALL)
 
 
 class CapStop(Exception):
@@ -64,10 +78,10 @@ def cost_of(u, model=MODEL):
 
 
 class Money:
-    def __init__(self, ledger, cap, total_cap, model=MODEL):
+    def __init__(self, ledger, cap, total_cap, model=MODEL, stage=None):
         prices(model)
         self.ledger, self.cap, self.total_cap, self.session = Path(ledger), cap, total_cap, 0.0
-        self.model = model
+        self.model, self.stage = model, stage
 
     def committed(self):
         if not self.ledger.exists():
@@ -90,6 +104,8 @@ class Money:
         self.session += cost
         rec = {"ts": datetime.now(timezone.utc).isoformat(), "input": usage["input"], "output": usage["output"],
                "cache_read": usage["cache_read"], "cache_write": usage["cache_write"], "cost_usd": cost, "model": self.model}
+        if self.stage:
+            rec["stage"] = self.stage
         if error:
             rec["error"] = True
         self.ledger.parent.mkdir(parents=True, exist_ok=True)
@@ -98,22 +114,35 @@ class Money:
 
 
 # ---- Minerva adapters: exact shapes from fixtures/canary-examples.json ----
-def when(d):  # keep the timestamp exactly as given
-    return d["occurred_at"] + (f" ~{d['occurred_at_precision']}" if d.get("occurred_at_precision") else "")
+def stamp(d, k):  # timestamp exactly as given, with its precision
+    return d[k] + (f" ~{d[k + '_precision']}" if d.get(k + "_precision") else "")
+
+
+def when(d):  # occurred_at, else valid_from, else "" (rendered as NO_DATE); never raises
+    k = next((k for k in ("occurred_at", "valid_from") if d.get(k)), None)
+    return stamp(d, k) if k else ""
+
+
+def meta(*parts):  # short metadata shown in braces next to a line
+    return ", ".join(p for p in parts if p)
 
 
 def parse_recall(r):  # ref = the belief/note ref object exactly as returned
-    return ([{"text": i["text"], "time": when(i), "ref": i["ref"], "kind": "fact"} for i in r["items"]],
-            r["coverage"]["truncated"], r["status"])
+    items = [{"text": i["text"], "time": when(i), "ref": i["ref"], "kind": "fact", "rk": i.get("record_kind") or "",
+              "meta": meta(i.get("record_kind"), i.get("attribution"), (i.get("home_context_ids") or [""])[0][:12])}
+             for i in r["items"]]
+    return items, r["coverage"]["truncated"], r["status"]
 
 
-def parse_evidence(r):  # ref = SpanRef of each evidence item
-    return ([{"text": i["quote"], "time": when(i), "ref": i["span"], "kind": "quote", "who": i["actor"]} for i in r["items"]],
-            r["truncated"], None)
+def parse_evidence(r):  # ref = SpanRef of each evidence item; event-level/unavailable supports have no quote
+    return ([{"text": i["quote"], "time": when(i), "ref": i["span"], "kind": "quote", "who": i.get("actor"),
+              "meta": meta(i.get("provider"), (i.get("workspace") or {}).get("repo"), (i.get("context_id") or "")[:12])}
+             for i in r["items"] if i.get("span") and i.get("quote")], r["truncated"], None)
 
 
 def parse_open(r):
-    return [{"text": r["text"], "time": when(r), "ref": r["ref"], "kind": "quote", "who": r["role"]}], False, None
+    return [{"text": r["text"], "time": when(r), "ref": r["ref"], "kind": "quote", "who": r["role"],
+             "meta": (r.get("context_id") or "")[:12]}], False, None
 
 
 def parse_search(r):  # search --quotes: {"hits":[{"spans":[{event_id,revision,part_index,utf8_start,utf8_end,role,text}]}]}
@@ -151,7 +180,8 @@ def render(items, handles, truncated=False, status=None):
     for it in items:
         h = handles.add(it)
         who = f"{it['who']}: " if it.get("who") else ""
-        line = f"[{h} {KIND_RU.get(it.get('kind'), 'цитата')}] ({it['time'] or 'no date'}) {who}{' '.join(it['text'].split())}"
+        m = f"{{{it['meta']}}} " if it.get("meta") else ""
+        line = f"[{h} {KIND_RU.get(it.get('kind'), 'цитата')}] ({it['time'] or NO_DATE}) {m}{who}{' '.join(it['text'].split())}"
         if size + len(line.encode()) + 1 > RESULT_CAP - 20:
             lines.append("[truncated]")
             break
@@ -237,7 +267,8 @@ class RuntimeClient:
 
 
 class Tools:
-    def __init__(self, minerva, store, space, embedding_config=None, runtime=None):
+    def __init__(self, minerva, store, space, embedding_config=None, runtime=None, arm="all"):
+        self.arm, self.trace = arm, []  # trace: one dict per call, for log.jsonl
         self.bin, self.store, self.space, self.handles = minerva, store, space, Handles()
         self.emb = ["--embedding-config", embedding_config] if embedding_config else []
         self.runtime = runtime
@@ -271,7 +302,26 @@ class Tools:
         return d, wall
 
     def call(self, name, inp):
-        """-> (text for model, elapsed_ms). Never echoes request content on failure."""
+        """-> (text for model, elapsed_ms); also appends a trace record."""
+        self._seen = ([], 0)  # (record kinds, undated count) of the parsed items
+        out, ms = self._call(name, inp)
+        status = ("error" if out.startswith(("tool failed", "unknown handle")) or re.match(r"h\d+ is a ", out)
+                  else "unexpected" if out == "unexpected tool output" else "empty" if out.startswith("(no results") else "ok")
+        self.trace.append({"tool": name, "input": {k: inp[k] for k in ("query", "handle") if k in inp}, "status": status,
+                           "lines": out.count("\n") + 1 if status == "ok" else 0, "kinds": self._seen[0],
+                           "undated": self._seen[1], "ms": ms})
+        return out, ms
+
+    def _gist_range(self, ref):  # dates of a gist's quotes via one evidence call; "" if none (no store writes)
+        res, ms = self._run(["memory", "evidence"], {"ref": ref, "max_items": 20, "max_bytes": 16384, "max_depth": 8})
+        try:
+            d = sorted(i["occurred_at"][:10] for i in res["items"] if i.get("occurred_at"))
+        except (KeyError, TypeError, AttributeError):
+            d = []
+        return (d[0] if d[0] == d[-1] else f"{d[0]}..{d[-1]}") + " (по цитатам)" if d else "", ms
+
+    def _call(self, name, inp):
+        """Never echoes request content on failure."""
         q, h = inp.get("query"), inp.get("handle")
         if name in ("evidence", "open_span"):
             h = parse_handle(h)
@@ -283,7 +333,8 @@ class Tools:
             if name == "open_span" and kind != "quote":
                 return f"{h} is a fact: use evidence({h}) to see its quotes.", 0
         if name == "recall":
-            res, ms = self._run(["memory", "recall"] + self.emb, {"space_id": self.space, "queries": [q], "max_items": 8,
+            res, ms = self._run(["memory", "recall"] + self.emb, {"space_id": self.space, "queries": [q],
+                                                       "max_items": 16 if self.arm == "facts" else 8,
                                                        "max_tokens": 16384, "strategy": "auto-v1"})
         elif name == "evidence":
             res, ms = self._run(["memory", "evidence"], {"ref": self.handles.refs[h], "max_items": 20,
@@ -303,16 +354,24 @@ class Tools:
         try:
             p = {"recall": parse_recall, "evidence": parse_evidence, "open_span": parse_open}.get(name)
             parsed = p(res) if p else parse_search(res)
+            if name == "recall":
+                if self.arm == "facts":  # no gists; the extra items requested above make up for the dropped ones
+                    parsed = ([it for it in parsed[0] if it["rk"] != "note"][:8],) + parsed[1:]
+                for it in parsed[0]:
+                    if it["rk"] == "note" and not it["time"]:
+                        it["time"], gms = self._gist_range(it["ref"])
+                        ms += gms
             if not p:
                 for it in parsed[0]:  # hits carry no time: take it from the opened span
                     o, oms = self._run(["evidence", "open"], it["ref"])
                     ms += oms
                     try:
                         it["time"] = when(o)
-                    except (KeyError, TypeError):
+                    except (KeyError, TypeError, AttributeError):
                         pass
         except (KeyError, TypeError):
             return "unexpected tool output", ms
+        self._seen = (sorted({it.get("rk") or it["kind"] for it in parsed[0]}), sum(1 for it in parsed[0] if not it["time"]))
         return render(*parsed[:1], self.handles, *parsed[1:]), ms
 
 
@@ -371,9 +430,12 @@ def ask_question(client, cfg, money, question, quiet=False):
 
 
 def _ask(client, cfg, money, question, quiet, spin):
-    tools = Tools(cfg.minerva, cfg.store, cfg.space, cfg.embedding_config, getattr(cfg, "runtime", None))
+    arm = getattr(cfg, "arm", "all")
+    tools = Tools(cfg.minerva, cfg.store, cfg.space, cfg.embedding_config, getattr(cfg, "runtime", None), arm)
+    toolset = tools_for(arm)
+    qid = f"{int(time.time() * 1000):x}"  # links tool_call records to the answer record
     today = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%Y-%m-%d")
-    system = SYSTEM.format(today=today)
+    system = system_prompt(today, arm)
     model = getattr(cfg, "model", MODEL)
     prices(model)
     messages = [{"role": "user", "content": question}]
@@ -381,11 +443,11 @@ def _ask(client, cfg, money, question, quiet, spin):
     tot = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
     turns, ncalls, tool_ms = 0, 0, []
     while True:
-        reserve = money.check(len(system) + len(json.dumps(messages, default=str)) + len(json.dumps(TOOLS)))
+        reserve = money.check(len(system) + len(json.dumps(messages, default=str)) + len(json.dumps(toolset)))
         first = last = None
         text = ""
         try:
-            with client.messages.stream(model=model, max_tokens=MAX_TOKENS, system=system, tools=TOOLS,
+            with client.messages.stream(model=model, max_tokens=MAX_TOKENS, system=system, tools=toolset,
                                         thinking={"type": "adaptive"}, messages=messages,
                                         cache_control={"type": "ephemeral"}) as stream:
                 for ev in stream:
@@ -421,6 +483,9 @@ def _ask(client, cfg, money, question, quiet, spin):
                 spin.tools.append(b.name)
                 out, ms = tools.call(b.name, b.input or {})
                 tool_ms.append((b.name, ms))
+                if getattr(cfg, "log", None):
+                    append(cfg.log, {"kind": "tool_call", "ts": datetime.now(timezone.utc).isoformat(), "qid": qid,
+                                     "label": getattr(cfg, "label", None), "arm": arm, **tools.trace[-1]})
             results.append({"type": "tool_result", "tool_use_id": b.id, "content": out})
         messages.append({"role": "user", "content": results})
         if turns > cfg.max_tool_calls + 3:
@@ -432,7 +497,7 @@ def _ask(client, cfg, money, question, quiet, spin):
     metrics = {"first_text_s": round(first - t0, 2) if first else None, "total_s": round(end - t0, 2),
                "chars_per_s": round(len(text) / (last - first), 1) if first and last and last > first else None,
                "turns": turns, "tool_calls": ncalls, "tool_ms": tool_ms, "usage": tot, "cost_usd": round(cost_of(tot, model), 4), "model": model}
-    return {"answer": text, "cited": cited, "metrics": metrics,
+    return {"answer": text, "cited": cited, "metrics": metrics, "arm": arm, "qid": qid,
             "cited_detail": {h: (tools.handles.meta[h]["time"], tools.handles.meta[h]["text"][:80]) for h in cited}}
 
 
@@ -454,7 +519,7 @@ def ask_record(cfg, q, res, rating, note, **extra):
     return {"kind": "ask", "ts": datetime.now(timezone.utc).isoformat(), "question": q,
             "answer": res["answer"], "handles_cited": res["cited"], "label": cfg.label,
             "store": cfg.store, "model": res["metrics"]["model"], "metrics": res["metrics"],
-            "rating": rating, "note": note.strip(), **extra}
+            "arm": res["arm"], "qid": res["qid"], "rating": rating, "note": note.strip(), **extra}
 
 
 def bench_question(client, cfg, money, question, quiet=False):
@@ -513,7 +578,8 @@ def cmd_batch(client, cfg, money, inp=input):
             continue
         append(cfg.log, {"kind": "batch", "ts": datetime.now(timezone.utc).isoformat(), "question": q,
                          "answer": res["answer"], "handles_cited": res["cited"], "label": cfg.label,
-                         "model": res["metrics"]["model"], "store": cfg.store, "metrics": res["metrics"]})
+                         "model": res["metrics"]["model"], "store": cfg.store, "metrics": res["metrics"],
+                         "arm": res["arm"], "qid": res["qid"]})
         progress(i, len(qs), res)
         done.append((q, res))
     for q, res in done:
@@ -550,7 +616,7 @@ def cmd_replay(client, cfg, money, inp=input):
         pick = inp("что лучше: 1 / 2 / равно: ").strip()
         append(cfg.log, {"kind": "replay", "ts": datetime.now(timezone.utc).isoformat(), "question": r["question"],
                          "answer": res["answer"], "handles_cited": res["cited"], "label": cfg.label,
-                         "store": cfg.store, "model": res["metrics"]["model"], "metrics": res["metrics"], "mapping": mapping, "seed": cfg.seed,
+                         "store": cfg.store, "model": res["metrics"]["model"], "metrics": res["metrics"], "mapping": mapping, "seed": cfg.seed, "arm": res["arm"], "qid": res["qid"],
                          "preferred": mapping.get(pick, "equal"), "choice": pick})
 
 
@@ -576,6 +642,7 @@ def main(argv=None):
         p.add_argument("--embedding-config", default=None, help="default: <workdir>/embedding.json if present")
         p.add_argument("--model", default=MODEL, choices=list(PRICES))
         p.add_argument("--label", default="B" if name == "replay" else "A")
+        p.add_argument("--arm", choices=ARMS, default="all", help="raw: search+open_span only; facts: recall without notes; all")
         p.add_argument("--max-tool-calls", type=int, default=10)
         p.add_argument("--cap-usd", type=float, default=5)
         p.add_argument("--total-cap-usd", type=float, default=30)
