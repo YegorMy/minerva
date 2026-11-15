@@ -662,7 +662,7 @@ JUDGE_SYSTEM = ("You grade an answer against required key points (nuggets). For 
                 "states it (paraphrase is fine; a missing, vague or contradicting statement does not count). Also count "
                 "unsupported claims: specific factual claims in the answer that cite no handle like [h3] or that contradict "
                 "a nugget. Reply with JSON only: {\"covered\": [true or false per nugget, in order], \"unsupported_claims\": N}.")
-JUDGE_TOKENS = 1000
+JUDGE_TOKENS = 4000
 
 
 def parse_questions(text):
@@ -798,7 +798,7 @@ def judge_call(client, money, model, prompt):
         raise
     u = usage_of(msg.usage)
     money.book(u, cost_of(u, model), reserve=reserve)
-    return "".join(b.text for b in msg.content if b.type == "text")
+    return "".join(b.text for b in msg.content if b.type == "text"), msg.stop_reason
 
 
 def cmd_nuggets_judge(client, cfg, money):
@@ -812,9 +812,11 @@ def cmd_nuggets_judge(client, cfg, money):
     def work(r):
         nug = "\n".join(f"{k}. {n}" for k, n in enumerate(r["nuggets"], 1))
         prompt = f"Question:\n{r['q']}\n\nNuggets:\n{nug}\n\nAnswer:\n{r['answer']}"
-        parsed = parse_judge(judge_call(client, money, cfg.model, prompt), len(r["nuggets"]))
+        text, stop = judge_call(client, money, cfg.model, prompt)
+        parsed = parse_judge(text, len(r["nuggets"]))
         rec = {"kind": "nug_judge", "ts": datetime.now(timezone.utc).isoformat(), "label": cfg.label, "q_id": r["q_id"],
-               "arm_key": r["arm_key"], "rep": r["rep"], "model": cfg.model, "ok": parsed is not None}
+               "arm_key": r["arm_key"], "rep": r["rep"], "model": cfg.model, "ok": parsed is not None,
+               "stop_reason": stop}
         if parsed:
             rec["covered"], rec["unsupported"] = parsed
         append(cfg.log, rec)

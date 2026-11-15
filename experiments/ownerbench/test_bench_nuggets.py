@@ -18,8 +18,8 @@ What colour is the fake kettle?
 """
 
 
-def judge_stream(text):
-    return Stream([], Msg([Blk(type="text", text=text)], "end_turn", U(100, 20)))
+def judge_stream(text, stop="end_turn"):
+    return Stream([], Msg([Blk(type="text", text=text)], stop, U(100, 20)))
 
 
 def quiet(f, *a, **k):
@@ -110,10 +110,11 @@ class JudgeTests(Base):
         jcfg = types.SimpleNamespace(log=self.cfg.log, label="N", model="claude-haiku-5-5")
         good2, good1 = '{"covered": [true, false], "unsupported_claims": 1}', '{"covered": [true], "unsupported_claims": 0}'
         # answers are in log order: q1 raw, q1 all, q2 raw, q2 all (all-arm ones are generated per question)
-        c = FakeClient([judge_stream(good2), judge_stream("garbage"), judge_stream(good1), judge_stream(good1)])
+        c = FakeClient([judge_stream(good2), judge_stream("garbage", "max_tokens"), judge_stream(good1), judge_stream(good1)])
         quiet(bench.cmd_nuggets_judge, c, jcfg, jm)
         rows = self.rows("nug_judge")
         self.assertEqual([r["ok"] for r in rows], [True, False, True, True])
+        self.assertEqual([r["stop_reason"] for r in rows], ["end_turn", "max_tokens", "end_turn", "end_turn"])
         self.assertEqual(rows[0]["covered"], [True, False])
         self.assertEqual(rows[0]["unsupported"], 1)
         self.assertEqual(c.calls[0]["model"], "claude-haiku-5-5")
