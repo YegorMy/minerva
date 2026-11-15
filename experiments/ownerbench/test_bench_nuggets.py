@@ -223,8 +223,24 @@ class ReportTests(Base):
     def test_duplicate_judge_rows_count_once(self):
         log = self.cfg.log
         judged(log, "q1", "raw", 0, [True, True]); judged(log, "q1", "raw", 0, [False, False], uns=9)
-        _, cov, uns, _ = bench.nugget_stats(log, "N")
+        _, cov, uns, _, _ = bench.nugget_stats(log, "N")
         self.assertEqual((cov["raw"]["q1"], uns["raw"]), ([1.0], [0]))
+
+    def test_incomplete_contrast_gives_no_final_verdict(self):
+        log = self.cfg.log  # q1 all is not judged yet; q1 would be a loss; q2-q6 wins
+        for i in range(1, 7):
+            judged(log, f"q{i}", "raw", 0, [True, True] if i == 1 else [False, False])
+            judged(log, f"q{i}", "raw-aa", 0, [False, False])
+            if i > 1: judged(log, f"q{i}", "all", 0, [True, True])
+        put(log, [{"kind": "nug_answer", "label": "N", "q_id": "q1", "arm_key": "all", "rep": 0, "q_index": 1,
+                   "q": "Qq1", "nuggets": ["n", "n"], "answer": "x"}])
+        out, text = self.report()
+        self.assertEqual(out["all"]["verdict"], "не решено (неполные данные: 1 единиц без оценки)")
+        self.assertIn("provisional", text)
+        judged_late = [{"kind": "nug_judge", "label": "N", "q_id": "q1", "arm_key": "all", "rep": 0, "ok": True,
+                        "covered": [False, False], "unsupported": 0}]
+        put(log, judged_late)  # judge completes q1 (a loss): file order L,W,W,W,W,W = 5-1
+        self.assertEqual(self.report()[0]["all"]["verdict"], "не решено")
 
     def test_main_report_needs_no_key(self):
         judged(self.cfg.log, "q1", "raw", 0, [True]); judged(self.cfg.log, "q1", "all", 0, [True])

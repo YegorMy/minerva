@@ -746,7 +746,7 @@ def wald(seq):
 
 
 def nugget_stats(log, label):
-    """-> (question ids in file order, {arm_key: {q_id: [coverage per rep]}}, {arm_key: [unsupported per answer]}, {arm_key: {(q_id, rep)}})"""
+    """-> (question ids in file order, {arm_key: {q_id: [coverage per rep]}}, {arm_key: [unsupported per answer]}, {arm_key: {(q_id, rep)} judged}, {arm_key: {(q_id, rep)} answered})"""
     ans = {}
     for r in log_rows(log, "nug_answer", label):
         ans.setdefault((r["q_id"], r["arm_key"], r["rep"]), r)
@@ -762,7 +762,10 @@ def nugget_stats(log, label):
         cov.setdefault(key, {}).setdefault(q, []).append(sum(r["covered"]) / len(r["covered"]))
         uns.setdefault(key, []).append(r["unsupported"])
         units.setdefault(key, set()).add((q, rep))
-    return qids, cov, uns, units
+    asked = {}
+    for q, key, rep in ans:
+        asked.setdefault(key, set()).add((q, rep))
+    return qids, cov, uns, units, asked
 
 
 def mean(xs):
@@ -770,7 +773,7 @@ def mean(xs):
 
 
 def cmd_nuggets_report(cfg):
-    qids, cov, uns, units = nugget_stats(cfg.log, cfg.label)
+    qids, cov, uns, units, asked = nugget_stats(cfg.log, cfg.label)
     arm_mean = {k: mean([c for v in cov[k].values() for c in v]) for k in cov}
     for k in cov:
         print(f"{k}: answers {len(uns[k])}, mean coverage {arm_mean[k]:.3f}, mean unsupported claims {mean(uns[k]):.2f}")
@@ -780,7 +783,14 @@ def cmd_nuggets_report(cfg):
         print(f"A/A ({aa[:-3]} vs {aa}): coverage difference {aa_diff:.3f}")
     out = {"arm_mean": arm_mean, "aa_diff": aa_diff}
     for arm in ("all", "facts"):
-        if arm not in cov or "raw" not in cov:
+        if arm not in asked or "raw" not in asked:
+            continue
+        expected = asked[arm] | asked["raw"]
+        missing = len(expected - (units.get(arm, set()) & units.get("raw", set())))
+        if missing:  # no final verdict on partial data
+            out[arm] = {"verdict": f"не решено (неполные данные: {missing} единиц без оценки)", "wins": [], "losses": []}
+            print(f"{arm} vs raw: decision: {out[arm]['verdict']}; of {len(expected)} (question, rep) units; "
+                  f"coverage means above are provisional")
             continue
         qm = lambda k: {q: mean(v) for q, v in cov[k].items()}
         a, b = qm(arm), qm("raw")
@@ -809,7 +819,7 @@ def cmd_nuggets_blind(cfg, inp=input):
     qids = sorted(q for q, k, rep in ans if k == "all" and rep == 0 and (q, "raw", 0) in ans and q not in done)
     rng = random.Random(cfg.seed)
     rng.shuffle(qids)
-    _, cov, _, _ = nugget_stats(cfg.log, cfg.label)
+    _, cov, _, _, _ = nugget_stats(cfg.log, cfg.label)
     agree = total = 0
     for q in qids[:cfg.n]:
         a, r = ans[(q, "all", 0)], ans[(q, "raw", 0)]
