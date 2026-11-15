@@ -57,7 +57,6 @@ class NavigationTests(unittest.TestCase):
         r = {"items": [quote(1, None), {"actor": "user", "event": {"x": 1}}], "truncated": False}  # 2nd: event-level, skipped
         items, _, _ = bench.parse_evidence(r)
         self.assertEqual([(i["text"], i["time"]) for i in items], [("q1", "")])
-        self.assertEqual(bench.parse_open({"ref": {}, "text": "t", "role": "user"})[0][0]["time"], "")
 
     def test_gist_date_range(self):
         gist = item(1, "retelling", record_kind="note", attribution="assistant")
@@ -97,7 +96,7 @@ class NavigationTests(unittest.TestCase):
 
     def test_arm_tool_sets_and_prompt(self):
         names = lambda arm: [t["name"] for t in bench.tools_for(arm)]
-        self.assertEqual(names("raw"), ["open_span", "search"])
+        self.assertEqual(names("raw"), ["search", "around", "timeline"])
         self.assertEqual(names("facts"), names("all"))
         self.assertIn("recall", names("all"))
         self.assertNotIn("recall", bench.system_prompt("2026-11-15", "raw"))
@@ -130,13 +129,13 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(tc["kinds"], ["fact"])
         self.assertEqual((ask["kind"], ask["arm"], ask["qid"]), ("ask", "all", tc["qid"]))
 
-    def test_raw_arm_sends_only_search_and_open_span(self):
+    def test_raw_arm_sends_only_navigation_tools(self):
         d = Path(tempfile.mkdtemp())
         cfg = types.SimpleNamespace(minerva="none", store="none", space="owner", max_tool_calls=10, label="A",
                                     embedding_config=None, arm="raw")
         c = FakeClient(script())
         bench.ask_question(c, cfg, bench.Money(d / "l.jsonl", 5, 30), "q", quiet=True)
-        self.assertEqual([t["name"] for t in c.calls[0]["tools"]], ["open_span", "search"])
+        self.assertEqual([t["name"] for t in c.calls[0]["tools"]], ["search", "around", "timeline"])
         self.assertNotIn("recall", c.calls[0]["system"])
 
 
