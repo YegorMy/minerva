@@ -3,6 +3,7 @@
 Run through the wrapper .hive-workspace/owner-bench/bench (see README.md). Data lives in --workdir, never in this tree.
 """
 import argparse, copy, json, os, queue, random, re, subprocess, sys, tempfile, threading, time
+import urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,7 +17,10 @@ PRICES = {
     # Haiku 5.5 has two tiers ($0.10/$0.50 up to 100K prompt, $0.50/$2.50 above); we price the >100K tier
     # everywhere (conservative). Cache read 0.1x input, 5-min write 1.25x (model-migration.md, Haiku 5.5 section).
     "claude-haiku-5-5": (0.50, 2.50, 0.05, 0.625),
+    "gpt-6-luna": (0.10, 0.50, 0.10, 0.10),  # OpenAI: no cache pricing used, so read/write = input price
 }
+OPENAI_MODELS = ("gpt-6-luna",)
+CLAUDE_MODELS = [m for m in PRICES if m not in OPENAI_MODELS]
 
 
 def prices(model):
@@ -787,8 +791,37 @@ def parse_judge(text, n):  # -> (covered list, unsupported int) or None
     return cov, uns
 
 
+def openai_post(body):  # chat completions over plain urllib; tests replace this function
+    req = urllib.request.Request("https://api.openai.com/v1/chat/completions", data=json.dumps(body).encode(),
+                                 headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"], "Content-Type": "application/json"})
+    for attempt in range(5):
+        try:
+            return json.load(urllib.request.urlopen(req, timeout=300))
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 500, 502, 503, 504) or attempt == 4:
+                raise
+            time.sleep(2 ** attempt)
+
+
+def openai_judge(money, model, prompt, reserve):
+    body = {"model": model, "messages": [{"role": "system", "content": JUDGE_SYSTEM}, {"role": "user", "content": prompt}],
+            "response_format": {"type": "json_object"}, "max_completion_tokens": JUDGE_TOKENS}
+    try:
+        resp = openai_post(body)
+    except Exception:
+        money.book({"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}, reserve, error=True, reserve=reserve)
+        raise
+    u = {"input": resp["usage"]["prompt_tokens"], "output": resp["usage"]["completion_tokens"],  # output includes reasoning
+         "cache_read": 0, "cache_write": 0}
+    money.book(u, cost_of(u, model), reserve=reserve)
+    choice = resp["choices"][0]
+    return choice["message"]["content"] or "", choice["finish_reason"]
+
+
 def judge_call(client, money, model, prompt):
     reserve = money.check(len(JUDGE_SYSTEM) + len(prompt))
+    if model in OPENAI_MODELS:
+        return openai_judge(money, model, prompt, reserve)
     try:
         with client.messages.stream(model=model, max_tokens=JUDGE_TOKENS, system=JUDGE_SYSTEM,
                                     messages=[{"role": "user", "content": prompt}]) as stream:
@@ -802,7 +835,8 @@ def judge_call(client, money, model, prompt):
 
 
 def cmd_nuggets_judge(client, cfg, money):
-    done = {(r["q_id"], r["arm_key"], r["rep"]) for r in log_rows(cfg.log, "nug_judge", cfg.label) if r.get("ok")}
+    done = {(r["q_id"], r["arm_key"], r["rep"]) for r in log_rows(cfg.log, "nug_judge", cfg.label)
+            if r.get("ok") and r["model"] == cfg.model}  # only this judge's own judgments count
     uniq = {}
     for r in log_rows(cfg.log, "nug_answer", cfg.label):  # one unit per (question, arm key, rep); old duplicates ignored
         uniq.setdefault((r["q_id"], r["arm_key"], r["rep"]), r)
@@ -837,15 +871,26 @@ def wald(seq):
     return "не решено", w, l
 
 
-def nugget_stats(log, label):
+def pick_judge_model(log, label, given=None):
+    """The judge model whose judgments a report uses: --judge-model, else the only one in the log for this label."""
+    if given:
+        return given
+    models = sorted({r["model"] for r in log_rows(log, "nug_judge", label) if r.get("ok")})
+    if len(models) > 1:
+        sys.exit(f"label {label} has judgments from several judge models: {', '.join(models)}; pass --judge-model")
+    return models[0] if models else None
+
+
+def nugget_stats(log, label, judge_model=None):
     """-> (question ids in file order, {arm_key: {q_id: [coverage per rep]}}, {arm_key: [unsupported per answer]}, {arm_key: {(q_id, rep)} judged}, {arm_key: {(q_id, rep)} answered})"""
     ans = {}
     for r in log_rows(log, "nug_answer", label):
         ans.setdefault((r["q_id"], r["arm_key"], r["rep"]), r)
     judges = {}
-    for r in log_rows(log, "nug_judge", label):  # one judgment per unit; the first ok one counts
+    judge_model = pick_judge_model(log, label, judge_model)
+    for r in log_rows(log, "nug_judge", label):  # one judgment per unit; the first ok one of the judge model counts
         k = (r["q_id"], r["arm_key"], r["rep"])
-        if r.get("ok") and k in ans:
+        if r.get("ok") and r["model"] == judge_model and k in ans:
             judges.setdefault(k, r)
     index = {k[0]: ans[k].get("q_index", 0) for k in judges}
     qids = sorted(index, key=lambda q: index[q])  # sorted() is stable: ties keep log order
@@ -869,7 +914,9 @@ def mean(xs):
 
 
 def cmd_nuggets_report(cfg):
-    qids, cov, uns, units, asked = nugget_stats(cfg.log, cfg.label)
+    judge_model = pick_judge_model(cfg.log, cfg.label, getattr(cfg, "judge_model", None))
+    print(f"judge model: {judge_model}")
+    qids, cov, uns, units, asked = nugget_stats(cfg.log, cfg.label, judge_model)
     arm_mean = {k: mean([c for v in cov[k].values() for c in v]) for k in cov}
     for k in cov:
         print(f"{k}: answers {len(uns[k])}, mean coverage {arm_mean[k]:.3f}, mean unsupported claims {mean(uns[k]):.2f}")
@@ -924,7 +971,7 @@ def cmd_nuggets_blind(cfg, inp=input):
     qids = sorted(q for q, k, rep in ans if k == "all" and rep == 0 and (q, "raw", 0) in ans and q not in done)
     rng = random.Random(cfg.seed)
     rng.shuffle(qids)
-    _, cov, _, _, _ = nugget_stats(cfg.log, cfg.label)
+    _, cov, _, _, _ = nugget_stats(cfg.log, cfg.label, getattr(cfg, "judge_model", None))
     agree = total = 0
     for q in qids[:cfg.n]:
         a, r = ans[(q, "all", 0)], ans[(q, "raw", 0)]
@@ -971,7 +1018,7 @@ def main(argv=None):
         p.add_argument("--store", default=None, help="default: <workdir>/store")
         p.add_argument("--space", default="owner")
         p.add_argument("--embedding-config", default=None, help="default: <workdir>/embedding.json if present")
-        p.add_argument("--model", default=MODEL, choices=list(PRICES))
+        p.add_argument("--model", default="claude-haiku-5-5" if name == "nuggets-run" else MODEL, choices=CLAUDE_MODELS)
         p.add_argument("--label", default=None if name == "nuggets-run" else "B" if name == "replay" else "A")
         if name != "nuggets-run":
             p.add_argument("--arm", choices=ARMS, default="all", help="raw: search+open_span only; facts: recall without notes; all")
@@ -992,15 +1039,17 @@ def main(argv=None):
             p.add_argument("--aa", default="raw", help="arm re-run as the A/A noise set ('' = none)")
     p = sub.add_parser("nuggets-judge")
     p.add_argument("--label", required=True)
-    p.add_argument("--model", default="claude-haiku-5-5", choices=list(PRICES))
-    p.add_argument("--cap-usd", type=float, default=5)
-    p.add_argument("--total-cap-usd", type=float, default=30)
-    p.add_argument("--ledger", default=None, help="default: <workdir>/ledger.jsonl")
+    p.add_argument("--model", default="gpt-6-luna", choices=list(PRICES))
+    p.add_argument("--cap-usd", type=float, default=None, help="default: 2 for gpt-6-luna, else 5")
+    p.add_argument("--total-cap-usd", type=float, default=None, help="default: 5 for gpt-6-luna, else 30")
+    p.add_argument("--ledger", default=None, help="default: <workdir>/ledger-openai.jsonl for gpt-6-luna, else ledger.jsonl")
     p.add_argument("--workers", type=workers_arg, default=1, help="parallel judge calls (default 1)")
     p = sub.add_parser("nuggets-report")
     p.add_argument("--label", required=True)
+    p.add_argument("--judge-model", default=None, help="default: the only judge model in the label's log")
     p = sub.add_parser("nuggets-blind")
     p.add_argument("--label", required=True)
+    p.add_argument("--judge-model", default=None, help="default: the only judge model in the label's log")
     p.add_argument("--n", type=int, default=10)
     p.add_argument("--seed", type=int, default=0)
     cfg = ap.parse_args(argv)
@@ -1013,7 +1062,13 @@ def main(argv=None):
         return cmd_nuggets_blind(cfg)
     if cfg.cmd == "nuggets-run" and not cfg.label:
         ap.error("--label is required")
-    cfg.ledger = cfg.ledger or str(wd / "ledger.jsonl")
+    openai = cfg.cmd == "nuggets-judge" and cfg.model in OPENAI_MODELS
+    if cfg.cmd == "nuggets-judge":
+        if cfg.cap_usd is None:
+            cfg.cap_usd = 2 if openai else 5
+        if cfg.total_cap_usd is None:
+            cfg.total_cap_usd = 5 if openai else 30
+    cfg.ledger = cfg.ledger or str(wd / ("ledger-openai.jsonl" if openai else "ledger.jsonl"))
     if cfg.cmd != "nuggets-judge":
         cfg.store = cfg.store or str(wd / "store")
         if cfg.embedding_config is None and (wd / "embedding.json").exists():
@@ -1021,11 +1076,14 @@ def main(argv=None):
         cfg.minerva = cfg.minerva or (str(DEFAULT_MINERVA) if DEFAULT_MINERVA.exists() else "minerva")
     if cfg.cmd == "replay" and cfg.replay_log is None:
         cfg.replay_log = str(wd / "log.jsonl")
-    if "MINERVA_ANTHROPIC_API_KEY" not in os.environ:
-        sys.exit("MINERVA_ANTHROPIC_API_KEY is not set in this shell")
-    import anthropic
-    client = anthropic.Anthropic(api_key=os.environ["MINERVA_ANTHROPIC_API_KEY"],
-                                 max_retries=5 if cfg.cmd.startswith("nuggets") else 2)  # parallel workers meet 429/529 more often
+    key_name = "OPENAI_API_KEY" if openai else "MINERVA_ANTHROPIC_API_KEY"
+    if key_name not in os.environ:
+        sys.exit(f"{key_name} is not set in this shell")
+    client = None  # the OpenAI judge calls urllib directly
+    if not openai:
+        import anthropic
+        client = anthropic.Anthropic(api_key=os.environ["MINERVA_ANTHROPIC_API_KEY"],
+                                     max_retries=5 if cfg.cmd.startswith("nuggets") else 2)  # parallel workers meet 429/529 more often
     money = Money(cfg.ledger, cfg.cap_usd, cfg.total_cap_usd, cfg.model,
                   {"nuggets-run": "nuggets-answer", "nuggets-judge": "nuggets-judge"}.get(cfg.cmd))
     cfg.runtime = None

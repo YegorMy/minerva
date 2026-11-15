@@ -127,6 +127,70 @@ class JudgeTests(Base):
         self.assertEqual(len([r for r in self.rows("nug_judge") if r["ok"]]), 4)
 
 
+def luna_resp(text, finish="stop"):
+    return {"choices": [{"message": {"content": text}, "finish_reason": finish}], "usage": {"prompt_tokens": 100, "completion_tokens": 50}}
+
+
+class LunaTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.cfg.aa = ""
+        quiet(bench.cmd_nuggets_run, FakeClient(script() * 4), self.cfg, self.money)  # 4 answers
+        self.jcfg = types.SimpleNamespace(log=self.cfg.log, label="N", model="gpt-6-luna")
+        self.jm = bench.Money(self.d / "ledger-openai.jsonl", 2, 5, "gpt-6-luna", "nuggets-judge")
+
+    def judge(self, resps, cfg=None, money=None):
+        resps = list(resps)
+        with patch.object(bench, "openai_post", lambda body: resps.pop(0)):
+            quiet(bench.cmd_nuggets_judge, None, cfg or self.jcfg, money or self.jm)
+
+    def test_luna_judge_ok_truncated_and_ledger(self):
+        good2, good1 = '{"covered": [true, false], "unsupported_claims": 1}', '{"covered": [true], "unsupported_claims": 0}'
+        self.judge([luna_resp(good2), luna_resp("{", "length"), luna_resp(good1), luna_resp(good1)])
+        rows = self.rows("nug_judge")
+        self.assertEqual([r["ok"] for r in rows], [True, False, True, True])
+        self.assertEqual([r["stop_reason"] for r in rows], ["stop", "length", "stop", "stop"])
+        self.assertEqual({r["model"] for r in rows}, {"gpt-6-luna"})
+        led = [json.loads(l) for l in (self.d / "ledger-openai.jsonl").read_text().splitlines()]
+        self.assertEqual([(r["stage"], r["model"]) for r in led], [("nuggets-judge", "gpt-6-luna")] * 4)
+        self.assertAlmostEqual(led[0]["cost_usd"], 100 * 0.10e-6 + 50 * 0.50e-6)
+        self.assertFalse((self.d / "ledger.jsonl").exists() and "nuggets-judge" in (self.d / "ledger.jsonl").read_text())
+
+    def test_done_set_is_per_judge_model(self):
+        good2, good1 = '{"covered": [true, false], "unsupported_claims": 1}', '{"covered": [true], "unsupported_claims": 0}'
+        self.judge([luna_resp(good2), luna_resp(good1), luna_resp(good2), luna_resp(good1)])
+        hcfg = types.SimpleNamespace(log=self.cfg.log, label="N", model="claude-haiku-5-5")
+        hm = bench.Money(self.d / "ledger.jsonl", 5, 30, "claude-haiku-5-5", "nuggets-judge")
+        c = FakeClient([judge_stream(good2), judge_stream(good1), judge_stream(good2), judge_stream(good1)])
+        quiet(bench.cmd_nuggets_judge, c, hcfg, hm)
+        self.assertEqual(len(c.calls), 4)  # Luna's four judgments did not count for Haiku
+        self.assertEqual(len(self.rows("nug_judge")), 8)
+
+    def test_report_needs_judge_model_when_several(self):
+        judged(self.cfg.log, "q1", "raw", 0, [True])
+        put(self.cfg.log, [{"kind": "nug_judge", "label": "N", "q_id": "q1", "arm_key": "raw", "rep": 0, "ok": True,
+                            "model": "gpt-6-luna", "covered": [False], "unsupported": 0}])
+        with self.assertRaises(SystemExit) as e:
+            quiet(bench.cmd_nuggets_report, types.SimpleNamespace(log=self.cfg.log, label="N"))
+        self.assertIn("claude-haiku-5-5, gpt-6-luna", str(e.exception))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            bench.cmd_nuggets_report(types.SimpleNamespace(log=self.cfg.log, label="N", judge_model="gpt-6-luna"))
+        self.assertTrue(buf.getvalue().startswith("judge model: gpt-6-luna\n"))
+        self.assertIn("mean coverage 0.000", buf.getvalue())
+
+    def test_main_keys_and_run_default_model(self):
+        with patch.dict("os.environ", {"MINERVA_ANTHROPIC_API_KEY": "x"}, clear=True):
+            with self.assertRaises(SystemExit) as e:
+                bench.main(["--workdir", str(self.d), "nuggets-judge", "--label", "N"])
+        self.assertIn("OPENAI_API_KEY", str(e.exception))
+        seen = {}
+        with patch.object(bench, "cmd_nuggets_run", lambda client, cfg, money: seen.update(model=cfg.model)), \
+                patch.dict("os.environ", {"MINERVA_ANTHROPIC_API_KEY": "x"}, clear=True), patch("anthropic.Anthropic", create=True):
+            bench.main(["--workdir", str(self.d), "nuggets-run", "--label", "N", "--questions", "q.md"])
+        self.assertEqual(seen["model"], "claude-haiku-5-5")
+
+
 def put(log, rows):
     with open(log, "a") as f:
         for r in rows: f.write(json.dumps(r) + "\n")
@@ -136,7 +200,7 @@ def judged(log, q, key, rep, covered, uns=0, label="N", idx=None):
     put(log, [{"kind": "nug_answer", "label": label, "q_id": q, "arm_key": key, "rep": rep, "q": "Q" + q,
                "q_index": int(q[1:]) if idx is None else idx,
                "nuggets": ["n"] * len(covered), "answer": f"A-{key}-{q}"},
-              {"kind": "nug_judge", "label": label, "q_id": q, "arm_key": key, "rep": rep, "ok": True,
+              {"kind": "nug_judge", "label": label, "q_id": q, "arm_key": key, "rep": rep, "ok": True, "model": "claude-haiku-5-5",
                "covered": covered, "unsupported": uns}])
 
 
@@ -277,7 +341,7 @@ class ReportTests(Base):
         out, text = self.report()
         self.assertEqual(out["all"]["verdict"], "не решено (неполные данные: 1 единиц без оценки)")
         self.assertIn("provisional", text)
-        judged_late = [{"kind": "nug_judge", "label": "N", "q_id": "q1", "arm_key": "all", "rep": 0, "ok": True,
+        judged_late = [{"kind": "nug_judge", "label": "N", "q_id": "q1", "arm_key": "all", "rep": 0, "ok": True, "model": "claude-haiku-5-5",
                         "covered": [False, False], "unsupported": 0}]
         put(log, judged_late)  # judge completes q1 (a loss): file order L,W,W,W,W,W = 5-1
         self.assertEqual(self.report()[0]["all"]["verdict"], "не решено")
