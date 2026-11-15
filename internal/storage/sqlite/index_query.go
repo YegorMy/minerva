@@ -112,6 +112,17 @@ func (s *Store) QueryLexical(ctx context.Context, auth model.Auth, space, gen, q
 }
 
 func (s *Store) QueryVectors(ctx context.Context, auth model.Auth, space, gen string, vec []float32, k int) (model.QueryPage, error) {
+	return s.queryVectors(ctx, auth, space, gen, vec, k, nil)
+}
+
+func (s *Store) QueryScopedVectors(ctx context.Context, auth model.Auth, space, gen string, vec []float32, k int, scope model.SourceScope) (model.QueryPage, error) {
+	if err := scope.Validate(); err != nil || !scope.HasAnchor() {
+		return model.QueryPage{}, model.ErrInvalid
+	}
+	return s.queryVectors(ctx, auth, space, gen, vec, k, &scope)
+}
+
+func (s *Store) queryVectors(ctx context.Context, auth model.Auth, space, gen string, vec []float32, k int, scope *model.SourceScope) (model.QueryPage, error) {
 	var page model.QueryPage
 	if k <= 0 || k > maxQueryK {
 		return page, fmt.Errorf("k out of range: %w", model.ErrInvalid)
@@ -120,6 +131,14 @@ func (s *Store) QueryVectors(ctx context.Context, auth model.Auth, space, gen st
 	defer s.mu.Unlock()
 	if err := s.readAuth(ctx, auth, space, gen); err != nil {
 		return page, err
+	}
+	var conversations []string
+	if scope != nil {
+		var err error
+		conversations, err = s.sourceScope(ctx, auth, space, *scope)
+		if err != nil {
+			return page, err
+		}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -138,7 +157,12 @@ func (s *Store) QueryVectors(ctx context.Context, auth model.Auth, space, gen st
 		return page, err
 	}
 	var ids []int64
-	if s.vectorRAM != nil && ep.Metric == "cosine" {
+	if scope != nil {
+		if m.Kind != model.GenerationVector || ep.Metric != "cosine" {
+			return page, fmt.Errorf("scope requires source cosine generation: %w", model.ErrInvalid)
+		}
+		ids, err = s.scopedVectorIDs(ctx, tx, space, m, ep, vec, k, *scope, conversations)
+	} else if s.vectorRAM != nil && ep.Metric == "cosine" {
 		ids, err = s.ramVectorIDs(ctx, tx, space, m, ep, vec, k)
 	} else {
 		ids, err = sqlVectorIDs(ctx, tx, gen, vec, k)

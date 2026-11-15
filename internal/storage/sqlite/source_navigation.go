@@ -336,3 +336,41 @@ func appendAnchoredMessage(page *model.SourcePage, e model.Event, span *model.Sp
 	page.Truncated = true
 	page.TruncationReason = "bytes"
 }
+
+// FTS offsets refer to searchable(e), which concatenates indexed text parts.
+// Translate the first marked match back into an exact part span and excerpt.
+func sourceMatchSpan(e model.Event, marked string) (*model.SpanRef, string) {
+	original := searchable(e)
+	const begin, end = "\x01", "\x02"
+	start := strings.Index(marked, begin)
+	if start < 0 || strings.ContainsAny(original, begin+end) || strings.ReplaceAll(strings.ReplaceAll(marked, begin, ""), end, "") != original {
+		return nil, original
+	}
+	pos := 0
+	for i, p := range e.Parts {
+		if !model.IndexablePartKind(p.Kind) {
+			continue
+		}
+		if start >= pos && start < pos+len(p.Text) {
+			at := start - pos
+			lo := at - 600
+			if lo < 0 {
+				lo = 0
+			}
+			hi := lo + 1200
+			if hi > len(p.Text) {
+				hi = len(p.Text)
+			}
+			for lo < hi && !utf8.RuneStart(p.Text[lo]) {
+				lo++
+			}
+			for hi > lo && hi < len(p.Text) && !utf8.RuneStart(p.Text[hi]) {
+				hi--
+			}
+			ref := &model.SpanRef{EventID: e.ID, Revision: e.Revision, PartIndex: i, Start: lo, End: hi}
+			return ref, p.Text[lo:hi]
+		}
+		pos += len(p.Text) + 1
+	}
+	return nil, original
+}

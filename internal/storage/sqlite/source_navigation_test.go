@@ -100,6 +100,25 @@ func TestSourceSearchScopeAndWorkspace(t *testing.T) {
 	}
 }
 
+func TestSourceSearchLiteralANDAndMatchSpan(t *testing.T) {
+	f := newFx(t)
+	tail := strings.Repeat("ёжик ", 400) + "TARGET42 ending"
+	f.imp("a", "art", map[string][]string{"e": {strings.Repeat("prefix ", 300), tail}})
+	page, err := f.s.Search(f.ctx, owner, model.SearchQuery{SpaceID: "a", Text: "TARGET42", Scope: model.SourceScope{ConversationID: "conv-a"}})
+	if err != nil || len(page.Results) != 1 || page.Results[0].Span == nil {
+		t.Fatal("match span missing", page, err)
+	}
+	h := page.Results[0]
+	quote, err := f.s.OpenSpan(f.ctx, owner, *h.Span)
+	if err != nil || h.Span.PartIndex != 1 || h.Span.Start == 0 || quote.Text != h.Excerpt || !strings.Contains(quote.Text, "TARGET42") || !utf8.ValidString(quote.Text) {
+		t.Fatal("match window does not reopen", h, quote, err)
+	}
+	page, err = f.s.Search(f.ctx, owner, model.SearchQuery{SpaceID: "a", Text: "TARGET42 absent", Scope: model.SourceScope{ConversationID: "conv-a"}})
+	if err != nil || len(page.Results) != 0 || page.Route != "fts5_literal" {
+		t.Fatal("scoped identifier search changed AND semantics", page, err)
+	}
+}
+
 func TestSourceMemoryScopeUsesExactSupportsAndPremises(t *testing.T) {
 	f := navFixture(t)
 	b := mustRemember(t, f, bw("", 0, "nav1", model.StatusActive, ev("chosen")))
@@ -143,7 +162,8 @@ func TestSourceMemoryScopeUsesExactSupportsAndPremises(t *testing.T) {
 
 func TestSourceTimelineTimePrecisionAndLimits(t *testing.T) {
 	f := navFixture(t)
-	r := model.SourceTimelineRequest{SpaceID: "a", From: navTime("2026-11-02T00:00:00Z"), Until: navTime("2026-11-02T00:00:01Z")}
+	scope := mustRemember(t, f, bw("", 0, "time-scope", model.StatusActive, ev("chosen"), ev("other"), ev("nested")))
+	r := model.SourceTimelineRequest{SpaceID: "a", Scope: model.SourceScope{Memory: &scope.Ref}, From: navTime("2026-11-02T00:00:00Z"), Until: navTime("2026-11-02T00:00:01Z")}
 	p, err := f.s.SourceTimeline(f.ctx, owner, r)
 	if err != nil || !reflect.DeepEqual(messageIDs(p), []string{"other", "chosen", "nested"}) {
 		t.Fatalf("nanosecond sort %+v %v", messageIDs(p), err)

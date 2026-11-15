@@ -2,6 +2,8 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"sort"
 
 	"aluna/minerva/model"
@@ -46,6 +48,9 @@ func (s *Store) SourceAround(ctx context.Context, auth model.Auth, r model.Sourc
 		err := s.db.QueryRowContext(ctx, `SELECT e.current_revision,COALESCE(json_extract(v.body,'$.parent_id'),'')
  FROM events e JOIN event_revisions v ON v.event_id=e.id AND v.revision=e.current_revision
  WHERE e.id=? AND e.conversation_id=? AND e.deleted=0`, id, conv.ID).Scan(&ref.Revision, &p)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = model.ErrConflict
+		}
 		return ref, p, err
 	}
 	var prev, next []model.SourceRef

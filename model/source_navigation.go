@@ -16,6 +16,10 @@ type SourceScope struct {
 	WorkspacePrefix string     `json:"workspace_prefix,omitempty"`
 }
 
+func (s SourceScope) HasAnchor() bool {
+	return s.ConversationID != "" || s.Source != nil || s.Memory != nil
+}
+
 func (s SourceScope) Validate() error {
 	anchors := 0
 	if s.ConversationID != "" {
@@ -71,7 +75,7 @@ type SourceTimelineRequest struct {
 }
 
 func (r SourceTimelineRequest) Validate() error {
-	if r.SpaceID == "" || r.Limit < 0 || r.Limit > 100 || r.MaxBytes < 0 || r.MaxBytes > 65536 {
+	if r.SpaceID == "" || !r.Scope.HasAnchor() || r.Limit < 0 || r.Limit > 100 || r.MaxBytes < 0 || r.MaxBytes > 65536 {
 		return ErrInvalid
 	}
 	if err := r.Scope.Validate(); err != nil {

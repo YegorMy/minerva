@@ -514,6 +514,21 @@ scope matches the stored CWD itself or a descendant, case-sensitive on a `/`
 boundary. No project mapping, glob or path expansion. `provider`/`role` narrow
 search and timeline. Source refs must name current revisions.
 
+For semantic search inside these conversations, `evidence.search` in
+`serve --stdio` accepts the same `scope` object (also available in the Go
+`SearchEvidenceRequest`). It requires a conversation/source/memory anchor;
+`workspace_prefix` is an additional restriction. Scoped auto always selects
+`dense-only-v1`, with no FTS/global fallback when vectors are unavailable.
+Explicit other strategies are rejected. Chunks are selected before cosine top-k,
+using cached vectors when loaded or reading only the selected vectors otherwise.
+The matching embedding config is required; spans and optional quotes keep their
+existing format. Provider/role/time filters belong to source navigation only.
+For example, stdio params:
+
+```json
+{"space_id":"personal","query":"Что обсуждали про архитектуру?","scope":{"source":{"event_id":"EVENT","revision":1}},"quotes":true}
+```
+
 ```json
 {"span":{"event_id":"EVENT","revision":1,"part_index":0,"utf8_start":200,"utf8_end":400},"before":5,"after":5,"max_bytes":16384}
 ```
@@ -533,10 +548,12 @@ Both neighbor counts0 default to10 each, maximum50 neighbors plus the anchor.
 ```
 
 Timeline lists current raw messages, sorted by source time then event ID.
+It requires one conversation/source/memory anchor: dates or a workspace prefix
+alone are rejected, avoiding a scan of every message in the store.
 Bounds are inclusive/exclusive; instants are exact and source days match as
 calendar intervals in the first bound's fixed offset (UTC when no bounds).
 Unknown/not_after are excluded; day precision is preserved as `source_time`,
 never invented `occurred_at`. Timeline defaults to20 messages, maximum100.
 Around/timeline default to16KiB text, maximum64KiB. Search/timeline scan at most
 5000 candidates. Limit/byte/scan truncation is explicit; narrow the period/scope
-for more detail. These source filters do not change dense recall/evidence search.
+for more detail. Global dense search and memory recall keep their existing behavior.

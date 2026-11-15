@@ -68,6 +68,11 @@ func (s *Store) ramVectorIDs(ctx context.Context, tx querier, space string, m mo
 		}
 		s.vectorRAM.slots[slot] = g
 	}
+	return nearestRAM(ctx, g, ep, query, k, nil)
+}
+
+// An optional rowid set is tested before accessing a vector or doing any dot products.
+func nearestRAM(ctx context.Context, g *ramGeneration, ep model.EmbeddingProfile, query []float32, k int, eligible map[int64]bool) ([]int64, error) {
 	queryNorm := cosineNorm(query)
 	h := make(vectorHeap, 0, k)
 	for i, id := range g.ids {
@@ -75,6 +80,9 @@ func (s *Store) ramVectorIDs(ctx context.Context, tx querier, space string, m mo
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
+		}
+		if eligible != nil && !eligible[id] {
+			continue
 		}
 		start := i * ep.Dimensions
 		distance := cosineDistance(query, g.vectors[start:start+ep.Dimensions], queryNorm, g.norms[i])

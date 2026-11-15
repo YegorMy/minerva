@@ -132,6 +132,7 @@ type Hit struct {
 	Score          float64     `json:"score"`
 	OccurredAt     *time.Time  `json:"occurred_at,omitempty"`
 	SourceTime     *SourceTime `json:"source_time,omitempty"`
+	Span           *SpanRef    `json:"span,omitempty"`
 }
 
 type SearchPage struct {

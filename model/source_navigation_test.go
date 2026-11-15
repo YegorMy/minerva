@@ -26,6 +26,11 @@ func TestSourceNavigationRejectsAmbiguousOrInvalidRequests(t *testing.T) {
 	if (SourceTimelineRequest{SpaceID: "a", From: &from, Until: &until}).Validate() == nil {
 		t.Fatal("reversed range accepted")
 	}
+	for _, scope := range []SourceScope{{}, {WorkspacePrefix: "/work"}} {
+		if (SourceTimelineRequest{SpaceID: "a", Scope: scope, From: &until, Until: &from}).Validate() == nil {
+			t.Fatal("timeline without a bounded anchor accepted")
+		}
+	}
 	if (SearchQuery{SpaceID: "a", Text: "needle", From: &from, Until: &from}).Validate() == nil {
 		t.Fatal("empty range accepted")
 	}

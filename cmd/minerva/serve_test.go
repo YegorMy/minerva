@@ -119,6 +119,29 @@ func TestServeMatchesReadTools(t *testing.T) {
 			t.Fatalf("refusal %+v", res)
 		}
 	}
+	// The fixture has one conversation: native scoped dense must preserve the
+	// existing quoted result while accepting the same source handle as navigation.
+	input.Reset()
+	output.Reset()
+	params, _ := json.Marshal(map[string]any{"space_id": "personal", "query": "зимородок", "quotes": true, "max_items": 8,
+		"scope": model.SourceScope{Source: &page.Results[0].Ref}})
+	if err = encode(&input, readRequest{ID: 1, Method: "evidence.search", Params: params}); err != nil {
+		t.Fatal(err)
+	}
+	if err = runServe(ctx, io.NopCloser(&input), &output, e.data, commandOptions{timeout: time.Second}, emb); err != nil {
+		t.Fatal(err)
+	}
+	d = json.NewDecoder(&output)
+	if err = d.Decode(&ready); err != nil {
+		t.Fatal(err)
+	}
+	var scoped struct {
+		Result any
+		Error  string
+	}
+	if err = d.Decode(&scoped); err != nil || scoped.Error != "" || !reflect.DeepEqual(scoped.Result, want[3]) {
+		t.Fatal("scoped stdio quote parity", scoped, err)
+	}
 	if !reflect.DeepEqual(before, storeBytes(t, e.data)) {
 		t.Fatal("read session changed store")
 	}

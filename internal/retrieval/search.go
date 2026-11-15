@@ -224,6 +224,15 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 	if req.Provider != "" || req.Role != "" {
 		return out, fmt.Errorf("unsupported_filter_m0b: %w", model.ErrInvalid)
 	}
+	if req.Scope != nil {
+		if err := req.Scope.Validate(); err != nil || !req.Scope.HasAnchor() {
+			return out, model.ErrInvalid
+		}
+		if strategy != model.StrategyAutoV1 && strategy != model.StrategyDenseOnlyV1 {
+			return out, fmt.Errorf("scope requires dense-only-v1: %w", model.ErrInvalid)
+		}
+		strategy = model.StrategyDenseOnlyV1
+	}
 	if req.Continuation != "" {
 		return out, fmt.Errorf("continuation unsupported in M0b: %w", model.ErrInvalid)
 	}
@@ -331,7 +340,11 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 			var vectors [][]float32
 			vectors, queryErr = e.embedded(ctx, r.embedding, embed.KindQuery, []string{req.Query})
 			if queryErr == nil {
-				page, queryErr = e.store.QueryVectors(ctx, auth, req.SpaceID, r.gen.ID, vectors[0], candidateLimit)
+				if req.Scope != nil {
+					page, queryErr = e.store.QueryScopedVectors(ctx, auth, req.SpaceID, r.gen.ID, vectors[0], candidateLimit, *req.Scope)
+				} else {
+					page, queryErr = e.store.QueryVectors(ctx, auth, req.SpaceID, r.gen.ID, vectors[0], candidateLimit)
+				}
 			}
 		}
 		if ctx.Err() != nil {

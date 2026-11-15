@@ -2,7 +2,7 @@ package sqlite
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"sort"
 	"time"
 
@@ -32,7 +32,7 @@ func (s *Store) SourceTimeline(ctx context.Context, auth model.Auth, r model.Sou
 	expr, timeWhere, timeArgs := sourceTimeSQL(r.From, r.Until)
 	args = append([]any{r.SpaceID}, args...)
 	args = append(args, timeArgs...)
-	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.current_revision,r.body FROM events e
+	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.current_revision FROM events e
  JOIN conversations c ON c.id=e.conversation_id
  JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
  LEFT JOIN conversation_workspace cw ON cw.conversation_id=c.id
@@ -44,7 +44,7 @@ func (s *Store) SourceTimeline(ctx context.Context, auth model.Auth, r model.Sou
 		ref model.SourceRef
 		at  time.Time
 	}
-	var found []candidate
+	var refs []model.SourceRef
 	for n := 0; rows.Next(); n++ {
 		if n == 5000 {
 			page.Truncated = true
@@ -52,20 +52,26 @@ func (s *Store) SourceTimeline(ctx context.Context, auth model.Auth, r model.Sou
 			break
 		}
 		var ref model.SourceRef
-		var body []byte
-		if err = rows.Scan(&ref.EventID, &ref.Revision, &body); err != nil {
+		if err = rows.Scan(&ref.EventID, &ref.Revision); err != nil {
 			break
 		}
-		if e := s.authorize(ctx, auth, r.SpaceID, policy.SourceRead, ref.EventID); e != nil {
-			if ctx.Err() != nil {
-				err = ctx.Err()
-				break
-			}
+		refs = append(refs, ref)
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	rows.Close()
+	if err != nil {
+		return page, err
+	}
+	var found []candidate
+	for _, ref := range refs {
+		event, err := s.navigationEvent(ctx, auth, ref)
+		if errors.Is(err, model.ErrDenied) && ctx.Err() == nil {
 			continue
 		}
-		var event model.Event
-		if err = json.Unmarshal(body, &event); err != nil {
-			break
+		if err != nil {
+			return model.SourcePage{}, err
 		}
 		if !sourceInRange(event, r.From, r.Until) {
 			continue
@@ -74,13 +80,6 @@ func (s *Store) SourceTimeline(ctx context.Context, auth model.Auth, r model.Sou
 		if ok {
 			found = append(found, candidate{ref, at})
 		}
-	}
-	if err == nil {
-		err = rows.Err()
-	}
-	rows.Close()
-	if err != nil {
-		return page, err
 	}
 	sort.Slice(found, func(i, j int) bool {
 		if !found[i].at.Equal(found[j].at) {
