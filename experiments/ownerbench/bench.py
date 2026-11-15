@@ -40,8 +40,8 @@ SYSTEM = ("You answer the owner's questions about their own history using only t
 HANDLES_ALL = ("Handles are typed: [hN факт] comes from recall and can be passed to evidence or as `within`; "
                "[hN цитата] comes from search/evidence/around/timeline and can be passed to around or as `within`. ")
 HANDLES_RAW = "Handles are quotes [hN цитата]; pass one to around (read the messages next to it) or as `within` to search/timeline. "
-SEARCH_NOTE = ("search without `within` is semantic over everything; with `within` (or workspace/since/until) it is exact words "
-               "(all words must occur, 1-5 keywords) inside that conversation. ")
+SEARCH_NOTE = ("search without `within` is semantic over everything; with `within` it is the same semantic search, "
+               "but only inside that conversation (or the conversations behind that record). ")
 TOP_NOTE = ("Work top-down: start with recall (the general memory: facts and gists), pick the relevant records, then search/around/timeline "
             "INSIDE them (search needs `within`). ")
 ARMS = ("raw", "facts", "all", "top")
@@ -57,20 +57,20 @@ TOOLS = [
                                          "support it (each a quote handle)."),
      "input_schema": {"type": "object", "properties": {"handle": {"type": "string"}}, "required": ["handle"]}},
     {"name": "search", "description": ("Search the RAW conversation text (all messages, user and assistant). Returns quote handles "
-                                       "[hN цитата] with date and author. Without `within`: semantic search, natural-language queries. "
-                                       "With `within` (a handle): EXACT WORDS (every word must occur, so use few keywords) inside that "
-                                       "conversation only; optional workspace (CWD path prefix), since/until (until excluded) narrow it more."),
+                                       "[hN цитата] with date and author. Semantic search, natural-language queries. "
+                                       "With `within` (a handle) it searches only inside that conversation; optional workspace (CWD path "
+                                       "prefix, needs within) narrows it more."),
      "input_schema": {"type": "object", "properties": {"query": {"type": "string"}, "within": WITHIN,
-                                                       "workspace": {"type": "string", "description": "absolute CWD path prefix, literal"},
-                                                       "since": DAY, "until": DAY}, "required": ["query"]}},
+                                                       "workspace": {"type": "string", "description": "absolute CWD path prefix, literal"}},
+                                  "required": ["query"]}},
     {"name": "around", "description": ("For a QUOTE handle only: reads that message in full (or a window of it, with byte offsets and total "
                                        "size when clipped) and the messages before and after it in the conversation. Every line is a new quote handle."),
      "input_schema": {"type": "object", "properties": {"handle": {"type": "string"}, "before": {"type": "integer"},
                                                        "after": {"type": "integer"}}, "required": ["handle"]}},
-    {"name": "timeline", "description": ("Messages in time order: of the conversation/records behind `within`, and/or of a workspace "
-                                         "(CWD path prefix), and/or in a since/until range. Give at least one. Returns quote handles."),
+    {"name": "timeline", "description": ("Messages in time order of the conversation (or records) behind `within`, which is REQUIRED; "
+                                         "optional workspace (CWD path prefix) and since/until (until excluded) narrow it. Returns quote handles."),
      "input_schema": {"type": "object", "properties": {"within": WITHIN, "workspace": {"type": "string"}, "since": DAY, "until": DAY,
-                                                       "limit": {"type": "integer"}}}},
+                                                       "limit": {"type": "integer"}}, "required": ["within"]}},
 ]
 ARM_TOOLS = {"raw": ("search", "around", "timeline")}  # other arms: all tools
 
@@ -179,12 +179,6 @@ def src_time(d):  # occurred_at, else source_time ("day" precision shown as ~day
         return d["occurred_at"]
     st = d.get("source_time") or {}
     return st["at"] + (" ~day" if st.get("precision") == "day" else "") if st.get("at") and st.get("precision") != "not_after" else ""
-
-
-def parse_source_search(r):  # source.search -> SearchPage {status, results:[{ref, conversation_id, title, role, excerpt, ...}], truncated}
-    items = [{"text": h["excerpt"], "time": src_time(h), "ref": h["ref"], "kind": "quote", "who": h["role"],
-              "meta": meta((h.get("title") or "")[:40], h["conversation_id"][:12])} for h in r["results"]]
-    return items, r["truncated"], r.get("status")
 
 
 def parse_page(r, anchor=None):  # source.around / source.timeline -> SourcePage; one quote item per text part
@@ -370,7 +364,7 @@ class Tools:
     def call(self, name, inp):
         """-> (text for model, elapsed_ms); also appends a trace record."""
         self._seen = ([], 0)  # (record kinds, undated count) of the parsed items
-        self._scoped = False
+        self._scoped, self._scope = False, {}
         out, ms = self._call(name, inp)
         status = ("error" if out.startswith(("tool failed", "unknown handle")) or re.match(r"h\d+ is a ", out)
                   else "unexpected" if out == "unexpected tool output" else "empty" if out.startswith("(no results") else "ok")
@@ -411,14 +405,13 @@ class Tools:
         except ValueError:
             return "tool failed: since/until must be YYYY-MM-DD or RFC3339", 0
         if name == "search":
-            self._scoped = bool(scope or rng)
-            if self.arm == "top" and not inp.get("within"):
+            self._scoped = bool(inp.get("within") or inp.get("workspace"))
+            self._scope = scope
+            if (self.arm == "top" or inp.get("workspace")) and not inp.get("within"):
                 return "tool failed: search needs `within` here. Start with recall, pick a handle, then search within it.", 0
-            if not self._scoped:
-                return None
-            res, ms = self._run(["source", "search"], {"space_id": self.space, "text": inp.get("query") or "", "limit": 8,
-                                                       "scope": scope, **rng})
-            parse = parse_source_search
+            if self._scoped and self.runtime is None:
+                return "tool failed: scoped search needs the stdio transport", 0
+            return None  # same dense evidence.search as the global one, plus scope
         elif name == "around":
             h, kind, ref = self._handle(inp.get("handle"))
             if h is None:
@@ -430,8 +423,8 @@ class Tools:
             res, ms = self._run(["source", "around"], {**where, "before": n("before"), "after": n("after"), "max_bytes": 12000})
             parse = lambda r: parse_page(r, ref["event_id"])
         else:  # timeline
-            if not (scope or rng):
-                return "tool failed: timeline needs within, workspace, since or until", 0
+            if not inp.get("within"):
+                return "tool failed: timeline needs `within` (a handle)", 0
             limit = inp.get("limit")
             res, ms = self._run(["source", "timeline"], {"space_id": self.space, "scope": scope, **rng,
                                                          "limit": min(limit, 50) if isinstance(limit, int) and limit > 0 else 20,
@@ -471,7 +464,8 @@ class Tools:
         elif name == "search":
             res, ms = self._run(["evidence", "search", "--space", self.space, "--query", q,
                                  "--max-items", "8", "--quotes"] + self.emb,
-                                search_params={"space_id": self.space, "query": q, "max_items": 8, "quotes": True})
+                                search_params={"space_id": self.space, "query": q, "max_items": 8, "quotes": True,
+                                               **({"scope": self._scope} if self._scoped else {})})
         else:
             return f"tool failed: {name}", 0
         if res is None:

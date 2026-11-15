@@ -8,8 +8,9 @@ PAGE = {"truncated": False, "items": [
      "parts": [{"ref": {"event_id": "e0", "revision": 1, "part_index": 0, "utf8_start": 0, "utf8_end": 4}, "text": "prev", "total_bytes": 4}], "total_parts": 1},
     {"ref": {"event_id": "e1", "revision": 2}, "conversation_id": "conv_0123456789ab", "role": "assistant", "occurred_at": "2026-05-01T10:00:00Z",
      "parts": [{"ref": SPAN, "text": "window text", "total_bytes": 500}], "total_parts": 1, "truncated": True}]}
-HITS = {"status": "ok", "truncated": False, "results": [
-    {"ref": {"event_id": "e5", "revision": 1}, "conversation_id": "conv_abcdef012345", "title": "Boats", "role": "user", "excerpt": "red boat", "occurred_at": "2026-04-01T00:00:00Z"}]}
+HITS = {"hits": [{"spans": [{"event_id": "e5", "revision": 1, "part_index": 0, "utf8_start": 0, "utf8_end": 8, "role": "user", "text": "red boat"}]}],
+        "status": "ok", "coverage": {"truncated": False}}
+OPENED = {"ref": {}, "role": "user", "text": "t", "occurred_at": "2026-04-01T00:00:00Z"}
 
 
 class Fake(FakeRuntimeTools):
@@ -17,11 +18,16 @@ class Fake(FakeRuntimeTools):
         if args[:1] == ["source"]:
             self.requests.append((args[:2], req))
             return {"search": HITS, "around": PAGE, "timeline": PAGE}[args[1]], 1
+        if args[:2] == ["evidence", "search"]:
+            self.requests.append((args[:2], search_params))
+            return HITS, 1
+        if args[:2] == ["evidence", "open"]:
+            return OPENED, 1
         return super()._run(args, req, search_params)
 
 
 def tools(arm="all"):
-    t = Fake([item(1, "a fact", occurred_at="2026-05-01T00:00:00Z")], arm=arm)
+    t = Fake([item(1, "a fact", occurred_at="2026-05-01T00:00:00Z")], arm=arm, runtime=object())
     t.call("recall", {"query": "x"})          # h1 = fact
     t.handles.add({"ref": SPAN, "kind": "quote", "text": "q", "time": ""})  # h2 = quote with a SpanRef
     return t
@@ -46,24 +52,28 @@ class B2Tests(unittest.TestCase):
         self.assertEqual(t.call("around", {"handle": "h1"})[0], "h1 is a fact: around does not apply; use evidence(h1) or search with within=h1.")
         self.assertEqual(len(t.requests), n)
 
-    def test_scoped_search_scopes(self):
+    def test_scoped_search_is_dense_evidence_search_with_scope(self):
         t = tools()
-        out, _ = t.call("search", {"query": "boat", "within": "h2", "workspace": "/w/p", "since": "2026-04-01"})
-        self.assertEqual(t.requests[-1], (["source", "search"], {"space_id": "owner", "text": "boat", "limit": 8,
-                         "scope": {"source": {"event_id": "e1", "revision": 2}, "workspace_prefix": "/w/p"}, "from": "2026-04-01T00:00:00+03:00"}))
-        self.assertTrue(out.startswith("[h3 цитата] (2026-04-01T00:00:00Z) {Boats, conv_abcdef0} user: red boat"))
+        out, _ = t.call("search", {"query": "boat", "within": "h2", "workspace": "/w/p"})
+        self.assertEqual(t.requests[-1], (["evidence", "search"], {"space_id": "owner", "query": "boat", "max_items": 8, "quotes": True,
+                         "scope": {"source": {"event_id": "e1", "revision": 2}, "workspace_prefix": "/w/p"}}))
+        self.assertEqual(out, "[h3 цитата] (2026-04-01T00:00:00Z) user: red boat")
+        self.assertEqual(t.handles.refs["h3"]["part_index"], 0)  # SpanRef quote: around gets span
         t.call("search", {"query": "boat", "within": "h1"})
         self.assertEqual(t.requests[-1][1]["scope"], {"memory": {"kind": "belief", "id": "b1", "revision": 1}})
         self.assertEqual([r["scoped"] for r in t.trace if r["tool"] == "search"], [True, True])
         self.assertEqual(t.call("search", {"query": "b", "within": "h99"})[0], "unknown handle h99: use a handle shown in earlier results.")
+        self.assertTrue(t.call("search", {"query": "b", "workspace": "/w"})[0].startswith("tool failed: search needs `within`"))
+        t.runtime = None  # cli transport has no scope flag
+        self.assertEqual(t.call("search", {"query": "b", "within": "h2"})[0], "tool failed: scoped search needs the stdio transport")
 
     def test_timeline(self):
         t = tools()
         t.call("timeline", {"within": "h2", "until": "2026-05-02T00:00:00Z", "limit": 500})
         self.assertEqual(t.requests[-1], (["source", "timeline"], {"space_id": "owner", "scope": {"source": {"event_id": "e1", "revision": 2}},
                                                                     "until": "2026-05-02T00:00:00Z", "limit": 50, "max_bytes": 12000}))
-        self.assertTrue(t.call("timeline", {})[0].startswith("tool failed"))
-        self.assertTrue(t.call("timeline", {"since": "May"})[0].startswith("tool failed"))
+        self.assertEqual(t.call("timeline", {"workspace": "/w", "since": "2026-05-01"})[0], "tool failed: timeline needs `within` (a handle)")
+        self.assertTrue(t.call("timeline", {"within": "h2", "since": "May"})[0].startswith("tool failed"))
 
     def test_top_refuses_unscoped_search_but_raw_and_all_allow(self):
         t = tools("top")
@@ -72,6 +82,7 @@ class B2Tests(unittest.TestCase):
         self.assertTrue(out.startswith("tool failed: search needs `within`"))
         self.assertEqual((len(t.requests), t.trace[-1]["status"], t.trace[-1]["scoped"]), (n, "error", False))
         self.assertIn("red boat", t.call("search", {"query": "boat", "within": "h2"})[0])
+        self.assertNotIn("EXACT", json.dumps(bench.TOOLS) + bench.system_prompt("d", "top"))
         self.assertIn("recall", bench.system_prompt("2026-11-15", "top"))
         self.assertIn("top-down", bench.system_prompt("2026-11-15", "top"))
         names = lambda a: [x["name"] for x in bench.tools_for(a)]
@@ -91,26 +102,26 @@ class B2Tests(unittest.TestCase):
                                  None, {"space_id": "owner", "query": "boat", "max_items": 8, "quotes": True})])
 
     def test_transports_method_and_params(self):
-        class RT:  # stdio: method name is "source.search" etc.
+        class RT:  # stdio: method is "<args[0]>.<args[1]>"
             def __init__(s): s.sent = []
-            def request(s, method, params): s.sent.append((method, params)); return HITS, 1
+            def request(s, method, params): s.sent.append((method, params)); return (HITS if method == "evidence.search" else OPENED), 1
         rt = RT()
         t = bench.Tools("m", "s", "owner", runtime=rt)
         t.handles.add({"ref": SPAN, "kind": "quote", "text": "q", "time": ""})
         t.call("search", {"query": "boat", "within": "h1"})
-        self.assertEqual(rt.sent[0][0], "source.search")
-        self.assertEqual(rt.sent[0][1]["scope"], {"source": {"event_id": "e1", "revision": 2}})
+        self.assertEqual(rt.sent[0], ("evidence.search", {"space_id": "owner", "query": "boat", "max_items": 8, "quotes": True,
+                                                          "scope": {"source": {"event_id": "e1", "revision": 2}}}))
         import subprocess
         from unittest.mock import patch
         calls = []
         def run(cmd, **kw):
             calls.append(cmd)
-            return subprocess.CompletedProcess(cmd, 0, json.dumps({"result": HITS, "elapsed_ms": 1}).encode())
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"result": PAGE, "elapsed_ms": 1}).encode())
         with patch.object(subprocess, "run", run):
             t = bench.Tools("m", "s", "owner")
             t.handles.add({"ref": SPAN, "kind": "quote", "text": "q", "time": ""})
-            t.call("search", {"query": "boat", "within": "h1"})
-        self.assertEqual(calls[0][:5], ["m", "--data", "s", "source", "search"])
+            t.call("around", {"handle": "h1"})
+        self.assertEqual(calls[0][:5], ["m", "--data", "s", "source", "around"])
         self.assertEqual(calls[0][5], "--request")
 
 
