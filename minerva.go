@@ -308,6 +308,14 @@ func (s *Service) SearchSources(ctx context.Context, auth model.Auth, q model.Se
 	return s.core.Search.Search(ctx, auth, q)
 }
 
+func (s *Service) SourceAround(ctx context.Context, auth model.Auth, r model.SourceAroundRequest) (model.SourcePage, error) {
+	return s.core.Repo.SourceAround(ctx, auth, r)
+}
+
+func (s *Service) SourceTimeline(ctx context.Context, auth model.Auth, r model.SourceTimelineRequest) (model.SourcePage, error) {
+	return s.core.Repo.SourceTimeline(ctx, auth, r)
+}
+
 // Remember writes one belief revision (policy MemoryWrite). See storage.BeliefWriter for the
 // idempotency, CAS and correction-guard contract: a write overlapping an unacknowledged
 // correction is stored as candidate and the receipt's ForcedCandidate names the corrections.

@@ -57,6 +57,9 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	page := model.SearchPage{Route: "fts5_literal", Results: []model.Hit{}}
+	if err := q.Validate(); err != nil {
+		return page, err
+	}
 	if err := s.ready(); err != nil {
 		return page, err
 	}
@@ -70,17 +73,30 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 		return page, model.ErrInvalid
 	}
 	match, err := literalQuery(q.Text)
+	highlight := "NULL"
+	if q.Scope.HasAnchor() {
+		highlight = "highlight(event_fts,2,char(1),char(2))"
+	}
 	if err != nil {
 		return page, err
 	}
+	conversations, err := s.sourceScope(ctx, auth, q.SpaceID, q.Scope)
+	if err != nil {
+		return page, err
+	}
+	page.ScopeConversations = len(conversations)
+	where, args := sourceRestrictions(conversations, q.Scope, q.Provider, q.Role)
+	_, timeWhere, timeArgs := sourceTimeSQL(q.From, q.Until)
+	args = append([]any{match, q.SpaceID, q.SpaceID}, args...)
+	args = append(args, timeArgs...)
 	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.current_revision,e.conversation_id,c.title,
- json_extract(r.body,'$.role'),r.body,r.raw,r.part_raw,r.artifact_id,bm25(event_fts)
+ json_extract(r.body,'$.role'),r.body,r.raw,r.part_raw,r.artifact_id,bm25(event_fts),`+highlight+`
  FROM event_fts JOIN events e ON e.id=event_fts.event_id
  JOIN conversations c ON c.id=e.conversation_id
  JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
+ LEFT JOIN conversation_workspace cw ON cw.conversation_id=c.id
  WHERE event_fts MATCH ? AND c.space_id=? AND event_fts.space_id=? AND e.deleted=0 AND c.deleted=0
- AND (?='' OR c.provider=?) AND (?='' OR json_extract(r.body,'$.role')=?)
- ORDER BY bm25(event_fts),e.id LIMIT 5001`, match, q.SpaceID, q.SpaceID, q.Provider, q.Provider, q.Role, q.Role)
+ `+where+timeWhere+` ORDER BY bm25(event_fts),e.id LIMIT 5001`, args...)
 	if err != nil {
 		return page, err
 	}
@@ -95,7 +111,8 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 		var h model.Hit
 		var body, raw, partRaw []byte
 		var artifact string
-		if err := rows.Scan(&h.Ref.EventID, &h.Ref.Revision, &h.ConversationID, &h.Title, &h.Role, &body, &raw, &partRaw, &artifact, &h.Score); err != nil {
+		var marked sql.NullString
+		if err := rows.Scan(&h.Ref.EventID, &h.Ref.Revision, &h.ConversationID, &h.Title, &h.Role, &body, &raw, &partRaw, &artifact, &h.Score, &marked); err != nil {
 			return page, err
 		}
 		if err := s.authorize(ctx, auth, q.SpaceID, policy.SourceRead, h.Ref.EventID); err != nil {
@@ -104,15 +121,24 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 			}
 			continue
 		}
-		if len(page.Results) == q.Limit {
-			page.Truncated = true
-			break
-		}
 		e, err := decodeEvent(body, raw, partRaw, h.Ref.Revision, artifact, "")
 		if err != nil {
 			return page, err
 		}
+		if !sourceInRange(e, q.From, q.Until) {
+			continue
+		}
+		if len(page.Results) == q.Limit {
+			page.Truncated = true
+			break
+		}
+		if q.Scope.HasAnchor() || q.From != nil || q.Until != nil {
+			h.OccurredAt, h.SourceTime = e.OccurredAt, e.SourceTime
+		}
 		text := searchable(e)
+		if marked.Valid {
+			h.Span, text = sourceMatchSpan(e, marked.String)
+		}
 		if len(text) > 1200 {
 			text = text[:1200]
 			for !utf8.ValidString(text) {
@@ -121,6 +147,9 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 		}
 		h.Excerpt = text
 		h.Representation = "canonical_text"
+		if h.Span != nil {
+			h.Representation = "canonical_span"
+		}
 		page.Results = append(page.Results, h)
 	}
 	if err := rows.Err(); err != nil {

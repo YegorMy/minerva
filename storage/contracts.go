@@ -33,6 +33,8 @@ type Repository interface {
 	ContextForConversation(context.Context, model.Auth, string) (model.Context, error)
 	RootContext(context.Context, model.Auth) (model.Context, error)
 	OpenConversation(context.Context, model.Auth, string) (model.Conversation, error)
+	SourceAround(context.Context, model.Auth, model.SourceAroundRequest) (model.SourcePage, error)
+	SourceTimeline(context.Context, model.Auth, model.SourceTimelineRequest) (model.SourcePage, error)
 	DeleteArtifact(context.Context, model.Auth, string) (DeleteReceipt, error)
 	Close() error
 }
@@ -143,6 +145,9 @@ type IndexStore interface {
 	// QueryVectors returns up to k nearest text-free hits from exactly generation gen of space,
 	// with the same scoping and tie-break as QueryLexical.
 	QueryVectors(ctx context.Context, auth model.Auth, space, gen string, vec []float32, k int) (model.QueryPage, error)
+	// QueryScopedVectors selects source chunks wholly inside scope before cosine top-k.
+	// It never falls back to the whole generation, and does not load a whole RAM matrix.
+	QueryScopedVectors(ctx context.Context, auth model.Auth, space, gen string, vec []float32, k int, scope model.SourceScope) (model.QueryPage, error)
 }
 
 // BeliefStore is the storage seam for beliefs and corrections (RFC-014). It is separate from
