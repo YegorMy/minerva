@@ -459,11 +459,14 @@ def ask_record(cfg, q, res, rating, note, **extra):
 
 def bench_question(client, cfg, money, question, quiet=False):
     runtime = getattr(cfg, "runtime", None)
-    if runtime is not None and runtime.closed:
-        # A lost tool reply interrupts that question. Start a new session only
-        # for the next question, before its first paid turn; never retry a call.
-        cfg.runtime = RuntimeClient(cfg.minerva, cfg.store, cfg.embedding_config)
     try:
+        if runtime is not None and runtime.closed:
+            # A lost tool reply interrupts that question. Start a new session only
+            # for the next question, before its first paid turn; never retry a call.
+            try:
+                cfg.runtime = RuntimeClient(cfg.minerva, cfg.store, cfg.embedding_config)
+            except (RuntimeError, OSError):
+                raise RuntimeLost("Minerva runtime unavailable") from None
         return ask_question(client, cfg, money, question, quiet=quiet)
     except RuntimeLost:
         append(cfg.log, {"kind": "tool_error", "ts": datetime.now(timezone.utc).isoformat(),

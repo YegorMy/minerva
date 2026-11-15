@@ -1,4 +1,5 @@
 import json, os, stat, sys, tempfile, types, unittest
+from unittest.mock import patch
 from pathlib import Path
 import bench
 FIX = Path(__file__).resolve().parent / 'fixtures' / 'canary-examples.json'
@@ -365,6 +366,20 @@ class RuntimeTests(unittest.TestCase):
                     runtime.request("memory.recall", {})
         with self.assertRaisesRegex(RuntimeError, "did not become ready"):
             bench.RuntimeClient(str(self.bin), "notready", timeout=1)
+
+    def test_failed_restart_logs_question_before_any_paid_turn(self):
+        cfg = types.SimpleNamespace(minerva=str(self.bin), store="unavailable", embedding_config=None,
+                                    runtime=types.SimpleNamespace(closed=True), label="B", log=str(self.d / "log"))
+        client = FakeClient([])
+        money = bench.Money(self.d / "ledger", 5, 30)
+        with patch.object(bench, "RuntimeClient", side_effect=RuntimeError("PRIVATE")):
+            for question in ("q1", "q2"):
+                self.assertIsNone(bench.bench_question(client, cfg, money, question, quiet=True))
+        rows = [json.loads(l) for l in Path(cfg.log).read_text().splitlines()]
+        self.assertEqual([(r["kind"],r["question"]) for r in rows], [("tool_error","q1"),("tool_error","q2")])
+        self.assertNotIn("PRIVATE", Path(cfg.log).read_text())
+        self.assertEqual(client.calls, [])
+        self.assertFalse((self.d / "ledger").exists())
 
 if __name__ == "__main__":
     unittest.main()
