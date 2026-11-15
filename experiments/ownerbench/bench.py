@@ -2,7 +2,8 @@
 
 Run through the wrapper .hive-workspace/owner-bench/bench (see README.md). Data lives in --workdir, never in this tree.
 """
-import argparse, json, os, queue, random, re, subprocess, sys, tempfile, threading, time
+import argparse, copy, json, os, queue, random, re, subprocess, sys, tempfile, threading, time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -82,6 +83,7 @@ class Money:
         prices(model)
         self.ledger, self.cap, self.total_cap, self.session = Path(ledger), cap, total_cap, 0.0
         self.model, self.stage = model, stage
+        self.lock, self.inflight = threading.Lock(), 0.0  # inflight = reserves of calls that are checked but not booked yet
 
     def committed(self):
         if not self.ledger.exists():
@@ -94,13 +96,20 @@ class Money:
 
     def check(self, input_chars):
         r = self.reserve(input_chars)
-        if self.session + r > self.cap:
-            raise CapStop(f"session cap ${self.cap} would be exceeded (spent {self.session:.4f} + reserve {r:.4f})")
-        if self.committed() + r > self.total_cap:
-            raise CapStop(f"total cap ${self.total_cap} would be exceeded (ledger {self.committed():.4f} + reserve {r:.4f})")
+        with self.lock:
+            if self.session + self.inflight + r > self.cap:
+                raise CapStop(f"session cap ${self.cap} would be exceeded (spent {self.session:.4f} + in flight {self.inflight:.4f} + reserve {r:.4f})")
+            if self.committed() + self.inflight + r > self.total_cap:
+                raise CapStop(f"total cap ${self.total_cap} would be exceeded (ledger {self.committed():.4f} + in flight {self.inflight:.4f} + reserve {r:.4f})")
+            self.inflight += r
         return r
 
-    def book(self, usage, cost, error=False):
+    def book(self, usage, cost, error=False, reserve=0.0):  # reserve = what check() returned for this call: released here
+        with self.lock:
+            self._book(usage, cost, error, reserve)
+
+    def _book(self, usage, cost, error, reserve):
+        self.inflight = max(0.0, self.inflight - reserve)
         self.session += cost
         rec = {"ts": datetime.now(timezone.utc).isoformat(), "input": usage["input"], "output": usage["output"],
                "cache_read": usage["cache_read"], "cache_write": usage["cache_write"], "cost_usd": cost, "model": self.model}
@@ -203,6 +212,7 @@ class RuntimeClient:
         if embedding_config:
             args += ["--embedding-config", embedding_config]
         self.timeout, self.seq, self.closed = timeout, 0, False
+        self.lock = threading.Lock()  # one request/response in flight
         self.lines = queue.Queue()
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.reader = threading.Thread(target=self._read, daemon=True)
@@ -228,6 +238,10 @@ class RuntimeClient:
         return json.loads(line)
 
     def request(self, method, params):
+        with self.lock:
+            return self._request(method, params)
+
+    def _request(self, method, params):
         if self.closed:
             raise RuntimeLost("Minerva runtime is closed")
         self.seq += 1
@@ -423,7 +437,7 @@ def progress(i, n, res):
 
 
 def ask_question(client, cfg, money, question, quiet=False):
-    spin = Spinner()
+    spin = Spinner(False if getattr(cfg, "workers", 1) > 1 else None)  # no spinner thread with parallel workers
     spin.start()
     try:
         return _ask(client, cfg, money, question, quiet, spin)
@@ -431,11 +445,21 @@ def ask_question(client, cfg, money, question, quiet=False):
         spin.stop()
 
 
+_qid_lock, _last_qid = threading.Lock(), 0
+
+
+def new_qid():  # millisecond time, made unique across threads
+    global _last_qid
+    with _qid_lock:
+        _last_qid = max(int(time.time() * 1000), _last_qid + 1)
+        return f"{_last_qid:x}"
+
+
 def _ask(client, cfg, money, question, quiet, spin):
     arm = getattr(cfg, "arm", "all")
     tools = Tools(cfg.minerva, cfg.store, cfg.space, cfg.embedding_config, getattr(cfg, "runtime", None), arm)
     toolset = tools_for(arm)
-    qid = f"{int(time.time() * 1000):x}"  # links tool_call records to the answer record
+    qid = new_qid()  # links tool_call records to the answer record
     today = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%Y-%m-%d")
     system = system_prompt(today, arm)
     model = getattr(cfg, "model", MODEL)
@@ -463,13 +487,13 @@ def _ask(client, cfg, money, question, quiet, spin):
                             print(ev.text, end="", flush=True)
                 msg = stream.get_final_message()
         except Exception:
-            money.book({"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}, reserve, error=True)
+            money.book({"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}, reserve, error=True, reserve=reserve)
             raise
         turns += 1
         u = usage_of(msg.usage)
         for k in tot:
             tot[k] += u[k]
-        money.book(u, cost_of(u, model))
+        money.book(u, cost_of(u, model), reserve=reserve)
         uses = [b for b in msg.content if b.type == "tool_use"]
         if not uses or msg.stop_reason != "tool_use":
             break
@@ -511,10 +535,15 @@ def show(res):
           f"turns {m['turns']}, tool calls {m['tool_calls']} {m['tool_ms']}, usage {m['usage']}, ${m['cost_usd']}")
 
 
+_append_lock = threading.Lock()
+
+
 def append(path, rec):
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a") as f:
-        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    line = json.dumps(rec, ensure_ascii=False) + "\n"
+    with _append_lock:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a") as f:
+            f.write(line)
 
 
 def ask_record(cfg, q, res, rating, note, **extra):
@@ -524,16 +553,22 @@ def ask_record(cfg, q, res, rating, note, **extra):
             "arm": res["arm"], "qid": res["qid"], "rating": rating, "note": note.strip(), **extra}
 
 
+_runtime_lock = threading.Lock()
+
+
 def bench_question(client, cfg, money, question, quiet=False):
-    runtime = getattr(cfg, "runtime", None)
+    base = getattr(cfg, "base", cfg)  # the shared cfg: it owns the one runtime, per-unit copies only point to it
     try:
-        if runtime is not None and runtime.closed:
-            # A lost tool reply interrupts that question. Start a new session only
-            # for the next question, before its first paid turn; never retry a call.
-            try:
-                cfg.runtime = RuntimeClient(cfg.minerva, cfg.store, cfg.embedding_config)
-            except (RuntimeError, OSError):
-                raise RuntimeLost("Minerva runtime unavailable") from None
+        with _runtime_lock:
+            runtime = getattr(base, "runtime", None)
+            if runtime is not None and runtime.closed:
+                # A lost tool reply interrupts that question. Start a new session only
+                # for the next question, before its first paid turn; never retry a call.
+                try:
+                    base.runtime = RuntimeClient(cfg.minerva, cfg.store, cfg.embedding_config)
+                except (RuntimeError, OSError):
+                    raise RuntimeLost("Minerva runtime unavailable") from None
+            cfg.runtime = getattr(base, "runtime", None)
         return ask_question(client, cfg, money, question, quiet=quiet)
     except RuntimeLost:
         append(cfg.log, {"kind": "tool_error", "ts": datetime.now(timezone.utc).isoformat(),
@@ -657,6 +692,52 @@ def log_rows(path, kind, label):
     return [r for r in rows if r.get("kind") == kind and r.get("label") == label]
 
 
+class Counter:
+    """Completed-unit count; done() prints the progress line (if given) under the same lock."""
+    def __init__(self, total):
+        self.total, self.n, self.lock = total, 0, threading.Lock()
+
+    def done(self, text=None):
+        with self.lock:
+            self.n += 1
+            if text:
+                print(f"[{self.n}/{self.total}] {text}")
+
+
+def run_units(todo, work, workers):
+    """work(unit) for every unit. workers=1: plain loop. More: a thread pool; the first CapStop stops
+    new units, running ones finish, STOP is printed once. Any other error is re-raised after the running ones finish."""
+    if workers <= 1:
+        try:
+            for u in todo:
+                work(u)
+        except CapStop as e:
+            print(f"STOP: {e}")
+        return
+    stop, lock, errors = threading.Event(), threading.Lock(), []
+
+    def run(u):
+        if stop.is_set():
+            return
+        try:
+            work(u)
+        except CapStop as e:
+            with lock:
+                if not stop.is_set():
+                    print(f"STOP: {e}")
+                stop.set()
+        except Exception as e:
+            with lock:
+                errors.append(e)
+            stop.set()
+
+    with ThreadPoolExecutor(workers) as ex:
+        for u in todo:
+            ex.submit(run, u)
+    if errors:
+        raise errors[0]
+
+
 def cmd_nuggets_run(client, cfg, money):
     arms = [a for a in cfg.arms.split(",") if a]
     if not arms or any(a not in ARMS for a in arms):
@@ -673,20 +754,23 @@ def cmd_nuggets_run(client, cfg, money):
         append(cfg.log, {"kind": "nug_plan", "ts": datetime.now(timezone.utc).isoformat(), "label": cfg.label, **plan})
     done = {(r["q_id"], r["arm_key"], r["rep"]) for r in log_rows(cfg.log, "nug_answer", cfg.label)}
     todo = [(i, q, key, arm, rep) for i, q in enumerate(qs) for key, arm in sets for rep in range(cfg.repeat) if (q["id"], key, rep) not in done]
-    for n, (qi, q, key, arm, rep) in enumerate(todo, 1):
-        cfg.arm = arm
-        try:
-            res = bench_question(client, cfg, money, q["q"], quiet=True)
-        except CapStop as e:
-            print(f"STOP: {e}")
-            return
+    counter = Counter(len(todo))
+
+    def work(unit):
+        qi, q, key, arm, rep = unit
+        ucfg = copy.copy(cfg)  # own cfg per unit (arm); the runtime stays the one shared on cfg
+        ucfg.arm, ucfg.base = arm, cfg
+        res = bench_question(client, ucfg, money, q["q"], quiet=True)
         if res is None:
-            continue
+            counter.done()
+            return
         append(cfg.log, {"kind": "nug_answer", "ts": datetime.now(timezone.utc).isoformat(), "label": cfg.label,
                          "q_id": q["id"], "q_index": qi, "q": q["q"], "nuggets": q["nuggets"], "arm_key": key, "arm": arm, "rep": rep,
                          "answer": res["answer"], "handles_cited": res["cited"], "qid": res["qid"], "store": cfg.store,
                          "model": res["metrics"]["model"], "metrics": res["metrics"]})
-        print(f"[{n}/{len(todo)}] {q['id']} {key} #{rep}: ${res['metrics']['cost_usd']}")
+        counter.done(f"{q['id']} {key} #{rep}: ${res['metrics']['cost_usd']}")
+
+    run_units(todo, work, getattr(cfg, "workers", 1))
 
 
 def parse_judge(text, n):  # -> (covered list, unsupported int) or None
@@ -710,10 +794,10 @@ def judge_call(client, money, model, prompt):
                                     messages=[{"role": "user", "content": prompt}]) as stream:
             msg = stream.get_final_message()
     except Exception:
-        money.book({"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}, reserve, error=True)
+        money.book({"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}, reserve, error=True, reserve=reserve)
         raise
     u = usage_of(msg.usage)
-    money.book(u, cost_of(u, model))
+    money.book(u, cost_of(u, model), reserve=reserve)
     return "".join(b.text for b in msg.content if b.type == "text")
 
 
@@ -723,20 +807,20 @@ def cmd_nuggets_judge(client, cfg, money):
     for r in log_rows(cfg.log, "nug_answer", cfg.label):  # one unit per (question, arm key, rep); old duplicates ignored
         uniq.setdefault((r["q_id"], r["arm_key"], r["rep"]), r)
     todo = [r for k, r in uniq.items() if k not in done]
-    for i, r in enumerate(todo, 1):
+    counter = Counter(len(todo))
+
+    def work(r):
         nug = "\n".join(f"{k}. {n}" for k, n in enumerate(r["nuggets"], 1))
         prompt = f"Question:\n{r['q']}\n\nNuggets:\n{nug}\n\nAnswer:\n{r['answer']}"
-        try:
-            parsed = parse_judge(judge_call(client, money, cfg.model, prompt), len(r["nuggets"]))
-        except CapStop as e:
-            print(f"STOP: {e}")
-            return
+        parsed = parse_judge(judge_call(client, money, cfg.model, prompt), len(r["nuggets"]))
         rec = {"kind": "nug_judge", "ts": datetime.now(timezone.utc).isoformat(), "label": cfg.label, "q_id": r["q_id"],
                "arm_key": r["arm_key"], "rep": r["rep"], "model": cfg.model, "ok": parsed is not None}
         if parsed:
             rec["covered"], rec["unsupported"] = parsed
         append(cfg.log, rec)
-        print(f"[{i}/{len(todo)}] {r['q_id']} {r['arm_key']} #{r['rep']}: {'ok' if parsed else 'unparsed'}")
+        counter.done(f"{r['q_id']} {r['arm_key']} #{r['rep']}: {'ok' if parsed else 'unparsed'}")
+
+    run_units(todo, work, getattr(cfg, "workers", 1))
 
 
 def wald(seq):
@@ -763,8 +847,12 @@ def nugget_stats(log, label):
             judges.setdefault(k, r)
     index = {k[0]: ans[k].get("q_index", 0) for k in judges}
     qids = sorted(index, key=lambda q: index[q])  # sorted() is stable: ties keep log order
+    plan = log_rows(log, "nug_plan", label)  # file order (question, plan arm order, rep), whatever order parallel workers logged in
+    rank = {k: i for i, k in enumerate(plan[0]["arm_keys"])} if plan else {}
+    order = sorted(judges, key=lambda k: (index[k[0]], rank.get(k[1], len(rank)), k[1], k[2]))
     cov, uns, units = {}, {}, {}
-    for (q, key, rep), r in judges.items():
+    for (q, key, rep) in order:
+        r = judges[(q, key, rep)]
         cov.setdefault(key, {}).setdefault(q, []).append(sum(r["covered"]) / len(r["covered"]))
         uns.setdefault(key, []).append(r["unsupported"])
         units.setdefault(key, set()).add((q, rep))
@@ -862,6 +950,13 @@ def resolve_workdir(path):
     return wd
 
 
+def workers_arg(v):
+    n = int(v)
+    if n < 1:
+        raise argparse.ArgumentTypeError("--workers must be 1 or more")
+    return n
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--workdir", default=str(DEFAULT_WORKDIR), help="private data dir: log.jsonl, ledger.jsonl, store, embedding.json")
@@ -891,6 +986,7 @@ def main(argv=None):
             p.add_argument("--questions", required=True, help="questions file: '# id', question text, '- nugget' lines")
             p.add_argument("--arms", default="raw,facts,all")
             p.add_argument("--repeat", type=int, default=2)
+            p.add_argument("--workers", type=workers_arg, default=1, help="parallel answers (default 1)")
             p.add_argument("--aa", default="raw", help="arm re-run as the A/A noise set ('' = none)")
     p = sub.add_parser("nuggets-judge")
     p.add_argument("--label", required=True)
@@ -898,6 +994,7 @@ def main(argv=None):
     p.add_argument("--cap-usd", type=float, default=5)
     p.add_argument("--total-cap-usd", type=float, default=30)
     p.add_argument("--ledger", default=None, help="default: <workdir>/ledger.jsonl")
+    p.add_argument("--workers", type=workers_arg, default=1, help="parallel judge calls (default 1)")
     p = sub.add_parser("nuggets-report")
     p.add_argument("--label", required=True)
     p = sub.add_parser("nuggets-blind")
@@ -925,7 +1022,8 @@ def main(argv=None):
     if "MINERVA_ANTHROPIC_API_KEY" not in os.environ:
         sys.exit("MINERVA_ANTHROPIC_API_KEY is not set in this shell")
     import anthropic
-    client = anthropic.Anthropic(api_key=os.environ["MINERVA_ANTHROPIC_API_KEY"])
+    client = anthropic.Anthropic(api_key=os.environ["MINERVA_ANTHROPIC_API_KEY"],
+                                 max_retries=5 if cfg.cmd.startswith("nuggets") else 2)  # parallel workers meet 429/529 more often
     money = Money(cfg.ledger, cfg.cap_usd, cfg.total_cap_usd, cfg.model,
                   {"nuggets-run": "nuggets-answer", "nuggets-judge": "nuggets-judge"}.get(cfg.cmd))
     cfg.runtime = None
