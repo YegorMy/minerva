@@ -58,7 +58,7 @@ class RunTests(Base):
         self.assertEqual(len(rows), 6)
         self.assertEqual(sorted({(r["arm_key"], r["arm"]) for r in rows}), [("all", "all"), ("raw", "raw"), ("raw-aa", "raw")])
         self.assertTrue(all(r["label"] == "N" and r["rep"] == 0 for r in rows))
-        raw_calls = [kw for kw in c.calls if [t["name"] for t in kw["tools"]] == ["open_span", "search"]]
+        raw_calls = [kw for kw in c.calls if [t["name"] for t in kw["tools"]] == ["search", "around", "timeline"]]
         self.assertEqual(len(raw_calls), 8)  # 4 raw answers x 2 turns
         for l in (self.d / "ledger.jsonl").read_text().splitlines():
             self.assertEqual(json.loads(l)["stage"], "nuggets-answer")

@@ -112,18 +112,13 @@ class T(unittest.TestCase):
         self.assertEqual(ev, "[h2 цитата] (1970-01-01T00:00:10Z) {chatgpt, ctx_c62b5f38} user: вопрос про зимородок на реке"); self.assertEqual(ms, 1)
         span = t.handles.refs["h2"]
         self.assertEqual(span["utf8_end"], 52)
-        op, _ = t.call("open_span", {"handle": "h2"})   # request is the SpanRef itself
-        last = Path(self.cfg.minerva + ".seen").read_text().splitlines()[-1]
-        self.assertEqual(json.loads(last.split("evidence open ", 1)[1]), span)
-        self.assertIn("user: вопрос про зимородок", op); self.assertTrue(op.startswith("[h2 цитата]"))  # same span -> same handle
-        self.assertEqual(t.call("open_span", {"handle": "h99"})[0], "unknown handle h99: use a handle shown in earlier results.")
+        self.assertEqual(t.call("around", {"handle": "h99"})[0], "unknown handle h99: use a handle shown in earlier results.")
         n = len(Path(self.cfg.minerva + ".args").read_text().splitlines())
-        self.assertEqual(t.call("evidence", {"handle": "h2"})[0], "h2 is a quote, not a fact: use open_span(h2) to read it, or recall/search for facts.")
-        self.assertEqual(t.call("open_span", {"handle": "h1"})[0], "h1 is a fact: use evidence(h1) to see its quotes.")
+        self.assertEqual(t.call("evidence", {"handle": "h2"})[0], "h2 is a quote, not a fact: use around(h2) to read it in context, or recall/search for facts.")
+        self.assertEqual(t.call("around", {"handle": "h1"})[0], "h1 is a fact: around does not apply; use evidence(h1) or search with within=h1.")
         self.assertEqual(t.call("evidence", {"handle": "bogus"})[0], "unknown handle: use a handle shown in earlier results.")
         self.assertEqual(len(Path(self.cfg.minerva + ".args").read_text().splitlines()), n)  # no CLI calls
         self.assertIn("факт", t.call("evidence", {"handle": "[h1 факт]"})[0] + "факт")  # tolerant parsing
-        self.assertTrue(t.call("open_span", {"handle": "h2 цитата"})[0].startswith("[h2 цитата]"))
         self.assertEqual(bench.parse_handle("[h3 факт]"), "h3")
 
     def test_truncation_and_status_lines(self):
@@ -137,12 +132,12 @@ class T(unittest.TestCase):
     def test_embedding_config_only_on_recall_and_search(self):
         t = bench.Tools(self.cfg.minerva, self.cfg.store, "owner", "/e.json")
         t.call("recall", {"query": "river"}); t.call("evidence", {"handle": "h1"})
-        t.call("open_span", {"handle": "h2"}); t.call("search", {"query": "river"})
+        t.call("search", {"query": "river"})
         lines = Path(self.cfg.minerva + ".args").read_text().splitlines()
         withemb = [l.split(" ", 3)[3] if False else l for l in lines if "--embedding-config /e.json" in l]
         self.assertEqual(len(withemb), 2)
         self.assertTrue(all(("memory recall" in l) or ("evidence search" in l) for l in withemb))
-        self.assertEqual(len(lines), 7)  # 4 calls + 3 search opens (one fails)
+        self.assertEqual(len(lines), 6)  # 3 calls + 3 search opens (one fails)
 
     def test_search_opens_for_time_and_handles(self):
         t = bench.Tools(self.cfg.minerva, self.cfg.store, "owner")
@@ -153,7 +148,6 @@ class T(unittest.TestCase):
         self.assertEqual(t.handles.refs["h1"], {"event_id": "sx1", "revision": 1, "part_index": 1, "utf8_start": 0, "utf8_end": 5})
         self.assertEqual(t.handles.refs["h3"]["part_index"], 3)
         self.assertGreaterEqual(ms, 4)
-        self.assertIn("[h1 цитата]", t.call("open_span", {"handle": "h1"})[0])
 
     def test_unexpected_output(self):
         t = bench.Tools(self.cfg.minerva, self.cfg.store, "owner")

@@ -5,7 +5,7 @@ Run through the wrapper .hive-workspace/owner-bench/bench (see README.md). Data 
 import argparse, copy, json, os, queue, random, re, subprocess, sys, tempfile, threading, time
 import urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -37,11 +37,17 @@ SYSTEM = ("You answer the owner's questions about their own history using only t
           "dates matter, so reason about them explicitly. Cite the handles you were shown, like [h3]. "
           "{handles}"
           "If the memory does not contain the answer, say so plainly. Answer in the language of the question.")
-HANDLES_ALL = ("Handles are typed: [hN факт] comes from recall and can be passed to evidence; "
-               "[hN цитата] comes from search/evidence and can be passed to open_span. ")
-HANDLES_RAW = "Handles are quotes [hN цитата] from search; pass them to open_span. "
-ARMS = ("raw", "facts", "all")
+HANDLES_ALL = ("Handles are typed: [hN факт] comes from recall and can be passed to evidence or as `within`; "
+               "[hN цитата] comes from search/evidence/around/timeline and can be passed to around or as `within`. ")
+HANDLES_RAW = "Handles are quotes [hN цитата]; pass one to around (read the messages next to it) or as `within` to search/timeline. "
+SEARCH_NOTE = ("search without `within` is semantic over everything; with `within` it is the same semantic search, "
+               "but only inside that conversation (or the conversations behind that record). ")
+TOP_NOTE = ("Work top-down: start with recall (the general memory: facts and gists), pick the relevant records, then search/around/timeline "
+            "INSIDE them (search needs `within`). ")
+ARMS = ("raw", "facts", "all", "top")
 NO_DATE = "дата неизвестна"
+WITHIN = {"type": "string", "description": "a handle: [hN цитата] = its conversation, [hN факт] = the conversations that support it"}
+DAY = {"type": "string", "description": "ISO date YYYY-MM-DD (Moscow time) or RFC3339"}
 TOOLS = [
     {"name": "recall", "description": ("Semantic search over extracted RECORDS (facts, decisions, plans, notes/retellings) from the "
                                        "owner's chats AND from agent sessions and documents. Returns handles [hN факт] with a date "
@@ -50,22 +56,37 @@ TOOLS = [
     {"name": "evidence", "description": ("For a record handle [hN факт] only: shows the quotes from source messages that "
                                          "support it (each a quote handle)."),
      "input_schema": {"type": "object", "properties": {"handle": {"type": "string"}}, "required": ["handle"]}},
-    {"name": "open_span", "description": ("For a QUOTE handle only: opens the exact source text of that quote."),
-     "input_schema": {"type": "object", "properties": {"handle": {"type": "string"}}, "required": ["handle"]}},
-    {"name": "search", "description": ("Semantic search over the RAW conversation text (all messages, user and assistant). "
-                                              "Returns quote handles [hN цитата] with date and author. Use natural-language queries; "
-                                              "use when facts are missing or you need exact wording."),
-     "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
+    {"name": "search", "description": ("Search the RAW conversation text (all messages, user and assistant). Returns quote handles "
+                                       "[hN цитата] with date and author. Semantic search, natural-language queries. "
+                                       "With `within` (a handle) it searches only inside that conversation; optional workspace (CWD path "
+                                       "prefix, needs within) narrows it more."),
+     "input_schema": {"type": "object", "properties": {"query": {"type": "string"}, "within": WITHIN,
+                                                       "workspace": {"type": "string", "description": "absolute CWD path prefix, literal"}},
+                                  "required": ["query"]}},
+    {"name": "around", "description": ("For a QUOTE handle only: reads that message in full (or a window of it, with byte offsets and total "
+                                       "size when clipped) and the messages before and after it in the conversation. Every line is a new quote handle."),
+     "input_schema": {"type": "object", "properties": {"handle": {"type": "string"}, "before": {"type": "integer"},
+                                                       "after": {"type": "integer"}}, "required": ["handle"]}},
+    {"name": "timeline", "description": ("Messages in time order of the conversation (or records) behind `within`, which is REQUIRED; "
+                                         "optional workspace (CWD path prefix) and since/until (until excluded) narrow it. Returns quote handles."),
+     "input_schema": {"type": "object", "properties": {"within": WITHIN, "workspace": {"type": "string"}, "since": DAY, "until": DAY,
+                                                       "limit": {"type": "integer"}}, "required": ["within"]}},
 ]
+ARM_TOOLS = {"raw": ("search", "around", "timeline")}  # other arms: all tools
 
 
-def tools_for(arm):  # raw: only search + open_span
-    return [t for t in TOOLS if arm != "raw" or t["name"] in ("search", "open_span")]
+def tools_for(arm):
+    ts = [t for t in TOOLS if t["name"] in ARM_TOOLS.get(arm, [t["name"] for t in TOOLS])]
+    if arm == "top":
+        ts = [dict(t, description=t["description"] + " In this setup `within` is REQUIRED: first find handles with recall.")
+              if t["name"] == "search" else t for t in ts]
+    return ts
 
 
 def system_prompt(today, arm):
     names = ", ".join(t["name"] for t in tools_for(arm))
-    return SYSTEM.format(today=today, tools=names, handles=HANDLES_RAW if arm == "raw" else HANDLES_ALL)
+    handles = (HANDLES_RAW if arm == "raw" else HANDLES_ALL) + SEARCH_NOTE + (TOP_NOTE if arm == "top" else "")
+    return SYSTEM.format(today=today, tools=names, handles=handles)
 
 
 class CapStop(Exception):
@@ -153,9 +174,30 @@ def parse_evidence(r):  # ref = SpanRef of each evidence item; event-level/unava
              for i in r["items"] if i.get("span") and i.get("quote")], r["truncated"], None)
 
 
-def parse_open(r):
-    return [{"text": r["text"], "time": when(r), "ref": r["ref"], "kind": "quote", "who": r["role"],
-             "meta": (r.get("context_id") or "")[:12]}], False, None
+def src_time(d):  # occurred_at, else source_time ("day" precision shown as ~day), else ""
+    if d.get("occurred_at"):
+        return d["occurred_at"]
+    st = d.get("source_time") or {}
+    return st["at"] + (" ~day" if st.get("precision") == "day" else "") if st.get("at") and st.get("precision") != "not_after" else ""
+
+
+def parse_page(r, anchor=None):  # source.around / source.timeline -> SourcePage; one quote item per text part
+    items = []
+    for m in r["items"]:
+        for p in m["parts"]:
+            ref = p["ref"]
+            text = p["text"]
+            if ref["utf8_end"] - ref["utf8_start"] < p["total_bytes"]:  # clipped: say which bytes of how many
+                text = f"[bytes {ref['utf8_start']}-{ref['utf8_end']} of {p['total_bytes']}] " + text
+            items.append({"text": text, "time": src_time(m), "ref": ref, "kind": "quote", "who": m["role"],
+                          "meta": meta(m["conversation_id"][:12], "ancestry only" if r.get("path_status") == "ancestry_only" else ""), "_event": m["ref"]["event_id"]})
+    if anchor:  # anchor message first (survives the size cap), then the neighbours marked before/after, in conversation order
+        pos = next((i for i, it in enumerate(items) if it["_event"] == anchor), None)
+        if pos is not None:
+            for i, it in enumerate(items):
+                it["meta"] = "anchor, " + it["meta"] if i == pos or it["_event"] == anchor else ("before, " if i < pos else "after, ") + it["meta"]
+            items = [it for it in items if it["_event"] == anchor] + [it for it in items if it["_event"] != anchor]
+    return items, r["truncated"], None
 
 
 def parse_search(r):  # search --quotes: {"hits":[{"spans":[{event_id,revision,part_index,utf8_start,utf8_end,role,text}]}]}
@@ -322,12 +364,13 @@ class Tools:
     def call(self, name, inp):
         """-> (text for model, elapsed_ms); also appends a trace record."""
         self._seen = ([], 0)  # (record kinds, undated count) of the parsed items
+        self._scoped, self._scope = False, {}
         out, ms = self._call(name, inp)
         status = ("error" if out.startswith(("tool failed", "unknown handle")) or re.match(r"h\d+ is a ", out)
                   else "unexpected" if out == "unexpected tool output" else "empty" if out.startswith("(no results") else "ok")
-        self.trace.append({"tool": name, "input": {k: inp[k] for k in ("query", "handle") if k in inp}, "status": status,
+        self.trace.append({"tool": name, "input": {k: inp[k] for k in ("query", "handle", "within") if k in inp}, "status": status,
                            "lines": out.count("\n") + 1 if status == "ok" else 0, "kinds": self._seen[0],
-                           "undated": self._seen[1], "ms": ms})
+                           "undated": self._seen[1], "ms": ms, **({"scoped": self._scoped} if name == "search" else {})})
         return out, ms
 
     def _gist_range(self, ref):  # dates of a gist's quotes via one evidence call; "" if none (no store writes)
@@ -338,20 +381,79 @@ class Tools:
             d = []
         return (d[0] if d[0] == d[-1] else f"{d[0]}..{d[-1]}") + " (по цитатам)" if d else "", ms
 
+    def _handle(self, v):  # -> (handle, kind, ref) or (None, None, error text)
+        h = parse_handle(v)
+        if h not in self.handles.refs:
+            return None, None, f"unknown handle{' ' + h if h else ''}: use a handle shown in earlier results."
+        return h, self.handles.meta[h].get("kind"), self.handles.refs[h]
+
+    def _source_tool(self, name, inp):  # search within a scope / around / timeline; None = plain global search
+        """-> (text, ms)"""
+        scope, rng = {}, {}
+        if inp.get("within"):
+            h, kind, ref = self._handle(inp["within"])
+            if h is None:
+                return ref, 0
+            scope = {"source": {"event_id": ref["event_id"], "revision": ref["revision"]}} if kind == "quote" else {"memory": ref}
+        if inp.get("workspace"):
+            scope["workspace_prefix"] = inp["workspace"]
+        try:
+            for k, key in (("since", "from"), ("until", "until")):
+                if inp.get(k):
+                    d = str(inp[k])
+                    rng[key] = d if "T" in d else date.fromisoformat(d).isoformat() + "T00:00:00+03:00"
+        except ValueError:
+            return "tool failed: since/until must be YYYY-MM-DD or RFC3339", 0
+        if name == "search":
+            self._scoped = bool(inp.get("within") or inp.get("workspace"))
+            self._scope = scope
+            if (self.arm == "top" or inp.get("workspace")) and not inp.get("within"):
+                return "tool failed: search needs `within` here. Start with recall, pick a handle, then search within it.", 0
+            if self._scoped and self.runtime is None:
+                return "tool failed: scoped search needs the stdio transport", 0
+            return None  # same dense evidence.search as the global one, plus scope
+        elif name == "around":
+            h, kind, ref = self._handle(inp.get("handle"))
+            if h is None:
+                return ref, 0
+            if kind != "quote":
+                return f"{h} is a fact: around does not apply; use evidence({h}) or search with within={h}.", 0
+            where = {"span": ref} if "part_index" in ref else {"ref": {"event_id": ref["event_id"], "revision": ref["revision"]}}
+            n = lambda k: max(0, min(int(inp.get(k, 3)), 25)) if str(inp.get(k, 3)).lstrip("-").isdigit() else 3
+            res, ms = self._run(["source", "around"], {**where, "before": n("before"), "after": n("after"), "max_bytes": 12000})
+            parse = lambda r: parse_page(r, ref["event_id"])
+        else:  # timeline
+            if not inp.get("within"):
+                return "tool failed: timeline needs `within` (a handle)", 0
+            limit = inp.get("limit")
+            res, ms = self._run(["source", "timeline"], {"space_id": self.space, "scope": scope, **rng,
+                                                         "limit": min(limit, 50) if isinstance(limit, int) and limit > 0 else 20,
+                                                         "max_bytes": 12000})
+            parse = parse_page
+        if res is None:
+            return f"tool failed: {name}", ms
+        try:
+            parsed = parse(res)
+        except (KeyError, TypeError):
+            return "unexpected tool output", ms
+        self._seen = (["quote"], sum(1 for it in parsed[0] if not it["time"]))
+        return render(*parsed[:1], self.handles, *parsed[1:]), ms
+
     def _call(self, name, inp):
         """Never echoes request content on failure."""
         q, h = inp.get("query"), inp.get("handle")
         if name not in [t["name"] for t in tools_for(self.arm)]:  # arm allowlist, checked before any Minerva call
             return f"tool failed: {name} is not available", 0
-        if name in ("evidence", "open_span"):
-            h = parse_handle(h)
-            if h not in self.handles.refs:
-                return f"unknown handle{' ' + h if h else ''}: use a handle shown in earlier results.", 0
-            kind = self.handles.meta[h].get("kind")
-            if name == "evidence" and kind != "fact":
-                return f"{h} is a quote, not a fact: use open_span({h}) to read it, or recall/search for facts.", 0
-            if name == "open_span" and kind != "quote":
-                return f"{h} is a fact: use evidence({h}) to see its quotes.", 0
+        if name in ("search", "around", "timeline"):
+            r = self._source_tool(name, inp)
+            if r:
+                return r
+        if name == "evidence":
+            h, kind, ref = self._handle(h)
+            if h is None:
+                return ref, 0
+            if kind != "fact":
+                return f"{h} is a quote, not a fact: use around({h}) to read it in context, or recall/search for facts.", 0
         if name == "recall":
             res, ms = self._run(["memory", "recall"] + self.emb, {"space_id": self.space, "queries": [q],
                                                        "max_items": 16 if self.arm == "facts" else 8,
@@ -359,12 +461,11 @@ class Tools:
         elif name == "evidence":
             res, ms = self._run(["memory", "evidence"], {"ref": self.handles.refs[h], "max_items": 20,
                                                          "max_bytes": 16384, "max_depth": 8})
-        elif name == "open_span":
-            res, ms = self._run(["evidence", "open"], self.handles.refs[h])
         elif name == "search":
             res, ms = self._run(["evidence", "search", "--space", self.space, "--query", q,
                                  "--max-items", "8", "--quotes"] + self.emb,
-                                search_params={"space_id": self.space, "query": q, "max_items": 8, "quotes": True})
+                                search_params={"space_id": self.space, "query": q, "max_items": 8, "quotes": True,
+                                               **({"scope": self._scope} if self._scoped else {})})
         else:
             return f"tool failed: {name}", 0
         if res is None:
@@ -372,7 +473,7 @@ class Tools:
         if isinstance(res, str):
             return res.encode()[:RESULT_CAP].decode(errors="ignore"), ms
         try:
-            p = {"recall": parse_recall, "evidence": parse_evidence, "open_span": parse_open}.get(name)
+            p = {"recall": parse_recall, "evidence": parse_evidence}.get(name)
             parsed = p(res) if p else parse_search(res)
             if name == "recall":
                 if self.arm == "facts":  # no gists; the extra items requested above make up for the dropped ones
@@ -926,7 +1027,7 @@ def cmd_nuggets_report(cfg):
         print(f"A/A ({aa[:-3]} vs {aa}): coverage difference {aa_diff:.3f}")
     out = {"arm_mean": arm_mean, "aa_diff": aa_diff}
     plans = log_rows(cfg.log, "nug_plan", cfg.label)
-    for arm in ("all", "facts"):
+    for arm in ("all", "facts", "top"):
         if plans:
             p = plans[0]
             if arm not in p["arm_keys"] or "raw" not in p["arm_keys"]:
@@ -1021,7 +1122,7 @@ def main(argv=None):
         p.add_argument("--model", default="claude-haiku-5-5" if name == "nuggets-run" else MODEL, choices=CLAUDE_MODELS)
         p.add_argument("--label", default=None if name == "nuggets-run" else "B" if name == "replay" else "A")
         if name != "nuggets-run":
-            p.add_argument("--arm", choices=ARMS, default="all", help="raw: search+open_span only; facts: recall without notes; all")
+            p.add_argument("--arm", choices=ARMS, default="all", help="raw: search/around/timeline only; facts: recall without notes; all; top: search only within handles")
         p.add_argument("--max-tool-calls", type=int, default=10)
         p.add_argument("--cap-usd", type=float, default=5)
         p.add_argument("--total-cap-usd", type=float, default=30)
