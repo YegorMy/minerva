@@ -1,9 +1,10 @@
-package main
+package ownergists
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -29,6 +30,8 @@ var limits = runner.Limits{MaxInputBytes: 69632, MaxOutputBytes: 64 << 10, MaxOu
 const gistCap int64 = 2_000_000_000_000 // Legacy plans keep their original cap.
 const freshCap int64 = 1_500_000_000_000
 
+var errRetiredPlan = errors.New("owner-gists/1 plan used the retired external funding protocol; prepare a new run directory (owner-gists/2)")
+
 var auth = model.Auth{Principal: "local-owner", Owner: true, Writable: true}
 
 type fact struct {
@@ -51,18 +54,18 @@ type group struct {
 	Resolver              string `json:",omitempty"`
 }
 type plan struct {
-	Version                             string
-	ID                                  ident.SHA256
-	Data, RunnerFile, PriceFile, Ledger string
-	Profile                             runner.Profile
-	PriceID                             string
-	Groups                              []group
-	Windows, Singletons, FactsOmitted   int
-	WireBytes                           int
-	EstimatedPico, Reserve              int64
-	RetryOf                             ident.SHA256 `json:",omitempty"`
-	ParentInvalid                       int          `json:",omitempty"`
-	CapPico                             int64        `json:",omitempty"`
+	Version                           string
+	ID                                ident.SHA256
+	Data, RunnerFile, PriceFile       string
+	Profile                           runner.Profile
+	PriceID                           string
+	Groups                            []group
+	Windows, Singletons, FactsOmitted int
+	WireBytes                         int
+	EstimatedPico, Reserve            int64
+	RetryOf                           ident.SHA256 `json:",omitempty"`
+	ParentInvalid                     int          `json:",omitempty"`
+	CapPico                           int64        `json:",omitempty"`
 }
 
 func (p plan) cap() int64 {
@@ -109,8 +112,8 @@ func readPrices(path string) (*pricetable.Table, error) {
 	}
 	return pricetable.Parse(b)
 }
-func prepare(ctx context.Context, data, runDir, jobFile, runnerFile, priceFile, ledger string) (plan, error) {
-	p := plan{CapPico: freshCap, Version: "owner-gists/1", Data: data, RunnerFile: runnerFile, PriceFile: priceFile, Ledger: ledger}
+func prepare(ctx context.Context, data, runDir, jobFile, runnerFile, priceFile string) (plan, error) {
+	p := plan{CapPico: freshCap, Version: "owner-gists/2", Data: data, RunnerFile: runnerFile, PriceFile: priceFile}
 	if filepath.Base(data) != "store-b" {
 		return p, model.ErrDenied
 	}
@@ -344,7 +347,11 @@ func loadPlan(runDir string) (plan, error) {
 	if err != nil {
 		return p, err
 	}
-	if json.Unmarshal(b, &p) != nil || p.Version != "owner-gists/1" || filepath.Base(p.Data) != "store-b" {
+	var head struct{ Version string }
+	if json.Unmarshal(b, &head) == nil && head.Version == "owner-gists/1" {
+		return p, errRetiredPlan
+	}
+	if json.Unmarshal(b, &p) != nil || p.Version != "owner-gists/2" || filepath.Base(p.Data) != "store-b" {
 		return p, model.ErrInvalid
 	}
 	if (p.RetryOf == "" && p.CapPico != 0 && p.CapPico != freshCap) || (p.RetryOf != "" && (p.CapPico != pilotCap || len(p.Groups) > 20 || p.ParentInvalid < len(p.Groups))) {

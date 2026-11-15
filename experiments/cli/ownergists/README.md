@@ -5,16 +5,14 @@ from idle A under its existing shared lock. A is never opened by a writing phase
 No extractor, schema migration, graph DB or answerer behaviour is added.
 
 ```sh
-go build -o /private/tmp/minerva-owner-gists ./cmd/minerva-owner-gists
-/private/tmp/minerva-owner-gists --phase prepare \
+go build -o /private/tmp/minerva-lab ./cmd/minerva-lab
+/private/tmp/minerva-lab owner gists --phase prepare \
   --data /absolute/owner-bench/store-b --run-dir /absolute/owner-bench/gists-v1 \
   --p2-job /absolute/owner-bench/ingest/full-job.json \
-  --runner-config /absolute/runner-luna-high.json --price-table /absolute/luna-price.json \
-  --lme-ledger /absolute/lme-openai/ledger.jsonl
+  --runner-config /absolute/runner-luna-high.json --price-table /absolute/luna-price.json
 # Only after the architect's live OK:
-/private/tmp/minerva-owner-gists --run-dir /absolute/owner-bench/gists-v1 --phase run --allow-hosted
-/private/tmp/minerva-owner-gists --run-dir /absolute/owner-bench/gists-v1 --phase settle
-/private/tmp/minerva-owner-gists --run-dir /absolute/owner-bench/gists-v1 --phase index --embedding-config /absolute/bge-m3.json
+/private/tmp/minerva-lab owner gists --run-dir /absolute/owner-bench/gists-v1 --phase run --allow-hosted
+/private/tmp/minerva-lab owner gists --run-dir /absolute/owner-bench/gists-v1 --phase index --embedding-config /absolute/bge-m3.json
 ```
 
 Prepare reuses authorized P2 captures and current canonical P2-owned fact revisions.
@@ -26,7 +24,7 @@ fit the pinned69632-byte price bound. The private PLAN.json contains source/fact
 text and refs. Only count/estimate metadata is printed. Prepare allocates nothing,
 reads no credentials and does not change the store; its output directory must be new.
 
-Fresh B runs use one $1.50 lme-openai allocation (legacy plans retain $2) under the existing $60 ceiling, existing
+Fresh B runs use a standalone run.db scope with its own $1.50 cap (legacy plans retain $2; no external ledger), existing
 rundb/attempt admission, max1 paid attempt/group and up to16 parallel calls. Waves
 join before canonical writes; temporary reserve pressure retries admission after
 settlement. No model retry for unknown/invalid output. Accepted output is durable
@@ -44,9 +42,7 @@ no neighbour graph/tool is built here. Invalid/non-final/missing gists produce a
 nonzero run result after the report is saved. Repeat run with the same paths to
 replay accepted outputs and apply them; it does not resend unknowns.
 
-Settle is explicit, makes no model call, closes the run.db scope and settles its
-single aggregate exposure once. Known spend, unknown and open reserves stay
-charged; only unused allocation is released. Closed scopes block new admission.
+Spend is the run.db exposure (known, unknown and open reserves), printed by run and saved in REPORT.json. There is no settle phase. Plans from `owner-gists/1` are refused; prepare a new run directory.
 Index uses loopback only and rebuilds all B belief vectors, including notes: this
 is a mixed index, **not gist-first**. A's index is untouched. Entity/topic nodes,
 new recall filters, neighbours and search timestamps are outside this slice.
@@ -62,10 +58,10 @@ minerva-owner-gists --phase prepare-pilot --from-run ./gists-v1 --data ./tempora
 ```
 
 This selects at most 20 original protocol-error groups in alternating 1/2/3-window
-order. Accepted and unknown groups are excluded. It creates no allocation or calls;
-the new plan pins a $0.10 allocation and uses a separate temporary copy of A,
-never the original B directory. Fresh full B plans use a $1.50 allocation. The original
-run directory is unchanged. Run/index/settle use the same explicit commands with
+order. Accepted and unknown groups are excluded. It makes no calls;
+the new plan pins a $0.10 cap and uses a separate temporary copy of A,
+never the original B directory. Fresh full B plans use a $1.50 cap. The original
+run directory is unchanged. Run/index use the same explicit commands with
 the new run directory. No further retry is automatic.
 
 Every schema-valid model response is saved in private run.db before support
@@ -76,7 +72,7 @@ or summaries are printed. Exact and unique quote validation remains unchanged.
 
 After a pilot, `--phase diagnose --run-dir DIR` replays saved replies read-only
 with the current quote resolver and verifies every accepted span with canonical
-OpenSpan. It prints only counts and fixed reason codes; no allocation, model call,
+OpenSpan. It prints only counts and fixed reason codes; no model call,
 canonical write or provider mutation. New plans pin their own prompt and
 `gist-quote/2`; old plan fingerprints and exact-only replay semantics are preserved.
 

@@ -1,4 +1,4 @@
-package main
+package ownergists
 
 import (
 	"aluna/minerva/experiments/evalkit/ident"
@@ -88,7 +88,6 @@ func TestOfflinePilotPreservesParentAndDoesNotAllocate(t *testing.T) {
 	if _, err := e.p.run(context.Background(), e.dir, e.be); err == nil {
 		t.Fatal("expected rejected support")
 	}
-	before := ledgerLines(t, e.ledger)
 	calls := e.be.calls.Load()
 	dir := filepath.Join(e.root, "pilot")
 	tempData := filepath.Join(e.root, "temporary", "store-b")
@@ -120,7 +119,7 @@ func TestOfflinePilotPreservesParentAndDoesNotAllocate(t *testing.T) {
 	if p.RetryOf != e.p.ID || p.cap() != pilotCap || len(p.Groups) > 20 || p.ParentInvalid != len(e.p.Groups) {
 		t.Fatalf("bad pilot selection: groups=%d parent=%d", len(p.Groups), p.ParentInvalid)
 	}
-	if ledgerLines(t, e.ledger) != before || e.be.calls.Load() != calls {
+	if e.be.calls.Load() != calls {
 		t.Fatal("offline prepare allocated or called a model")
 	}
 	if p.Groups[0].Order < 1 {
@@ -155,14 +154,14 @@ func TestNormalizedRepliesKeepCanonicalSpansAndDiagnosisIsReadOnly(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	calls, lines := e.be.calls.Load(), ledgerLines(t, e.ledger)
+	calls := e.be.calls.Load()
 	d, err := e.p.diagnose(context.Background(), e.dir)
 	if err != nil || d.Resolvable != len(e.p.Groups) || d.NativeSpanChecks < len(e.p.Groups) || len(d.Codes) != 0 {
 		t.Fatalf("diagnostic counts: %+v %v", d, err)
 	}
 	afterDB, _ := os.ReadFile(filepath.Join(e.data, "minerva.db"))
 	afterJournal, _ := os.ReadFile(filepath.Join(e.dir, "run.db"))
-	if ident.HashBytes(dbBytes) != ident.HashBytes(afterDB) || ident.HashBytes(journalBytes) != ident.HashBytes(afterJournal) || e.be.calls.Load() != calls || ledgerLines(t, e.ledger) != lines {
+	if ident.HashBytes(dbBytes) != ident.HashBytes(afterDB) || ident.HashBytes(journalBytes) != ident.HashBytes(afterJournal) || e.be.calls.Load() != calls {
 		t.Fatal("diagnosis wrote state or called model")
 	}
 }

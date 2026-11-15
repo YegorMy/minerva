@@ -1,4 +1,4 @@
-package main
+package ownergists
 
 import (
 	"context"
@@ -29,28 +29,9 @@ type runReport struct {
 	Nodes                      []node
 }
 
-func (p plan) fund(db *rundb.DB, runDir string) (rundb.Allocation, error) {
-	if info, e := os.Stat(p.Ledger); e != nil || !info.Mode().IsRegular() {
-		return rundb.Allocation{}, model.ErrInvalid
-	}
-	root, err := filepath.EvalSymlinks(runDir)
-	if err != nil {
-		return rundb.Allocation{}, err
-	}
-	funding := rundb.Funding{Source: rundb.FundingLMEOpenAI, LedgerPath: p.Ledger, TotalCapPico: 60_000_000_000_000}
-	a := rundb.Allocation{Scope: p.scope(), Stage: "owner-gists", CapPico: p.cap(), CallsCap: len(p.Groups), Funding: funding, Binding: rundb.ExecBinding{CanonicalRoot: root, RunDBID: "run.db", ParentPlanID: p.ID}}
-	row, err := db.EnsureStandaloneRun(rundb.RunSpec{Scope: p.scope(), Kind: "owner-gists", PlanSHA: p.ID, AllocationID: a.ID(), StageCapPico: p.cap(), CallsCap: len(p.Groups), Billing: rundb.BillingMetered, MaxAttempts: 1, Extra: string(p.ID), Funding: funding})
-	if err != nil {
-		return a, err
-	}
-	a.Binding.InstanceID = row.InstanceID
-	if _, err = rundb.SealAllocation(a, time.Now()); err != nil {
-		return a, err
-	}
-	if err = db.BindAllocation(a); err != nil {
-		return a, err
-	}
-	return a, rundb.VerifyAllocation(p.Ledger, a)
+func (p plan) ensureRun(db *rundb.DB) error {
+	_, err := db.EnsureStandaloneRun(rundb.RunSpec{Scope: p.scope(), Kind: "owner-gists", PlanSHA: p.ID, StageCapPico: p.cap(), CallsCap: len(p.Groups), Billing: rundb.BillingMetered, MaxAttempts: 1, Extra: string(p.ID)})
+	return err
 }
 func (p plan) run(ctx context.Context, runDir string, backend runner.Backend) (runReport, error) {
 	rep := runReport{PlanID: p.ID, Planned: len(p.Groups), States: map[string]int{}, ErrorCodes: map[string]int{}}
@@ -75,7 +56,7 @@ func (p plan) run(ctx context.Context, runDir string, backend runner.Backend) (r
 		return rep, err
 	}
 	defer db.Close()
-	if _, err = p.fund(db, runDir); err != nil {
+	if err = p.ensureRun(db); err != nil {
 		return rep, err
 	}
 	if err = db.Lease(p.scope(), "owner-gists", 24*time.Hour, time.Now()); err != nil {
@@ -312,30 +293,6 @@ func (p plan) applyAccepted(ctx context.Context, runDir string, db *rundb.DB, sv
 		return rep, err
 	}
 	return rep, applyErr
-}
-func (p plan) settle(ctx context.Context, runDir string) (rundb.SettleResult, error) {
-	db, err := rundb.Open(runDir)
-	if err != nil {
-		return rundb.SettleResult{}, err
-	}
-	defer db.Close()
-	if err = db.Lease(p.scope(), "owner-gists", 24*time.Hour, time.Now()); err != nil {
-		return rundb.SettleResult{}, err
-	}
-	if _, err = db.RecoverRunning(time.Now()); err != nil {
-		return rundb.SettleResult{}, err
-	}
-	result, err := db.Settle(p.scope(), time.Now())
-	if err != nil {
-		return result, err
-	}
-	// Scope closure prevents further admission before the aggregate append.
-	b, _ := json.Marshal(result.Exposure)
-	hash := string(ident.HashBytes(b))
-	if err = rundb.SettleAllocation(result, result.Funding, hash, time.Now()); err != nil {
-		return result, err
-	}
-	return result, replaceJSON(filepath.Join(runDir, "SETTLEMENT.json"), result)
 }
 func (p plan) index(ctx context.Context, path string) (any, error) {
 	settings, err := config.Read(path)

@@ -1,4 +1,4 @@
-package main
+package ownergists
 
 import (
 	"bytes"
@@ -94,9 +94,9 @@ func (b *backend) Generate(ctx context.Context, req runner.Request) runner.Compl
 }
 
 type env struct {
-	root, data, dir, rp, price, ledger, job string
-	p                                       plan
-	be                                      *backend
+	root, data, dir, rp, price, job string
+	p                               plan
+	be                              *backend
 }
 
 func write(t *testing.T, path string, b []byte) {
@@ -112,9 +112,7 @@ func newEnv(t *testing.T) *env {
 	e.dir = filepath.Join(e.root, "gists")
 	e.rp = filepath.Join(e.root, "runner.json")
 	e.price = filepath.Join(e.root, "price.json")
-	e.ledger = filepath.Join(e.root, "ledger.jsonl")
 	e.job = filepath.Join(e.root, "p2-job.json")
-	write(t, e.ledger, nil)
 	raw := []byte(`{"provider":"openai-compatible","base_url":"https://api.openai.com/v1","model":"gpt-6-luna","model_revision":"synthetic","reasoning_effort":"high","max_output_tokens":16000,"schema_mode":"native","api_key_env":"SYNTHETIC_KEY_UNSET"}`)
 	write(t, e.rp, raw)
 	t.Setenv("SYNTHETIC_KEY_UNSET", "")
@@ -198,7 +196,7 @@ func newEnv(t *testing.T) *env {
 	if err = st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	e.p, err = prepare(ctx, e.data, e.dir, e.job, e.rp, e.price, e.ledger)
+	e.p, err = prepare(ctx, e.data, e.dir, e.job, e.rp, e.price)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,13 +205,18 @@ func newEnv(t *testing.T) *env {
 	}
 	return e
 }
-func ledgerLines(t *testing.T, path string) int {
+func exposure(t *testing.T, e *env) rundb.Exposure {
 	t.Helper()
-	b, err := os.ReadFile(path)
+	db, err := rundb.Open(e.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.Count(strings.TrimSpace(string(b)), "\n") + 1
+	defer db.Close()
+	ex, err := db.Exposure(e.p.scope())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ex
 }
 func notes(t *testing.T, e *env) int {
 	t.Helper()
@@ -249,15 +252,8 @@ func TestGistsRememberPremisesEvidenceAndReplay(t *testing.T) {
 	if err != nil || e.be.calls.Load() != count || notes(t, e) != len(p.Groups) || again.Written != rep.Written {
 		t.Fatalf("replay %v", err)
 	}
-	s, err := p.settle(ctx, e.dir)
-	if err != nil || s.UnknownReservePico != 0 || s.SettledPico != int64(len(p.Groups))*20_000_000 {
-		t.Fatalf("money %+v %v", s, err)
-	}
-	if _, err = p.settle(ctx, e.dir); err != nil || ledgerLines(t, e.ledger) != 2 {
-		t.Fatal("double settlement")
-	}
-	if _, err = p.run(ctx, e.dir, e.be); err == nil || e.be.calls.Load() != count {
-		t.Fatal("closed run dispatched")
+	if s := exposure(t, e); s.UnknownReservePico != 0 || s.OpenReservePico != 0 || s.SettledPico != int64(len(p.Groups))*20_000_000 || rep.Money != s {
+		t.Fatalf("money %+v", s)
 	}
 }
 func TestInvalidOrUnknownGistIsNotRememberedOrRetried(t *testing.T) {
@@ -298,10 +294,7 @@ func TestInvalidOrUnknownGistIsNotRememberedOrRetried(t *testing.T) {
 					t.Fatalf("reason counts: %+v", rep.ErrorCodes)
 				}
 			}
-			s, err := e.p.settle(context.Background(), e.dir)
-			if err != nil {
-				t.Fatal(err)
-			}
+			s := exposure(t, e)
 			if kind == "unknown" && s.UnknownReservePico != e.p.Reserve {
 				t.Fatal("unknown reserve released")
 			}
@@ -330,17 +323,14 @@ func TestHelpAndWrongDestinationDoNotWrite(t *testing.T) {
 			t.Fatalf("help %v", err)
 		}
 	}
-	if _, err := prepare(context.Background(), filepath.Join(t.TempDir(), "store"), "unused", "x", "x", "x", "x"); err != model.ErrDenied {
+	if _, err := prepare(context.Background(), filepath.Join(t.TempDir(), "store"), "unused", "x", "x", "x"); err != model.ErrDenied {
 		t.Fatal("A destination accepted")
 	}
 }
 
-func TestFundingCapRefusesBeforeGistCall(t *testing.T) {
+func TestRunCapRefusesBeforeGistCall(t *testing.T) {
 	e := newEnv(t)
-	a := rundb.Allocation{Scope: "other", Stage: "other", CapPico: 59_000_000_000_000, CallsCap: 1, Funding: rundb.Funding{Source: rundb.FundingLMEOpenAI, LedgerPath: e.ledger, TotalCapPico: 60_000_000_000_000}, Binding: rundb.ExecBinding{CanonicalRoot: e.root, RunDBID: "other.db", InstanceID: "other", ParentPlanID: ident.HashBytes([]byte("other"))}}
-	if _, err := rundb.SealAllocation(a, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	e.p.Reserve = e.p.cap() + 1
 	if _, err := e.p.run(context.Background(), e.dir, e.be); err == nil || e.be.calls.Load() != 0 {
 		t.Fatal("cap allowed call")
 	}
@@ -375,9 +365,8 @@ func TestGistCancelJoinsAndNeverResends(t *testing.T) {
 	if _, err := e.p.run(context.Background(), e.dir, e.be); err == nil || e.be.calls.Load() != count {
 		t.Fatal("unknown resent after cancel")
 	}
-	s, err := e.p.settle(context.Background(), e.dir)
-	if err != nil || s.UnknownReservePico != int64(len(e.p.Groups))*e.p.Reserve {
-		t.Fatalf("reserve %+v %v", s, err)
+	if s := exposure(t, e); s.UnknownReservePico != int64(len(e.p.Groups))*e.p.Reserve {
+		t.Fatalf("reserve %+v", s)
 	}
 }
 
@@ -429,15 +418,23 @@ func TestTemporaryReservePressureDoesNotLeaveGistHole(t *testing.T) {
 	}
 }
 
-func TestMissingFundingLedgerDoesNotCreateNewBudget(t *testing.T) {
+func TestRetiredPlanVersionIsRefused(t *testing.T) {
 	e := newEnv(t)
-	if err := os.Remove(e.ledger); err != nil {
+	b, err := os.ReadFile(filepath.Join(e.dir, "PLAN.json"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.p.run(context.Background(), e.dir, e.be); err == nil || e.be.calls.Load() != 0 {
-		t.Fatal("new funding budget created")
+	write(t, filepath.Join(e.dir, "PLAN.json"), bytes.Replace(b, []byte("owner-gists/2"), []byte("owner-gists/1"), 1))
+	if _, err = loadPlan(e.dir); !errors.Is(err, errRetiredPlan) {
+		t.Fatalf("old plan accepted: %v", err)
 	}
-	if _, err := os.Stat(e.ledger); !os.IsNotExist(err) {
-		t.Fatal("missing ledger recreated")
+	var out, errOut bytes.Buffer
+	if RunCLI([]string{"--phase", "run", "--run-dir", e.dir, "--allow-hosted"}, &out, &errOut) != 1 || !strings.Contains(errOut.String(), "owner-gists/2") {
+		t.Fatalf("not refused plainly: %q", errOut.String())
+	}
+	for _, args := range [][]string{{"--lme-ledger", "x"}, {"--phase", "settle", "--run-dir", e.dir}} {
+		if RunCLI(args, &out, &errOut) == 0 {
+			t.Fatal("retired option accepted")
+		}
 	}
 }

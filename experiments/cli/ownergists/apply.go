@@ -1,4 +1,4 @@
-package main
+package ownergists
 
 import (
 	"encoding/json"
