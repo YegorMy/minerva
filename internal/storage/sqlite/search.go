@@ -57,6 +57,9 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	page := model.SearchPage{Route: "fts5_literal", Results: []model.Hit{}}
+	if err := q.Validate(); err != nil {
+		return page, err
+	}
 	if err := s.ready(); err != nil {
 		return page, err
 	}
@@ -73,14 +76,23 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 	if err != nil {
 		return page, err
 	}
+	conversations, err := s.sourceScope(ctx, auth, q.SpaceID, q.Scope)
+	if err != nil {
+		return page, err
+	}
+	page.ScopeConversations = len(conversations)
+	where, args := sourceRestrictions(conversations, q.Scope, q.Provider, q.Role)
+	_, timeWhere, timeArgs := sourceTimeSQL(q.From, q.Until)
+	args = append([]any{match, q.SpaceID, q.SpaceID}, args...)
+	args = append(args, timeArgs...)
 	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.current_revision,e.conversation_id,c.title,
  json_extract(r.body,'$.role'),r.body,r.raw,r.part_raw,r.artifact_id,bm25(event_fts)
  FROM event_fts JOIN events e ON e.id=event_fts.event_id
  JOIN conversations c ON c.id=e.conversation_id
  JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
+ LEFT JOIN conversation_workspace cw ON cw.conversation_id=c.id
  WHERE event_fts MATCH ? AND c.space_id=? AND event_fts.space_id=? AND e.deleted=0 AND c.deleted=0
- AND (?='' OR c.provider=?) AND (?='' OR json_extract(r.body,'$.role')=?)
- ORDER BY bm25(event_fts),e.id LIMIT 5001`, match, q.SpaceID, q.SpaceID, q.Provider, q.Provider, q.Role, q.Role)
+ `+where+timeWhere+` ORDER BY bm25(event_fts),e.id LIMIT 5001`, args...)
 	if err != nil {
 		return page, err
 	}
@@ -112,6 +124,10 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 		if err != nil {
 			return page, err
 		}
+		if !sourceInRange(e, q.From, q.Until) {
+			continue
+		}
+		h.OccurredAt, h.SourceTime = e.OccurredAt, e.SourceTime
 		text := searchable(e)
 		if len(text) > 1200 {
 			text = text[:1200]

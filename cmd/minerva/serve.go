@@ -95,6 +95,24 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest) 
 	auth := model.Auth{Principal: "local-owner", Owner: true}
 	decode := func(dst any) error { return decodeReadRequest(bytes.NewReader(req.Params), dst) }
 	switch req.Method {
+	case "source.search":
+		var p model.SearchQuery
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return svc.SearchSources(ctx, auth, p)
+	case "source.around":
+		var p model.SourceAroundRequest
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return svc.SourceAround(ctx, auth, p)
+	case "source.timeline":
+		var p model.SourceTimelineRequest
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return svc.SourceTimeline(ctx, auth, p)
 	case "memory.recall":
 		var p model.RecallRequest
 		if err := decode(&p); err != nil {

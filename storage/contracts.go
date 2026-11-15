@@ -33,6 +33,8 @@ type Repository interface {
 	ContextForConversation(context.Context, model.Auth, string) (model.Context, error)
 	RootContext(context.Context, model.Auth) (model.Context, error)
 	OpenConversation(context.Context, model.Auth, string) (model.Conversation, error)
+	SourceAround(context.Context, model.Auth, model.SourceAroundRequest) (model.SourcePage, error)
+	SourceTimeline(context.Context, model.Auth, model.SourceTimelineRequest) (model.SourcePage, error)
 	DeleteArtifact(context.Context, model.Auth, string) (DeleteReceipt, error)
 	Close() error
 }

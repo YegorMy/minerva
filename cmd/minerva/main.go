@@ -73,7 +73,7 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 		f.StringVar(&o.space, "space", "", "namespace of both import runs (required)")
 		f.StringVar(&o.importRun, "run", "", "interrupted running/failed import run ID (required)")
 		f.StringVar(&o.completedRun, "completed-run", "", "later completed replay with the exact same snapshot/adapter (required)")
-	case "memory recall", "memory evidence", "evidence open":
+	case "memory recall", "memory evidence", "evidence open", "source search", "source around", "source timeline":
 		f.StringVar(&o.requestPath, "request", "", "native request JSON file, at most 1 MiB (required)")
 		if name == "memory recall" {
 			f.StringVar(&o.embeddingConfig, "embedding-config", "", "embedding profile JSON matching the belief vector index, at most 64 KiB")
@@ -161,7 +161,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		return runExtract(args[1:], *data, out, errOut, d)
 	}
 	name, rest := args[0], args[1:]
-	if (name == "import" || name == "memory" || name == "index" || name == "evidence" || name == "runner") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+	if (name == "import" || name == "memory" || name == "index" || name == "evidence" || name == "runner" || name == "source") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 		name += " " + rest[0]
 		rest = rest[1:]
 		if name == "memory index" && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
@@ -179,7 +179,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	} else if parseErr != nil || fs.NArg() != 0 {
 		return errors.New("invalid command arguments; run command --help")
 	}
-	if name == "memory" || name == "memory index" || name == "index" || name == "evidence" || name == "runner" {
+	if name == "memory" || name == "memory index" || name == "index" || name == "evidence" || name == "runner" || name == "source" {
 		return writeHelp(out, name)
 	}
 	if err := validate(name, o); err != nil {
@@ -223,7 +223,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	if name == "serve" {
 		return runServe(ctx, os.Stdin, out, *data, o, emb)
 	}
-	if name == "memory recall" || name == "memory evidence" || name == "evidence open" {
+	if name == "memory recall" || name == "memory evidence" || name == "evidence open" || name == "source search" || name == "source around" || name == "source timeline" {
 		return runReadTool(ctx, out, *data, name, o, emb)
 	}
 	if name == "inspect" || name == "import" {
@@ -422,7 +422,7 @@ func validate(name string, o commandOptions) error {
 		if o.timeout < 0 {
 			return errors.New("--timeout must not be negative")
 		}
-	case "memory recall", "memory evidence", "evidence open":
+	case "memory recall", "memory evidence", "evidence open", "source search", "source around", "source timeline":
 		pairs = append(pairs, [2]string{o.requestPath, "request"})
 	case "memory write":
 		pairs = append(pairs, [2]string{o.file, "file"})

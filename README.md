@@ -492,3 +492,51 @@ return `error.code=batch_fetch_retryable`. Hosts may retry that same fetch after
 backoff; partial downloads remain temporary and no results are applied until
 both files have downloaded successfully. An uncertain submit is resolved through
 its saved intent and `Find`, never a new automatic generation.
+
+### Source navigation
+
+`source search`, `source around` and `source timeline` accept `--request FILE`
+(strict JSON, up to1MiB), and return `{result,elapsed_ms}` through the same idle
+read-only opening as the memory tools. In `serve --stdio`, methods are
+`source.search`, `source.around`, `source.timeline`, with the request as `params`.
+They do not load vectors or call a model. Each supports `--help` and `-h`.
+
+```json
+{"space_id":"personal","text":"RFC-014","scope":{"memory":{"kind":"belief","id":"BELIEF","revision":1}},"limit":20}
+```
+
+Search uses the existing literal FTS5 AND tokens. `scope` selects one of
+`conversation_id`, `source:{event_id,revision}` or `memory:{kind,id,revision}`.
+Memory scope follows the exact revision and its premises to verified source
+conversations; several form a union, reported as `scope_conversations`. Unusable
+anchors fail; they never become a global query. Optional `workspace_prefix` in
+scope matches the stored CWD itself or a descendant, case-sensitive on a `/`
+boundary. No project mapping, glob or path expansion. `provider`/`role` narrow
+search and timeline. Source refs must name current revisions.
+
+```json
+{"span":{"event_id":"EVENT","revision":1,"part_index":0,"utf8_start":200,"utf8_end":400},"before":5,"after":5,"max_bytes":16384}
+```
+
+Around opens the quote's whole message (all text parts), then neighbors in the
+same parent branch. It also accepts `ref:{event_id,revision}` instead of `span`.
+Small messages open completely; a large cited part gets a window centered on
+that span. Returned parts retain exact offsets and `total_bytes`; the message
+has `total_parts` and `truncated`. Ref-only large messages start at byte zero.
+The anchor gets the byte budget first, then closest neighbors alternately, with
+results in conversation order. If the selected leaf does not contain the anchor,
+only ancestry is returned (`path_status: ancestry_only`, `branch` truncation).
+Both neighbor counts0 default to10 each, maximum50 neighbors plus the anchor.
+
+```json
+{"space_id":"personal","scope":{"conversation_id":"CONVERSATION"},"from":"2026-11-01T00:00:00+03:00","until":"2026-11-08T00:00:00+03:00","limit":20,"max_bytes":16384}
+```
+
+Timeline lists current raw messages, sorted by source time then event ID.
+Bounds are inclusive/exclusive; instants are exact and source days match as
+calendar intervals in the first bound's fixed offset (UTC when no bounds).
+Unknown/not_after are excluded; day precision is preserved as `source_time`,
+never invented `occurred_at`. Timeline defaults to20 messages, maximum100.
+Around/timeline default to16KiB text, maximum64KiB. Search/timeline scan at most
+5000 candidates. Limit/byte/scan truncation is explicit; narrow the period/scope
+for more detail. These source filters do not change dense recall/evidence search.

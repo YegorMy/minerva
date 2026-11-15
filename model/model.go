@@ -112,28 +112,34 @@ type Memory struct {
 }
 
 type SearchQuery struct {
-	Text     string `json:"text"`
-	SpaceID  string `json:"space_id"`
-	Provider string `json:"provider,omitempty"`
-	Role     string `json:"role,omitempty"`
-	Limit    int    `json:"limit"`
+	Text     string      `json:"text"`
+	SpaceID  string      `json:"space_id"`
+	Provider string      `json:"provider,omitempty"`
+	Role     string      `json:"role,omitempty"`
+	Limit    int         `json:"limit"`
+	Scope    SourceScope `json:"scope,omitempty"`
+	From     *time.Time  `json:"from,omitempty"`
+	Until    *time.Time  `json:"until,omitempty"`
 }
 
 type Hit struct {
-	Ref            SourceRef `json:"ref"`
-	ConversationID string    `json:"conversation_id"`
-	Title          string    `json:"title"`
-	Role           string    `json:"role"`
-	Excerpt        string    `json:"excerpt"`
-	Representation string    `json:"representation"`
-	Score          float64   `json:"score"`
+	Ref            SourceRef   `json:"ref"`
+	ConversationID string      `json:"conversation_id"`
+	Title          string      `json:"title"`
+	Role           string      `json:"role"`
+	Excerpt        string      `json:"excerpt"`
+	Representation string      `json:"representation"`
+	Score          float64     `json:"score"`
+	OccurredAt     *time.Time  `json:"occurred_at,omitempty"`
+	SourceTime     *SourceTime `json:"source_time,omitempty"`
 }
 
 type SearchPage struct {
-	Status    string `json:"status"`
-	Results   []Hit  `json:"results"`
-	Truncated bool   `json:"truncated"`
-	Route     string `json:"route"`
+	Status             string `json:"status"`
+	Results            []Hit  `json:"results"`
+	Truncated          bool   `json:"truncated"`
+	Route              string `json:"route"`
+	ScopeConversations int    `json:"scope_conversations,omitempty"`
 }
 
 type ImportReceipt struct {

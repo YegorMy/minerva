@@ -30,6 +30,9 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 	var recall model.RecallRequest
 	var evidence model.EvidenceRequest
 	var span model.SpanRef
+	var search model.SearchQuery
+	var around model.SourceAroundRequest
+	var timeline model.SourceTimelineRequest
 	var req any
 	switch name {
 	case "memory recall":
@@ -38,6 +41,12 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 		req = &evidence
 	case "evidence open":
 		req = &span
+	case "source search":
+		req = &search
+	case "source around":
+		req = &around
+	case "source timeline":
+		req = &timeline
 	}
 	if err = readToolRequest(o.requestPath, req); err != nil {
 		return err
@@ -49,6 +58,12 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 		err = evidence.Validate()
 	case "evidence open":
 		err = span.ValidateShape()
+	case "source search":
+		err = search.Validate()
+	case "source around":
+		err = around.Validate()
+	case "source timeline":
+		err = timeline.Validate()
 	}
 	if err != nil {
 		return err
@@ -76,6 +91,12 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 		result, err = svc.Evidence(ctx, auth, evidence)
 	case "evidence open":
 		result, err = svc.OpenSpan(ctx, auth, span)
+	case "source search":
+		result, err = svc.SearchSources(ctx, auth, search)
+	case "source around":
+		result, err = svc.SourceAround(ctx, auth, around)
+	case "source timeline":
+		result, err = svc.SourceTimeline(ctx, auth, timeline)
 	}
 	if err != nil {
 		return err
