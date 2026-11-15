@@ -665,6 +665,12 @@ def cmd_nuggets_run(client, cfg, money):
     if len({k for k, _ in sets}) != len(sets):
         sys.exit("--arms/--aa: duplicate arm key (each arm may be listed once; the A/A set is named '<arm>-aa')")
     qs = parse_questions(Path(cfg.questions).read_text())
+    plan = {"questions": [q["id"] for q in qs], "arm_keys": [k for k, _ in sets], "reps": cfg.repeat}
+    old = log_rows(cfg.log, "nug_plan", cfg.label)
+    if old and {k: old[0][k] for k in plan} != plan:
+        sys.exit("this label already has a run plan with different questions, arms or repeat; use a new --label")
+    if not old:  # the plan is what the report treats as expected: a question that never got an answer must not vanish
+        append(cfg.log, {"kind": "nug_plan", "ts": datetime.now(timezone.utc).isoformat(), "label": cfg.label, **plan})
     done = {(r["q_id"], r["arm_key"], r["rep"]) for r in log_rows(cfg.log, "nug_answer", cfg.label)}
     todo = [(i, q, key, arm, rep) for i, q in enumerate(qs) for key, arm in sets for rep in range(cfg.repeat) if (q["id"], key, rep) not in done]
     for n, (qi, q, key, arm, rep) in enumerate(todo, 1):
@@ -782,10 +788,17 @@ def cmd_nuggets_report(cfg):
     if aa_diff is not None:
         print(f"A/A ({aa[:-3]} vs {aa}): coverage difference {aa_diff:.3f}")
     out = {"arm_mean": arm_mean, "aa_diff": aa_diff}
+    plans = log_rows(cfg.log, "nug_plan", cfg.label)
     for arm in ("all", "facts"):
-        if arm not in asked or "raw" not in asked:
-            continue
-        expected = asked[arm] | asked["raw"]
+        if plans:
+            p = plans[0]
+            if arm not in p["arm_keys"] or "raw" not in p["arm_keys"]:
+                continue
+            expected = {(q, r) for q in p["questions"] for r in range(p["reps"])}
+        else:
+            if arm not in asked or "raw" not in asked:
+                continue
+            expected = asked[arm] | asked["raw"]
         missing = len(expected - (units.get(arm, set()) & units.get("raw", set())))
         if missing:  # no final verdict on partial data
             out[arm] = {"verdict": f"не решено (неполные данные: {missing} единиц без оценки)", "wins": [], "losses": []}
@@ -799,11 +812,13 @@ def cmd_nuggets_report(cfg):
         sign = {q: (1 if x > 1e-9 else -1) for q, x in d if abs(x) > 1e-9}
         verdict, w, l = wald([sign[q] for q in qids if q in sign])
         diff = arm_mean[arm] - arm_mean["raw"]
-        if verdict == "лучше":  # final rule: Wald AND the difference must exceed the A/A difference
+        if verdict.startswith("лучше"):  # final rule: Wald AND the difference must exceed the A/A difference
             if aa_diff is not None and abs(diff) <= aa_diff:
                 verdict = "не решено (в пределах шума A/A)"
             elif aa is None or units[aa] != units["raw"]:
                 verdict += " (предварительно: A/A неполный)"
+        if not plans:
+            verdict += " (предварительно: нет плана прогона)"
         noise = "n/a" if aa_diff is None else "yes" if abs(diff) > aa_diff else "no (within A/A noise)"
         print(f"{arm} vs raw: coverage difference {diff:+.3f}; exceeds A/A: {noise}; questions {len(d)}, "
               f"wins {len(wins)}, losses {len(losses)}, ties {len(d) - len(wins) - len(losses)}; decision: {verdict} ({w}-{l})")

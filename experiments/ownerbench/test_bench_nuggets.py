@@ -65,9 +65,13 @@ class RunTests(Base):
         c2 = FakeClient(script() * 6)  # same run again: nothing to do
         quiet(bench.cmd_nuggets_run, c2, self.cfg, self.money)
         self.assertEqual(c2.calls, [])
-        self.cfg.repeat = 2  # only rep 1 is new
-        quiet(bench.cmd_nuggets_run, FakeClient(script() * 6), self.cfg, self.money)
-        self.assertEqual(sorted(r["rep"] for r in self.rows("nug_answer")), [0] * 6 + [1] * 6)
+        self.assertEqual(len(self.rows("nug_plan")), 1)  # resume reused the plan, no second record
+        self.cfg.repeat = 2  # a different plan under the same label is refused before any call
+        c3 = FakeClient(script() * 6)
+        with self.assertRaises(SystemExit): quiet(bench.cmd_nuggets_run, c3, self.cfg, self.money)
+        self.assertEqual((c3.calls, len(self.rows("nug_answer"))), ([], 6))
+        plan = self.rows("nug_plan")[0]
+        self.assertEqual((plan["questions"], plan["arm_keys"], plan["reps"]), (["q1", "q2"], ["raw", "all", "raw-aa"], 1))
 
     def test_run_stops_on_cap(self):
         money = bench.Money(self.d / "l2.jsonl", 0.1, 30, "claude-sonnet-5-5")
@@ -136,6 +140,10 @@ def judged(log, q, key, rep, covered, uns=0, label="N", idx=None):
 
 
 class ReportTests(Base):
+    def plan(self, nq, reps, keys=("raw", "all", "raw-aa")):
+        put(self.cfg.log, [{"kind": "nug_plan", "label": "N", "questions": [f"q{i}" for i in range(1, nq + 1)],
+                            "arm_keys": list(keys), "reps": reps}])
+
     def test_wald_thresholds(self):
         W, L = 1, -1
         self.assertEqual(bench.wald([W] * 5)[0], "лучше")
@@ -152,6 +160,7 @@ class ReportTests(Base):
 
     def test_report_numbers(self):
         log = self.cfg.log
+        self.plan(6, 2)
         for i in range(1, 7):  # six questions, 2 nuggets; all beats raw on q1-q5, tie on q6
             q = f"q{i}"
             judged(log, q, "raw", 0, [True, False])
@@ -177,6 +186,7 @@ class ReportTests(Base):
 
     def test_report_within_noise_and_losses(self):
         log = self.cfg.log
+        self.plan(4, 1, ("raw", "raw-aa", "facts"))
         for i in range(1, 5):  # facts loses every question
             judged(log, f"q{i}", "raw", 0, [True, True]); judged(log, f"q{i}", "raw-aa", 0, [True, True])
             judged(log, f"q{i}", "facts", 0, [True, False])
@@ -193,6 +203,7 @@ class ReportTests(Base):
 
     def test_order_is_file_order_not_judge_order(self):
         log = self.cfg.log
+        self.plan(6, 2)
         for i in (2, 3, 4, 5, 6, 1):  # judge rows arrive q2..q6, q1; file outcomes: q1 loses, q2-q6 win
             for rep in (0, 1):
                 judged(log, f"q{i}", "raw", rep, [True, True] if i == 1 else [False, False])
@@ -202,7 +213,8 @@ class ReportTests(Base):
         self.assertEqual(out["all"]["verdict"], "не решено")  # L,W,W,W,W,W = 5-1; arrival order would give 5-0 "лучше"
 
     def test_better_needs_to_exceed_aa_noise(self):
-        log = self.cfg.log  # 5 wins, 0 losses (Wald: лучше), but arm difference 0.25 < A/A difference 0.5
+        log = self.cfg.log
+        self.plan(5, 2)  # 5 wins, 0 losses (Wald: лучше), but arm difference 0.25 < A/A difference 0.5
         for i in range(1, 6):
             judged(log, f"q{i}", "raw", 0, [True, False]); judged(log, f"q{i}", "all", 0, [True, True])
             judged(log, f"q{i}", "raw-aa", 0, [False, False])
@@ -213,12 +225,38 @@ class ReportTests(Base):
 
     def test_better_with_incomplete_aa_is_provisional(self):
         log = self.cfg.log
+        self.plan(5, 1)
         for i in range(1, 6):
             judged(log, f"q{i}", "raw", 0, [False, False]); judged(log, f"q{i}", "all", 0, [True, True])
         out, _ = self.report()  # no A/A at all
         self.assertEqual(out["all"]["verdict"], "лучше (предварительно: A/A неполный)")
         for i in range(1, 6): judged(log, f"q{i}", "raw-aa", 0, [False, False])
         self.assertEqual(self.report()[0]["all"]["verdict"], "лучше")  # complete A/A, difference 1.0 > 0
+
+    def test_question_without_any_answer_is_not_dropped(self):
+        log = self.cfg.log  # q1 got no answer in any arm (runtime lost); q2..q6 are 5-0 wins
+        self.plan(6, 1)
+        for i in range(2, 7):
+            judged(log, f"q{i}", "raw", 0, [False, False]); judged(log, f"q{i}", "raw-aa", 0, [False, False])
+            judged(log, f"q{i}", "all", 0, [True, True])
+        out, _ = self.report()
+        self.assertEqual(out["all"]["verdict"], "не решено (неполные данные: 1 единиц без оценки)")
+
+    def test_missing_rep_is_not_dropped(self):
+        log = self.cfg.log
+        self.plan(5, 2)
+        for i in range(1, 6):
+            for key, cov in (("raw", [False, False]), ("raw-aa", [False, False]), ("all", [True, True])):
+                judged(log, f"q{i}", key, 0, cov)
+        out, _ = self.report()  # rep 1 planned but never answered: 5 questions x 1 missing rep
+        self.assertEqual(out["all"]["verdict"], "не решено (неполные данные: 5 единиц без оценки)")
+
+    def test_no_plan_is_labelled_provisional(self):
+        log = self.cfg.log
+        for i in range(1, 6):
+            judged(log, f"q{i}", "raw", 0, [False, False]); judged(log, f"q{i}", "raw-aa", 0, [False, False])
+            judged(log, f"q{i}", "all", 0, [True, True])
+        self.assertEqual(self.report()[0]["all"]["verdict"], "лучше (предварительно: нет плана прогона)")
 
     def test_duplicate_judge_rows_count_once(self):
         log = self.cfg.log
@@ -227,7 +265,8 @@ class ReportTests(Base):
         self.assertEqual((cov["raw"]["q1"], uns["raw"]), ([1.0], [0]))
 
     def test_incomplete_contrast_gives_no_final_verdict(self):
-        log = self.cfg.log  # q1 all is not judged yet; q1 would be a loss; q2-q6 wins
+        log = self.cfg.log
+        self.plan(6, 1)  # q1 all is not judged yet; q1 would be a loss; q2-q6 wins
         for i in range(1, 7):
             judged(log, f"q{i}", "raw", 0, [True, True] if i == 1 else [False, False])
             judged(log, f"q{i}", "raw-aa", 0, [False, False])

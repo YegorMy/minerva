@@ -69,3 +69,8 @@ You write the questions file by hand, before you see any answer. Plain text, one
   It also says whether the arm difference exceeds the A/A difference. Output is numbers and question ids only.
 - `nuggets-blind`: shows you `--n` random (all, raw) answer pairs, arms hidden and in random order, logs your pick
   (`kind: nug_blind`) and prints how often it agrees with the judge. Already rated questions are skipped.
+
+`nuggets-run` writes one `nug_plan` record per label (questions, arm keys, repeat) before the first paid call; rerunning with
+a different plan under the same label is refused. The report takes the expected units from that plan, so an answer or
+judgment that is missing (for example after a lost runtime) gives "не решено (неполные данные: N единиц без оценки)" instead of a verdict.
+A log without a plan gets the verdict marked "(предварительно: нет плана прогона)".
