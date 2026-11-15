@@ -115,6 +115,9 @@ func Open(runDir string) (*DB, error) {
 		})
 	}
 	if err == nil {
+		err = ensureQueryIndexes(sdb)
+	}
+	if err == nil {
 		_, err = sdb.Exec("PRAGMA journal_mode=WAL")
 	}
 	if err != nil {
