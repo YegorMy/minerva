@@ -37,7 +37,7 @@ func (r NodeRef) Validate() error {
 		}
 		remaining.SourceID = ""
 	case "day":
-		if r.SourceID == "" || r.Zone == "" {
+		if r.SourceID == "" || r.Zone == "" || r.Zone == "Local" {
 			return ErrInvalid
 		}
 		if _, err := time.LoadLocation(r.Zone); err != nil {
@@ -68,7 +68,7 @@ type NodeListRequest struct {
 }
 
 func (r NodeListRequest) Validate() error {
-	if r.SpaceID == "" || len(r.Provider) > 256 || !utf8.ValidString(r.Provider) || r.Offset < 0 || r.Limit < 0 || r.Limit > 200 {
+	if r.SpaceID == "" || len(r.Provider) > 256 || !utf8.ValidString(r.Provider) || r.Offset < 0 || r.Limit < 0 || r.Limit > 200 || r.Zone == "Local" {
 		return ErrInvalid
 	}
 	if r.Zone != "" {

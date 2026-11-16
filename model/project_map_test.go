@@ -62,6 +62,9 @@ func TestNodeRefsRejectAccidentalGlobalFallback(t *testing.T) {
 	if (NodeListRequest{SpaceID: "a", Parent: NodeRef{SourceID: "s"}}).Validate() == nil {
 		t.Fatal("malformed parent became root")
 	}
+	if (NodeListRequest{SpaceID: "a", Zone: "Local"}).Validate() == nil || (NodeRef{Kind: "day", SourceID: "s", Day: "unknown", Zone: "Local"}).Validate() == nil {
+		t.Fatal("host-local timezone accepted instead of an explicit zone")
+	}
 	ref := NodeRef{Kind: "workspace", Origin: "mac"} // explicit unknown workspace, unassigned group
 	b, _ := json.Marshal(ref)
 	var again NodeRef
