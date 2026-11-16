@@ -44,9 +44,13 @@ SEARCH_NOTE = ("search without `within` is semantic over everything; with `withi
                "but only inside that conversation (or the conversations behind that record). ")
 TOP_NOTE = ("Work top-down: start with recall (the general memory: facts and gists), pick the relevant records, then search/around/timeline "
             "INSIDE them (search needs `within`). ")
-ARMS = ("raw", "facts", "all", "top")
+HANDLES_TREE = ("Handles are quotes [hN цитата] and tree nodes [hN узел]. Work top-down through the tree: list (root = projects) / open show "
+                "nodes (project, workspace, source, day) with counts; pass a node handle to list/open to go deeper. A source node can be "
+                "passed as `within` to search/timeline. Open a source or day node to get quote handles for around. ")
+ARMS = ("raw", "facts", "all", "top", "tree")
 NO_DATE = "дата неизвестна"
 WITHIN = {"type": "string", "description": "a handle: [hN цитата] = its conversation, [hN факт] = the conversations that support it"}
+NODE = {"type": "string", "description": "a node handle [hN узел] shown by list/open"}
 DAY = {"type": "string", "description": "ISO date YYYY-MM-DD (Moscow time) or RFC3339"}
 TOOLS = [
     {"name": "recall", "description": ("Semantic search over extracted RECORDS (facts, decisions, plans, notes/retellings) from the "
@@ -71,12 +75,22 @@ TOOLS = [
                                          "optional workspace (CWD path prefix) and since/until (until excluded) narrow it. Returns quote handles."),
      "input_schema": {"type": "object", "properties": {"within": WITHIN, "workspace": {"type": "string"}, "since": DAY, "until": DAY,
                                                        "limit": {"type": "integer"}}, "required": ["within"]}},
+    {"name": "list", "description": ("Children of a tree node: no handle = the root (projects and 'без проекта'), then workspaces, sources "
+                                     "(conversations/sessions/documents), days. Metadata only, no message text. Optional provider facet, offset/limit paging."),
+     "input_schema": {"type": "object", "properties": {"handle": NODE, "provider": {"type": "string"},
+                                                       "offset": {"type": "integer"}, "limit": {"type": "integer"}}}},
+    {"name": "open", "description": ("A tree node [hN узел]: its own counts plus a page of children; a source or day node also gives quote "
+                                     "handles for its first/last records (use with around) and its record count."),
+     "input_schema": {"type": "object", "properties": {"handle": NODE, "provider": {"type": "string"},
+                                                       "offset": {"type": "integer"}, "limit": {"type": "integer"}}, "required": ["handle"]}},
 ]
-ARM_TOOLS = {"raw": ("search", "around", "timeline")}  # other arms: all tools
+NODE_TOOLS = ("list", "open")
+ARM_TOOLS = {"raw": ("search", "around", "timeline"), "tree": ("search", "around", "timeline") + NODE_TOOLS}
+# other arms: all tools except the node tools
 
 
 def tools_for(arm):
-    ts = [t for t in TOOLS if t["name"] in ARM_TOOLS.get(arm, [t["name"] for t in TOOLS])]
+    ts = [t for t in TOOLS if t["name"] in ARM_TOOLS.get(arm, [t["name"] for t in TOOLS if t["name"] not in NODE_TOOLS])]
     if arm == "top":
         ts = [dict(t, description=t["description"] + " In this setup `within` is REQUIRED: first find handles with recall.")
               if t["name"] == "search" else t for t in ts]
@@ -85,7 +99,7 @@ def tools_for(arm):
 
 def system_prompt(today, arm):
     names = ", ".join(t["name"] for t in tools_for(arm))
-    handles = (HANDLES_RAW if arm == "raw" else HANDLES_ALL) + SEARCH_NOTE + (TOP_NOTE if arm == "top" else "")
+    handles = (HANDLES_RAW if arm == "raw" else HANDLES_TREE if arm == "tree" else HANDLES_ALL) + SEARCH_NOTE + (TOP_NOTE if arm == "top" else "")
     return SYSTEM.format(today=today, tools=names, handles=handles)
 
 
@@ -207,7 +221,56 @@ def parse_search(r):  # search --quotes: {"hits":[{"spans":[{event_id,revision,p
     return items, bool((r.get("coverage") or {}).get("truncated", False)), r.get("status")
 
 
-KIND_RU = {"fact": "факт", "quote": "цитата"}
+KIND_RU = {"fact": "факт", "quote": "цитата", "node": "узел"}
+NODE_RU = {"root": "корень", "project": "проект", "unassigned": "без проекта", "workspace": "workspace", "source": "источник", "day": "день"}
+
+
+def pairs(d):
+    return ", ".join(f"{k} {v}" for k, v in sorted((d or {}).items()))
+
+
+def node_line(n, handles):  # one line per server node; the ref stays behind the handle
+    r = n["ref"]
+    k = r["kind"]
+    h = handles.add({"ref": r, "kind": "node"})
+    if k == "day":
+        parts = [r["day"] if r["day"] != "unknown" else NO_DATE, "день"]
+        if n.get("record_count") is not None:
+            parts.append(f"записей {n['record_count']}")
+    else:
+        parts = [n.get("label") or r.get("cwd") or NODE_RU[k], n.get("source_kind") or NODE_RU[k]]
+        if k == "source":
+            ws = n.get("workspace")
+            parts += [meta(n.get("provider"), n.get("origin")), n.get("assignment") and f"назначение {n['assignment']}",
+                      ws.get("cwd") if isinstance(ws, dict) else ws,
+                      "смена CWD" if n.get("mixed") else "", "workspace неизвестен" if n.get("unknown_workspace") else ""]
+            if n.get("record_count") is not None:
+                parts.append(f"записей {n['record_count']}")
+        else:
+            if n.get("source_count") is not None:
+                parts.append(f"источников {n['source_count']}")
+            parts += [pairs(n.get("providers")), f"смешанных {n['mixed_sources']}" if n.get("mixed_sources") else "",
+                      f"без workspace {n['unknown_workspace_sources']}" if n.get("unknown_workspace_sources") else ""]
+    return f"[{h} узел] " + " · ".join(p for p in parts if p)
+
+
+def node_page(page, handles):
+    lines = [node_line(n, handles) for n in page["items"]]
+    left = page["total"] - page["offset"] - len(lines)
+    if page.get("truncated") and left > 0:
+        lines.append(f"(ещё {left}; offset={page['offset'] + len(lines)})")
+    return lines
+
+
+def cap_lines(lines):
+    out, size = [], 0
+    for line in lines:
+        if size + len(line.encode()) + 1 > RESULT_CAP - 20:
+            out.append("[truncated]")
+            break
+        out.append(line)
+        size += len(line.encode()) + 1
+    return "\n".join(out)
 
 
 def parse_handle(v):  # tolerate "h3", "[h3 факт]", "h3 факт"
@@ -253,10 +316,12 @@ class RuntimeLost(RuntimeError):
 
 class RuntimeClient:
     """One sequential read session. No restart/retry after a lost response."""
-    def __init__(self, minerva, store, embedding_config=None, timeout=330):
+    def __init__(self, minerva, store, embedding_config=None, timeout=330, project_map=None):
         args = [minerva, "--data", store, "serve", "--stdio"]
         if embedding_config:
             args += ["--embedding-config", embedding_config]
+        if project_map:
+            args += ["--project-map", project_map]
         self.timeout, self.seq, self.closed = timeout, 0, False
         self.lock = threading.Lock()  # one request/response in flight
         self.lines = queue.Queue()
@@ -327,11 +392,12 @@ class RuntimeClient:
 
 
 class Tools:
-    def __init__(self, minerva, store, space, embedding_config=None, runtime=None, arm="all"):
+    def __init__(self, minerva, store, space, embedding_config=None, runtime=None, arm="all", project_map=None):
         self.arm, self.trace = arm, []  # trace: one dict per call, for log.jsonl
         self.bin, self.store, self.space, self.handles = minerva, store, space, Handles()
         self.emb = ["--embedding-config", embedding_config] if embedding_config else []
         self.runtime = runtime
+        self.pm = ["--project-map", project_map] if project_map else []  # CLI node calls; stdio got it at serve start
 
     def _run(self, args, req=None, search_params=None):
         if self.runtime is not None:
@@ -394,7 +460,12 @@ class Tools:
             h, kind, ref = self._handle(inp["within"])
             if h is None:
                 return ref, 0
-            scope = {"source": {"event_id": ref["event_id"], "revision": ref["revision"]}} if kind == "quote" else {"memory": ref}
+            if kind == "node":
+                if ref["kind"] != "source":
+                    return f"{h} is a {ref['kind']} node: only a source node can be `within`; open it and pick a source.", 0
+                scope = {"conversation_id": ref["source_id"]}
+            else:
+                scope = {"source": {"event_id": ref["event_id"], "revision": ref["revision"]}} if kind == "quote" else {"memory": ref}
         if inp.get("workspace"):
             scope["workspace_prefix"] = inp["workspace"]
         try:
@@ -416,6 +487,8 @@ class Tools:
             h, kind, ref = self._handle(inp.get("handle"))
             if h is None:
                 return ref, 0
+            if kind == "node":
+                return f"{h} is a node: around needs a quote handle; open({h}) a source or day node to get them.", 0
             if kind != "quote":
                 return f"{h} is a fact: around does not apply; use evidence({h}) or search with within={h}.", 0
             where = {"span": ref} if "part_index" in ref else {"ref": {"event_id": ref["event_id"], "revision": ref["revision"]}}
@@ -439,11 +512,47 @@ class Tools:
         self._seen = (["quote"], sum(1 for it in parsed[0] if not it["time"]))
         return render(*parsed[:1], self.handles, *parsed[1:]), ms
 
+    def _node_tool(self, name, inp):  # list / open over node.list / node.open; never falls back to the root
+        ref = {"kind": "root"}
+        if name == "open" or inp.get("handle"):
+            h, kind, r = self._handle(inp.get("handle"))
+            if h is None:
+                return r, 0
+            if kind != "node":
+                return f"{h} is a {'fact' if kind == 'fact' else 'quote'}, not a node: {name} takes a [hN узел] handle.", 0
+            ref = r
+        num = lambda k, d, hi: min(int(inp[k]), hi) if str(inp.get(k, "")).isdigit() else d
+        req = {"space_id": self.space, "zone": "Europe/Moscow", "offset": num("offset", 0, 10**6), "limit": max(1, num("limit", 30, 50)),
+               "parent" if name == "list" else "node": ref}
+        if isinstance(inp.get("provider"), str) and inp["provider"]:
+            req["provider"] = inp["provider"]
+        res, ms = self._run(["node", name] + self.pm, req)
+        if res is None:
+            return f"tool failed: {name}", ms
+        try:
+            self._seen = (["node"], 0)
+            if name == "list":
+                lines = node_page(res, self.handles)
+            else:
+                n = res["node"]
+                lines = [node_line(n, self.handles)]
+                anchors = n.get("anchors") or []
+                for i, a in enumerate(anchors):
+                    qh = self.handles.add({"ref": {"event_id": a["event_id"], "revision": a["revision"]}, "kind": "quote"})
+                    lines.append(f"  [{qh} цитата] {'первая запись' if i == 0 else 'последняя запись' if i == len(anchors) - 1 else 'запись'}")
+                kids = node_page(res["children"], self.handles)
+                lines += ["Дочерние узлы:"] + kids if kids else ["(нет дочерних узлов)"]
+        except (KeyError, TypeError):
+            return "unexpected tool output", ms
+        return cap_lines(lines) if lines else "(no results)", ms
+
     def _call(self, name, inp):
         """Never echoes request content on failure."""
         q, h = inp.get("query"), inp.get("handle")
         if name not in [t["name"] for t in tools_for(self.arm)]:  # arm allowlist, checked before any Minerva call
             return f"tool failed: {name} is not available", 0
+        if name in NODE_TOOLS:
+            return self._node_tool(name, inp)
         if name in ("search", "around", "timeline"):
             r = self._source_tool(name, inp)
             if r:
@@ -562,7 +671,8 @@ def new_qid():  # millisecond time, made unique across threads
 
 def _ask(client, cfg, money, question, quiet, spin):
     arm = getattr(cfg, "arm", "all")
-    tools = Tools(cfg.minerva, cfg.store, cfg.space, cfg.embedding_config, getattr(cfg, "runtime", None), arm)
+    tools = Tools(cfg.minerva, cfg.store, cfg.space, cfg.embedding_config, getattr(cfg, "runtime", None), arm,
+                  getattr(cfg, "project_map", None))
     toolset = tools_for(arm)
     qid = new_qid()  # links tool_call records to the answer record
     today = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%Y-%m-%d")
@@ -670,7 +780,7 @@ def bench_question(client, cfg, money, question, quiet=False):
                 # A lost tool reply interrupts that question. Start a new session only
                 # for the next question, before its first paid turn; never retry a call.
                 try:
-                    base.runtime = RuntimeClient(cfg.minerva, cfg.store, cfg.embedding_config)
+                    base.runtime = RuntimeClient(cfg.minerva, cfg.store, cfg.embedding_config, project_map=getattr(cfg, "project_map", None))
                 except (RuntimeError, OSError):
                     raise RuntimeLost("Minerva runtime unavailable") from None
             cfg.runtime = getattr(base, "runtime", None)
@@ -1118,11 +1228,12 @@ def main(argv=None):
                        help="cli: one process per tool (compatible default); stdio: one read session for the whole command")
         p.add_argument("--store", default=None, help="default: <workdir>/store")
         p.add_argument("--space", default="owner")
+        p.add_argument("--project-map", default=None, help="owner-project-map/1 file for serve --stdio and node tools; default: <workdir>/project-map.json if present")
         p.add_argument("--embedding-config", default=None, help="default: <workdir>/embedding.json if present")
         p.add_argument("--model", default="claude-haiku-5-5" if name == "nuggets-run" else MODEL, choices=CLAUDE_MODELS)
         p.add_argument("--label", default=None if name == "nuggets-run" else "B" if name == "replay" else "A")
         if name != "nuggets-run":
-            p.add_argument("--arm", choices=ARMS, default="raw", help="raw (default): search/around/timeline only; facts: recall without notes; all; top: search only within handles")
+            p.add_argument("--arm", choices=ARMS, default="raw", help="raw (default): search/around/timeline only; facts: recall without notes; all; top: search only within handles; tree: raw + list/open over the project tree")
         p.add_argument("--max-tool-calls", type=int, default=20)
         p.add_argument("--cap-usd", type=float, default=5)
         p.add_argument("--total-cap-usd", type=float, default=30)
@@ -1174,6 +1285,8 @@ def main(argv=None):
         cfg.store = cfg.store or str(wd / "store")
         if cfg.embedding_config is None and (wd / "embedding.json").exists():
             cfg.embedding_config = str(wd / "embedding.json")
+        if cfg.project_map is None and (wd / "project-map.json").exists():
+            cfg.project_map = str(wd / "project-map.json")
         cfg.minerva = cfg.minerva or (str(DEFAULT_MINERVA) if DEFAULT_MINERVA.exists() else "minerva")
     if cfg.cmd == "replay" and cfg.replay_log is None:
         cfg.replay_log = str(wd / "log.jsonl")
@@ -1193,7 +1306,7 @@ def main(argv=None):
             return cmd_nuggets_judge(client, cfg, money)
         if cfg.transport == "stdio":
             # Verify store/runtime readiness before the first paid model turn.
-            cfg.runtime = RuntimeClient(cfg.minerva, cfg.store, cfg.embedding_config)
+            cfg.runtime = RuntimeClient(cfg.minerva, cfg.store, cfg.embedding_config, project_map=getattr(cfg, "project_map", None))
         {"ask": cmd_ask, "replay": cmd_replay, "batch": cmd_batch, "nuggets-run": cmd_nuggets_run}[cfg.cmd](client, cfg, money)
     finally:
         if cfg.runtime is not None:

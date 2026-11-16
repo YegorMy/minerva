@@ -24,6 +24,12 @@ Run via the wrapper (not tracked, lives next to the private data):
 - `--arm raw|facts|all|top` (default raw): `raw` gives the model only `search`, `around`, `timeline`; `facts` gives `recall` with
   gists (`record_kind=note`) filtered out (asks for 16, keeps 8); `all` is everything; `top` is `search` only within handles.
   Default raw + 20 tool calls is the owner's variant A (16.11); facts/all/top are kept as experimental arms. The arm is written to every record.
+- `--arm tree`: the `raw` tools plus `list` / `open` over Minerva `node.list` / `node.open` (root = projects, then workspaces,
+  sources, days; metadata only). The model sees nodes as `[hN узел]`, never raw refs. A source node works as `within` for
+  search/timeline; `open` on a source/day node also returns quote handles (first/last record) for `around`. Unknown or
+  non-node handles are tool errors, never a fallback to the root. Other arms do not get these tools.
+- `--project-map FILE` (default `<workdir>/project-map.json` if present, else none): `owner-project-map/1` passed to
+  `serve --stdio` and to CLI node calls. Without it nothing changes (every source is unassigned).
 - Every line shows its date (`occurred_at`, else `valid_from`, else `дата неизвестна`; a gist shows the range of its
   quotes' dates, one extra `evidence` call) and `{record kind, author, source}` from fields Minerva returns.
   An undated record never breaks a call.

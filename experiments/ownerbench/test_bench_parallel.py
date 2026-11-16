@@ -105,7 +105,7 @@ class ParallelTests(Base):
         base = types.SimpleNamespace(minerva="m", store="s", embedding_config=None, runtime=old, log=str(self.d / "log.jsonl"), label="N")
         made, barrier = [], threading.Barrier(6)
 
-        def new_runtime(*a):
+        def new_runtime(*a, **kw):
             time.sleep(0.05)
             made.append(types.SimpleNamespace(closed=False))
             return made[-1]
