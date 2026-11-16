@@ -37,10 +37,18 @@ Known leading runtime wrappers and Claude `isMeta` text remain stored but stay o
 of P2 and text indexes; genuine text following a closed wrapper stays visible.
 Claude sidechain/agent records and Codex subagent sessions are marked `subagent`
 and remain excluded from P2. Codex analysis-channel messages are also excluded.
-Claude active paths retain native parent links and select the latest message;
-Codex paths follow rollout order when an explicit parent is absent.
-This is `visible-parts/2`: reimport older Claude/Codex data and create a new
-extraction config/job to use the new semantics. Existing captures are not rewritten.
+Claude retains native parent links and the latest selected message. Its P2 source
+manifest reads all eligible session events by stored ordinal (event ID breaks
+ties), across compact boundaries and missing runtime parents. Each current event
+and text part appears once; repeated text in distinct events is retained. Compact
+summaries, injected/meta/tool text and subagents keep the same exclusions. Dates
+and canonical parent links are unchanged. Existing `visible-parts/2` stores use
+this session projection without reimport; Claude source digests/probes change,
+while stored captures keep their original pins. Codex still follows its selected
+path, using rollout order when an explicit parent is absent.
+Imports made before `visible-parts/2` still need reimport for that text
+normalization; the session-coverage fix itself requires none. Existing captures
+are not rewritten.
 
 Nested symbolic links are skipped without following their targets. `inspect`
 reports each as a `skipped_symlink` warning, and import includes the warning count.

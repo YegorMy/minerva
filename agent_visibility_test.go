@@ -47,6 +47,7 @@ func TestAgentImportVisibleP2Path(t *testing.T) {
 			}
 			pathEvents := len(rows)
 			if provider == "claude" {
+				pathEvents = 2 // session projection retains only events with visible parts
 				rows = append(rows, map[string]any{"type": "user", "uuid": "side", "parentUuid": "t", "sessionId": "synthetic", "isSidechain": true, "timestamp": stamp, "message": map[string]any{"role": "user", "content": "synthetic sidechain"}})
 			}
 			var data []byte

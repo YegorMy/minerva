@@ -4,7 +4,8 @@ package sqlite
 //
 // Every call is one short transaction with authorization (policy.SourceRead per path event) inside.
 // A part the caller may not read is never cut out of a "smaller complete" manifest: the whole read
-// is a denied status. Off-path events are never read for a manifest. The probe is a conservative
+// is a denied status. Claude projects session dialogue in source order across compact boundaries;
+// other providers project only the selected parent path. The probe is a conservative
 // superset signal (leaf, every event's revision/deleted/denied flags, conversation state, binding
 // identity) computed from metadata only, so a scan reads no bodies.
 
@@ -193,7 +194,12 @@ func (s *Store) signalsTx(ctx context.Context, c querier, auth model.Auth, conv 
 		Binding    string  `json:"binding"`
 		Events     []evRow `json:"events"`
 	}{conv.Leaf, conv.Deleted, sg.ConvDenied, bind, evs})
-	sum := sha256.Sum256(append([]byte("probe/1\x00"), b...))
+	domain := "probe/1\x00"
+	if conv.Provider == "claude" {
+		// A saved selected-path probe must not hide history after this reader upgrade.
+		domain += "claude-session-ordinal/1\x00"
+	}
+	sum := sha256.Sum256(append([]byte(domain), b...))
 	sg.SHA = hex.EncodeToString(sum[:])
 	return sg, nil
 }
@@ -428,10 +434,13 @@ func (s *Store) readSourceTx(ctx context.Context, c querier, auth model.Auth, sp
 	return out, nil
 }
 
-// walkPath assembles the active path root -> leaf. A denied event denies the whole read; a deleted
-// one is tombstoned; a path that cannot be assembled (missing parent, other conversation, cycle) is
-// an incomplete read, never an empty manifest.
+// walkPath selects Claude session dialogue or the other providers' active root -> leaf path.
+// A denied event denies the whole read; a deleted one is tombstoned. A selected
+// parent path that cannot be assembled is incomplete, never an empty manifest.
 func (s *Store) walkPath(ctx context.Context, c querier, auth model.Auth, conv convRow) ([]pathEvent, model.ReadStatus, model.ReasonCode, error) {
+	if conv.Provider == "claude" {
+		return s.readClaudeSession(ctx, c, auth, conv)
+	}
 	var rev []pathEvent
 	seen := map[string]bool{}
 	if conv.Leaf == "" {
@@ -490,6 +499,72 @@ func (s *Store) walkPath(ctx context.Context, c querier, auth model.Auth, conv c
 	return path, model.ReadOK, "", nil
 }
 
+// Claude's compact boundary has parentUuid=null; preserved messages can point
+// back to it. Session history is therefore an ordered log, not one parent chain.
+// Read each current event once; canonical identity already deduplicates preserved
+// occurrences. Keep actual ParentID/times and the existing visible-parts filter.
+func (s *Store) readClaudeSession(ctx context.Context, c querier, auth model.Auth, conv convRow) ([]pathEvent, model.ReadStatus, model.ReasonCode, error) {
+	rows, err := c.QueryContext(ctx, `SELECT e.id,e.current_revision,e.deleted,r.body FROM events e
+ LEFT JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
+ WHERE e.conversation_id=?`, conv.ID)
+	if err != nil {
+		return nil, "", "", err
+	}
+	var path []pathEvent
+	status, reason := model.ReadOK, model.ReasonCode("")
+	for rows.Next() {
+		var pe pathEvent
+		var deleted int
+		var body []byte
+		if err = rows.Scan(&pe.ID, &pe.Revision, &deleted, &body); err != nil {
+			break
+		}
+		if deleted != 0 {
+			status, reason = model.ReadTombstoned, model.ReasonSourceTombstoned
+			break
+		}
+		if json.Unmarshal(body, &pe.Event) != nil || pe.Event.ID != pe.ID {
+			status, reason = model.ReadUnavailable, model.ReasonSourceIncomplete
+			break
+		}
+		visible := false
+		for i := range pe.Event.Parts {
+			if pe.visiblePart(i) {
+				visible = true
+				break
+			}
+		}
+		if visible {
+			pe.Event.Revision = pe.Revision
+			path = append(path, pe)
+		}
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	rows.Close()
+	if err != nil || status != model.ReadOK {
+		return nil, status, reason, err
+	}
+	sort.Slice(path, func(i, j int) bool {
+		if path[i].Event.Ordinal != path[j].Event.Ordinal {
+			return path[i].Event.Ordinal < path[j].Event.Ordinal
+		}
+		return path[i].ID < path[j].ID
+	})
+	for i := range path {
+		if denied, err := s.gateDenied(ctx, auth, conv.Space, path[i].ID); err != nil {
+			return nil, "", "", err
+		} else if denied {
+			return nil, model.ReadDenied, "", nil
+		}
+		if err := c.QueryRowContext(ctx, "SELECT raw FROM event_revisions WHERE event_id=? AND revision=?", path[i].ID, path[i].Revision).Scan(&path[i].Raw); err != nil {
+			return nil, "", "", err
+		}
+	}
+	return path, model.ReadOK, "", nil
+}
+
 // ---------------------------------------------------------------- SourceManifestReader
 
 func (s *Store) ReadManifest(ctx context.Context, auth model.Auth, space, conversationID string) (model.SourceManifest, model.ReadStatus, error) {
@@ -521,7 +596,7 @@ func (s *Store) ReadSlice(ctx context.Context, auth model.Auth, sl model.WindowS
 	return out, err
 }
 
-// WithSliceReader shares one read snapshot and one active-path walk per
+// WithSliceReader shares one read snapshot and one source-membership check per
 // conversation. Only path membership is reused; every slice checks its own
 // authorization, current revision, body hash and byte boundaries.
 func (s *Store) WithSliceReader(ctx context.Context, auth model.Auth, fn func(storage.SliceReader) error) error {
@@ -604,11 +679,11 @@ type pathEntry struct {
 	path  *slicePath
 }
 
-// scopedPath shares one lazily walked active path between the slice readers of a reuse
-// scope. It is reused only while the conversation's stamp is unchanged: any new revision,
-// tombstone, event, leaf or binding change starts a fresh walk.
+// scopedPath shares source membership between the slice readers of a reuse scope.
+// Parent paths are walked lazily; Claude admits eligible events anywhere in the session.
+// Any revision, tombstone, event, leaf or binding change resets the snapshot-local check.
 func (s *Store) scopedPath(ctx context.Context, c querier, conv convRow) *slicePath {
-	fresh := &slicePath{conversation: conv.ID, next: conv.Leaf, ids: map[string]bool{}}
+	fresh := &slicePath{conversation: conv.ID, next: conv.Leaf, ids: map[string]bool{}, session: conv.Provider == "claude"}
 	scope := storage.SourceReuseFrom(ctx)
 	if scope == nil {
 		return fresh
@@ -637,9 +712,15 @@ type slicePath struct {
 	conversation, next string
 	ids                map[string]bool
 	err                error
+	session            bool
 }
 
 func (p *slicePath) contains(ctx context.Context, c querier, id string) (bool, error) {
+	if p.session {
+		// sliceReader already resolved this event in this conversation; its role,
+		// visible part, current revision, hash and permissions are checked there.
+		return true, nil
+	}
 	if p.ids[id] {
 		return true, nil
 	}
