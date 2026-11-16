@@ -21,14 +21,15 @@ Run via the wrapper (not tracked, lives next to the private data):
   Client timeout is 330s, allowing the server's default 300s deadline to return its error.
   `--transport cli` retains the previous
   per-tool process path for A/B and is the default for compatibility with the old pinned binary.
-- `--arm raw|facts|all` (default all): `raw` gives the model only `search` + `open_span`; `facts` gives `recall` with
-  gists (`record_kind=note`) filtered out (asks for 16, keeps 8); `all` is everything. The arm is written to every record.
+- `--arm raw|facts|all|top` (default raw): `raw` gives the model only `search`, `around`, `timeline`; `facts` gives `recall` with
+  gists (`record_kind=note`) filtered out (asks for 16, keeps 8); `all` is everything; `top` is `search` only within handles.
+  Default raw + 20 tool calls is the owner's variant A (16.11); facts/all/top are kept as experimental arms. The arm is written to every record.
 - Every line shows its date (`occurred_at`, else `valid_from`, else `дата неизвестна`; a gist shows the range of its
   quotes' dates, one extra `evidence` call) and `{record kind, author, source}` from fields Minerva returns.
   An undated record never breaks a call.
 - Every tool call appends a `kind: tool_call` record to `log.jsonl` (qid, arm, tool, input, status ok|error|empty|unexpected,
   lines, record kinds, undated count, ms); the `qid` links it to the answer record. Private like the rest of the log.
-- Caps: `--cap-usd` (session, 5), `--total-cap-usd` (ledger-wide, 30), `--max-tool-calls` (10).
+- Caps: `--cap-usd` (session, 5), `--total-cap-usd` (ledger-wide, 30), `--max-tool-calls` (20).
 - `--workdir` (default `<aluna>/.hive-workspace/owner-bench`) holds `log.jsonl`, `ledger.jsonl`, `store/`, `embedding.json`.
   It is refused if it resolves inside `minerva/`. Defaults: `--store <workdir>/store`, `--embedding-config <workdir>/embedding.json`
   if present, `--minerva minerva/bin/minerva-aa27b53` if present else `minerva`, replay `--log <workdir>/log.jsonl`.

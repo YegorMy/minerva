@@ -1122,8 +1122,8 @@ def main(argv=None):
         p.add_argument("--model", default="claude-haiku-5-5" if name == "nuggets-run" else MODEL, choices=CLAUDE_MODELS)
         p.add_argument("--label", default=None if name == "nuggets-run" else "B" if name == "replay" else "A")
         if name != "nuggets-run":
-            p.add_argument("--arm", choices=ARMS, default="all", help="raw: search/around/timeline only; facts: recall without notes; all; top: search only within handles")
-        p.add_argument("--max-tool-calls", type=int, default=10)
+            p.add_argument("--arm", choices=ARMS, default="raw", help="raw (default): search/around/timeline only; facts: recall without notes; all; top: search only within handles")
+        p.add_argument("--max-tool-calls", type=int, default=20)
         p.add_argument("--cap-usd", type=float, default=5)
         p.add_argument("--total-cap-usd", type=float, default=30)
         p.add_argument("--ledger", default=None, help="default: <workdir>/ledger.jsonl")
