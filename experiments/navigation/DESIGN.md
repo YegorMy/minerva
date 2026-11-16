@@ -74,8 +74,10 @@ categories are a separate layer that the agent builds over L3 cards (C10).
   0.38–0.48, against 0.07–0.09 for random other nodes. A card describes the node, not the sample.
   Disagreement between two samples can flag a mixed node.
 - **The owner could not tell the A/B/C sample variants apart.** One sample is enough.
-- **The owner's "parent/child collapse" worry was not observed.** Parent–child similarity is low
-  with centroid sampling too (C8 M1 0.52 < 0.60).
+- **The owner's "parent/child collapse" worry depends on the data.** On documents it was not
+  observed (C8 M1 0.52 < 0.60). On repetitive agent sessions it is real: with centroid sampling,
+  parent and child cards are more alike, and random draws reduce that (C8b M1 0.669). So keep
+  temperature sampling.
 - **A design to avoid.** C6 built L2 cards from L1 card texts, which is LLM over LLM.
 - **The judges were weak.**
   - The intruder test reached 0.78 against another parent.
@@ -118,7 +120,9 @@ categories are a separate layer that the agent builds over L3 cards (C10).
 | C7 | Are cards faithful, and are links right? | faithfulness PASS (95%), links 0.763 | $0.42 |
 | C8 | Heap of 4 levels, 3 sample variants, top-down sleep | stability strong; A/B/C indistinguishable; quotes 93% verbatim, rest lightly stitched | $0.42 |
 | C9 | Audit sleep's "open" items against later raw messages | 13/68 flipped; 70% of evidence in other branches; found the evidence-open date defect | $0.06 |
-| C10 | Agent-built categories over all L3 cards (an "L5") | pending | ~$0.35 |
+| C8b | C8 on Hive session nodes (L3:4, 51, 69) | owner's collapse theory **supported** on sessions: parent–child similarity 0.669 share lower with random draws (A 0.259 vs B 0.188); not on documents (C8) | $0.28 |
+| C9b | C9 on C8b's 30 open items | closed 1, superseded 2, still open 23 (agent 11, owner 7, external 5), unknown 4; quotes 26/26 verbatim; evidence mostly in other L3 | $0.03 |
+| C10 | Agent-built categories over all 324 L3 cards (L5, agent layer) | 19 categories, 86 L3 nodes in 2+; project purity 0.628 < L4 0.696; FAIL as *project* categories — the agent grouped by kind of work; prompts said "work history", so personal topics had no chance (ChatGPT = 1.6% of points, squeezed into 3 L3 nodes) | $0.25 |
 
 Hive sessions were missing from C8/C9. Repo labels from touched paths cover only 1.3% of the
 29.8k Hive session messages. Area must come from the conversation cwd. A rerun on Hive session
