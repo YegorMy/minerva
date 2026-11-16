@@ -239,18 +239,18 @@ def node_line(n, handles):  # one line per server node; the ref stays behind the
             parts.append(f"записей {n['record_count']}")
     else:
         parts = [n.get("label") or r.get("cwd") or NODE_RU[k], n.get("source_kind") or NODE_RU[k]]
-        if k == "source":
-            ws = n.get("workspace")
-            parts += [meta(n.get("provider"), n.get("origin")), n.get("assignment") and f"назначение {n['assignment']}",
-                      ws.get("cwd") if isinstance(ws, dict) else ws,
-                      "смена CWD" if n.get("mixed") else "", "workspace неизвестен" if n.get("unknown_workspace") else ""]
+        mixed, unknown = n.get("mixed_sources", 0) > 0, n.get("unknown_workspace_sources", 0) > 0
+        if k == "source":  # the counts are 0/1 here
+            ws = n.get("workspace") or {}
+            parts += [meta(n.get("provider"), n.get("origin")), n.get("assignment") and f"назначение {n['assignment']}", ws.get("cwd"),
+                      "смена cwd" if ws.get("cwd_changed") or mixed else "", "workspace неизвестен" if unknown else ""]
             if n.get("record_count") is not None:
                 parts.append(f"записей {n['record_count']}")
         else:
             if n.get("source_count") is not None:
                 parts.append(f"источников {n['source_count']}")
-            parts += [pairs(n.get("providers")), f"смешанных {n['mixed_sources']}" if n.get("mixed_sources") else "",
-                      f"без workspace {n['unknown_workspace_sources']}" if n.get("unknown_workspace_sources") else ""]
+            parts += [pairs(n.get("providers")), f"смешанных {n['mixed_sources']}" if mixed else "",
+                      f"без workspace {n['unknown_workspace_sources']}" if unknown else ""]
     return f"[{h} узел] " + " · ".join(p for p in parts if p)
 
 

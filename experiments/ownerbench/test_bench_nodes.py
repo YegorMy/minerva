@@ -69,7 +69,8 @@ class NodeToolTests(unittest.TestCase):
 
     def test_open_source_and_day_give_quote_handles(self):
         src = {"ref": SOURCE, "label": "Chat", "provider": "claude", "origin": "mac", "assignment": "alias",
-               "workspace": {"cwd": "/w/aluna"}, "mixed": True, "record_count": 7, "source_kind": "session",
+               "workspace": {"cwd": "/w/aluna", "cwd_changed": True}, "mixed_sources": 1, "unknown_workspace_sources": 0,
+               "record_count": 7, "source_kind": "session",
                "anchors": [{"event_id": "e1", "revision": 1}, {"event_id": "e9", "revision": 2}]}
         day = {"ref": DAY, "record_count": 3}
         unknown = {"ref": UNKNOWN_DAY, "record_count": 1}
@@ -77,7 +78,7 @@ class NodeToolTests(unittest.TestCase):
         t.call("list", {})
         out, _ = t.call("open", {"handle": "h1"})
         self.assertEqual(out.splitlines(), [
-            "[h1 узел] Chat · session · claude, mac · назначение alias · /w/aluna · смена CWD · записей 7",
+            "[h1 узел] Chat · session · claude, mac · назначение alias · /w/aluna · смена cwd · записей 7",
             "  [h2 цитата] первая запись", "  [h3 цитата] последняя запись", "Дочерние узлы:",
             "[h4 узел] 2026-11-16 · день · записей 3", "[h5 узел] дата неизвестна · день · записей 1"])
         self.assertEqual(t.requests[-1], (["node", "open"], {"space_id": "owner", "zone": "Europe/Moscow", "offset": 0,
