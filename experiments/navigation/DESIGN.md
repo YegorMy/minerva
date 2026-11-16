@@ -174,6 +174,20 @@ The goal comes from the owner: retrieval is already good, so this tests sleep, n
   - The "budget is the bottleneck" hypothesis is not supported. The limit is the quality of the
     evidence chain (wrong message, or report_done taken for confirm).
   - B is stable on repeat; A is not (2 unsupported changes).
+  - **Semantic check of EXP1b** (independent).
+
+    | cell | arm | correct + supported at t2 | dangerous closures |
+    |---|---|---|---|
+    | S12 | A | 19 | 2 |
+    | S12 | B | **24** | 1 |
+    | S24 | A | 24 | 3 |
+    | S24 | B | 23 | 2 |
+
+    - All 15 dangerous closures are auditor errors, and no gold errors were found.
+    - Budget helps: no for both arms. A gains evidence but closes more items wrongly.
+    - The best balance is B at 12/60: reading raw forward from the anchor gives 24/31 semantic,
+      1 dangerous closure, no change on repeat, and 12 vs 3 on changed items. It is one item
+      short of PASS (a).
 
 ### EXP2 — do upper labels let daydream reach small worlds? (night 16→17.11, ~$0.62)
 
