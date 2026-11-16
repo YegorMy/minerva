@@ -30,7 +30,10 @@ type readResponse struct {
 // One read session holds the shared store lock until EOF or cancellation. It must
 // be closed before any import, apply, index build or deletion can open a writer.
 func runServe(ctx context.Context, in io.ReadCloser, out io.Writer, data string, o commandOptions, emb embed.Embedder) error {
-	var opts []minerva.Option
+	opts, err := projectMapOptions(o.projectMapPath)
+	if err != nil {
+		return errors.New("invalid project map")
+	}
 	if emb != nil {
 		opts = append(opts, minerva.WithEmbedder(emb))
 	}
@@ -95,6 +98,18 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest) 
 	auth := model.Auth{Principal: "local-owner", Owner: true}
 	decode := func(dst any) error { return decodeReadRequest(bytes.NewReader(req.Params), dst) }
 	switch req.Method {
+	case "node.list":
+		var p model.NodeListRequest
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return svc.ListNodes(ctx, auth, p)
+	case "node.open":
+		var p model.NodeOpenRequest
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return svc.OpenNode(ctx, auth, p)
 	case "source.search":
 		var p model.SearchQuery
 		if err := decode(&p); err != nil {

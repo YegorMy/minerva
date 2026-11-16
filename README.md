@@ -381,8 +381,9 @@ Belief-index construction still uses the public Go API above.
 read-only session open until EOF or SIGINT/SIGTERM. It first emits
 `{"ready":"minerva-read/1"}`, then accepts one JSON object per line (up to 1 MiB):
 `{"id":1,"method":"memory.recall","params":{"space_id":"personal","queries":["editor preference"]}}`.
-The four methods are `memory.recall`, `memory.evidence`, `evidence.open` and
-`evidence.search`. Params use the native request types; search also accepts
+Methods are `memory.recall`, `memory.evidence`, `evidence.open`, `evidence.search`,
+`source.search`, `source.around`, `source.timeline`, `node.list` and `node.open`.
+Params use the native request types; evidence search also accepts
 `quotes` and returns the existing evidence-search CLI shape. Replies carry the
 same positive `id`, `result` and `elapsed_ms`, or a fixed `error` code. Requests
 run sequentially with a default 5m timeout (`--timeout`). Close the session before
@@ -500,6 +501,58 @@ return `error.code=batch_fetch_retryable`. Hosts may retry that same fetch after
 backoff; partial downloads remain temporary and no results are applied until
 both files have downloaded successfully. An uncertain submit is resolved through
 its saved intent and `Find`, never a new automatic generation.
+
+### Project and day navigation
+
+`node list --request FILE` and `node open --request FILE` browse metadata through
+the same read-only opening. The stdio methods are `node.list` and `node.open`;
+the Go methods are `ListNodes` and `OpenNode`. No model or embedding is called.
+The tree is root → project/unassigned → workspace → source → day. A source is a
+canonical conversation ID, including a document or provider session.
+
+Projects come only from an explicit optional `--project-map FILE`, loaded once
+by `serve --stdio` (Go: `WithProjectMap`). Without it all sources are unassigned.
+Map files are strict UTF-8 JSON up to 1 MiB:
+
+```json
+{"version":"owner-project-map/1","projects":[{"id":"aluna","label":"Aluna","aliases":[{"origin":"mac","cwd_prefix":"/Users/example/work/aluna"}],"source_ids":["conv_EXPLICIT"]}]}
+```
+
+IDs are stable owner names, independent of labels. Explicit `source_ids` win;
+otherwise the longest literal origin/CWD prefix wins on a `/` boundary. There
+is no glob, filesystem lookup or inferred repository name. A session whose CWD
+changed stays unassigned/mixed unless explicitly mapped. Empty CWD stays unknown.
+
+For example, save this request as `nodes.json`:
+
+```json
+{"space_id":"personal","parent":{"kind":"root"},"limit":50,"zone":"Europe/Moscow"}
+```
+
+```sh
+go run ./cmd/minerva --data ./data node list --request nodes.json --project-map project-map.json
+```
+
+List returns `{items,total,offset,limit,truncated}` under the usual `result`
+wrapper. Pass an item's `ref` unchanged as `node` to open, or as `parent` to list
+its children. Open returns `{node,children}`. Only list defaults to root; invalid
+or missing refs never become global queries. Optional `provider` applies before
+counts. Paging uses nonnegative `offset` and default 50/max 200 `limit`.
+
+Nodes contain labels, source counts and provider counts, with explicit
+`mixed_sources` and `unknown_workspace_sources`. Source nodes add provider,
+origin, workspace metadata and assignment (`override`, `alias`, `unassigned`).
+Source/day opens add `record_count` and first/last current `anchors` for
+`source.around`; records include tools/runtime, not just dialogue messages.
+These results reveal titles and paths, but no transcript or state text.
+Uncomputed byte/time totals are omitted. Root/project/workspace reads inspect
+conversation metadata only. Source/day reads date fields only within that source.
+
+Day refs include `source_id`, `day` and `zone`. Instants use the requested IANA
+zone (default UTC); source-day precision retains its literal date. Unknown times
+and upper bounds (`not_after`) form the `unknown` day. Days are leaf views, not
+new source entities. Project/day scoped search is deferred; a source ID already
+works as `scope.conversation_id` in source/evidence search.
 
 ### Source navigation
 

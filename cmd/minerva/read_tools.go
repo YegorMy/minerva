@@ -33,6 +33,8 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 	var search model.SearchQuery
 	var around model.SourceAroundRequest
 	var timeline model.SourceTimelineRequest
+	var nodes model.NodeListRequest
+	var node model.NodeOpenRequest
 	var req any
 	switch name {
 	case "memory recall":
@@ -47,6 +49,10 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 		req = &around
 	case "source timeline":
 		req = &timeline
+	case "node list":
+		req = &nodes
+	case "node open":
+		req = &node
 	}
 	if err = readToolRequest(o.requestPath, req); err != nil {
 		return err
@@ -64,12 +70,19 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 		err = around.Validate()
 	case "source timeline":
 		err = timeline.Validate()
+	case "node list":
+		err = nodes.Validate()
+	case "node open":
+		err = node.Validate()
 	}
 	if err != nil {
 		return err
 	}
 	started := time.Now()
-	var opts []minerva.Option
+	opts, err := projectMapOptions(o.projectMapPath)
+	if err != nil {
+		return err
+	}
 	if emb != nil {
 		opts = append(opts, minerva.WithEmbedder(emb))
 	}
@@ -97,6 +110,10 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 		result, err = svc.SourceAround(ctx, auth, around)
 	case "source timeline":
 		result, err = svc.SourceTimeline(ctx, auth, timeline)
+	case "node list":
+		result, err = svc.ListNodes(ctx, auth, nodes)
+	case "node open":
+		result, err = svc.OpenNode(ctx, auth, node)
 	}
 	if err != nil {
 		return err
@@ -105,6 +122,30 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 		Result    any   `json:"result"`
 		ElapsedMS int64 `json:"elapsed_ms"`
 	}{result, time.Since(started).Milliseconds()})
+}
+
+func projectMapOptions(path string) ([]minerva.Option, error) {
+	if path == "" {
+		return nil, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, model.ErrInvalid
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxMemoryFile {
+		return nil, model.ErrInvalid
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxMemoryFile+1))
+	if err != nil {
+		return nil, model.ErrInvalid
+	}
+	m, err := model.ParseProjectMap(raw)
+	if err != nil {
+		return nil, err
+	}
+	return []minerva.Option{minerva.WithProjectMap(m)}, nil
 }
 
 func readToolRequest(path string, req any) error {

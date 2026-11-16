@@ -26,11 +26,12 @@ import (
 )
 
 type Service struct {
-	core    *app.Service
-	gate    policy.Gate
-	engine  *retrieval.Engine
-	beliefs storage.BeliefWriter
-	reader  storage.BeliefStore
+	core     *app.Service
+	gate     policy.Gate
+	engine   *retrieval.Engine
+	beliefs  storage.BeliefWriter
+	reader   storage.BeliefStore
+	projects model.ProjectMap
 }
 
 var _ retrieval.EvidenceReader = (*Service)(nil)
@@ -41,8 +42,27 @@ type config struct {
 	reranker          rerank.Reranker
 	searchProfile     model.SearchProfile
 	observeCandidates func([]model.SpanRef)
+	projects          model.ProjectMap
 }
 type Option func(*config) error
+
+// WithProjectMap attaches an owner-declared map to metadata node reads only.
+// It performs no filesystem lookup and does not change canonical source data.
+func WithProjectMap(m model.ProjectMap) Option {
+	return func(c *config) error {
+		if err := m.Validate(); err != nil {
+			return err
+		}
+		c.projects = m
+		c.projects.Projects = append([]model.Project(nil), m.Projects...)
+		for i := range c.projects.Projects {
+			p := &c.projects.Projects[i]
+			p.Aliases = append([]model.ProjectAlias(nil), p.Aliases...)
+			p.SourceIDs = append([]string(nil), p.SourceIDs...)
+		}
+		return nil
+	}
+}
 
 // WithPolicyGate adds a host safety gate after the local capability ceiling.
 // The gate must not call back into the same Service (authorization is synchronous).
@@ -141,6 +161,7 @@ func Open(ctx context.Context, dataDir string, options ...Option) (*Service, err
 		return nil, err
 	}
 	s.gate = c.gate
+	s.projects = c.projects
 	s.engine = retrieval.New(repo, s, c.embedder)
 	if c.reranker != nil {
 		s.engine, err = retrieval.NewWithReranker(repo, s, c.embedder, c.reranker, c.searchProfile, c.observeCandidates)

@@ -51,6 +51,7 @@ func openReadOnly(ctx context.Context, dataDir string, vectorRAM bool, options .
 		return nil, err
 	}
 	s.gate = c.gate
+	s.projects = c.projects
 	s.engine = retrieval.New(repo, s, c.embedder)
 	if c.reranker != nil {
 		s.engine, err = retrieval.NewWithReranker(repo, s, c.embedder, c.reranker, c.searchProfile, c.observeCandidates)

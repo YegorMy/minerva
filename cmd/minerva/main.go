@@ -46,7 +46,7 @@ type commandOptions struct {
 	maxItems                                                    int
 	allowHosted, quotes                                         bool
 	stdio                                                       bool
-	configPath, requestPath, captureDir                         string
+	configPath, requestPath, captureDir, projectMapPath         string
 	timeout, callTimeout                                        time.Duration
 	// extract run|status|resume
 	jobID, scopeFile, ledger, priceTable, maxCalls, maxUSD, reportPath string
@@ -62,6 +62,7 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 	f.SetOutput(io.Discard) // flag errors can contain user-provided secret values.
 	switch name {
 	case "serve":
+		f.StringVar(&o.projectMapPath, "project-map", "", "optional explicit owner project-map JSON, at most1MiB; loaded once")
 		f.BoolVar(&o.stdio, "stdio", false, "serve sequential read requests over JSON Lines on stdin/stdout (required)")
 		f.StringVar(&o.embeddingConfig, "embedding-config", "", "embedding profile JSON matching the vector indexes, at most 64 KiB")
 		f.BoolVar(&o.allowHosted, "allow-hosted", false, "permit a hosted embedding endpoint; sends query text to that service")
@@ -73,6 +74,9 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 		f.StringVar(&o.space, "space", "", "namespace of both import runs (required)")
 		f.StringVar(&o.importRun, "run", "", "interrupted running/failed import run ID (required)")
 		f.StringVar(&o.completedRun, "completed-run", "", "later completed replay with the exact same snapshot/adapter (required)")
+	case "node list", "node open":
+		f.StringVar(&o.requestPath, "request", "", "native request JSON file, at most1MiB (required)")
+		f.StringVar(&o.projectMapPath, "project-map", "", "optional explicit owner project-map JSON, at most1MiB")
 	case "memory recall", "memory evidence", "evidence open", "source search", "source around", "source timeline":
 		f.StringVar(&o.requestPath, "request", "", "native request JSON file, at most 1 MiB (required)")
 		if name == "memory recall" {
@@ -161,7 +165,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		return runExtract(args[1:], *data, out, errOut, d)
 	}
 	name, rest := args[0], args[1:]
-	if (name == "import" || name == "memory" || name == "index" || name == "evidence" || name == "runner" || name == "source") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+	if (name == "import" || name == "memory" || name == "index" || name == "evidence" || name == "runner" || name == "source" || name == "node") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 		name += " " + rest[0]
 		rest = rest[1:]
 		if name == "memory index" && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
@@ -179,7 +183,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	} else if parseErr != nil || fs.NArg() != 0 {
 		return errors.New("invalid command arguments; run command --help")
 	}
-	if name == "memory" || name == "memory index" || name == "index" || name == "evidence" || name == "runner" || name == "source" {
+	if name == "memory" || name == "memory index" || name == "index" || name == "evidence" || name == "runner" || name == "source" || name == "node" {
 		return writeHelp(out, name)
 	}
 	if err := validate(name, o); err != nil {
@@ -223,7 +227,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	if name == "serve" {
 		return runServe(ctx, os.Stdin, out, *data, o, emb)
 	}
-	if name == "memory recall" || name == "memory evidence" || name == "evidence open" || name == "source search" || name == "source around" || name == "source timeline" {
+	if name == "memory recall" || name == "memory evidence" || name == "evidence open" || name == "source search" || name == "source around" || name == "source timeline" || name == "node list" || name == "node open" {
 		return runReadTool(ctx, out, *data, name, o, emb)
 	}
 	if name == "inspect" || name == "import" {
@@ -422,7 +426,7 @@ func validate(name string, o commandOptions) error {
 		if o.timeout < 0 {
 			return errors.New("--timeout must not be negative")
 		}
-	case "memory recall", "memory evidence", "evidence open", "source search", "source around", "source timeline":
+	case "memory recall", "memory evidence", "evidence open", "source search", "source around", "source timeline", "node list", "node open":
 		pairs = append(pairs, [2]string{o.requestPath, "request"})
 	case "memory write":
 		pairs = append(pairs, [2]string{o.file, "file"})

@@ -35,6 +35,8 @@ type Repository interface {
 	OpenConversation(context.Context, model.Auth, string) (model.Conversation, error)
 	SourceAround(context.Context, model.Auth, model.SourceAroundRequest) (model.SourcePage, error)
 	SourceTimeline(context.Context, model.Auth, model.SourceTimelineRequest) (model.SourcePage, error)
+	ListNodes(context.Context, model.Auth, model.NodeListRequest, model.ProjectMap) (model.NodeListResult, error)
+	OpenNode(context.Context, model.Auth, model.NodeOpenRequest, model.ProjectMap) (model.NodeOpenResult, error)
 	DeleteArtifact(context.Context, model.Auth, string) (DeleteReceipt, error)
 	Close() error
 }
