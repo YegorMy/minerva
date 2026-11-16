@@ -1,0 +1,144 @@
+# Memory structure: heap, cards, sleep (navigation experiments C1–C10)
+
+Status: research notes, 2026-11-16. Nothing here is in Minerva's product code yet except the
+`evidence open` date fix (trunk afa0670). This file keeps the ideas and the measured results in
+one tracked place. The day-by-day log, with the owner's exact words, is
+`.hive-workspace/notes/PLAN-minerva-navigation-20261115.md`. That file is not tracked. The
+experiment scripts are in `.hive-workspace/navigation/c1/` (`c1_clusters.py` … `c10_categories.py`),
+and private outputs are in the same folder (`*.private.*`).
+
+Corpus: the owner's big-memory clone `store-big-v13.noindex` holds ChatGPT, Claude Code, Codex
+and `.hive-workspace` documents up to 12–13.11. Message points: 176,489 (hivedocs 85.8k,
+codex 58.3k, claude 29.6k, chatgpt 2.8k). Vectors are local bge-m3 (1024 dims).
+
+## 1. Principles (owner decisions)
+
+1. **Answers come from raw messages.** Facts and retellings hurt answers, both as text and as
+   search keys (verdict 16.11). The best system so far is search over raw messages plus an agent
+   with about 20 tool calls.
+2. **Structure emerges from Minerva by meaning, not from folders or our scripts.** Metadata such
+   as repo, cwd and document path is used only as an exam, never as structure.
+3. **Categorization is the agent's own model.** A Minerva user's agent gets no categories out of
+   the box. It builds them and rebuilds them when new input arrives.
+4. **Sleep and daydream read only raw data, never LLM-generated content.** Otherwise "after three
+   runs it is five-times-digested". Cards are descriptive labels for navigating sleep. They are
+   not for answering. They are rebuilt from raw each sleep, never from the previous card, and they
+   need no 100% verification.
+5. **Higher heap nodes get bigger, more diverse samples, but bounded.** Sleep descends top-down
+   and reads all raw messages only at the leaves. Context stays constant per step and depth is
+   logarithmic.
+6. **Dates are true.** When there is no instant, an honest bound is shown ("~day",
+   "not after <date>"). Raw data without dates is useless for sleep.
+7. **Experiment hygiene.**
+   - LLM input is the original visible text, never `index_documents.lexical_text`.
+   - Look at 5–10 cases before trusting a judge.
+   - Luna runs at reasoning effort xhigh.
+   - Small paid runs are synchronous and parallel, not Batch.
+
+## 2. The heap
+
+Message vectors are centred per provider, with the top-10 principal components removed ("V2"),
+then a kNN graph with k=15. Leiden finds L1 at about 10k clusters. The graph is then contracted
+(edge weight = kNN edges between clusters) and Leiden runs again at each level.
+
+| level | nodes | median size | project purity* |
+|---|---|---|---|
+| L1 | 9,727 | 17 | 0.881 |
+| L2 | 2,842 | 49 | 0.842 |
+| L3 | 324 | 463 | 0.776 |
+| L4 | 31 | 892 | 0.696 |
+
+\*Project means the top folder of the session cwd or of the document path. It is exam only.
+
+A full build takes 6 minutes, peaks at 5.1 GB and is local and free.
+
+**A project is not one node at any level.** Covering 80% of a project's messages takes:
+
+| project | L3 nodes | L4 nodes |
+|---|---|---|
+| project A | 80 | 7 |
+| hive-workspace | 84 | 6 |
+| aluna | 35 | 4 |
+| project B | 33 | 4 |
+
+The heap cuts by kind of work (CI, review, deploy, planning), not by project. So project
+categories are a separate layer that the agent builds over L3 cards (C10).
+
+## 3. Cards (node labels)
+
+- **What a card is.** Name and description from Luna xhigh, written over a raw sample of the node.
+  Sample sizes: L1 8, L2 25, L3 60. The sample is temperature-drawn over cosine to the node
+  centroid, takes at most 2 messages per conversation and at least 1 per child.
+- **Faithfulness.** 95% of claims are supported and 0.6% contradicted (C7).
+- **Stability (C8).** Two random samples of the same node give similar cards: TF-IDF cosine
+  0.38–0.48, against 0.07–0.09 for random other nodes. A card describes the node, not the sample.
+  Disagreement between two samples can flag a mixed node.
+- **The owner could not tell the A/B/C sample variants apart.** One sample is enough.
+- **The owner's "parent/child collapse" worry was not observed.** Parent–child similarity is low
+  with centroid sampling too (C8 M1 0.52 < 0.60).
+- **A design to avoid.** C6 built L2 cards from L1 card texts, which is LLM over LLM.
+- **The judges were weak.**
+  - The intruder test reached 0.78 against another parent.
+  - The link test reached 0.763.
+  - Some "false" cross-parent links are real.
+  - These tests are health metrics, not gates.
+
+## 4. Sleep and prospective memory
+
+- **An item is a pointer record, not a retelling.** It holds what to do; the actor (owner /
+  agent / external / none); the trigger; the status; and an evidence chain
+  (opened → progressed → closed), each link a verbatim quote with a date and an event ref.
+  Status follows the newest evidence.
+- **Progress lives outside the item's subtree.** In C9, 30 of 43 evidence messages (70%) were in
+  a different L3 branch, and only 2 were in the same leaf. So closure is searched over the whole
+  store after the item's date, with Minerva search. The heap only supplies the candidates.
+- **These links come from real work, not from text similarity.** Closes, continues and
+  supersedes make the heap multi-parent: the "куча" with typed relations.
+- **Sleep is the skeptical auditor of the fast, optimistic day.**
+  - When an item was closed during the day, sleep looks for closing evidence and checks that
+    nothing later contradicts it. If the evidence holds, the item is reinforced and nothing is
+    rewritten.
+  - When an item was claimed done without evidence, or the evidence was contradicted, sleep
+    reopens it with a quote.
+  - When an item has been open for weeks with no activity, sleep asks whether it was abandoned.
+- **C9 measurements on 68 leaf-level "open" items.**
+  - Verdicts: closed 10, superseded 3, still open 30 (actor: owner 14, agent 13, external 2),
+    unknown 25.
+  - Quotes: 42 of 43 were verbatim.
+  - A single-leaf sleep marks about one open item in five wrongly.
+
+## 5. Experiment log
+
+| exp | question | result | cost |
+|---|---|---|---|
+| C1–C3 | Do window/document clusters follow projects and features? | ~300 clusters: repo purity 0.71 → 0.79 with V2, feature 0.42 → 0.50 | free |
+| C4 / C4b | Does a per-chunk LLM facet beat vectors? | FAIL: loses specifics, clusters only at project level | $0.30 / $0.35 |
+| C5 | Do message-level clusters, and clusters of clusters, help? | H1 FAIL (300 clusters, feature 0.37), H2 FAIL (L2 ≈ L1); about 17 messages per leaf is fine (feature 0.69) | free |
+| C6 / C6b | Do LLM cards identify their group? | intruder 0.78 against another parent, 0.51 against a sibling; C6 fed lexical_text (defect), C6b reran on original text | $0.18 / $0.42 |
+| C7 | Are cards faithful, and are links right? | faithfulness PASS (95%), links 0.763 | $0.42 |
+| C8 | Heap of 4 levels, 3 sample variants, top-down sleep | stability strong; A/B/C indistinguishable; quotes 93% verbatim, rest lightly stitched | $0.42 |
+| C9 | Audit sleep's "open" items against later raw messages | 13/68 flipped; 70% of evidence in other branches; found the evidence-open date defect | $0.06 |
+| C10 | Agent-built categories over all L3 cards (an "L5") | pending | ~$0.35 |
+
+Hive sessions were missing from C8/C9. Repo labels from touched paths cover only 1.3% of the
+29.8k Hive session messages. Area must come from the conversation cwd. A rerun on Hive session
+nodes (L3:4, L3:69, L3:51) is C8b/C9b.
+
+## 6. Ideas backlog (not lost, not started)
+
+- **FTS5 exact search next to vectors,** for code identifiers and financial data. Exact search
+  has never been tested.
+- **Daydream:** random walks over raw clusters that ignore labels, to catch clusters hidden
+  behind bad labels and to find cross-branch links (example: a delivery-feature review and the
+  Hive verification manifest, both effects of one Hive verification layer).
+- **Prospective memory per project:** a working memory of open items, reminders and
+  commitments, built from the item ledger above.
+- **Link types.** Split "same topic" into "same area of work" and "same task". Add "common cause"
+  and "symptom of the same".
+- **Card prompt fix:** name the system being changed, not something mentioned in passing.
+- **The agent's own model of the owner,** of people and of its own stance, recomputed in sleep.
+- **Book corpus test** (one book at a time; who is the main villain after each). Needs a
+  contamination check first.
+- **`memory recall` items still carry no `source_time`** (RecallItem), so recall over documents
+  can be undated.
+- **SEC EDGAR filings** as a sellable corpus (research only).
