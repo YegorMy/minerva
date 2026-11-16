@@ -160,6 +160,43 @@ The goal comes from the owner: retrieval is already good, so this tests sleep, n
   - Updating works and is stable.
   - The evidence chain, and the budget behind it, is the weak spot.
 
+### EXP1 follow-ups (same night)
+
+- **Gold v3.** Sol's raw review added 4 fixes, plus neutral seeds (title, object, scope and
+  completion criterion as known at the origin). Before that, the items' scope text leaked
+  outcomes for 2 items.
+- **Harness bug.** The harness bug (progress after a terminal event reopened an item) is fixed.
+  Its effect on v2 was 0.
+- **Rescore on v3 with saved cuts.** Strict correct + supported: A 16, B 17, C 9 of 31.
+- **EXP1b (seed v3, A and B, $3.92).**
+  - Budget 12/60 → 24/150 gave **no** gain: A 17 → 17, B 18 → 17.
+  - Dangerous closures rose: A 2 → 3, B 1 → 2.
+  - The "budget is the bottleneck" hypothesis is not supported. The limit is the quality of the
+    evidence chain (wrong message, or report_done taken for confirm).
+  - B is stable on repeat; A is not (2 unsupported changes).
+
+### EXP2 — do upper labels let daydream reach small worlds? (night 16→17.11, ~$0.62)
+
+**Setup.**
+- **Gold.** 11 rare topics: 571 witness points (0.32%) in 70 leaves. Sol reviewed it.
+- **Night.** One leaf opened.
+- **Runs.** 3 runs × 30 nights per policy.
+- **Pre-registered threshold.** At least 4 topic touches over 3 runs; P < 0.5% under both the
+  uniform-leaf null and the label-blind-descent null.
+
+**Results.**
+- P1 (label-guided descent, neutral review task) touched **0** topics.
+- P2 (half queue, half P1) touched 2.
+- **Where it is lost.**
+  - The card sample holds a witness at L4 in 0 of 26 nodes.
+  - The card names the topic at L4 in 0/26, L3 2/42, L2 6/59 and L1 16/72 (judge false
+    positives 0/44).
+- **Conclusion.**
+  - Upper-level labels erase small worlds, and label-guided sleep never reaches them.
+  - Coverage needs a label-independent share (a queue of unread leaves, random restarts), or an
+    upper level built so that minorities survive.
+  - This must be a general mechanism, not a hint about any specific source.
+
 Hive sessions were missing from C8/C9. Repo labels from touched paths cover only 1.3% of the
 29.8k Hive session messages. Area must come from the conversation cwd. A rerun on Hive session
 nodes (L3:4, L3:69, L3:51) is C8b/C9b.
