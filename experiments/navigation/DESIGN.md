@@ -129,6 +129,48 @@ Hive sessions were missing from C8/C9. Repo labels from touched paths cover only
 29.8k Hive session messages. Area must come from the conversation cwd. A rerun on Hive session
 nodes (L3:4, L3:69, L3:51) is C8b/C9b.
 
+## 5a. Review by Sol (T0047.M021): corrections and narrower conclusions
+
+- **Top of the heap.** Keep the math hierarchy for slicing and traversal. Do not make L5
+  mandatory. The top is an access front: nodes at mixed depth, areas not read for a long time,
+  jumps along links. Agent categories are swappable, overlapping views, not a level. The evidence
+  graph (closes / continues / supersedes) is separate. Only "contains" must be a DAG.
+- **Item identity is the core.** An item fixes what exactly was promised or decided, for which
+  object and scope, by whom, and on which trigger. The model must tell a promise, a completion
+  report and a confirming result apart. The generated item text is a query, not evidence. With
+  no new evidence, the last confirmed state is kept with its date and marked "not re-verified".
+  At scale, each sleep processes new raw events and the items they touch, plus a bounded queue
+  of old items. Items are anchored on event and span refs, never on cluster ids. Inactivity is
+  not abandonment.
+- **C9 limits.**
+  - Global dense top-30 runs before the time filter, and 52 of 69 items hit the cap of 8, so
+    recall of closures is unmeasured.
+  - Non-instant precision was marked not_after in c8 (a defect), and 50 of 69 items carry it.
+    Time needs intervals and partial order.
+  - Only "open" items were audited, so false "done" is invisible. 13/68 counts revisions, not a
+    measured sleep error rate.
+- **Small worlds.**
+  - Coverage must not depend on labels: keep a queue of leaves not read for a long time and use
+    random restarts.
+  - In C10 samples the three ChatGPT-heavy L3 nodes held 25, 31 and 38 ChatGPT messages out
+    of 40, so the loss happens at card or routing. Measure sample → card → route separately.
+  - C10b reused the "work history" cards, so it is not a clean counterfactual.
+- **Measures.**
+  - C10 purity compares overlapping categories with disjoint L4.
+  - C7 measures agreement with the partition, not the accuracy of typed links.
+  - C8 M1 confounds several sampling changes. M2 shows stability, not completeness.
+  - C8 and C8b read only 16 of 219 and 10 of 196 leaves: a pilot of descent, not a full sleep.
+  - C5 dropped 22,480 short replies ("done", "cancel", "yes"). These must stay reachable
+    through raw context.
+- **Proposed next experiments.**
+  1. Take 20–30 items with verifiable raw chains: done, reopened, same-named tasks, a promise
+     without execution, uncertain dates. Compare raw search, leaf traversal without cards, and
+     card descent, all with one auditor and an equal budget. Repeat with no new data, and again
+     after adding the next time slice. Gold comes from checking the raw messages, not from the
+     owner's memory.
+  2. Take rare topics hidden from the agent and trace sample → card → route → raw actually
+     read. Compare label-guided descent with a dedicated coverage budget.
+
 ## 6. Ideas backlog (not lost, not started)
 
 - **FTS5 exact search next to vectors,** for code identifiers and financial data. Exact search
