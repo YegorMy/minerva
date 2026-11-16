@@ -169,10 +169,11 @@ The goal comes from the owner: retrieval is already good, so this tests sleep, n
   Its effect on v2 was 0.
 - **Rescore on v3 with saved cuts.** Strict correct + supported: A 16, B 17, C 9 of 31.
 - **EXP1b (seed v3, A and B, $3.92).**
-  - Budget 12/60 → 24/150 gave **no** gain: A 17 → 17, B 18 → 17.
+  - Strict count: budget 12/60 → 24/150 gave no gain (A 17 → 17, B 18 → 17).
   - Dangerous closures rose: A 2 → 3, B 1 → 2.
-  - The "budget is the bottleneck" hypothesis is not supported. The limit is the quality of the
-    evidence chain (wrong message, or report_done taken for confirm).
+  - The pre-registered composite criterion "budget helps safely" is not met. This shows that no
+    safe gain was found. It does not show that budget has no effect: A gains semantically (see
+    below).
   - B is stable on repeat; A is not (2 unsupported changes).
   - **Semantic check of EXP1b** (independent).
 
@@ -184,7 +185,8 @@ The goal comes from the owner: retrieval is already good, so this tests sleep, n
     | S24 | B | 23 | 2 |
 
     - All 15 dangerous closures are auditor errors, and no gold errors were found.
-    - Budget helps: no for both arms. A gains evidence but closes more items wrongly.
+    - Budget helps safely: no for both arms. A gains +5 correct + supported but closes more items
+      wrongly (2 → 3). B goes 24 → 23.
     - The best balance is B at 12/60: reading raw forward from the anchor gives 24/31 semantic,
       1 dangerous closure, no change on repeat, and 12 vs 3 on changed items. It is one item
       short of PASS (a).
@@ -200,13 +202,18 @@ The goal comes from the owner: retrieval is already good, so this tests sleep, n
 
 **Results.**
 - P1 (label-guided descent, neutral review task) touched **0** topics.
-- P2 (half queue, half P1) touched 2.
-- **Where it is lost.**
-  - The card sample holds a witness at L4 in 0 of 26 nodes.
-  - The card names the topic at L4 in 0/26, L3 2/42, L2 6/59 and L1 16/72 (judge false
-    positives 0/44).
+- P2 (half queue, half P1) touched 2 at first. Sol found one rare-09 witness to be generic text.
+  With it moved to support, P2 touched 0/1/0: the remaining hit (rare-01) came from a P1-half
+  night.
+- A total of zero over 3 runs is common under both nulls (P ≈ 52%). The result is "advantage not
+  shown", not "bias against the rare".
+- **Where it is lost** (topic–node pairs, Sol's recount).
+  - The card sample holds a witness at L4 2/26, L3 14/42, L2 42/59 and L1 48/72.
+  - The card names the topic at L4 0/26, L3 2/42, L2 6/59 and L1 16/72 (judge false positives
+    0/44).
+  - At the top the sample dominates the loss; lower down the card compresses further.
 - **Conclusion.**
-  - Upper-level labels erase small worlds, and label-guided sleep never reaches them.
+  - Upper-level labels did not make small worlds reachable in 90 label-guided nights.
   - Coverage needs a label-independent share (a queue of unread leaves, random restarts), or an
     upper level built so that minorities survive.
   - This must be a general mechanism, not a hint about any specific source.
