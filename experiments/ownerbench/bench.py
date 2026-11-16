@@ -166,9 +166,20 @@ def stamp(d, k):  # timestamp exactly as given, with its precision
     return d[k] + (f" ~{d[k + '_precision']}" if d.get(k + "_precision") else "")
 
 
-def when(d):  # occurred_at, else valid_from, else "" (rendered as NO_DATE); never raises
+def source_time_text(d):  # the source's own time when it is no instant: "<day> ~day" or "not after <date>"; else ""
+    st = d.get("source_time") or {}
+    if not st.get("at"):
+        return ""
+    if st.get("precision") == "day":
+        return st["at"] + " ~day"
+    if st.get("precision") == "not_after":
+        return "not after " + st["at"][:10]
+    return st["at"]
+
+
+def when(d):  # occurred_at, else valid_from, else source_time, else "" (rendered as NO_DATE); never raises
     k = next((k for k in ("occurred_at", "valid_from") if d.get(k)), None)
-    return stamp(d, k) if k else ""
+    return stamp(d, k) if k else source_time_text(d)
 
 
 def meta(*parts):  # short metadata shown in braces next to a line
@@ -188,11 +199,8 @@ def parse_evidence(r):  # ref = SpanRef of each evidence item; event-level/unava
              for i in r["items"] if i.get("span") and i.get("quote")], r["truncated"], None)
 
 
-def src_time(d):  # occurred_at, else source_time ("day" precision shown as ~day), else ""
-    if d.get("occurred_at"):
-        return d["occurred_at"]
-    st = d.get("source_time") or {}
-    return st["at"] + (" ~day" if st.get("precision") == "day" else "") if st.get("at") and st.get("precision") != "not_after" else ""
+def src_time(d):  # occurred_at, else source_time ("~day" or "not after <date>"), else ""
+    return d["occurred_at"] if d.get("occurred_at") else source_time_text(d)
 
 
 def parse_page(r, anchor=None):  # source.around / source.timeline -> SourcePage; one quote item per text part

@@ -75,7 +75,7 @@ func (s *Store) OpenSpan(ctx context.Context, auth model.Auth, ref model.SpanRef
 	if err != nil {
 		return model.SpanQuote{}, err
 	}
-	q := model.SpanQuote{Ref: ref, Text: text, Role: e.Role, OccurredAt: e.OccurredAt, ConversationID: e.ConversationID}
+	q := model.SpanQuote{Ref: ref, Text: text, Role: e.Role, OccurredAt: e.OccurredAt, SourceTime: e.SourceTime, ConversationID: e.ConversationID}
 	err = s.db.QueryRowContext(ctx, "SELECT id FROM contexts WHERE id=?", app.ConversationContextID(e.ConversationID)).Scan(&q.ContextID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return model.SpanQuote{}, err

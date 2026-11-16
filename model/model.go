@@ -259,13 +259,15 @@ type OccurrenceSelector struct {
 
 // SpanQuote is an opened span with enough context to cite it.
 type SpanQuote struct {
-	Ref            SpanRef    `json:"ref"`
-	Text           string     `json:"text"`
-	Role           string     `json:"role"`
-	OccurredAt     *time.Time `json:"occurred_at,omitempty"`
-	ConversationID string     `json:"conversation_id"`
-	ContextID      string     `json:"context_id,omitempty"`
-	Workspace      *Workspace `json:"workspace,omitempty"`
+	Ref        SpanRef    `json:"ref"`
+	Text       string     `json:"text"`
+	Role       string     `json:"role"`
+	OccurredAt *time.Time `json:"occurred_at,omitempty"`
+	// SourceTime is the time the source states when it is not an instant (day, not_after).
+	SourceTime     *SourceTime `json:"source_time,omitempty"`
+	ConversationID string      `json:"conversation_id"`
+	ContextID      string      `json:"context_id,omitempty"`
+	Workspace      *Workspace  `json:"workspace,omitempty"`
 }
 
 const (

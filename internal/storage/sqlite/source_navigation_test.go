@@ -33,7 +33,7 @@ func navFixture(t *testing.T) *fx {
 			{ID: "root", Role: "user", OccurredAt: navTime("2026-11-01T23:00:00Z"), Parts: []model.Part{{Kind: "text", Text: "needle root"}}},
 			{ID: "chosen", ParentID: "root", Role: "assistant", OccurredAt: navTime("2026-11-02T00:00:00.0000005Z"), Parts: []model.Part{{Kind: "text", Text: "needle ёж selected"}, {Kind: "tool_result", Text: "tail context"}}},
 			{ID: "sibling", ParentID: "root", Role: "assistant", OccurredAt: navTime("2026-11-02T01:00:00Z"), Parts: []model.Part{{Kind: "text", Text: "needle sibling"}}},
-			{ID: "leaf", ParentID: "chosen", Role: "user", OccurredAt: navTime("2026-11-03T00:00:00Z"), Parts: []model.Part{{Kind: "text", Text: "needle leaf"}}},
+			{ID: "leaf", ParentID: "chosen", Role: "user", OccurredAt: navTime("2026-11-03T00:00:00Z"), SourceTime: &model.SourceTime{At: "2026-11-03T00:00:00Z", Precision: model.SourceTimeInstant, Source: "source_record"}, Parts: []model.Part{{Kind: "text", Text: "needle leaf"}}},
 			{ID: "day", ParentID: "leaf", Role: "user", SourceTime: &model.SourceTime{At: "2026-11-04", Precision: model.SourceTimeDay, Source: "source_record"}, Parts: []model.Part{{Kind: "text", Text: "needle calendar"}}},
 			{ID: "unknown", ParentID: "day", Role: "assistant", SourceTime: &model.SourceTime{At: "2026-11-05T00:00:00Z", Precision: model.SourceTimeNotAfter, Source: "file_mtime"}, Parts: []model.Part{{Kind: "text", Text: "needle undated"}}},
 		}},
@@ -257,5 +257,28 @@ func TestSourceAroundQuoteOpensMessageAndCenteredWindow(t *testing.T) {
 	p, err = f.s.SourceAround(f.ctx, owner, model.SourceAroundRequest{Span: &span, MaxBytes: 64})
 	if err != nil || len(p.Items[0].Parts) != 2 || p.Items[0].Parts[1].Text != "second part" {
 		t.Fatalf("later cited part missing %+v %v", p, err)
+	}
+}
+
+func TestOpenSpanCarriesSourceTime(t *testing.T) {
+	f := navFixture(t)
+	open := func(event, text string) model.SpanQuote {
+		q, err := f.s.OpenSpan(f.ctx, owner, model.SpanRef{EventID: event, Revision: 1, PartIndex: 0, Start: 0, End: len(text)})
+		if err != nil {
+			t.Fatal(event, err)
+		}
+		return q
+	}
+	instant := open("leaf", "needle leaf")
+	if instant.OccurredAt == nil || !instant.OccurredAt.Equal(*navTime("2026-11-03T00:00:00Z")) || instant.SourceTime == nil || instant.SourceTime.Precision != model.SourceTimeInstant {
+		t.Fatalf("instant event lost its time: %+v", instant)
+	}
+	day := open("day", "needle calendar")
+	if day.OccurredAt != nil || day.SourceTime == nil || day.SourceTime.At != "2026-11-04" || day.SourceTime.Precision != model.SourceTimeDay {
+		t.Fatalf("day event: %+v", day)
+	}
+	bound := open("unknown", "needle undated")
+	if bound.OccurredAt != nil || bound.SourceTime == nil || bound.SourceTime.At != "2026-11-05T00:00:00Z" || bound.SourceTime.Precision != model.SourceTimeNotAfter {
+		t.Fatalf("not_after event: %+v", bound)
 	}
 }

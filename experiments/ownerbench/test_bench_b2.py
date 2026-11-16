@@ -125,5 +125,16 @@ class B2Tests(unittest.TestCase):
         self.assertEqual(calls[0][5], "--request")
 
 
+class SourceTimeText(unittest.TestCase):
+    def test_when_and_src_time_use_source_time(self):
+        day = {"source_time": {"at": "2026-05-01", "precision": "day", "source": "x"}}
+        bound = {"source_time": {"at": "2026-05-02T08:30:00Z", "precision": "not_after", "source": "file_mtime"}}
+        for f in (bench.when, bench.src_time):
+            self.assertEqual(f(day), "2026-05-01 ~day")
+            self.assertEqual(f(bound), "not after 2026-05-02")
+            self.assertEqual(f({}), "")
+        self.assertEqual(bench.when({"occurred_at": "2026-05-03T10:00:00Z", **bound}), "2026-05-03T10:00:00Z")
+
+
 if __name__ == "__main__":
     unittest.main()
