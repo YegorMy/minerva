@@ -214,6 +214,34 @@ The goal comes from the owner: retrieval is already good, so this tests sleep, n
   - At the top the sample dominates the loss; lower down the card compresses further.
 - **Conclusion.**
   - Upper-level labels did not make small worlds reachable in 90 label-guided nights.
+
+### EXP3 — can the card sample keep minorities? (night 16→17.11, free)
+
+**Setup.**
+- Schemes for the raw sample behind a card, all under the same constraints (≤2 per
+  conversation, ≥1 per child, same size):
+  - S0: the current scheme;
+  - S1: uniform;
+  - S2: round-robin over leaves;
+  - S3: k-center on V2;
+  - S4: a mix.
+- The 11 EXP2 topics were the dev set. 10 new hidden topics were the holdout, built
+  independently and frozen before any count.
+
+**Dev results.**
+- The pre-registered rule failed: no candidate.
+- S3 looked best on three aggregates: at L4, rare-topic coverage went 0.03 → 0.42.
+  Its points are geometrically isolated, but a blind check found them no worse as text.
+
+**Holdout results (S3 frozen).**
+- L4 coverage went 0.033 → 0.067 and L3 0.465 → 0.483. This is a FAIL: the dev gain was tuning.
+
+**Conclusion.**
+- A fixed-size raw sample cannot make a top card carry small worlds, whatever the sampling
+  scheme. An L4 node has ~5,700 points and ~300 leaves, against 60 sampled messages.
+- Top levels describe the large. Small worlds have to be reached by label-independent
+  traversal (a queue of unread leaves) or at L2/L1, where samples already hold them
+  (L2 coverage 0.74–0.82).
   - Coverage needs a label-independent share (a queue of unread leaves, random restarts), or an
     upper level built so that minorities survive.
   - This must be a general mechanism, not a hint about any specific source.
