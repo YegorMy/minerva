@@ -125,6 +125,41 @@ categories are a separate layer that the agent builds over L3 cards (C10).
 | C10 | Agent-built categories over all 324 L3 cards (L5, agent layer) | 19 categories, 86 L3 nodes in 2+; project purity 0.628 < L4 0.696; FAIL as *project* categories — the agent grouped by kind of work; prompts said "work history", so personal topics had no chance (ChatGPT = 1.6% of points, squeezed into 3 L3 nodes). Owner: "the categories look meaningful but make no sense as L5" | $0.25 |
 | C10b | Same, neutral prompt plus zoom on demand (the agent opens mixed L3 nodes into their L2 cards) | opened 4 nodes, all document-heavy or tiny; none of the 3 ChatGPT nodes; purity 0.604; 2 units left unassigned. Zoom by self-judgement does not find small worlds | $0.03 |
 
+### EXP1 — does sleep keep an item registry correct? (night 16→17.11, $4.01)
+
+The goal comes from the owner: retrieval is already good, so this tests sleep, not answers.
+
+**Setup.**
+- **Gold.** 31 items with raw evidence chains (project A 13, hive 18). Built by Sonnet, independently
+  reviewed by Sol (22 accept, 9 fix, 2 drop).
+- **Transitions.** promise and progress keep an item open; report_done gives reported_done;
+  confirm gives done; reopen gives open; cancel and supersede are terminal.
+- **Windows.** One window per item around one tested transition: 19 change items, 7 controls and
+  5 t2_only.
+- **Auditor.** Luna xhigh with 12 steps and 60 messages read per item.
+- **Access arms.**
+  - A: search.
+  - B: an anchor-first chronological stream with no heap.
+  - C: lazy, day-floored cards and descent.
+
+**Results.**
+
+| arm | T2 status correct | correct + supported (strict / semantic) | changed items vs keep-T1 | false updates on controls | repeat changes |
+|---|---|---|---|---|---|
+| A | 0.742 | 0.484 / 0.677 | 13 vs 5 | 0 | 0 |
+| B | 0.774 | 0.613 / 0.742 | 15 vs 7 | 0 | 0 |
+| C | 0.516 | 0.323 / 0.355 | 7 vs 2 | 0 | 1 |
+
+- **PASS v2 (all four conditions, best arm).** Combined FAIL on (a). Project A with arm B PASS
+  (semantic 12/13). Hive FAIL (best 11/18).
+- **Main error source.** Most wrong statuses are forced finals: the budget ran out (C 14/14,
+  B 5/6). There were 14 dangerous closures over all slices: 11 auditor errors and 3 gold errors.
+- **Readings for sleep.**
+  - Reading raw forward from the item's anchor is the cheapest and best way to evidence.
+  - Card descent is the worst. The auditor seldom reaches raw and answers "open".
+  - Updating works and is stable.
+  - The evidence chain, and the budget behind it, is the weak spot.
+
 Hive sessions were missing from C8/C9. Repo labels from touched paths cover only 1.3% of the
 29.8k Hive session messages. Area must come from the conversation cwd. A rerun on Hive session
 nodes (L3:4, L3:69, L3:51) is C8b/C9b.
