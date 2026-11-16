@@ -122,7 +122,8 @@ categories are a separate layer that the agent builds over L3 cards (C10).
 | C9 | Audit sleep's "open" items against later raw messages | 13/68 flipped; 70% of evidence in other branches; found the evidence-open date defect | $0.06 |
 | C8b | C8 on Hive session nodes (L3:4, 51, 69) | owner's collapse theory **supported** on sessions: parent–child similarity 0.669 share lower with random draws (A 0.259 vs B 0.188); not on documents (C8) | $0.28 |
 | C9b | C9 on C8b's 30 open items | closed 1, superseded 2, still open 23 (agent 11, owner 7, external 5), unknown 4; quotes 26/26 verbatim; evidence mostly in other L3 | $0.03 |
-| C10 | Agent-built categories over all 324 L3 cards (L5, agent layer) | 19 categories, 86 L3 nodes in 2+; project purity 0.628 < L4 0.696; FAIL as *project* categories — the agent grouped by kind of work; prompts said "work history", so personal topics had no chance (ChatGPT = 1.6% of points, squeezed into 3 L3 nodes) | $0.25 |
+| C10 | Agent-built categories over all 324 L3 cards (L5, agent layer) | 19 categories, 86 L3 nodes in 2+; project purity 0.628 < L4 0.696; FAIL as *project* categories — the agent grouped by kind of work; prompts said "work history", so personal topics had no chance (ChatGPT = 1.6% of points, squeezed into 3 L3 nodes). Owner: "the categories look meaningful but make no sense as L5" | $0.25 |
+| C10b | Same, neutral prompt plus zoom on demand (the agent opens mixed L3 nodes into their L2 cards) | opened 4 nodes, all document-heavy or tiny; none of the 3 ChatGPT nodes; purity 0.604; 2 units left unassigned. Zoom by self-judgement does not find small worlds | $0.03 |
 
 Hive sessions were missing from C8/C9. Repo labels from touched paths cover only 1.3% of the
 29.8k Hive session messages. Area must come from the conversation cwd. A rerun on Hive session
