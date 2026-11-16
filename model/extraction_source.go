@@ -239,7 +239,9 @@ func (w WindowRef) KeySlices() []WindowKeySlice {
 	return out
 }
 
-// SourceManifest describes what is visible for one conversation branch and how it is cut.
+// SourceManifest describes ordered source events and how their visible parts are cut.
+// Claude uses the chronological session log; other providers use the selected branch.
+// ParentEventID always retains canonical lineage, not an invented projection edge.
 type SourceManifest struct {
 	Version           string          `json:"version"`
 	SpaceID           string          `json:"space_id"`

@@ -324,6 +324,30 @@ func TestOwnerPlanReportsIncompleteSourcesWithoutDiscardingReadableOnes(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A missing runtime parent does not discard the recorded Claude dialogue.
+	historyArgs := append([]string{}, args...)
+	historyArgs[len(historyArgs)-1] = filepath.Join(t.TempDir(), "history-plan")
+	history := runPlan(t, append(historyArgs, "--provider", "claude", "--origin", "mac"))
+	if history.ConversationCount != 2 || history.Windows != 2 || len(history.SkippedSources) != 0 {
+		t.Fatalf("recorded history was skipped: %+v", history)
+	}
+	// A missing current body is genuinely incomplete: it must still be reported,
+	// while the other conversation remains usable. Only this synthetic DB changes.
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(args[1], "minerva.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Exec(`UPDATE events SET current_revision=current_revision+1 WHERE id IN (
+ SELECT event_id FROM event_revisions WHERE json_extract(body,'$.external_id')='claude:event:broken')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		t.Fatal("incomplete fixture did not change one event", n, err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
 	p := runPlan(t, append(args, "--provider", "claude", "--origin", "mac"))
 	if p.ConversationCount != 1 || p.Windows != 1 || len(p.SkippedSources) != 1 || p.SkippedSources[0].Reason != model.ReasonSourceIncomplete {
 		t.Fatalf("coverage conversations=%d windows=%d skipped=%+v", p.ConversationCount, p.Windows, p.SkippedSources)
