@@ -203,8 +203,8 @@ The goal comes from the owner: retrieval is already good, so this tests sleep, n
 **Results.**
 - P1 (label-guided descent, neutral review task) touched **0** topics.
 - P2 (half queue, half P1) touched 2 at first. Sol found one rare-09 witness to be generic text.
-  With it moved to support, P2 touched 0/1/0: the remaining hit (rare-01) came from a P1-half
-  night.
+  With it moved to support (gold v2.1), P2 touched 0/1/0: the remaining hit (rare-01, night 5)
+  came from a queue night. Against the nulls it is P ≈ 0.47, which is descriptive only.
 - A total of zero over 3 runs is common under both nulls (P ≈ 52%). The result is "advantage not
   shown", not "bias against the rare".
 - **Where it is lost** (topic–node pairs, Sol's recount).
