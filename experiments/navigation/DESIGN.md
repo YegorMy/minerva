@@ -238,7 +238,8 @@ The goal comes from the owner: retrieval is already good, so this tests sleep, n
 - This is a FAIL under the frozen rule: the dev gain was not confirmed. Topic differences or
   low power may also explain it; tuning is not proven.
 - Sol found 8 false witnesses and visibility issues in the holdout. A symmetric recount on
-  holdout v1.1 is pending.
+  holdout v1.1 (229 witnesses) gave the same FAIL: L4 0.033 → 0.067 (1 → 2 of 19 pairs) and
+  L3 0.500 → 0.512. Stage 2 was not run.
 
 **Conclusion (limited to what was tested).**
 - S0 and S3 were checked on the holdout; S0–S4 on dev.
