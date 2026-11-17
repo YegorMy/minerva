@@ -234,14 +234,19 @@ The goal comes from the owner: retrieval is already good, so this tests sleep, n
   Its points are geometrically isolated, but a blind check found them no worse as text.
 
 **Holdout results (S3 frozen).**
-- L4 coverage went 0.033 → 0.067 and L3 0.465 → 0.483. This is a FAIL: the dev gain was tuning.
+- L4 coverage went 0.033 → 0.067 and L3 0.465 → 0.483 (holdout v1).
+- This is a FAIL under the frozen rule: the dev gain was not confirmed. Topic differences or
+  low power may also explain it; tuning is not proven.
+- Sol found 8 false witnesses and visibility issues in the holdout. A symmetric recount on
+  holdout v1.1 is pending.
 
-**Conclusion.**
-- A fixed-size raw sample cannot make a top card carry small worlds, whatever the sampling
-  scheme. An L4 node has ~5,700 points and ~300 leaves, against 60 sampled messages.
-- Top levels describe the large. Small worlds have to be reached by label-independent
-  traversal (a queue of unread leaves) or at L2/L1, where samples already hold them
-  (L2 coverage 0.74–0.82).
+**Conclusion (limited to what was tested).**
+- S0 and S3 were checked on the holdout; S0–S4 on dev.
+- There is a capacity limit: 60 sampled messages cannot represent each of ~300 leaves under an
+  L4 node. This does not prove that no sampler, prompt or navigation could cover specific rare
+  topics.
+- For now, small worlds are reached more reliably by label-independent traversal (a queue of
+  unread leaves) or at L2/L1, where samples already hold them (L2 coverage 0.74–0.82).
 
 ### EXP4 — economics of sleep and daydream (free calculation)
 
@@ -263,7 +268,9 @@ The goal comes from the owner: retrieval is already good, so this tests sleep, n
 them once in one batch costs about $0.04 per night.
 
 **Conclusion.**
-- Money does not limit either the raw registry or full traversal.
+- This is the estimated cost of one pass over the trimmed heap pool. Storing and checking cards
+  and updating the registry are not measured here.
+- On these estimates, money does not limit either the raw registry or full traversal.
 - Labels are not the way to reach small worlds; reading everything in queue order is cheap.
 - Labels are for describing the large and steering.
 - Caveat: token counts are estimated, and xhigh reasoning adds output tokens. The measured card
