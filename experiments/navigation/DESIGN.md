@@ -242,6 +242,32 @@ The goal comes from the owner: retrieval is already good, so this tests sleep, n
 - Top levels describe the large. Small worlds have to be reached by label-independent
   traversal (a queue of unread leaves) or at L2/L1, where samples already hold them
   (L2 coverage 0.74–0.82).
+
+### EXP4 — economics of sleep and daydream (free calculation)
+
+**Corpus size.** The heap holds 9,727 leaves and 116M chars (each message capped at 1,500), about
+32M tokens (estimated as chars/3.6). An average leaf is 18 messages, about 3.3k tokens.
+
+**Price.** Luna in our ledger costs $0.10 per 1M input tokens and $0.50 per 1M output tokens.
+- One call over a leaf is about $0.0006.
+- A full pass over the whole memory is about $5.7.
+
+**Daydream with a queue of unread leaves:**
+
+| leaves per night | full pass | cost per night | 90% of 21 rare topics touched |
+|---|---|---|---|
+| 200 | ~7 weeks | $0.12 | ~33 nights |
+| 50 | ~195 nights | $0.03 | ~129 nights |
+
+**New data per day.** About 2.5k visible messages and 1.5M chars a day (30-day mean). Reading
+them once in one batch costs about $0.04 per night.
+
+**Conclusion.**
+- Money does not limit either the raw registry or full traversal.
+- Labels are not the way to reach small worlds; reading everything in queue order is cheap.
+- Labels are for describing the large and steering.
+- Caveat: token counts are estimated, and xhigh reasoning adds output tokens. The measured card
+  call cost ($0.00044) is of the same order.
   - Coverage needs a label-independent share (a queue of unread leaves, random restarts), or an
     upper level built so that minorities survive.
   - This must be a general mechanism, not a hint about any specific source.
