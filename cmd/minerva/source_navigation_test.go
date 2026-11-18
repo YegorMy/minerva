@@ -44,7 +44,19 @@ func TestSourceToolsCLIAndRPCParity(t *testing.T) {
 		{"memory", "status", "memory.status", model.MemoryStatusRequest{SpaceID: "personal", ConversationID: event.ConversationID}},
 		{"source", "search", "source.search", model.SearchQuery{SpaceID: "personal", Text: "зимородок", Scope: model.SourceScope{Memory: &b.Ref}}},
 		{"source", "timeline", "source.timeline", model.SourceTimelineRequest{SpaceID: "personal", Scope: model.SourceScope{Source: &p.Results[0].Ref}}},
+		{"source", "timeline", "source.timeline", model.SourceTimelineRequest{SpaceID: "personal", Scope: model.SourceScope{ConversationID: event.ConversationID}, Order: "session_back", Limit: 1}},
+		{"source", "search", "source.search", model.SearchQuery{SpaceID: "personal", Text: "зимородок", Tier: "short"}},
 		{"source", "around", "source.around", model.SourceAroundRequest{Span: &span, Before: 1, After: 1}},
+	}
+	for _, tc := range []struct {
+		tier string
+		want int
+	}{{"short", 1}, {"long", 0}} {
+		raw, _, err := e.run("search", "--space", "personal", "--query", "зимородок", "--limit", "1", "--tier", tc.tier)
+		var page model.SearchPage
+		if err != nil || json.Unmarshal([]byte(raw), &page) != nil || page.Tier != tc.tier || len(page.Results) != tc.want {
+			t.Fatalf("CLI tier=%s: %s %v", tc.tier, raw, err)
+		}
 	}
 	before := storeBytes(t, e.data)
 	var input, output bytes.Buffer

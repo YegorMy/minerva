@@ -36,7 +36,7 @@ func main() {
 
 type commandOptions struct {
 	importRun, completedRun                                     string
-	provider, path, origin, space, query, role                  string
+	provider, path, origin, space, query, role, tier            string
 	event, memory, file, destination, backup, journal, artifact string
 	limit                                                       int
 	revision                                                    int64
@@ -96,6 +96,7 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 			f.StringVar(&o.space, "space", "", "private destination namespace (required)")
 		}
 	case "search":
+		f.StringVar(&o.tier, "tier", "", "sleep receipt filter for the current revision: short, long, all (default all)")
 		f.StringVar(&o.space, "space", "", "namespace to search (required)")
 		f.StringVar(&o.query, "query", "", "literal AND-matched words, at most 4096 bytes/32 words (required)")
 		f.StringVar(&o.provider, "provider", "", "optional source adapter filter")
@@ -314,7 +315,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		}
 		return encode(out, r)
 	case "search":
-		p, err := svc.SearchSources(ctx, auth, model.SearchQuery{Text: o.query, SpaceID: o.space, Provider: o.provider, Role: o.role, Limit: o.limit})
+		p, err := svc.SearchSources(ctx, auth, model.SearchQuery{Text: o.query, Tier: o.tier, SpaceID: o.space, Provider: o.provider, Role: o.role, Limit: o.limit})
 		if err != nil {
 			return err
 		}
@@ -398,6 +399,9 @@ func validate(name string, o commandOptions) error {
 			pairs = append(pairs, [2]string{o.origin, "origin"}, [2]string{o.space, "space"})
 		}
 	case "search":
+		if !model.ValidSourceTier(o.tier) {
+			return errors.New("--tier must be short, long, or all")
+		}
 		pairs = append(pairs, [2]string{o.space, "space"}, [2]string{o.query, "query"})
 		if o.limit < 1 || o.limit > 100 {
 			return errors.New("--limit must be between 1 and 100")

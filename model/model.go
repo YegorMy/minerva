@@ -112,6 +112,7 @@ type Memory struct {
 }
 
 type SearchQuery struct {
+	Tier     string      `json:"tier,omitempty"`
 	Text     string      `json:"text"`
 	SpaceID  string      `json:"space_id"`
 	Provider string      `json:"provider,omitempty"`
@@ -123,6 +124,7 @@ type SearchQuery struct {
 }
 
 type Hit struct {
+	Tier           string      `json:"tier,omitempty"`
 	Ref            SourceRef   `json:"ref"`
 	ConversationID string      `json:"conversation_id"`
 	Title          string      `json:"title"`
@@ -136,6 +138,7 @@ type Hit struct {
 }
 
 type SearchPage struct {
+	Tier               string `json:"tier,omitempty"`
 	Status             string `json:"status"`
 	Results            []Hit  `json:"results"`
 	Truncated          bool   `json:"truncated"`

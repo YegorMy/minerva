@@ -582,6 +582,11 @@ They do not load vectors or call a model. Each supports `--help` and `-h`.
 {"space_id":"personal","text":"RFC-014","scope":{"memory":{"kind":"belief","id":"BELIEF","revision":1}},"limit":20}
 ```
 
+Both `search --tier` and the `source search` request field `tier` accept
+`all` (default), `short` and `long`. A current revision with a sleep receipt
+is long. A new or revised message without a receipt is short. Selecting a tier
+also reports the tier of each hit.
+
 Search uses the existing literal FTS5 AND tokens. `scope` selects one of
 `conversation_id`, `source:{event_id,revision}` or `memory:{kind,id,revision}`.
 Memory scope follows the exact revision and its premises to verified source
@@ -624,7 +629,19 @@ Both neighbor counts0 default to10 each, maximum50 neighbors plus the anchor.
 {"space_id":"personal","scope":{"conversation_id":"CONVERSATION"},"from":"2026-11-01T00:00:00+03:00","until":"2026-11-08T00:00:00+03:00","limit":20,"max_bytes":16384}
 ```
 
-Timeline lists current raw messages, sorted by source time then event ID.
+To continue a session after compaction, read pages in reverse source order:
+
+```json
+{"space_id":"personal","scope":{"conversation_id":"CONVERSATION"},"order":"session_back","limit":20}
+```
+
+Use the compact boundary reference from `memory status` as `before` to start
+immediately before the marker. Omitting it starts at the end of the session.
+Pass `next_before` as `before` to read an older page. This order includes
+undated messages and forks in the named session. A returned span opens the
+exact quote. A clipped message carries its full event reference.
+
+The default timeline lists current raw messages, sorted by source time then event ID.
 It requires one conversation/source/memory anchor: dates or a workspace prefix
 alone are rejected, avoiding a scan of every message in the store.
 Bounds are inclusive/exclusive; instants are exact and source days match as

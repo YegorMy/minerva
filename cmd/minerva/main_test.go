@@ -87,6 +87,12 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 						t.Errorf("%s help lacks %q", name, token)
 					}
 				}
+				if name == "source timeline" && (!strings.Contains(out.String(), "session_back") || !strings.Contains(out.String(), "next_before")) {
+					t.Fatal("missing session paging help")
+				}
+				if (name == "search" || name == "source search") && (!strings.Contains(out.String(), "long") || !strings.Contains(out.String(), "short")) {
+					t.Fatal("missing tier help")
+				}
 				if name == "evidence build" {
 					for _, token := range []string{"v2", "100,000", "replanned", "schema, sha256, chunks"} {
 						if !strings.Contains(out.String(), token) {

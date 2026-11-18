@@ -27,6 +27,9 @@ func (s *Store) SourceTimeline(ctx context.Context, auth model.Auth, r model.Sou
 	if err != nil {
 		return page, err
 	}
+	if r.Order == "session_back" {
+		return s.sessionPage(ctx, auth, r)
+	}
 	page.ScopeConversations = len(conversations)
 	where, args := sourceRestrictions(conversations, r.Scope, r.Provider, r.Role)
 	expr, timeWhere, timeArgs := sourceTimeSQL(r.From, r.Until)

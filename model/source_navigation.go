@@ -53,7 +53,14 @@ func validateSourceRange(from, until *time.Time) error {
 	return nil
 }
 
+func ValidSourceTier(tier string) bool {
+	return tier == "" || tier == "all" || tier == "short" || tier == "long"
+}
+
 func (q SearchQuery) Validate() error {
+	if !ValidSourceTier(q.Tier) {
+		return ErrInvalid
+	}
 	if q.SpaceID == "" || len(q.Text) > 4096 || !utf8.ValidString(q.Text) || len(strings.Fields(q.Text)) == 0 || len(strings.Fields(q.Text)) > 32 || q.Limit < 0 || q.Limit > 100 {
 		return ErrInvalid
 	}
@@ -64,6 +71,8 @@ func (q SearchQuery) Validate() error {
 }
 
 type SourceTimelineRequest struct {
+	Order    string      `json:"order,omitempty"`
+	Before   *SourceRef  `json:"before,omitempty"`
 	SpaceID  string      `json:"space_id"`
 	Scope    SourceScope `json:"scope,omitempty"`
 	Provider string      `json:"provider,omitempty"`
@@ -80,6 +89,21 @@ func (r SourceTimelineRequest) Validate() error {
 	}
 	if err := r.Scope.Validate(); err != nil {
 		return err
+	}
+	switch r.Order {
+	case "":
+		if r.Before != nil {
+			return ErrInvalid
+		}
+	case "session_back":
+		if r.Scope.ConversationID == "" || r.Scope.WorkspacePrefix != "" || r.From != nil || r.Until != nil || r.Provider != "" || r.Role != "" {
+			return ErrInvalid
+		}
+		if r.Before != nil && (r.Before.EventID == "" || r.Before.Revision < 1) {
+			return ErrInvalid
+		}
+	default:
+		return ErrInvalid
 	}
 	return validateSourceRange(r.From, r.Until)
 }
@@ -126,6 +150,7 @@ type SourceMessage struct {
 }
 
 type SourcePage struct {
+	NextBefore         *SourceRef      `json:"next_before,omitempty"`
 	Items              []SourceMessage `json:"items"`
 	Truncated          bool            `json:"truncated"`
 	TruncationReason   string          `json:"truncation_reason,omitempty"`

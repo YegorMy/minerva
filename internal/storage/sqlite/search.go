@@ -56,7 +56,7 @@ func literalQuery(s string) (string, error) {
 func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery) (model.SearchPage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	page := model.SearchPage{Route: "fts5_literal", Results: []model.Hit{}}
+	page := model.SearchPage{Tier: q.Tier, Route: "fts5_literal", Results: []model.Hit{}}
 	if err := q.Validate(); err != nil {
 		return page, err
 	}
@@ -89,12 +89,25 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 	_, timeWhere, timeArgs := sourceTimeSQL(q.From, q.Until)
 	args = append([]any{match, q.SpaceID, q.SpaceID}, args...)
 	args = append(args, timeArgs...)
+	// Tier belongs to the current event revision. Apply it before the FTS
+	// candidate limit; unfiltered legacy queries need no receipt lookup.
+	tierJoin, hasReceipt := "", "0"
+	if q.Tier != "" {
+		tierJoin = " LEFT JOIN sleep_receipts sr ON sr.event_id=e.id AND sr.revision=e.current_revision "
+		hasReceipt = "sr.event_id IS NOT NULL"
+		switch q.Tier {
+		case "short":
+			where += " AND sr.event_id IS NULL"
+		case "long":
+			where += " AND sr.event_id IS NOT NULL"
+		}
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.current_revision,e.conversation_id,c.title,
- json_extract(r.body,'$.role'),r.body,r.raw,r.part_raw,r.artifact_id,bm25(event_fts),`+highlight+`
+ json_extract(r.body,'$.role'),r.body,r.raw,r.part_raw,r.artifact_id,bm25(event_fts),`+highlight+","+hasReceipt+`
  FROM event_fts JOIN events e ON e.id=event_fts.event_id
  JOIN conversations c ON c.id=e.conversation_id
  JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
- LEFT JOIN conversation_workspace cw ON cw.conversation_id=c.id
+ LEFT JOIN conversation_workspace cw ON cw.conversation_id=c.id `+tierJoin+`
  WHERE event_fts MATCH ? AND c.space_id=? AND event_fts.space_id=? AND e.deleted=0 AND c.deleted=0
  `+where+timeWhere+` ORDER BY bm25(event_fts),e.id LIMIT 5001`, args...)
 	if err != nil {
@@ -112,7 +125,8 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 		var body, raw, partRaw []byte
 		var artifact string
 		var marked sql.NullString
-		if err := rows.Scan(&h.Ref.EventID, &h.Ref.Revision, &h.ConversationID, &h.Title, &h.Role, &body, &raw, &partRaw, &artifact, &h.Score, &marked); err != nil {
+		var processed bool
+		if err := rows.Scan(&h.Ref.EventID, &h.Ref.Revision, &h.ConversationID, &h.Title, &h.Role, &body, &raw, &partRaw, &artifact, &h.Score, &marked, &processed); err != nil {
 			return page, err
 		}
 		if err := s.authorize(ctx, auth, q.SpaceID, policy.SourceRead, h.Ref.EventID); err != nil {
@@ -146,6 +160,12 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 			}
 		}
 		h.Excerpt = text
+		if q.Tier != "" {
+			h.Tier = "short"
+			if processed {
+				h.Tier = "long"
+			}
+		}
 		h.Representation = "canonical_text"
 		if h.Span != nil {
 			h.Representation = "canonical_span"
