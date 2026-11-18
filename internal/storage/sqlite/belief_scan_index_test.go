@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"aluna/minerva/migrations"
 	"aluna/minerva/model"
 )
 
@@ -54,7 +55,7 @@ func TestBeliefScanIndexUpgradePreservesRows(t *testing.T) {
 		t.Fatalf("belief keyset scan must use the space/ID range without sorting:\n%s", plan)
 	}
 	var version int
-	if err = f.s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 13 {
+	if err = f.s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != migrations.Version {
 		t.Fatalf("version=%d %v", version, err)
 	}
 	after := strings.SplitN(dumpAll(t, f.root), "\n", 2)[1]

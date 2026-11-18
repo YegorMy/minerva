@@ -16,11 +16,22 @@ type Batch struct {
 	Events        []model.Event
 }
 
-type Repository interface {
+type ImportWriter interface {
 	CheckArtifacts(context.Context, model.Auth, string, []Artifact) error
 	BeginImport(context.Context, model.Auth, string, string, string, string, []Artifact) (string, error)
 	CommitBatch(context.Context, model.Auth, string, string, Batch) (model.ImportReceipt, error)
 	FinishImport(context.Context, model.Auth, string, string, string, int) error
+}
+
+// SyncStore applies a changed input and its checkpoint in one transaction. The
+// callback must use the supplied writer for every canonical import operation.
+type SyncStore interface {
+	SyncImport(ctx context.Context, auth model.Auth, space, provider, origin, input, fingerprint string,
+		ingest func(ImportWriter) (model.ImportReceipt, error)) (model.ImportReceipt, error)
+}
+
+type Repository interface {
+	ImportWriter
 	// RecoverImport is owner-only: a later completed replay must have the exact
 	// space/provider/origin/fingerprint (including adapter version) of the broken
 	// run. It marks running|failed as recovered and audits both IDs atomically;

@@ -11,6 +11,7 @@ import (
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
 	"aluna/minerva/source"
+	"aluna/minerva/storage"
 )
 
 type Service struct {
@@ -61,6 +62,31 @@ func (s *Service) RecoverImport(ctx context.Context, auth model.Auth, space, run
 func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin, space string, snapshot source.Snapshot) (receipt model.ImportReceipt, err error) {
 	s.writes.Lock()
 	defer s.writes.Unlock()
+	return s.importSnapshot(ctx, s.Repo, auth, provider, origin, space, snapshot, false)
+}
+
+func (s *Service) SyncSnapshot(ctx context.Context, auth model.Auth, provider, origin, space, input string, snapshot source.Snapshot) (model.ImportReceipt, error) {
+	s.writes.Lock()
+	defer s.writes.Unlock()
+	store, ok := s.Repo.(storage.SyncStore)
+	if !ok {
+		return model.ImportReceipt{}, fmt.Errorf("storage does not support atomic sync")
+	}
+	a, err := s.Adapter(provider)
+	if err != nil {
+		return model.ImportReceipt{}, err
+	}
+	versioned, ok := a.(interface{ Version() string })
+	if !ok {
+		return model.ImportReceipt{}, fmt.Errorf("sync requires a versioned adapter")
+	}
+	fingerprint := snapshot.Fingerprint + ";adapter=" + versioned.Version()
+	return store.SyncImport(ctx, auth, space, provider, origin, input, fingerprint, func(w storage.ImportWriter) (model.ImportReceipt, error) {
+		return s.importSnapshot(ctx, w, auth, provider, origin, space, snapshot, true)
+	})
+}
+
+func (s *Service) importSnapshot(ctx context.Context, w storage.ImportWriter, auth model.Auth, provider, origin, space string, snapshot source.Snapshot, syncing bool) (receipt model.ImportReceipt, err error) {
 	if err := policy.Check(auth, space, true); err != nil {
 		return receipt, err
 	}
@@ -75,6 +101,9 @@ func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin,
 	if err != nil {
 		return receipt, err
 	}
+	if syncing && provider == "opencode" && manifest.Files != len(snapshot.Files) {
+		return receipt, fmt.Errorf("sync selection contains an unsupported SQLite database; select an OpenCode database explicitly")
+	}
 	if len(snapshot.Files) == 0 || snapshot.Fingerprint == "" {
 		return receipt, model.ErrInvalid
 	}
@@ -85,31 +114,28 @@ func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin,
 		artifacts = append(artifacts, Artifact{ID: id, SpaceID: space, Digest: f.SHA256, Size: f.Size})
 		byFile[f.Path] = id
 	}
-	if err := s.Repo.CheckArtifacts(ctx, auth, space, artifacts); err != nil {
+	if err := w.CheckArtifacts(ctx, auth, space, artifacts); err != nil {
 		return receipt, err
 	}
-	storeProgress := source.Progress{Phase: source.Storing, FilesTotal: int64(len(snapshot.Files))}
-	for _, f := range snapshot.Files {
-		storeProgress.BytesTotal += f.Size
-	}
-	source.ReportProgress(ctx, storeProgress)
-	for i, f := range snapshot.Files {
-		storeProgress.File = f.Path
-		source.ReportProgress(ctx, storeProgress)
-		p, err := snapshot.Path(f)
-		if err != nil {
-			return receipt, err
+	if syncing {
+		// Keep new bytes in the private capture until all records pass canonical
+		// validation. References are invisible until the sync transaction commits.
+		blobs, ok := s.Blobs.(interface {
+			Reference(string, string) (string, error)
+		})
+		if !ok {
+			return receipt, fmt.Errorf("blob store does not support atomic sync")
 		}
-		ref, err := s.Blobs.Put(ctx, space, f.SHA256, p)
-		if err != nil {
-			return receipt, err
+		for i, f := range snapshot.Files {
+			artifacts[i].Blob, err = blobs.Reference(space, f.SHA256)
+			if err != nil {
+				return receipt, err
+			}
 		}
-		artifacts[i].Blob = ref
-		storeProgress.FilesDone = int64(i + 1)
-		storeProgress.BytesDone += f.Size
-		source.ReportProgress(ctx, storeProgress)
+	} else if err := s.storeFiles(ctx, space, snapshot, artifacts); err != nil {
+		return receipt, err
 	}
-	run, err := s.Repo.BeginImport(ctx, auth, space, provider, origin, snapshot.Fingerprint+";adapter="+manifest.Version, artifacts)
+	run, err := w.BeginImport(ctx, auth, space, provider, origin, snapshot.Fingerprint+";adapter="+manifest.Version, artifacts)
 	if err != nil {
 		return receipt, err
 	}
@@ -121,7 +147,7 @@ func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin,
 		}
 		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		finishErr := s.Repo.FinishImport(finishCtx, auth, run, space, status, receipt.Warnings)
+		finishErr := w.FinishImport(finishCtx, auth, run, space, status, receipt.Warnings)
 		receipt.Status = status
 		if finishErr != nil && err == nil {
 			err = finishErr
@@ -141,7 +167,7 @@ func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin,
 		if len(batch.Conversations) == 0 && len(batch.Events) == 0 {
 			return nil
 		}
-		r, e := s.Repo.CommitBatch(ctx, auth, run, space, batch)
+		r, e := w.CommitBatch(ctx, auth, run, space, batch)
 		if e != nil {
 			return e
 		}
@@ -231,7 +257,40 @@ func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin,
 	if err := flush(); err != nil {
 		return receipt, err
 	}
+	if syncing {
+		if err := s.storeFiles(ctx, space, snapshot, artifacts); err != nil {
+			return receipt, err
+		}
+	}
 	return receipt, nil
+}
+
+func (s *Service) storeFiles(ctx context.Context, space string, snapshot source.Snapshot, artifacts []Artifact) error {
+	storeProgress := source.Progress{Phase: source.Storing, FilesTotal: int64(len(snapshot.Files))}
+	for _, f := range snapshot.Files {
+		storeProgress.BytesTotal += f.Size
+	}
+	source.ReportProgress(ctx, storeProgress)
+	for i, f := range snapshot.Files {
+		storeProgress.File = f.Path
+		source.ReportProgress(ctx, storeProgress)
+		p, err := snapshot.Path(f)
+		if err != nil {
+			return err
+		}
+		ref, err := s.Blobs.Put(ctx, space, f.SHA256, p)
+		if err != nil {
+			return err
+		}
+		if artifacts[i].Blob != "" && artifacts[i].Blob != ref {
+			return fmt.Errorf("blob reference changed during sync")
+		}
+		artifacts[i].Blob = ref
+		storeProgress.FilesDone = int64(i + 1)
+		storeProgress.BytesDone += f.Size
+		source.ReportProgress(ctx, storeProgress)
+	}
+	return nil
 }
 
 // OpenSpan returns the exact quoted bytes of one event revision part.

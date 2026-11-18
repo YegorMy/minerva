@@ -25,8 +25,10 @@ func (*Adapter) ID() string { return "codex" }
 func relevant(p string) bool {
 	return strings.HasSuffix(strings.ToLower(p), ".jsonl")
 }
-func (*Adapter) Inspect(ctx context.Context, s source.Snapshot) (source.Manifest, error) {
-	m := source.Manifest{Adapter: "codex", Version: "2", TextCoverage: &model.TextCoverage{}, Warnings: []source.Diagnostic{}}
+func (*Adapter) Version() string { return "2" }
+
+func (a *Adapter) Inspect(ctx context.Context, s source.Snapshot) (source.Manifest, error) {
+	m := source.Manifest{Adapter: "codex", Version: a.Version(), TextCoverage: &model.TextCoverage{}, Warnings: []source.Diagnostic{}}
 	var selected []source.File
 	for _, f := range s.Files {
 		if relevant(f.Path) {

@@ -35,14 +35,22 @@ func validDigest(s string) bool {
 	return err == nil
 }
 
-// Put isolates deduplication by space. It verifies the snapshot digest again,
-// fsyncs the body, then promotes it before a database pointer can be committed.
-func (s *Store) Put(ctx context.Context, space, digest, input string) (string, error) {
+// Reference returns the immutable name Put will publish in this space.
+func (*Store) Reference(space, digest string) (string, error) {
 	if !validDigest(digest) {
 		return "", fmt.Errorf("invalid blob digest")
 	}
 	domain := sha256.Sum256([]byte(space))
-	rel := filepath.Join(hex.EncodeToString(domain[:]), digest)
+	return filepath.ToSlash(filepath.Join(hex.EncodeToString(domain[:]), digest)), nil
+}
+
+// Put isolates deduplication by space. It verifies the snapshot digest again,
+// fsyncs the body, then promotes it before a database pointer can be committed.
+func (s *Store) Put(ctx context.Context, space, digest, input string) (string, error) {
+	rel, err := s.Reference(space, digest)
+	if err != nil {
+		return "", err
+	}
 	dir := filepath.Join(s.root, filepath.Dir(rel))
 	if info, err := os.Lstat(dir); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		return "", fmt.Errorf("blob domain must not be a symlink")

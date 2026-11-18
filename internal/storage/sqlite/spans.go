@@ -174,7 +174,7 @@ func (s *Store) LookupOccurrence(ctx context.Context, auth model.Auth, sel model
 	return model.SourceRef{}, model.ErrNotFound
 }
 
-func ensureConversationContext(ctx context.Context, tx *sql.Tx, c model.Conversation) error {
+func ensureConversationContext(ctx context.Context, tx execer, c model.Conversation) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO contexts(id,kind,label,external_provider,external_key,created_at) VALUES(?,?,?,?,?,?)
  ON CONFLICT(id) DO UPDATE SET label=excluded.label`, app.ConversationContextID(c.ID), model.ContextConversation, c.Title, c.Provider, c.ID, time.Now().UTC().Format(time.RFC3339Nano))
 	return err

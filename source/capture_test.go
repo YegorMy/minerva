@@ -157,7 +157,7 @@ func TestCopyStableBoundsGrowthDuringCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := copyStable(context.Background(), src, dst, before, before.Size()); err == nil {
+	if _, err := copyStable(context.Background(), src, dst, before, before.Size(), false); err == nil {
 		t.Fatal("accepted growth beyond initial size")
 	}
 	st, err := os.Stat(dst)
@@ -285,5 +285,46 @@ func TestCaptureChatGPTSelectsOnlyConversationFiles(t *testing.T) {
 	}
 	if _, _, err := Capture(context.Background(), filepath.Join(dir, "user.json"), "chatgpt"); err == nil {
 		t.Fatal("captured unrelated explicit file")
+	}
+}
+
+func TestSyncCaptureFreezesGrowingPrefixAndKeepsRelativeNames(t *testing.T) {
+	dir := t.TempDir()
+	rel := filepath.Join("nested", "session.jsonl")
+	p := filepath.Join(dir, rel)
+	if err := os.Mkdir(filepath.Dir(p), 0700); err != nil {
+		t.Fatal(err)
+	}
+	line := strings.Repeat("a", 140<<10) + "\n"
+	if err := os.WriteFile(p, []byte(line+"old tail"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	appended := false
+	ctx := WithProgress(context.Background(), func(progress Progress) {
+		if !appended && progress.Phase == Capturing && progress.BytesDone > 0 {
+			appended = true
+			f, err := os.OpenFile(p, os.O_WRONLY|os.O_APPEND, 0600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.WriteString(" completes\n"); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	s, cleanup, err := CaptureSync(ctx, dir, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if !appended || len(s.Files) != 1 || s.Files[0].Path != rel {
+		t.Fatalf("manifest %+v", s)
+	}
+	b, err := os.ReadFile(filepath.Join(s.Root, rel))
+	if err != nil || string(b) != line {
+		t.Fatal("captured a partial or late line", err)
 	}
 }

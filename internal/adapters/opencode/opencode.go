@@ -79,8 +79,10 @@ func schema(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-func (*Adapter) Inspect(ctx context.Context, s source.Snapshot) (source.Manifest, error) {
-	m := source.Manifest{Adapter: "opencode", Version: "2", Warnings: []source.Diagnostic{}}
+func (*Adapter) Version() string { return "2" }
+
+func (a *Adapter) Inspect(ctx context.Context, s source.Snapshot) (source.Manifest, error) {
+	m := source.Manifest{Adapter: "opencode", Version: a.Version(), Warnings: []source.Diagnostic{}}
 	var selected []source.File
 	for _, f := range s.Files {
 		if isDB(f) {

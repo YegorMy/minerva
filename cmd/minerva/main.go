@@ -83,11 +83,15 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 			f.StringVar(&o.embeddingConfig, "embedding-config", "", "embedding profile JSON matching the belief vector index, at most 64 KiB")
 			f.BoolVar(&o.allowHosted, "allow-hosted", false, "permit a hosted embedding endpoint; sends query text to that service")
 		}
-	case "inspect", "import":
-		f.StringVar(&o.provider, "provider", "", "source adapter: opencode, codex, claude, chatgpt (required)")
+	case "inspect", "import", "sync once":
+		providers := "opencode, codex, claude, chatgpt"
+		if name == "sync once" {
+			providers = "opencode, codex, claude"
+		}
+		f.StringVar(&o.provider, "provider", "", "source adapter: "+providers+" (required)")
 		f.StringVar(&o.path, "path", "", "explicit source file or directory (required)")
 		f.StringVar(&o.progress, "progress", "auto", "stderr progress: auto (spinner on terminals, periodic lines otherwise), always (force animation), never")
-		if name == "import" {
+		if name != "inspect" {
 			f.StringVar(&o.origin, "origin", "", "stable installation/account label; reuse on reimport (required)")
 			f.StringVar(&o.space, "space", "", "private destination namespace (required)")
 		}
@@ -165,7 +169,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		return runExtract(args[1:], *data, out, errOut, d)
 	}
 	name, rest := args[0], args[1:]
-	if (name == "import" || name == "memory" || name == "index" || name == "evidence" || name == "runner" || name == "source" || name == "node") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+	if (name == "import" || name == "memory" || name == "index" || name == "evidence" || name == "runner" || name == "source" || name == "node" || name == "sync") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 		name += " " + rest[0]
 		rest = rest[1:]
 		if name == "memory index" && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
@@ -183,7 +187,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	} else if parseErr != nil || fs.NArg() != 0 {
 		return errors.New("invalid command arguments; run command --help")
 	}
-	if name == "memory" || name == "memory index" || name == "index" || name == "evidence" || name == "runner" || name == "source" || name == "node" {
+	if name == "memory" || name == "memory index" || name == "index" || name == "evidence" || name == "runner" || name == "source" || name == "node" || name == "sync" {
 		return writeHelp(out, name)
 	}
 	if err := validate(name, o); err != nil {
@@ -230,7 +234,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	if name == "memory status" || name == "memory recall" || name == "memory evidence" || name == "evidence open" || name == "source search" || name == "source around" || name == "source timeline" || name == "node list" || name == "node open" {
 		return runReadTool(ctx, out, *data, name, o, emb)
 	}
-	if name == "inspect" || name == "import" {
+	if name == "inspect" || name == "import" || name == "sync once" {
 		var finish func(error)
 		ctx, finish = startProgress(ctx, errOut, name, o.progress)
 		defer func() { finish(err) }()
@@ -293,6 +297,12 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		return encode(out, r)
 	case "evidence search":
 		r, err := runEvidenceSearch(ctx, svc, auth, o)
+		if err != nil {
+			return err
+		}
+		return encode(out, r)
+	case "sync once":
+		r, err := svc.SyncOnce(ctx, auth, o.provider, o.origin, o.space, o.path)
 		if err != nil {
 			return err
 		}
@@ -373,15 +383,18 @@ func validate(name string, o commandOptions) error {
 		if o.importRun != "" && o.importRun == o.completedRun {
 			return errors.New("--run and --completed-run must identify different imports")
 		}
-	case "inspect", "import":
+	case "inspect", "import", "sync once":
 		if o.progress != "auto" && o.progress != "always" && o.progress != "never" {
 			return errors.New("--progress must be auto, always, or never")
+		}
+		if name == "sync once" && o.provider != "claude" && o.provider != "codex" && o.provider != "opencode" {
+			return errors.New("sync requires --provider claude, codex, or opencode")
 		}
 		if adapter(o.provider) == nil {
 			return errors.New("--provider must be opencode, codex, claude, or chatgpt")
 		}
 		pairs = append(pairs, [2]string{o.path, "path"})
-		if name == "import" {
+		if name != "inspect" {
 			pairs = append(pairs, [2]string{o.origin, "origin"}, [2]string{o.space, "space"})
 		}
 	case "search":

@@ -15,13 +15,24 @@ import (
 	"aluna/minerva/policy"
 )
 
+// An import writer uses either the regular store connection or the transaction
+// that owns the complete sync pass.
+type importWriter struct {
+	store *Store
+	q     querier
+}
+
 func (s *Store) CheckArtifacts(ctx context.Context, auth model.Auth, space string, artifacts []app.Artifact) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.ready(); err != nil {
 		return err
 	}
-	if err := s.authorize(ctx, auth, space, policy.SourceIngest, ""); err != nil {
+	return (importWriter{s, s.db}).CheckArtifacts(ctx, auth, space, artifacts)
+}
+
+func (w importWriter) CheckArtifacts(ctx context.Context, auth model.Auth, space string, artifacts []app.Artifact) error {
+	if err := w.store.authorize(ctx, auth, space, policy.SourceIngest, ""); err != nil {
 		return err
 	}
 	for _, a := range artifacts {
@@ -29,7 +40,7 @@ func (s *Store) CheckArtifacts(ctx context.Context, auth model.Auth, space strin
 			return model.ErrDenied
 		}
 		var n int
-		if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM tombstones WHERE kind='artifact' AND id=?", a.ID).Scan(&n); err != nil {
+		if err := w.q.QueryRowContext(ctx, "SELECT count(*) FROM tombstones WHERE kind='artifact' AND id=?", a.ID).Scan(&n); err != nil {
 			return err
 		}
 		if n != 0 {
@@ -39,43 +50,43 @@ func (s *Store) CheckArtifacts(ctx context.Context, auth model.Auth, space strin
 	return nil
 }
 
-func (s *Store) BeginImport(ctx context.Context, auth model.Auth, space, provider, origin, fingerprint string, artifacts []app.Artifact) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.ready(); err != nil {
+func (s *Store) BeginImport(ctx context.Context, auth model.Auth, space, provider, origin, fingerprint string, artifacts []app.Artifact) (id string, err error) {
+	err = s.txn(ctx, "begin_import", func(q querier) error {
+		id, err = (importWriter{s, q}).BeginImport(ctx, auth, space, provider, origin, fingerprint, artifacts)
+		if err != nil {
+			return err
+		}
+		// A manual replay may change these heads independently of sync.
+		_, err = q.ExecContext(ctx, "DELETE FROM sync_inputs WHERE space_id=? AND provider=? AND origin=?", space, provider, origin)
+		return err
+	})
+	return id, err
+}
+
+func (w importWriter) BeginImport(ctx context.Context, auth model.Auth, space, provider, origin, fingerprint string, artifacts []app.Artifact) (string, error) {
+	if err := w.store.authorize(ctx, auth, space, policy.SourceIngest, ""); err != nil {
 		return "", err
 	}
-	if err := s.authorize(ctx, auth, space, policy.SourceIngest, ""); err != nil {
-		return "", err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback()
 	for _, a := range artifacts {
 		if a.SpaceID != space || a.ID == "" || a.Blob == "" {
 			return "", model.ErrInvalid
 		}
 		var blocked int
-		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM tombstones WHERE kind='artifact' AND id=?", a.ID).Scan(&blocked); err != nil {
+		if err := w.q.QueryRowContext(ctx, "SELECT count(*) FROM tombstones WHERE kind='artifact' AND id=?", a.ID).Scan(&blocked); err != nil {
 			return "", err
 		}
 		if blocked != 0 {
 			return "", model.ErrDeleted
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO artifacts(id,space_id,digest,size,blob) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING", a.ID, space, a.Digest, a.Size, a.Blob); err != nil {
+		if _, err := w.q.ExecContext(ctx, "INSERT INTO artifacts(id,space_id,digest,size,blob) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING", a.ID, space, a.Digest, a.Size, a.Blob); err != nil {
 			return "", err
 		}
 	}
 	id := app.NewID("run")
-	if _, err := tx.ExecContext(ctx, "INSERT INTO import_runs(id,space_id,provider,origin,fingerprint,status,recorded_at) VALUES(?,?,?,?,?,'running',?)", id, space, provider, origin, fingerprint, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+	if _, err := w.q.ExecContext(ctx, "INSERT INTO import_runs(id,space_id,provider,origin,fingerprint,status,recorded_at) VALUES(?,?,?,?,?,'running',?)", id, space, provider, origin, fingerprint, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		return "", err
 	}
-	if err := audit(ctx, tx, auth.Principal, "import.begin", id); err != nil {
-		return "", err
-	}
-	if err := tx.Commit(); err != nil {
+	if err := audit(ctx, w.q, auth.Principal, "import.begin", id); err != nil {
 		return "", err
 	}
 	return id, nil
@@ -138,21 +149,20 @@ func decodeEvent(body, raw, partRaw []byte, revision int64, artifact, locator st
 	return e, nil
 }
 
-func (s *Store) CommitBatch(ctx context.Context, auth model.Auth, run, space string, batch app.Batch) (model.ImportReceipt, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *Store) CommitBatch(ctx context.Context, auth model.Auth, run, space string, batch app.Batch) (r model.ImportReceipt, err error) {
+	err = s.txn(ctx, "commit_import_batch", func(q querier) error {
+		r, err = (importWriter{s, q}).CommitBatch(ctx, auth, run, space, batch)
+		return err
+	})
+	return r, err
+}
+
+func (w importWriter) CommitBatch(ctx context.Context, auth model.Auth, run, space string, batch app.Batch) (model.ImportReceipt, error) {
 	r := model.ImportReceipt{RunID: run, Status: "running"}
-	if err := s.ready(); err != nil {
+	if err := w.store.authorize(ctx, auth, space, policy.SourceIngest, run); err != nil {
 		return r, err
 	}
-	if err := s.authorize(ctx, auth, space, policy.SourceIngest, run); err != nil {
-		return r, err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return r, err
-	}
-	defer tx.Rollback()
+	tx := w.q
 	var runSpace, status string
 	if err := tx.QueryRowContext(ctx, "SELECT space_id,status,provider FROM import_runs WHERE id=?", run).Scan(&runSpace, &status, &r.Provider); err != nil {
 		return r, err
@@ -265,9 +275,6 @@ func (s *Store) CommitBatch(ctx context.Context, auth model.Auth, run, space str
 	if err := audit(ctx, tx, auth.Principal, "import.batch", run); err != nil {
 		return r, err
 	}
-	if err := tx.Commit(); err != nil {
-		return r, err
-	}
 	return r, nil
 }
 
@@ -277,13 +284,17 @@ func (s *Store) FinishImport(ctx context.Context, auth model.Auth, run, space, s
 	if err := s.ready(); err != nil {
 		return err
 	}
-	if err := s.authorize(ctx, auth, space, policy.SourceIngest, run); err != nil {
+	return (importWriter{s, s.db}).FinishImport(ctx, auth, run, space, status, warnings)
+}
+
+func (w importWriter) FinishImport(ctx context.Context, auth model.Auth, run, space, status string, warnings int) error {
+	if err := w.store.authorize(ctx, auth, space, policy.SourceIngest, run); err != nil {
 		return err
 	}
 	if status != "completed" && status != "failed" {
 		return model.ErrInvalid
 	}
-	_, err := s.db.ExecContext(ctx, "UPDATE import_runs SET status=?,warnings=? WHERE id=? AND space_id=? AND status='running'", status, warnings, run, space)
+	_, err := w.q.ExecContext(ctx, "UPDATE import_runs SET status=?,warnings=? WHERE id=? AND space_id=? AND status='running'", status, warnings, run, space)
 	return err
 }
 
