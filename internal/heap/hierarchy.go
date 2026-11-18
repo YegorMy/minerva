@@ -10,7 +10,14 @@ import (
 // Hierarchy returns a leaf label per input event and one parent label per
 // cluster at each higher level. targets are counts for L1 through L4.
 func Hierarchy(ctx context.Context, n int, edges []Edge, targets [4]int) ([4]Level, error) {
+	return hierarchyWithBudget(ctx, n, edges, targets, 8)
+}
+
+func hierarchyWithBudget(ctx context.Context, n int, edges []Edge, targets [4]int, budget int) ([4]Level, error) {
 	var levels [4]Level
+	if budget < 1 || budget > 8 {
+		return levels, errors.New("invalid resolution search budget")
+	}
 	if n < 1 || uint64(n) > math.MaxUint32 {
 		return levels, errors.New("invalid vertex count")
 	}
@@ -30,7 +37,7 @@ func Hierarchy(ctx context.Context, n int, edges []Edge, targets [4]int) ([4]Lev
 	}
 	g := newNetwork(edges, size)
 	for i, target := range targets {
-		level, err := nearestLevel(ctx, g, target)
+		level, err := nearestLevel(ctx, g, target, budget)
 		if err != nil {
 			return levels, err
 		}

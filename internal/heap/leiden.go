@@ -327,16 +327,17 @@ type Level struct {
 	Membership []int
 	Count      int
 	Resolution float64
+	Trials     int
 }
 
-func nearestLevel(ctx context.Context, g *network, target int) (Level, error) {
+func nearestLevel(ctx context.Context, g *network, target, budget int) (Level, error) {
 	type attempt struct{ logResolution, logCount float64 }
 	history := make([]attempt, 0, 8)
 	var out Level
 	best := math.Inf(1)
 	res := 1.
 	want := math.Log(float64(target))
-	for range 8 {
+	for attemptIndex := 1; attemptIndex <= budget; attemptIndex++ {
 		labels, k, err := leiden(ctx, g, res)
 		if err != nil {
 			return out, err
@@ -345,9 +346,10 @@ func nearestLevel(ctx context.Context, g *network, target int) (Level, error) {
 		lr := math.Log(res)
 		distance := math.Abs(lk - want)
 		if distance < best {
-			out = Level{labels, k, res}
+			out = Level{Membership: labels, Count: k, Resolution: res}
 			best = distance
 		}
+		out.Trials = attemptIndex
 		if distance < 0.08 {
 			break
 		}

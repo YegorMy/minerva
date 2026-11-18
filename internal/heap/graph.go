@@ -25,40 +25,63 @@ func Graph(ctx context.Context, data []float32, dim int) ([]Edge, error) {
 		return nil, errors.New("invalid kNN matrix")
 	}
 	n := len(data) / dim
-	rows := min(n, max(1, min(256, (32<<20)/(n*4))))
-	score := make([]float32, rows*n)
-	all := matrix(data, n, dim)
+	return graphWithTiles(ctx, data, dim, min(256, max(1, (32<<20)/(n*4))), n)
+}
+
+type topNeighbors struct {
+	ids    [neighbors]int
+	scores [neighbors]float32
+	count  int
+}
+
+func (top *topNeighbors) add(id int, score float32) {
+	pos := min(top.count, neighbors-1)
+	for pos > 0 && score > top.scores[pos-1] {
+		top.ids[pos] = top.ids[pos-1]
+		top.scores[pos] = top.scores[pos-1]
+		pos--
+	}
+	top.ids[pos] = id
+	top.scores[pos] = score
+	if top.count < neighbors {
+		top.count++
+	}
+}
+
+// Gonum distributes each tile over GOMAXPROCS workers. Scan candidate columns
+// in source order, so equal scores have the same stable tie-break at any tile size.
+func graphWithTiles(ctx context.Context, data []float32, dim, rows, cols int) ([]Edge, error) {
+	if rows < 1 || cols < 1 || dim < 1 || len(data)%dim != 0 || len(data)/dim <= neighbors {
+		return nil, errors.New("invalid kNN tiles or matrix")
+	}
+	n := len(data) / dim
+	rows = min(rows, n)
+	cols = min(cols, n)
+	score := make([]float32, rows*cols)
+	top := make([]topNeighbors, rows)
 	edges := make([]Edge, 0, neighbors*n)
 	for start := 0; start < n; start += rows {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
 		count := min(n-start, rows)
-		blas32.Gemm(blas.NoTrans, blas.Trans, 1, matrix(data[start*dim:], count, dim), all, 0, matrix(score, count, n))
-		for i := range count {
-			at := start + i
-			var best [neighbors]int
-			filled := 0
-			sim := score[i*n : (i+1)*n]
-			for candidate, value := range sim {
-				if candidate == at {
-					continue
-				}
-				if filled == neighbors && value <= sim[best[neighbors-1]] {
-					continue
-				}
-				pos := min(filled, neighbors-1)
-				for pos > 0 && value > sim[best[pos-1]] {
-					best[pos] = best[pos-1]
-					pos--
-				}
-				best[pos] = candidate
-				if filled < neighbors {
-					filled++
+		clear(top[:count])
+		left := matrix(data[start*dim:], count, dim)
+		for first := 0; first < n; first += cols {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			width := min(n-first, cols)
+			blas32.Gemm(blas.NoTrans, blas.Trans, 1, left, matrix(data[first*dim:], width, dim), 0, matrix(score, count, width))
+			for i := range count {
+				for j, value := range score[i*width : (i+1)*width] {
+					if first+j != start+i && (top[i].count < neighbors || value > top[i].scores[neighbors-1]) {
+						top[i].add(first+j, value)
+					}
 				}
 			}
-			for _, j := range best {
-				edges = append(edges, Edge{From: min(at, j), To: max(at, j), Weight: math.Max(1e-4, float64(sim[j]))})
+		}
+		for i, t := range top[:count] {
+			at := start + i
+			for rank, j := range t.ids {
+				edges = append(edges, Edge{From: min(at, j), To: max(at, j), Weight: math.Max(1e-4, float64(t.scores[rank]))})
 			}
 		}
 	}

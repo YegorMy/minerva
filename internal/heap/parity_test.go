@@ -1,9 +1,11 @@
 package heap
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -86,39 +88,64 @@ func TestReferenceParity(t *testing.T) {
 	if err = json.Unmarshal(meta, &f); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.Providers) != f.Rows || f.Rows <= neighbors || f.Dim <= 10 {
+	if len(f.Providers) != f.Rows || len(f.Project) != f.Rows || f.Rows <= neighbors || f.Dim <= 10 {
 		t.Fatal("invalid fixture shape")
 	}
-	file, err := os.Open(filepath.Join(dir, "raw.f32"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer file.Close()
-	v := make([]float32, f.Rows*f.Dim)
-	if err = binary.Read(file, binary.LittleEndian, v); err != nil {
-		t.Fatal(err)
+	labeled := 0
+	for _, project := range f.Project {
+		if project != 0 {
+			labeled++
+		}
 	}
 	ctx := context.Background()
+	var edges []Edge
+	if graphFile := os.Getenv("MINERVA_HEAP_FROZEN_GRAPH"); graphFile != "" {
+		fh, err := os.Open(graphFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer fh.Close()
+		var row [16]byte
+		reader := bufio.NewReader(fh)
+		for {
+			_, err := io.ReadFull(reader, row[:])
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			edges = append(edges, Edge{int(binary.LittleEndian.Uint32(row[:])), int(binary.LittleEndian.Uint32(row[4:])), math.Float64frombits(binary.LittleEndian.Uint64(row[8:]))})
+		}
+	} else {
+		v := readVectors(t, filepath.Join(dir, "raw.f32"), f.Dim)
+		if len(v) != f.Rows*f.Dim {
+			t.Fatal("wrong vector count")
+		}
+		start := time.Now()
+		if err = Transform(ctx, v, f.Dim, f.Providers); err != nil {
+			t.Fatal(err)
+		}
+		var delta float64
+		if len(f.V2Head) == 0 || len(f.V2Head) > len(v) {
+			t.Fatal("invalid V2 comparison sample")
+		}
+		for i, w := range f.V2Head {
+			delta = max(delta, math.Abs(float64(v[i]-w)))
+		}
+		t.Logf("N=%d dimensions=%d cores=%d transform_seconds=%.4f v2_head_max_abs=%g", f.Rows, f.Dim, runtime.GOMAXPROCS(0), time.Since(start).Seconds(), delta)
+		if delta > 0.0005 {
+			t.Errorf("V2 mismatch: %g", delta)
+		}
+		start = time.Now()
+		edges, err = Graph(ctx, v, f.Dim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("knn_seconds=%.4f edges=%d", time.Since(start).Seconds(), len(edges))
+	}
 	start := time.Now()
-	if err = Transform(ctx, v, f.Dim, f.Providers); err != nil {
-		t.Fatal(err)
-	}
-	var delta float64
-	for i, w := range f.V2Head {
-		delta = max(delta, math.Abs(float64(v[i]-w)))
-	}
-	t.Logf("N=%d dimensions=%d cores=%d transform_seconds=%.4f v2_head_max_abs=%g", f.Rows, f.Dim, runtime.GOMAXPROCS(0), time.Since(start).Seconds(), delta)
-	if delta > 0.0005 {
-		t.Errorf("V2 mismatch: %g", delta)
-	}
-	start = time.Now()
-	edges, err := Graph(ctx, v, f.Dim)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("knn_seconds=%.4f edges=%d", time.Since(start).Seconds(), len(edges))
-	start = time.Now()
-	levels, err := Hierarchy(ctx, f.Rows, edges, f.Targets)
+	levels, err := hierarchyWithBudget(ctx, f.Rows, edges, f.Targets, benchNumber(t, "MINERVA_HEAP_LEIDEN_BUDGET", 8))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,18 +159,9 @@ func TestReferenceParity(t *testing.T) {
 			byPoint[j] = l.Membership[id]
 		}
 		score := nmi(byPoint, f.Gold[i])
-		t.Logf("L%d nodes=%d reference=%d NMI=%.6f resolution=%.7g", i+1, l.Count, f.Counts[i], score, l.Resolution)
+		t.Logf("L%d nodes=%d reference=%d NMI=%.6f resolution=%.7g trials=%d", i+1, l.Count, f.Counts[i], score, l.Resolution, l.Trials)
 		if math.Abs(float64(l.Count-f.Counts[i])) > .05*float64(f.Counts[i]) || score < .8 {
 			t.Errorf("L%d misses size/NMI gate", i+1)
-		}
-		if len(f.Project) != f.Rows {
-			t.Fatal("expected a frozen project label (zero for unknown) for each fixture point")
-		}
-		labeled := 0
-		for _, project := range f.Project {
-			if project != 0 {
-				labeled++
-			}
 		}
 		got, want := purity(byPoint, f.Project), purity(f.Gold[i], f.Project)
 		t.Logf("L%d labeled=%d project_purity=%.6f reference=%.6f", i+1, labeled, got, want)
@@ -166,6 +184,10 @@ func TestKNNStableTiesAndCancellation(t *testing.T) {
 	if slices.ContainsFunc(edges, func(e Edge) bool { return e.From == e.To || e.From >= 15 }) {
 		t.Fatal("unstable ties or self edge")
 	}
+	tiled, err := graphWithTiles(context.Background(), v, 1, 7, 5)
+	if err != nil || !slices.Equal(tiled, edges) {
+		t.Fatalf("ties across partial tiles: %v", err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err = Graph(ctx, v, 1); err != context.Canceled {
@@ -173,5 +195,22 @@ func TestKNNStableTiesAndCancellation(t *testing.T) {
 	}
 	if math.Abs(nmi([]int{1, 1, 3, 3}, []int{4, 4, 0, 0})-1) > 1e-12 {
 		t.Fatal("NMI depends on cluster names")
+	}
+}
+
+func TestKNNKeepsBestAcrossPartialTiles(t *testing.T) {
+	const dim = 32
+	v := make([]float32, 79*dim)
+	// Integer coordinates keep the dot products exact across BLAS tile shapes.
+	for i := range v {
+		v[i] = float32((i*13+i/dim*7+i%11)%31 - 15)
+	}
+	want, err := Graph(context.Background(), v, dim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := graphWithTiles(context.Background(), v, dim, 13, 37)
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("top-15 changed across partial tiles: %v", err)
 	}
 }
