@@ -27,6 +27,14 @@ their original absolute paths. Moving the root changes their sync identities.
 If that also changes the relative label, Codex records without native IDs can
 appear twice.
 
+Use `--main-sessions` to import primary Claude and Codex sessions. With Claude,
+the filter skips files below `subagents/` and files named `agent-*.jsonl`. With
+Codex, it reads the first complete `session_meta` record and checks its subagent
+source and parent thread. The receipt counts excluded files under
+`files.excluded_subagents`. A missing or incomplete Codex header is reported
+under `files.unclassified` and checked again on a later pass. The filter applies
+to direct files and directories. Previously imported evidence stays accessible.
+
 For a minute-by-minute importer, use `sync once --mode poll` for short passes
 and schedule `sync once --mode verify` once nightly on the same selection.
 Polling skips known files with unchanged metadata and reports new or changed

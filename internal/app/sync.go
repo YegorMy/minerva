@@ -15,7 +15,7 @@ const maxPollJSONLBytes = 100 << 20
 
 // SyncOnce checks the explicitly selected files and commits each changed file
 // separately. A broken input cannot starve the remaining sessions.
-func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origin, space, path string, mode model.SyncMode) (model.ImportReceipt, error) {
+func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origin, space, path string, opts model.SyncOptions) (model.ImportReceipt, error) {
 	s.writes.Lock()
 	defer s.writes.Unlock()
 	store, ok := s.Repo.(storage.SyncStore)
@@ -31,6 +31,13 @@ func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origi
 		return model.ImportReceipt{}, fmt.Errorf("sync requires a versioned adapter")
 	}
 	version := ";adapter=" + versioned.Version()
+	var classifier source.SessionClassifier
+	if opts.MainSessionsOnly {
+		classifier, ok = a.(source.SessionClassifier)
+		if !ok {
+			return model.ImportReceipt{}, fmt.Errorf("main session selection unsupported for %s", provider)
+		}
+	}
 	files, warnings, err := source.SelectSync(ctx, path, provider)
 	if err != nil {
 		return model.ImportReceipt{}, err
@@ -42,6 +49,9 @@ func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origi
 	counts := &model.SyncFiles{Selected: len(files)}
 	result := model.ImportReceipt{Provider: provider, Status: "empty", Files: counts, Warnings: len(warnings)}
 	var firstErr error
+	if classifier != nil {
+		files, firstErr = s.mainSessionFiles(ctx, provider, classifier, files, counts, opts.Mode == model.SyncVerify)
+	}
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			result.Status = "partial"
@@ -51,7 +61,7 @@ func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origi
 		state := states[id]
 		now := time.Now()
 		age := now.Sub(time.Unix(state.VerifiedAt, 0))
-		canSkip := mode == model.SyncPoll || (mode == model.SyncManual && age >= 0 && age < 24*time.Hour)
+		canSkip := opts.Mode == model.SyncPoll || (opts.Mode == model.SyncManual && age >= 0 && age < 24*time.Hour)
 		if canSkip && state.Stamp == f.Stamp && strings.HasSuffix(state.Fingerprint, version) {
 			counts.Skipped++
 			if state.Fingerprint != "empty"+version && result.Status == "empty" {
@@ -59,7 +69,7 @@ func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origi
 			}
 			continue
 		}
-		if mode == model.SyncPoll && provider != "opencode" && f.Size > maxPollJSONLBytes {
+		if opts.Mode == model.SyncPoll && provider != "opencode" && f.Size > maxPollJSONLBytes {
 			counts.Deferred++
 			continue
 		}
@@ -68,7 +78,7 @@ func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origi
 		}
 		state.Stamp = f.Stamp
 		state.VerifiedAt = now.Unix()
-		r, err := s.syncFile(ctx, store, auth, provider, origin, space, id, version, f, state)
+		r, err := s.syncFile(ctx, store, auth, provider, origin, space, id, version, f, state, classifier)
 		if err != nil {
 			counts.Failed++
 			if firstErr == nil {
@@ -77,6 +87,10 @@ func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origi
 			continue
 		}
 		counts.Verified++
+		if r.Status == string(source.SubagentSession) || r.Status == string(source.UnclassifiedSession) {
+			countExcluded(counts, source.SessionClass(r.Status))
+			continue
+		}
 		if r.Status == "empty" {
 			continue
 		}
@@ -103,7 +117,7 @@ func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origi
 	if counts.Imported != 1 {
 		result.RunID = ""
 	}
-	if counts.Deferred > 0 && counts.Imported == 0 {
+	if (counts.Deferred > 0 || counts.Unclassified > 0) && counts.Imported == 0 {
 		result.Status = "deferred"
 	}
 	if firstErr != nil {
@@ -112,12 +126,25 @@ func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origi
 	return result, firstErr
 }
 
-func (s *Service) syncFile(ctx context.Context, store storage.SyncStore, auth model.Auth, provider, origin, space, id, version string, f source.SyncFile, state storage.SyncFileState) (model.ImportReceipt, error) {
+func (s *Service) syncFile(ctx context.Context, store storage.SyncStore, auth model.Auth, provider, origin, space, id, version string, f source.SyncFile, state storage.SyncFileState, classifier source.SessionClassifier) (model.ImportReceipt, error) {
 	snapshot, cleanup, err := f.Capture(ctx, state.Name)
 	if err != nil {
 		return model.ImportReceipt{}, err
 	}
 	defer cleanup()
+	if classifier != nil && len(snapshot.Files) > 0 {
+		path, err := snapshot.Path(snapshot.Files[0])
+		if err != nil {
+			return model.ImportReceipt{}, err
+		}
+		class, err := classifier.SessionClass(ctx, f.Path, path)
+		if err != nil {
+			return model.ImportReceipt{}, err
+		}
+		if class != source.MainSession {
+			return model.ImportReceipt{Status: string(class)}, nil
+		}
+	}
 	state.Fingerprint = snapshot.Fingerprint + version
 	empty := len(snapshot.Files) == 0
 	if empty {

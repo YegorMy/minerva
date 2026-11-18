@@ -291,13 +291,21 @@ func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origi
 
 // SyncOnceMode performs a single manual, polling or verification pass.
 func (s *Service) SyncOnceMode(ctx context.Context, auth model.Auth, provider, origin, space, path string, mode model.SyncMode) (model.ImportReceipt, error) {
+	return s.SyncOnceWithOptions(ctx, auth, provider, origin, space, path, model.SyncOptions{Mode: mode})
+}
+
+// SyncOnceWithOptions applies the requested file scope to one synchronization pass.
+func (s *Service) SyncOnceWithOptions(ctx context.Context, auth model.Auth, provider, origin, space, path string, opts model.SyncOptions) (model.ImportReceipt, error) {
+	if opts.Mode == "" {
+		opts.Mode = model.SyncManual
+	}
 	if err := policy.Authorize(ctx, s.gate, policy.Request{Auth: auth, SpaceID: space, Operation: policy.SourceIngest}); err != nil {
 		return model.ImportReceipt{}, err
 	}
-	if !mode.Valid() || strings.TrimSpace(origin) == "" || len(origin) > 256 || len(space) > 256 || strings.TrimSpace(path) == "" {
+	if !opts.Mode.Valid() || strings.TrimSpace(origin) == "" || len(origin) > 256 || len(space) > 256 || strings.TrimSpace(path) == "" {
 		return model.ImportReceipt{}, model.ErrInvalid
 	}
-	return s.core.SyncOnce(ctx, auth, provider, origin, space, path, mode)
+	return s.core.SyncOnce(ctx, auth, provider, origin, space, path, opts)
 }
 
 func (s *Service) ImportSnapshot(ctx context.Context, auth model.Auth, provider, origin, space string, snapshot source.Snapshot) (model.ImportReceipt, error) {

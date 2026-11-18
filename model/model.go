@@ -159,13 +159,20 @@ func (m SyncMode) Valid() bool {
 	return m == SyncManual || m == SyncPoll || m == SyncVerify
 }
 
+type SyncOptions struct {
+	Mode             SyncMode
+	MainSessionsOnly bool
+}
+
 type SyncFiles struct {
-	Deferred int `json:"deferred_large,omitempty"`
-	Selected int `json:"selected"`
-	Skipped  int `json:"skipped_by_stat"`
-	Verified int `json:"content_verified"`
-	Imported int `json:"imported"`
-	Failed   int `json:"failed"`
+	ExcludedSubagents int `json:"excluded_subagents,omitempty"`
+	Unclassified      int `json:"unclassified,omitempty"`
+	Deferred          int `json:"deferred_large,omitempty"`
+	Selected          int `json:"selected"`
+	Skipped           int `json:"skipped_by_stat"`
+	Verified          int `json:"content_verified"`
+	Imported          int `json:"imported"`
+	Failed            int `json:"failed"`
 }
 
 type ImportReceipt struct {

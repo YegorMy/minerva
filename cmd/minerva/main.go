@@ -40,7 +40,7 @@ type commandOptions struct {
 	event, memory, file, destination, backup, journal, artifact string
 	limit                                                       int
 	revision                                                    int64
-	raw, confirm                                                bool
+	raw, confirm, mainSessions                                  bool
 	progress, syncMode                                          string
 	embeddingConfig, strategy                                   string
 	maxItems                                                    int
@@ -87,6 +87,7 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 		providers := "opencode, codex, claude, chatgpt"
 		if name == "sync once" {
 			providers = "opencode, codex, claude"
+			f.BoolVar(&o.mainSessions, "main-sessions", false, "select only main Claude or Codex sessions")
 			f.StringVar(&o.syncMode, "mode", string(model.SyncManual), "manual, poll, or verify")
 		}
 		f.StringVar(&o.provider, "provider", "", "source adapter: "+providers+" (required)")
@@ -304,7 +305,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		}
 		return encode(out, r)
 	case "sync once":
-		r, err := svc.SyncOnceMode(ctx, auth, o.provider, o.origin, o.space, o.path, model.SyncMode(o.syncMode))
+		r, err := svc.SyncOnceWithOptions(ctx, auth, o.provider, o.origin, o.space, o.path, model.SyncOptions{Mode: model.SyncMode(o.syncMode), MainSessionsOnly: o.mainSessions})
 		if r.Files != nil {
 			if writeErr := encode(out, r); writeErr != nil {
 				return writeErr
@@ -390,6 +391,9 @@ func validate(name string, o commandOptions) error {
 	case "inspect", "import", "sync once":
 		if o.progress != "auto" && o.progress != "always" && o.progress != "never" {
 			return errors.New("--progress must be auto, always, or never")
+		}
+		if o.mainSessions && o.provider != "claude" && o.provider != "codex" {
+			return errors.New("--main-sessions requires Claude or Codex")
 		}
 		if name == "sync once" && !model.SyncMode(o.syncMode).Valid() {
 			return errors.New("--mode must be manual, poll, or verify")

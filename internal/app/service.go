@@ -15,11 +15,12 @@ import (
 )
 
 type Service struct {
-	Repo     Repository
-	Search   SearchBackend
-	Blobs    BlobStore
-	adapters map[string]source.Adapter
-	writes   sync.Mutex
+	Repo           Repository
+	Search         SearchBackend
+	Blobs          BlobStore
+	adapters       map[string]source.Adapter
+	writes         sync.Mutex
+	sessionClasses map[string]map[string]classifiedFile
 }
 
 func New(repo Repository, search SearchBackend, blobs BlobStore, adapters ...source.Adapter) (*Service, error) {
