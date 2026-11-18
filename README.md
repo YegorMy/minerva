@@ -638,7 +638,10 @@ To continue a session after compaction, read pages in reverse source order:
 Use the compact boundary reference from `memory status` as `before` to start
 immediately before the marker. Omitting it starts at the end of the session.
 Pass `next_before` as `before` to read an older page. This order includes
-undated messages and forks in the named session. A returned span opens the
+undated messages and forks in the named session. Independently imported fragments
+can restart their source ordinals. The first known positive position is retained
+for each event, with ties sorted by event ID. Start at the end to page through
+all fragments when their chronology is uncertain. A returned span opens the
 exact quote. A clipped message carries its full event reference.
 
 The default timeline lists current raw messages, sorted by source time then event ID.
