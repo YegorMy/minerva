@@ -10,6 +10,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.33.0
 	golang.org/x/sys v0.48.0
 	golang.org/x/text v0.39.0
+	gonum.org/v1/gonum v0.17.0
 	modernc.org/sqlite v1.60.1
 )
 
