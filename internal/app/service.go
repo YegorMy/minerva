@@ -63,10 +63,10 @@ func (s *Service) RecoverImport(ctx context.Context, auth model.Auth, space, run
 func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin, space string, snapshot source.Snapshot) (receipt model.ImportReceipt, err error) {
 	s.writes.Lock()
 	defer s.writes.Unlock()
-	return s.importSnapshot(ctx, s.Repo, auth, provider, origin, space, snapshot, false)
+	return s.importSnapshot(ctx, s.Repo, auth, provider, origin, space, snapshot, false, nil)
 }
 
-func (s *Service) importSnapshot(ctx context.Context, w storage.ImportWriter, auth model.Auth, provider, origin, space string, snapshot source.Snapshot, syncing bool) (receipt model.ImportReceipt, err error) {
+func (s *Service) importSnapshot(ctx context.Context, w storage.ImportWriter, auth model.Auth, provider, origin, space string, snapshot source.Snapshot, syncing bool, next *source.JSONLPosition) (receipt model.ImportReceipt, err error) {
 	if err := policy.Check(auth, space, true); err != nil {
 		return receipt, err
 	}
@@ -236,6 +236,16 @@ func (s *Service) importSnapshot(ctx context.Context, w storage.ImportWriter, au
 	}
 	if err := flush(); err != nil {
 		return receipt, err
+	}
+	if next != nil {
+		parser, ok := stream.(source.JSONLStream)
+		if !ok {
+			return receipt, fmt.Errorf("adapter has no JSONL continuation")
+		}
+		*next, err = parser.JSONLPosition()
+		if err != nil {
+			return receipt, err
+		}
 	}
 	if syncing {
 		if err := s.storeFiles(ctx, space, snapshot, artifacts); err != nil {

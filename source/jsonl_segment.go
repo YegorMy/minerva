@@ -17,6 +17,8 @@ import (
 
 const tailBytes int64 = 64 << 10
 
+var ErrSegmentBudget = errors.New("JSONL replay or append exceeds this pass budget")
+
 // JSONLPrefix identifies all committed bytes up to End (an LF boundary).
 // HashState lets subsequent appends extend the full SHA-256 without reading
 // old bytes. It may contain a partial hash block and must stay in private storage.
@@ -95,6 +97,11 @@ func resumeJSONL(ctx context.Context, in *os.File, f SyncFile, id string, prior 
 // CaptureJSONL freezes a base or append segment of one selected JSONL. A caller
 // must publish Prefix only after the segment and corresponding records commit.
 func (f SyncFile) CaptureJSONL(ctx context.Context, name string, prior *JSONLPrefix, verify bool) (JSONLSegment, func(), error) {
+	return f.CaptureJSONLBounded(ctx, name, prior, verify, maxCaptureBytes)
+}
+
+// CaptureJSONLBounded defers an oversized append or base before copying its bytes.
+func (f SyncFile) CaptureJSONLBounded(ctx context.Context, name string, prior *JSONLPrefix, verify bool, limit int64) (JSONLSegment, func(), error) {
 	root, cleanup, err := captureRoot(f.root)
 	if err != nil {
 		return JSONLSegment{}, nil, err
@@ -105,7 +112,7 @@ func (f SyncFile) CaptureJSONL(ctx context.Context, name string, prior *JSONLPre
 	}
 	ReportProgress(ctx, progress)
 	one := withByteProgress(ctx, func(bytes int64) { progress.BytesDone = bytes; ReportProgress(ctx, progress) })
-	segment, err := f.jsonlInto(one, root, name, prior, verify)
+	segment, err := f.jsonlInto(one, root, name, prior, verify, limit)
 	if err != nil {
 		cleanup()
 		return JSONLSegment{}, nil, err
@@ -116,7 +123,7 @@ func (f SyncFile) CaptureJSONL(ctx context.Context, name string, prior *JSONLPre
 	return segment, cleanup, nil
 }
 
-func (f SyncFile) jsonlInto(ctx context.Context, root, name string, prior *JSONLPrefix, verify bool) (JSONLSegment, error) {
+func (f SyncFile) jsonlInto(ctx context.Context, root, name string, prior *JSONLPrefix, verify bool, limit int64) (JSONLSegment, error) {
 	var result JSONLSegment
 	if f.root == "" || f.sqlite || !strings.EqualFold(filepath.Ext(f.Path), ".jsonl") || !filepath.IsLocal(name) {
 		return result, errors.New("expected one selected JSONL and a local label")
@@ -145,9 +152,16 @@ func (f SyncFile) jsonlInto(ctx context.Context, root, name string, prior *JSONL
 	if !strings.HasPrefix(f.Stamp, id+"/") {
 		return result, errors.New("JSONL was replaced after selection")
 	}
+	if !verify && prior != nil && f.Size == prior.SeenSize && f.Size > limit {
+		// A same-size rewrite needs a full check of the old bytes.
+		return result, ErrSegmentBudget
+	}
 	prefixHash, start, err := resumeJSONL(ctx, in, f, id, prior, verify)
 	if err != nil {
 		return result, err
+	}
+	if f.Size-start > limit {
+		return result, ErrSegmentBudget
 	}
 	end, err := completeRange(ctx, in, start, f.Size)
 	if err != nil {

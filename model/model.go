@@ -165,14 +165,17 @@ type SyncOptions struct {
 }
 
 type SyncFiles struct {
-	ExcludedSubagents int `json:"excluded_subagents,omitempty"`
-	Unclassified      int `json:"unclassified,omitempty"`
-	Deferred          int `json:"deferred_large,omitempty"`
-	Selected          int `json:"selected"`
-	Skipped           int `json:"skipped_by_stat"`
-	Verified          int `json:"content_verified"`
-	Imported          int `json:"imported"`
-	Failed            int `json:"failed"`
+	Appended          int   `json:"appended,omitempty"`
+	Replayed          int   `json:"replayed,omitempty"`
+	JSONLBytes        int64 `json:"jsonl_captured_bytes,omitempty"`
+	ExcludedSubagents int   `json:"excluded_subagents,omitempty"`
+	Unclassified      int   `json:"unclassified,omitempty"`
+	Deferred          int   `json:"deferred_large,omitempty"`
+	Selected          int   `json:"selected"`
+	Skipped           int   `json:"skipped_by_stat"`
+	Verified          int   `json:"content_verified"`
+	Imported          int   `json:"imported"`
+	Failed            int   `json:"failed"`
 }
 
 type ImportReceipt struct {

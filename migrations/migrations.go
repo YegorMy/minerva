@@ -3,7 +3,7 @@ package migrations
 
 import _ "embed"
 
-const Version = 17
+const Version = 18
 
 //go:embed 001_initial.sql
 var Initial string
@@ -63,4 +63,7 @@ var sessionArrival string
 //go:embed 017_sync_file_checks.sql
 var syncFileChecks string
 
-var Ordered = []string{Initial, occurrenceOrder, contexts, index, beliefs, extractionJobs, extractionStage, extractionOutcomes, extractionApply, jobPlan, workspace, captureSets, beliefScanIndex, syncInputs, sourceHistory, sessionArrival, syncFileChecks}
+//go:embed 018_sync_cursor.sql
+var syncCursor string
+
+var Ordered = []string{Initial, occurrenceOrder, contexts, index, beliefs, extractionJobs, extractionStage, extractionOutcomes, extractionApply, jobPlan, workspace, captureSets, beliefScanIndex, syncInputs, sourceHistory, sessionArrival, syncFileChecks, syncCursor}

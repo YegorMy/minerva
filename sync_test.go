@@ -74,7 +74,7 @@ func TestSyncCompleteLinesAcrossRestartAndReplacement(t *testing.T) {
 		t.Fatal("unfinished line exposed")
 	}
 	write(first + "\r\n" + second + "\n")
-	if r := once("completed"); r.Created != 1 || r.Unchanged != 1 {
+	if r := once("completed"); r.Created != 1 || r.Unchanged != 0 || r.Files.Appended != 1 {
 		t.Fatalf("appended prefix %+v", r)
 	}
 	if got := search(t, s, "personal", "secondsignal"); len(got.Results) != 1 {
@@ -113,6 +113,20 @@ func TestSyncInterruptedBatchLeavesPreviousFingerprintAndFTS(t *testing.T) {
 	if _, err := syncFile(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	readCursor := func() string {
+		t.Helper()
+		db, err := sql.Open("sqlite", filepath.Join(root, "minerva.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var value string
+		if err = db.QueryRow("SELECT hex(cursor) FROM sync_jsonl_cursors").Scan(&value); err != nil || value == "" {
+			t.Fatalf("missing cursor: %v", err)
+		}
+		return value
+	}
+	beforeCursor := readCursor()
 	var lines strings.Builder
 	fmt.Fprintln(&lines, first)
 	for i := range 130 {
@@ -138,6 +152,9 @@ func TestSyncInterruptedBatchLeavesPreviousFingerprintAndFTS(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
+	if after := readCursor(); after != beforeCursor {
+		t.Fatal("interrupted import advanced durable cursor")
+	}
 	blobs, err := filepath.Glob(filepath.Join(root, "blobs", "*", "*"))
 	if err != nil || len(blobs) != 1 {
 		t.Fatalf("interrupted batch persisted new raw blobs: %d (%v)", len(blobs), err)
@@ -159,7 +176,7 @@ func TestSyncInterruptedBatchLeavesPreviousFingerprintAndFTS(t *testing.T) {
 	fmt.Fprintln(&lines, message("last", "first", "assistant", "newarrival"))
 	write()
 	r, err := syncFile(context.Background())
-	if err != nil || r.Created != 131 || r.Unchanged != 1 {
+	if err != nil || r.Created != 131 || r.Unchanged != 0 || r.Files.Appended != 1 {
 		t.Fatalf("replay %+v: %v", r, err)
 	}
 	if len(search(t, s, "p", "newarrival").Results) != 1 {

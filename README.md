@@ -37,11 +37,17 @@ to direct files and directories. Previously imported evidence stays accessible.
 
 For a minute-by-minute importer, use `sync once --mode poll` for short passes
 and schedule `sync once --mode verify` once nightly on the same selection.
-Polling skips known files with unchanged metadata and reports new or changed
-JSONL files over 100 MiB in `files.deferred_large`. Their new messages become
-searchable after a manual or verification pass. Verification hashes each selected
-file, including files whose modification time and size stayed the same. Each
-changed JSONL currently retains a complete raw snapshot in the local store.
+Polling skips unchanged files by metadata. For enrolled JSONL logs it verifies
+the last 64 KiB of the committed prefix and imports only new complete lines.
+Each raw segment, its occurrences, new events, search updates and parser cursor
+commit together. On restart, fallback IDs keep the original file label and
+physical source line. Segment references add their source byte offset and the
+line inside the raw artifact. A changed file identity, truncation or a failed
+prefix check triggers a full replay. Polling defers base captures, replays and
+uncommitted ranges over 100 MiB to a manual or verification pass. A scheduled
+verification checks the entire prefix, including changes away from the tail.
+The receipt reports appended files, replayed files, captured JSONL bytes and
+the records actually parsed. SQLite sources continue to use online backups.
 
 Use the event ID returned by search to explicitly view transcript content (search results and open are intentionally content-revealing operations):
 

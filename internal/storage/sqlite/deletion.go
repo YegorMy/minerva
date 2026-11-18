@@ -152,6 +152,10 @@ func (s *Store) applyDeletion(ctx context.Context, e deletionEntry) error {
 		if n, _ := res.RowsAffected(); n > 0 {
 			changed = true
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sync_jsonl_cursors WHERE (space_id,provider,origin,input) IN
+ (SELECT space_id,provider,origin,input FROM sync_jsonl_artifacts WHERE artifact_id=?)`, id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, "UPDATE artifacts SET deleted=1 WHERE id=?", id); err != nil {
 			return err
 		}

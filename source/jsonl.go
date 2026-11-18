@@ -17,6 +17,10 @@ type JSONLReader struct {
 
 func NewJSONLReader(r io.Reader) *JSONLReader { return &JSONLReader{r: bufio.NewReaderSize(r, 64<<10)} }
 
+// Continue after the specified number of physical lines, including blank lines.
+func (r *JSONLReader) SetPreviousLines(n int) { r.line = n }
+func (r *JSONLReader) LinesRead() int         { return r.line }
+
 // BytesRead includes the original line endings, including CRLF and blank lines.
 func (r *JSONLReader) BytesRead() int64 { return r.bytesRead }
 

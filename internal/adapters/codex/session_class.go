@@ -11,6 +11,9 @@ import (
 )
 
 func (*Adapter) SessionClass(ctx context.Context, _, path string) (source.SessionClass, error) {
+	if path == "" {
+		return source.UnclassifiedSession, nil
+	}
 	st, err := os.Lstat(path)
 	if err != nil || !st.Mode().IsRegular() {
 		return "", errors.New("cannot inspect Codex rollout header")

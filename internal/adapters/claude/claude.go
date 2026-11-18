@@ -52,7 +52,7 @@ func (a *Adapter) Inspect(ctx context.Context, s source.Snapshot) (source.Manife
 			return m, err
 		}
 		rd := source.NewJSONLReader(file)
-		supported := false
+		supported := s.JSONL != nil && s.ByteStart > 0
 		for {
 			if err := ctx.Err(); err != nil {
 				file.Close()
@@ -113,7 +113,18 @@ func (a *Adapter) Open(ctx context.Context, s source.Snapshot, cp source.Checkpo
 	if len(files) == 0 {
 		return nil, fmt.Errorf("no Claude JSONL files in snapshot")
 	}
-	return &stream{ctx: ctx, s: s, files: files, fp: s.Fingerprint, seen: map[string]bool{}, seq: map[string]int64{}, parents: map[string]string{}, ws: map[string]*model.Workspace{}}, nil
+	t := &stream{ctx: ctx, s: s, files: files, fp: s.Fingerprint, seen: map[string]bool{}, seq: map[string]int64{}, parents: map[string]string{}, ws: map[string]*model.Workspace{}}
+	if s.ByteStart > 0 {
+		if s.JSONL == nil || s.JSONL.Line < 1 || len(files) != 1 {
+			return nil, fmt.Errorf("invalid Claude segment position")
+		}
+		state, ok := claudePosition(*s.JSONL)
+		if !ok {
+			return nil, fmt.Errorf("invalid Claude continuation")
+		}
+		t.seen, t.seq, t.parents, t.ws = state.Seen, state.Seq, state.Parents, state.Workspaces
+	}
+	return t, nil
 }
 
 type stream struct {
@@ -147,6 +158,9 @@ func (t *stream) open() error {
 		}
 		t.r = source.NewJSONLReader(t.f)
 		t.line = 0
+		if t.s.JSONL != nil {
+			t.r.SetPreviousLines(t.s.JSONL.Line)
+		}
 		return nil
 	}
 	return io.EOF
@@ -176,6 +190,7 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 			b, n, e = t.r.NextContext(ctx)
 		}
 		if e == io.EOF {
+			t.line = int64(t.r.LinesRead())
 			t.f.Close()
 			t.f = nil
 			t.r = nil
@@ -183,7 +198,7 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 			continue
 		}
 		t.line = int64(n)
-		loc := fmt.Sprintf("line:%d", n)
+		loc := t.s.JSONLLocator(n)
 		if e != nil {
 			if ctx.Err() != nil {
 				return source.Record{}, ctx.Err()
@@ -273,6 +288,27 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 		}(), Ordinal: t.seq[conv], Role: role, Kind: kind, OccurredAt: at, SourceTime: source.RecordTime(at), Parts: parts, Raw: append(json.RawMessage(nil), b...)}
 		return source.Record{Event: ev, File: file, Locator: loc}, nil
 	}
+}
+
+type conversationState struct {
+	Seen       map[string]bool
+	Seq        map[string]int64
+	Parents    map[string]string
+	Workspaces map[string]*model.Workspace
+}
+
+func claudePosition(p source.JSONLPosition) (conversationState, bool) {
+	var st conversationState
+	ok := p.Line > 0 && json.Unmarshal(p.State, &st) == nil && st.Seen != nil && st.Seq != nil && st.Parents != nil && st.Workspaces != nil
+	return st, ok
+}
+func (*Adapter) ValidJSONLPosition(p source.JSONLPosition) bool {
+	_, ok := claudePosition(p)
+	return ok
+}
+func (t *stream) JSONLPosition() (source.JSONLPosition, error) {
+	b, err := json.Marshal(conversationState{t.seen, t.seq, t.parents, t.ws})
+	return source.JSONLPosition{Line: int(t.line), State: b}, err
 }
 func (t *stream) Checkpoint() source.Checkpoint { return source.Checkpoint{Snapshot: t.fp} }
 func (t *stream) Close() error {

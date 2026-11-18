@@ -25,6 +25,9 @@ type ImportWriter interface {
 
 type SyncFileState struct {
 	Fingerprint, Stamp, Name string
+	ArtifactID               string
+	HasCursor                bool
+	Cursor                   []byte
 	VerifiedAt               int64
 }
 
@@ -32,7 +35,8 @@ type SyncFileState struct {
 // callback must use the supplied writer for every canonical import operation.
 type SyncStore interface {
 	SyncFiles(ctx context.Context, auth model.Auth, space, provider, origin string) (map[string]SyncFileState, error)
-	SyncImport(ctx context.Context, auth model.Auth, space, provider, origin, input string, state SyncFileState,
+	SyncCursor(ctx context.Context, auth model.Auth, space, provider, origin, input string) ([]byte, error)
+	SyncImport(ctx context.Context, auth model.Auth, space, provider, origin, input string, previous SyncFileState, state *SyncFileState, replay bool,
 		ingest func(ImportWriter) (model.ImportReceipt, error)) (model.ImportReceipt, error)
 }
 

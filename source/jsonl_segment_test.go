@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -144,5 +145,113 @@ func TestJSONLSegmentChangedTailForcesFullReplay(t *testing.T) {
 	replayed := freeze(&first.Prefix)
 	if !replayed.Replay || replayed.Start != 0 || replayed.Snapshot.Files[0].Size != 10 {
 		t.Fatal("changed boundary was accepted as an append")
+	}
+}
+
+func TestSegmentChecksBytesWhenWriterRunsDuringCapture(t *testing.T) {
+	for _, editCopied := range []bool{false, true} {
+		t.Run(map[bool]string{false: "append", true: "rewrite"}[editCopied], func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "history.jsonl")
+			if err := os.WriteFile(path, []byte("base\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			selectOne := func() SyncFile {
+				t.Helper()
+				f, _, err := SelectSync(context.Background(), path, "codex")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return f[0]
+			}
+			file := selectOne()
+			base, done, err := file.CaptureJSONL(context.Background(), file.Name, nil, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done()
+			suffix := append(bytes.Repeat([]byte("x"), 320<<10), '\n')
+			write := func(data []byte) {
+				t.Helper()
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = f.Write(data); err != nil {
+					t.Fatal(err)
+				}
+				if err = f.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(suffix)
+			file = selectOne()
+			touched := false
+			ctx := WithProgress(context.Background(), func(pr Progress) {
+				if touched || pr.Phase != Capturing || pr.BytesDone == 0 {
+					return
+				}
+				touched = true
+				if editCopied {
+					f, err := os.OpenFile(path, os.O_WRONLY, 0600)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err = f.WriteAt([]byte("y"), base.Prefix.End+1); err != nil {
+						t.Fatal(err)
+					}
+					if err = f.Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				write([]byte("later\n"))
+			})
+			seg, done, err := file.CaptureJSONL(ctx, file.Name, &base.Prefix, false)
+			if done != nil {
+				defer done()
+			}
+			if !touched || editCopied != (err != nil) {
+				t.Fatalf("writer edit=%v touched=%v error=%v", editCopied, touched, err)
+			}
+			if !editCopied && seg.Prefix.End != base.Prefix.End+int64(len(suffix)) {
+				t.Fatal("concurrent append entered earlier segment")
+			}
+		})
+	}
+}
+
+func TestJSONLSegmentBudgetAppliesToCapturedRange(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "s.jsonl")
+	write := func(text string) SyncFile {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+		files, _, err := SelectSync(context.Background(), p, "codex")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return files[0]
+	}
+	base := write("original record\n")
+	if _, _, err := base.CaptureJSONLBounded(context.Background(), base.Name, nil, false, 8); !errors.Is(err, ErrSegmentBudget) {
+		t.Fatalf("large base: %v", err)
+	}
+	full, close, err := base.CaptureJSONL(context.Background(), base.Name, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	close()
+	changed := write("original record\na\n")
+	appended, close, err := changed.CaptureJSONLBounded(context.Background(), changed.Name, &full.Prefix, false, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	close()
+	if appended.Snapshot.Files[0].Size != 2 {
+		t.Fatal("small tail was not admitted")
+	}
+	rewrite := write("original altered\nb\n")
+	if _, _, err := rewrite.CaptureJSONLBounded(context.Background(), rewrite.Name, &full.Prefix, false, 8); !errors.Is(err, ErrSegmentBudget) {
+		t.Fatalf("large replay: %v", err)
 	}
 }

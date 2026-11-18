@@ -21,11 +21,37 @@ type File struct {
 	Size   int64  `json:"size"`
 }
 
+// JSONLPosition is the parser state immediately after a complete segment.
+type JSONLPosition struct {
+	Line  int             `json:"line"`
+	State json.RawMessage `json:"state"`
+}
+
+type JSONLParser interface {
+	ValidJSONLPosition(JSONLPosition) bool
+}
+
+type JSONLStream interface {
+	Stream
+	JSONLPosition() (JSONLPosition, error)
+}
+
 type Snapshot struct {
-	Root        string       `json:"-"`
-	Files       []File       `json:"files"`
-	Fingerprint string       `json:"fingerprint"`
-	Warnings    []Diagnostic `json:"warnings,omitempty"`
+	JSONL       *JSONLPosition `json:"-"` // continuation for the one retained logical file
+	ByteStart   int64          `json:"-"`
+	Root        string         `json:"-"`
+	Files       []File         `json:"files"`
+	Fingerprint string         `json:"fingerprint"`
+	Warnings    []Diagnostic   `json:"warnings,omitempty"`
+}
+
+// JSONLLocator identifies both the source line and, for a segment, the
+// artifact byte offset in the source and physical line inside the artifact.
+func (s Snapshot) JSONLLocator(line int) string {
+	if s.ByteStart > 0 {
+		return fmt.Sprintf("line:%d#segment:%d:%d", line, s.ByteStart, line-s.JSONL.Line)
+	}
+	return fmt.Sprintf("line:%d", line)
 }
 
 func (s Snapshot) Path(f File) (string, error) {

@@ -302,7 +302,7 @@ func freeze(ctx context.Context, s selection, syncing bool) (Snapshot, func(), e
 			digest, e = backupSQLite(fileCtx, f.Path, dst, budget, before)
 		} else if syncing {
 			var segment JSONLSegment
-			segment, e = f.jsonlInto(fileCtx, root, f.Name, nil, false)
+			segment, e = f.jsonlInto(fileCtx, root, f.Name, nil, false, budget)
 			if e == nil && len(segment.Snapshot.Files) != 0 {
 				total += segment.Snapshot.Files[0].Size
 				manifest = append(manifest, segment.Snapshot.Files[0])

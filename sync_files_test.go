@@ -102,7 +102,7 @@ func TestSyncCodexRetainsEnrolledLabelWhenSelectingTree(t *testing.T) {
 	}
 	write(meta + row("original") + row("appended"))
 	r, err := s.SyncOnce(ctx, owner, "codex", "mac", "s", tree)
-	if err != nil || r.Created != 1 || r.Revised != 0 || r.Unchanged != 2 || len(search(t, s, "s", "original").Results) != 1 {
+	if err != nil || r.Created != 1 || r.Revised != 0 || r.Unchanged != 0 || r.Files.Appended != 1 || len(search(t, s, "s", "original").Results) != 1 {
 		t.Fatalf("logical label changed %+v %v", r, err)
 	}
 }

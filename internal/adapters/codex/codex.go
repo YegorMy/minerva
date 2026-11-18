@@ -54,8 +54,16 @@ func (a *Adapter) Inspect(ctx context.Context, s source.Snapshot) (source.Manife
 			return m, err
 		}
 		rd := source.NewJSONLReader(file)
-		supported := false
+		supported := s.ByteStart > 0
 		subagent := false
+		if supported {
+			state, err := segmentState(s)
+			if err != nil {
+				file.Close()
+				return m, err
+			}
+			subagent = state.Subagent
+		}
 		for {
 			if err := ctx.Err(); err != nil {
 				file.Close()
@@ -144,6 +152,7 @@ type stream struct {
 	pending     []byte
 	pendingFile string
 	pendingLine int
+	lastLine    int
 	ws          *model.Workspace
 }
 
@@ -171,6 +180,14 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 			t.conv = ""
 			t.seq = 0
 			t.previous, t.title, t.parent, t.subagent, t.ws = "", filepath.Base(t.files[t.i].Path), "", false, nil
+			if t.s.ByteStart > 0 {
+				st, err := segmentState(t.s)
+				if err != nil {
+					return source.Record{}, err
+				}
+				t.conv, t.title, t.parent, t.previous, t.seq, t.subagent, t.ws = st.Conversation, st.Title, st.Parent, st.Previous, st.Seq, st.Subagent, st.Workspace
+				t.r.SetPreviousLines(t.s.JSONL.Line)
+			}
 		}
 		var b []byte
 		var n int
@@ -183,8 +200,9 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 		} else {
 			b, n, e = t.r.NextContext(ctx)
 		}
-		loc := fmt.Sprintf("line:%d", n)
+		loc := t.s.JSONLLocator(n)
 		if e == io.EOF {
+			t.lastLine = t.r.LinesRead()
 			t.f.Close()
 			t.f = nil
 			t.r = nil
@@ -268,6 +286,32 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 			return ""
 		}(), Ordinal: t.seq, Role: role, Kind: kind, OccurredAt: at, SourceTime: source.RecordTime(at), Parts: parts, Raw: append(json.RawMessage(nil), b...)}, File: file, Locator: loc}, nil
 	}
+}
+
+type rolloutState struct {
+	Conversation, Title, Parent, Previous string
+	Seq                                   int64
+	Subagent                              bool
+	Workspace                             *model.Workspace
+}
+
+func segmentState(s source.Snapshot) (rolloutState, error) {
+	var st rolloutState
+	if s.JSONL == nil || len(s.Files) != 1 || !decodePosition(*s.JSONL, &st) {
+		return st, fmt.Errorf("invalid Codex continuation")
+	}
+	return st, nil
+}
+func decodePosition(p source.JSONLPosition, st *rolloutState) bool {
+	return p.Line > 0 && json.Unmarshal(p.State, st) == nil && st.Conversation != "" && st.Previous != "" && st.Seq > 0
+}
+func (*Adapter) ValidJSONLPosition(p source.JSONLPosition) bool {
+	var st rolloutState
+	return decodePosition(p, &st)
+}
+func (t *stream) JSONLPosition() (source.JSONLPosition, error) {
+	b, err := json.Marshal(rolloutState{t.conv, t.title, t.parent, t.previous, t.seq, t.subagent, t.ws})
+	return source.JSONLPosition{Line: t.lastLine, State: b}, err
 }
 func (t *stream) Checkpoint() source.Checkpoint { return source.Checkpoint{Snapshot: t.fp} }
 func (t *stream) Close() error {
