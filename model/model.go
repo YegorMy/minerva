@@ -146,7 +146,16 @@ type SearchPage struct {
 	ScopeConversations int    `json:"scope_conversations,omitempty"`
 }
 
+type SyncFiles struct {
+	Selected int `json:"selected"`
+	Skipped  int `json:"skipped_by_stat"`
+	Verified int `json:"content_verified"`
+	Imported int `json:"imported"`
+	Failed   int `json:"failed"`
+}
+
 type ImportReceipt struct {
+	Files        *SyncFiles    `json:"files,omitempty"`
 	TextCoverage *TextCoverage `json:"text_coverage,omitempty"`
 	RunID        string        `json:"run_id"`
 	Status       string        `json:"status"`

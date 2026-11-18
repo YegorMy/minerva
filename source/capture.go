@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	sqlite "modernc.org/sqlite"
 )
@@ -33,47 +34,84 @@ func Capture(ctx context.Context, path, provider string) (Snapshot, func(), erro
 // CaptureSync freezes only complete JSONL lines or a committed OpenCode database.
 // A file with no complete line is left for the next pass.
 func CaptureSync(ctx context.Context, path, provider string) (Snapshot, func(), error) {
-	if provider != "claude" && provider != "codex" && provider != "opencode" {
-		return Snapshot{}, nil, errors.New("sync requires claude, codex, or opencode")
-	}
 	return capture(ctx, path, provider, true)
 }
 
+// SyncFile is one explicitly selected input. Name is its adapter-relative path.
+type SyncFile struct {
+	Path, Name, Stamp string
+	root              string
+	sqlite            bool
+	size              int64
+}
+
+type selection struct {
+	root     string
+	files    []SyncFile
+	warnings []Diagnostic
+}
+
+func fileStamp(st os.FileInfo) string {
+	stat := st.Sys().(*syscall.Stat_t)
+	return fmt.Sprintf("%d/%d/%d/%d", stat.Dev, stat.Ino, st.Size(), st.ModTime().UnixNano())
+}
+
+// SelectSync enumerates eligible files using filesystem metadata only.
+func SelectSync(ctx context.Context, path, provider string) ([]SyncFile, []Diagnostic, error) {
+	s, err := discover(ctx, path, provider, true)
+	return s.files, s.warnings, err
+}
+
+// Capture freezes only this file, keeping its label across later selections.
+func (f SyncFile) Capture(ctx context.Context, name string) (Snapshot, func(), error) {
+	f.Name = name
+	return freeze(ctx, selection{root: f.root, files: []SyncFile{f}}, true)
+}
+
 func capture(ctx context.Context, path, provider string, syncing bool) (Snapshot, func(), error) {
-	var empty Snapshot
+	s, err := discover(ctx, path, provider, syncing)
+	if err != nil {
+		return Snapshot{}, nil, err
+	}
+	return freeze(ctx, s, syncing)
+}
+
+func discover(ctx context.Context, path, provider string, syncing bool) (selection, error) {
 	provider = strings.ToLower(strings.TrimSpace(provider))
+	if syncing && provider == "chatgpt" {
+		return selection{}, errors.New("sync requires claude, codex, or opencode")
+	}
 	if provider != "claude" && provider != "codex" && provider != "opencode" && provider != "chatgpt" {
-		return empty, nil, errors.New("unsupported capture provider")
+		return selection{}, errors.New("unsupported capture provider")
 	}
 	if strings.TrimSpace(path) == "" {
-		return empty, nil, errors.New("empty capture path")
+		return selection{}, errors.New("empty capture path")
 	}
 	if err := ctx.Err(); err != nil {
-		return empty, nil, err
+		return selection{}, err
 	}
 	ReportProgress(ctx, Progress{Phase: Discovering})
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return empty, nil, errors.New("invalid capture path")
+		return selection{}, errors.New("invalid capture path")
 	}
 	info, err := os.Lstat(abs)
 	if err != nil {
-		return empty, nil, errors.New("capture source unavailable")
+		return selection{}, errors.New("capture source unavailable")
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return empty, nil, errors.New("symlink capture source rejected")
+		return selection{}, errors.New("symlink capture source rejected")
 	}
 
-	type candidate struct {
-		source, rel string
-		sqlite      bool
-		size        int64
-	}
-	var files []candidate
+	var files []SyncFile
 	var warnings []Diagnostic
 	var entries int64
 	add := func(src, rel string, explicit bool) error {
 		st, e := os.Lstat(src)
+		if syncing && !explicit && os.IsNotExist(e) {
+			warnings = append(warnings, Diagnostic{Code: "disappeared", File: filepath.ToSlash(rel), Message: "File disappeared during selection."})
+			return nil
+		}
 		if e != nil {
 			return errors.New("capture source unavailable")
 		}
@@ -95,7 +133,22 @@ func capture(ctx context.Context, path, provider string, syncing bool) (Snapshot
 		if !allowed {
 			return errors.New("unsupported capture file")
 		}
-		files = append(files, candidate{src, filepath.Clean(rel), sqlite, st.Size()})
+		f := SyncFile{Path: src, Name: filepath.Clean(rel), root: abs, sqlite: sqlite, size: st.Size()}
+		if syncing {
+			f.Stamp = fileStamp(st)
+			if sqlite {
+				wal, err := os.Lstat(src + "-wal")
+				switch {
+				case os.IsNotExist(err):
+					f.Stamp += "/no-wal"
+				case err != nil || !wal.Mode().IsRegular():
+					return errors.New("cannot inspect SQLite WAL")
+				default:
+					f.Stamp += "/" + fileStamp(wal)
+				}
+			}
+		}
+		files = append(files, f)
 		ReportProgress(ctx, Progress{Phase: Discovering, FilesDone: int64(len(files)), Entries: entries})
 		return nil
 	}
@@ -152,21 +205,27 @@ func capture(ctx context.Context, path, provider string, syncing bool) (Snapshot
 		err = add(abs, filepath.Base(abs), true)
 	}
 	if err != nil {
-		return empty, nil, err
+		return selection{}, err
 	}
 	if !syncing && len(files) == 0 {
 		if len(warnings) > 0 {
-			return empty, nil, fmt.Errorf("no supported regular source files; %d symbolic links skipped (targets are not followed)", len(warnings))
+			return selection{}, fmt.Errorf("no supported regular source files; %d symbolic links skipped (targets are not followed)", len(warnings))
 		}
-		return empty, nil, errors.New("no supported source files")
+		return selection{}, errors.New("no supported source files")
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].rel < files[j].rel })
+	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
 	for i := 1; i < len(files); i++ {
-		if files[i].rel == files[i-1].rel {
-			return empty, nil, errors.New("duplicate capture path")
+		if files[i].Name == files[i-1].Name {
+			return selection{}, errors.New("duplicate capture path")
 		}
 	}
 
+	return selection{abs, files, warnings}, nil
+}
+
+func freeze(ctx context.Context, s selection, syncing bool) (Snapshot, func(), error) {
+	var empty Snapshot
+	abs, files, warnings := s.root, s.files, s.warnings
 	root, err := os.MkdirTemp("", "alune-capture-")
 	if err != nil {
 		return empty, nil, errors.New("cannot create capture directory")
@@ -195,19 +254,19 @@ func capture(ctx context.Context, path, provider string, syncing bool) (Snapshot
 		}
 	}
 	for i, f := range files {
-		progress := Progress{Phase: Capturing, File: f.rel, FilesDone: int64(i), FilesTotal: int64(len(files)), BytesDone: total, BytesTotal: totalBytes}
+		progress := Progress{Phase: Capturing, File: f.Name, FilesDone: int64(i), FilesTotal: int64(len(files)), BytesDone: total, BytesTotal: totalBytes}
 		ReportProgress(ctx, progress)
 		fileCtx := withByteProgress(ctx, func(n int64) { progress.BytesDone = total + n; ReportProgress(ctx, progress) })
 		if err := ctx.Err(); err != nil {
 			cleanup()
 			return empty, nil, err
 		}
-		linkInfo, e := os.Lstat(f.source)
+		linkInfo, e := os.Lstat(f.Path)
 		if e != nil || !linkInfo.Mode().IsRegular() {
 			cleanup()
 			return empty, nil, errors.New("unsafe capture entry")
 		}
-		before, e := os.Stat(f.source)
+		before, e := os.Stat(f.Path)
 		if e != nil {
 			cleanup()
 			return empty, nil, errors.New("capture source unavailable")
@@ -216,8 +275,8 @@ func capture(ctx context.Context, path, provider string, syncing bool) (Snapshot
 			cleanup()
 			return empty, nil, errors.New("capture size limit exceeded")
 		}
-		dst := filepath.Join(root, f.rel)
-		if !filepath.IsLocal(f.rel) {
+		dst := filepath.Join(root, f.Name)
+		if !filepath.IsLocal(f.Name) {
 			cleanup()
 			return empty, nil, errors.New("unsafe capture path")
 		}
@@ -228,9 +287,9 @@ func capture(ctx context.Context, path, provider string, syncing bool) (Snapshot
 		var digest string
 		budget := maxCaptureBytes - total
 		if f.sqlite {
-			digest, e = backupSQLite(fileCtx, f.source, dst, budget, before)
+			digest, e = backupSQLite(fileCtx, f.Path, dst, budget, before)
 		} else {
-			digest, e = copyStable(fileCtx, f.source, dst, before, budget, syncing)
+			digest, e = copyStable(fileCtx, f.Path, dst, before, budget, syncing)
 		}
 		if e != nil {
 			cleanup()
@@ -243,7 +302,7 @@ func capture(ctx context.Context, path, provider string, syncing bool) (Snapshot
 		}
 		total += out.Size()
 		if !syncing || out.Size() > 0 {
-			manifest = append(manifest, File{Path: f.rel, SHA256: digest, Size: out.Size()})
+			manifest = append(manifest, File{Path: f.Name, SHA256: digest, Size: out.Size()})
 		}
 		progress.FilesDone = int64(i + 1)
 		progress.BytesDone = total

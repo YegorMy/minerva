@@ -65,27 +65,6 @@ func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin,
 	return s.importSnapshot(ctx, s.Repo, auth, provider, origin, space, snapshot, false)
 }
 
-func (s *Service) SyncSnapshot(ctx context.Context, auth model.Auth, provider, origin, space, input string, snapshot source.Snapshot) (model.ImportReceipt, error) {
-	s.writes.Lock()
-	defer s.writes.Unlock()
-	store, ok := s.Repo.(storage.SyncStore)
-	if !ok {
-		return model.ImportReceipt{}, fmt.Errorf("storage does not support atomic sync")
-	}
-	a, err := s.Adapter(provider)
-	if err != nil {
-		return model.ImportReceipt{}, err
-	}
-	versioned, ok := a.(interface{ Version() string })
-	if !ok {
-		return model.ImportReceipt{}, fmt.Errorf("sync requires a versioned adapter")
-	}
-	fingerprint := snapshot.Fingerprint + ";adapter=" + versioned.Version()
-	return store.SyncImport(ctx, auth, space, provider, origin, input, fingerprint, func(w storage.ImportWriter) (model.ImportReceipt, error) {
-		return s.importSnapshot(ctx, w, auth, provider, origin, space, snapshot, true)
-	})
-}
-
 func (s *Service) importSnapshot(ctx context.Context, w storage.ImportWriter, auth model.Auth, provider, origin, space string, snapshot source.Snapshot, syncing bool) (receipt model.ImportReceipt, err error) {
 	if err := policy.Check(auth, space, true); err != nil {
 		return receipt, err

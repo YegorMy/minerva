@@ -304,10 +304,12 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		return encode(out, r)
 	case "sync once":
 		r, err := svc.SyncOnce(ctx, auth, o.provider, o.origin, o.space, o.path)
-		if err != nil {
-			return err
+		if r.Files != nil {
+			if writeErr := encode(out, r); writeErr != nil {
+				return writeErr
+			}
 		}
-		return encode(out, r)
+		return err
 	case "import":
 		r, err := svc.ImportPath(ctx, auth, o.provider, o.origin, o.space, o.path)
 		if err != nil {

@@ -15,7 +15,7 @@ cd minerva
 go run ./cmd/minerva --help
 go run ./cmd/minerva inspect --provider claude --path testdata/demo
 go run ./cmd/minerva --data ./data import --provider claude --path testdata/demo --origin demo-project --space demo
-# Repeat after more complete lines arrive. Identical input creates no import run.
+# Repeat after more complete lines arrive. Changed files commit independently.
 go run ./cmd/minerva --data ./data sync once --provider claude --path testdata/demo --origin demo-project --space demo
 go run ./cmd/minerva --data ./data search --space demo --query "local project note"
 ```

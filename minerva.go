@@ -292,23 +292,7 @@ func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origi
 	if strings.TrimSpace(origin) == "" || len(origin) > 256 || len(space) > 256 || strings.TrimSpace(path) == "" {
 		return model.ImportReceipt{}, model.ErrInvalid
 	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return model.ImportReceipt{}, model.ErrInvalid
-	}
-	snapshot, cleanup, err := source.CaptureSync(ctx, abs, provider)
-	if err != nil {
-		return model.ImportReceipt{}, err
-	}
-	defer cleanup()
-	if len(snapshot.Files) == 0 {
-		return model.ImportReceipt{Provider: provider, Status: "empty", Warnings: len(snapshot.Warnings)}, nil
-	}
-	receipt, err := s.core.SyncSnapshot(ctx, auth, provider, origin, space, app.Identity("input", abs), snapshot)
-	if receipt.Status == "unchanged" {
-		receipt.Warnings = len(snapshot.Warnings)
-	}
-	return receipt, err
+	return s.core.SyncOnce(ctx, auth, provider, origin, space, path)
 }
 
 func (s *Service) ImportSnapshot(ctx context.Context, auth model.Auth, provider, origin, space string, snapshot source.Snapshot) (model.ImportReceipt, error) {

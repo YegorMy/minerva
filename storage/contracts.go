@@ -23,10 +23,16 @@ type ImportWriter interface {
 	FinishImport(context.Context, model.Auth, string, string, string, int) error
 }
 
+type SyncFileState struct {
+	Fingerprint, Stamp, Name string
+	VerifiedAt               int64
+}
+
 // SyncStore applies a changed input and its checkpoint in one transaction. The
 // callback must use the supplied writer for every canonical import operation.
 type SyncStore interface {
-	SyncImport(ctx context.Context, auth model.Auth, space, provider, origin, input, fingerprint string,
+	SyncFiles(ctx context.Context, auth model.Auth, space, provider, origin string) (map[string]SyncFileState, error)
+	SyncImport(ctx context.Context, auth model.Auth, space, provider, origin, input string, state SyncFileState,
 		ingest func(ImportWriter) (model.ImportReceipt, error)) (model.ImportReceipt, error)
 }
 
