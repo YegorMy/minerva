@@ -79,5 +79,22 @@ func TestClaudeCompactImportPreservedDuplicateAndReplay(t *testing.T) {
 			t.Fatal("history reordered, duplicated, or changed by replay", texts)
 		}
 		digest = m.SourceDigest
+
+		request := model.MemoryStatusRequest{SpaceID: "sp", ConversationID: cid}
+		observed, err := svc.MemoryStatus(ctx, auth, request)
+		ref := func(native string) *model.SourceRef {
+			return &model.SourceRef{EventID: app.EventID("sp", "claude", "synthetic", "claude:session:compact-test", "claude:event:"+native), Revision: 1}
+		}
+		want := model.MemoryStatus{ConversationID: cid, Scope: "branch", Leaf: ref("last"), Accuracy: "partial", Reason: "compact_boundary",
+			Boundary: ref("compact"), Summary: ref("summary"), Preserved: &model.PreservedSegment{Head: ref("a"), Tail: ref("a"), Anchor: ref("summary")}}
+		if err != nil || !reflect.DeepEqual(observed, want) {
+			t.Fatalf("selected compact branch: %+v, want %+v (%v)", observed, want, err)
+		}
+		// This tip descends from u. Its sibling's compact must stay invisible.
+		request.LeafID = ref("a").EventID
+		observed, err = svc.MemoryStatus(ctx, auth, request)
+		if err != nil || observed.Accuracy != "unknown" || observed.Reason != "no_marker" || observed.Summary != nil || observed.Boundary != nil {
+			t.Fatalf("other branch inherited compact: %+v (%v)", observed, err)
+		}
 	}
 }

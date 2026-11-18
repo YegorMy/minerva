@@ -128,6 +128,12 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest) 
 			return nil, err
 		}
 		return svc.SourceTimeline(ctx, auth, p)
+	case "memory.status":
+		var p model.MemoryStatusRequest
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return svc.MemoryStatus(ctx, auth, p)
 	case "memory.recall":
 		var p model.RecallRequest
 		if err := decode(&p); err != nil {

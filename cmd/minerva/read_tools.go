@@ -27,6 +27,7 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 			err = errors.New("read tool failed")
 		}
 	}()
+	var status model.MemoryStatusRequest
 	var recall model.RecallRequest
 	var evidence model.EvidenceRequest
 	var span model.SpanRef
@@ -37,6 +38,8 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 	var node model.NodeOpenRequest
 	var req any
 	switch name {
+	case "memory status":
+		req = &status
 	case "memory recall":
 		req = &recall
 	case "memory evidence":
@@ -58,6 +61,8 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 		return err
 	}
 	switch name {
+	case "memory status":
+		err = status.Validate()
 	case "memory recall":
 		err = recall.Validate()
 	case "memory evidence":
@@ -98,6 +103,8 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 	auth := model.Auth{Principal: "local-owner", Owner: true}
 	var result any
 	switch name {
+	case "memory status":
+		result, err = svc.MemoryStatus(ctx, auth, status)
 	case "memory recall":
 		result, err = svc.Recall(ctx, auth, recall)
 	case "memory evidence":

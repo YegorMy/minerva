@@ -77,7 +77,7 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 	case "node list", "node open":
 		f.StringVar(&o.requestPath, "request", "", "native request JSON file, at most1MiB (required)")
 		f.StringVar(&o.projectMapPath, "project-map", "", "optional explicit owner project-map JSON, at most1MiB")
-	case "memory recall", "memory evidence", "evidence open", "source search", "source around", "source timeline":
+	case "memory status", "memory recall", "memory evidence", "evidence open", "source search", "source around", "source timeline":
 		f.StringVar(&o.requestPath, "request", "", "native request JSON file, at most 1 MiB (required)")
 		if name == "memory recall" {
 			f.StringVar(&o.embeddingConfig, "embedding-config", "", "embedding profile JSON matching the belief vector index, at most 64 KiB")
@@ -227,7 +227,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	if name == "serve" {
 		return runServe(ctx, os.Stdin, out, *data, o, emb)
 	}
-	if name == "memory recall" || name == "memory evidence" || name == "evidence open" || name == "source search" || name == "source around" || name == "source timeline" || name == "node list" || name == "node open" {
+	if name == "memory status" || name == "memory recall" || name == "memory evidence" || name == "evidence open" || name == "source search" || name == "source around" || name == "source timeline" || name == "node list" || name == "node open" {
 		return runReadTool(ctx, out, *data, name, o, emb)
 	}
 	if name == "inspect" || name == "import" {
@@ -426,7 +426,7 @@ func validate(name string, o commandOptions) error {
 		if o.timeout < 0 {
 			return errors.New("--timeout must not be negative")
 		}
-	case "memory recall", "memory evidence", "evidence open", "source search", "source around", "source timeline", "node list", "node open":
+	case "memory status", "memory recall", "memory evidence", "evidence open", "source search", "source around", "source timeline", "node list", "node open":
 		pairs = append(pairs, [2]string{o.requestPath, "request"})
 	case "memory write":
 		pairs = append(pairs, [2]string{o.file, "file"})

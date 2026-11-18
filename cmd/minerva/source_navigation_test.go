@@ -38,24 +38,31 @@ func TestSourceToolsCLIAndRPCParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := []struct {
-		command, method string
-		request         any
+		group, command, method string
+		request                any
 	}{
-		{"search", "source.search", model.SearchQuery{SpaceID: "personal", Text: "зимородок", Scope: model.SourceScope{Memory: &b.Ref}}},
-		{"timeline", "source.timeline", model.SourceTimelineRequest{SpaceID: "personal", Scope: model.SourceScope{Source: &p.Results[0].Ref}}},
-		{"around", "source.around", model.SourceAroundRequest{Span: &span, Before: 1, After: 1}},
+		{"memory", "status", "memory.status", model.MemoryStatusRequest{SpaceID: "personal", ConversationID: event.ConversationID}},
+		{"source", "search", "source.search", model.SearchQuery{SpaceID: "personal", Text: "зимородок", Scope: model.SourceScope{Memory: &b.Ref}}},
+		{"source", "timeline", "source.timeline", model.SourceTimelineRequest{SpaceID: "personal", Scope: model.SourceScope{Source: &p.Results[0].Ref}}},
+		{"source", "around", "source.around", model.SourceAroundRequest{Span: &span, Before: 1, After: 1}},
 	}
 	before := storeBytes(t, e.data)
 	var input, output bytes.Buffer
 	var want []any
 	for i, tc := range cases {
-		raw, stderr, err := e.run("source", tc.command, "--request", toolRequest(t, e.dir, tc.request))
+		raw, stderr, err := e.run(tc.group, tc.command, "--request", toolRequest(t, e.dir, tc.request))
 		if err != nil || stderr != "" {
 			t.Fatalf("%s %v %s", tc.command, err, stderr)
 		}
 		var reply struct{ Result any }
 		if err = json.Unmarshal([]byte(raw), &reply); err != nil {
 			t.Fatal(err)
+		}
+		if tc.method == "memory.status" {
+			got := reply.Result.(map[string]any)
+			if got["accuracy"] != "unknown" || got["reason"] != "unsupported_provider" {
+				t.Fatal(got)
+			}
 		}
 		want = append(want, reply.Result)
 		params, _ := json.Marshal(tc.request)

@@ -41,6 +41,11 @@ type Repository interface {
 	Close() error
 }
 
+// MemoryStatusReader reads branch-specific observations from a source store.
+type MemoryStatusReader interface {
+	MemoryStatus(context.Context, model.Auth, model.MemoryStatusRequest) (model.MemoryStatus, error)
+}
+
 type SearchBackend interface {
 	Search(context.Context, model.Auth, model.SearchQuery) (model.SearchPage, error)
 	Rebuild(context.Context, model.Auth) error

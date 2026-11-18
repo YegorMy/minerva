@@ -381,7 +381,7 @@ Belief-index construction still uses the public Go API above.
 read-only session open until EOF or SIGINT/SIGTERM. It first emits
 `{"ready":"minerva-read/1"}`, then accepts one JSON object per line (up to 1 MiB):
 `{"id":1,"method":"memory.recall","params":{"space_id":"personal","queries":["editor preference"]}}`.
-Methods are `memory.recall`, `memory.evidence`, `evidence.open`, `evidence.search`,
+Methods are `memory.status`, `memory.recall`, `memory.evidence`, `evidence.open`, `evidence.search`,
 `source.search`, `source.around`, `source.timeline`, `node.list` and `node.open`.
 Params use the native request types; evidence search also accepts
 `quotes` and returns the existing evidence-search CLI shape. Replies carry the
@@ -389,6 +389,20 @@ same positive `id`, `result` and `elapsed_ms`, or a fixed `error` code. Requests
 run sequentially with a default 5m timeout (`--timeout`). Close the session before
 opening any writer. The ownerbench harness can reuse it with `--transport stdio`;
 `--transport cli` keeps the previous process-per-tool path for comparison.
+
+Use `minerva --data ./data memory status --request status.json` to inspect the
+context boundary for an imported branch. The request requires `space_id` and
+`conversation_id`. Optional `leaf_id` selects a fork instead of the current tip.
+The result reports the nearest Claude compact boundary/summary, Codex
+`compacted` record, or OpenCode `compaction` part on that ancestry. OpenCode
+imports have no selected tip. Without an explicit tip, a bounded lookup in the
+last 512 inserted events reports an observation with `scope=session`. This part
+records the compaction signal. It cannot establish which input the host retained. The preserved segment contains the readable current references
+named by the source, without asserting that intervening messages are in the
+model's input. Missing endpoints are omitted. Accuracy is `partial` for an
+observed marker and `unknown` otherwise. A missing parent or the 512-event
+inspection limit has an explicit reason. Other providers return
+`unsupported_provider`. No model call or index is required.
 
 The server uses `OpenReadRuntime`: the first cosine query loads the entire
 requested generation's float32 vectors, row IDs and norms into RAM, one generation
