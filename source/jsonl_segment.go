@@ -1,0 +1,261 @@
+package source
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+)
+
+const tailBytes int64 = 64 << 10
+
+// JSONLPrefix identifies all committed bytes up to End (an LF boundary).
+// HashState lets subsequent appends extend the full SHA-256 without reading
+// old bytes. It may contain a partial hash block and must stay in private storage.
+type JSONLPrefix struct {
+	FileID     string
+	SeenSize   int64
+	End        int64
+	SHA256     string
+	TailSHA256 string
+	HashState  []byte
+}
+
+// JSONLSegment contains only the complete bytes [Start, Prefix.End). A replay
+// starts at zero. New files and subsequent empty appends are not replays.
+type JSONLSegment struct {
+	Snapshot Snapshot
+	Start    int64
+	Prefix   JSONLPrefix
+	Replay   bool
+}
+
+type sectionReader struct {
+	ctx context.Context
+	r   *io.SectionReader
+}
+
+func (r sectionReader) Read(b []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(b)
+}
+
+func digestRange(ctx context.Context, f *os.File, offset, size int64) (string, error) {
+	h := sha256.New()
+	n, err := io.Copy(h, sectionReader{ctx, io.NewSectionReader(f, offset, size)})
+	if err == nil && n != size {
+		err = io.ErrUnexpectedEOF
+	}
+	return hex.EncodeToString(h.Sum(nil)), err
+}
+
+func tailDigest(ctx context.Context, f *os.File, end int64) (string, error) {
+	size := min(tailBytes, end)
+	return digestRange(ctx, f, end-size, size)
+}
+
+// resumeJSONL validates the saved digest and checks the last committed block.
+// Verification reads the entire saved prefix, including changes away from the tail.
+func resumeJSONL(ctx context.Context, in *os.File, f SyncFile, id string, prior *JSONLPrefix, verify bool) (hash.Hash, int64, error) {
+	h := sha256.New()
+	if prior == nil || prior.FileID != id || prior.End < 0 || prior.End > prior.SeenSize || prior.SeenSize > f.Size {
+		return h, 0, nil
+	}
+	if err := h.(encoding.BinaryUnmarshaler).UnmarshalBinary(prior.HashState); err != nil || hex.EncodeToString(h.Sum(nil)) != prior.SHA256 {
+		return sha256.New(), 0, nil
+	}
+	var digest, want string
+	var err error
+	if verify || f.Size == prior.SeenSize {
+		digest, err = digestRange(ctx, in, 0, prior.End)
+		want = prior.SHA256
+	} else {
+		digest, err = tailDigest(ctx, in, prior.End)
+		want = prior.TailSHA256
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	if digest != want {
+		return sha256.New(), 0, nil
+	}
+	return h, prior.End, nil
+}
+
+// CaptureJSONL freezes a base or append segment of one selected JSONL. A caller
+// must publish Prefix only after the segment and corresponding records commit.
+func (f SyncFile) CaptureJSONL(ctx context.Context, name string, prior *JSONLPrefix, verify bool) (JSONLSegment, func(), error) {
+	root, cleanup, err := captureRoot(f.root)
+	if err != nil {
+		return JSONLSegment{}, nil, err
+	}
+	progress := Progress{Phase: Capturing, File: name, FilesTotal: 1}
+	if prior == nil {
+		progress.BytesTotal = f.Size
+	}
+	ReportProgress(ctx, progress)
+	one := withByteProgress(ctx, func(bytes int64) { progress.BytesDone = bytes; ReportProgress(ctx, progress) })
+	segment, err := f.jsonlInto(one, root, name, prior, verify)
+	if err != nil {
+		cleanup()
+		return JSONLSegment{}, nil, err
+	}
+	progress.FilesDone = 1
+	progress.BytesTotal = segment.Prefix.End - segment.Start
+	ReportProgress(ctx, progress)
+	return segment, cleanup, nil
+}
+
+func (f SyncFile) jsonlInto(ctx context.Context, root, name string, prior *JSONLPrefix, verify bool) (JSONLSegment, error) {
+	var result JSONLSegment
+	if f.root == "" || f.sqlite || !strings.EqualFold(filepath.Ext(f.Path), ".jsonl") || !filepath.IsLocal(name) {
+		return result, errors.New("expected one selected JSONL and a local label")
+	}
+	if f.Size < 0 || f.Size > maxCaptureBytes {
+		return result, errors.New("capture size limit exceeded")
+	}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	before, err := os.Lstat(f.Path)
+	if err != nil || !before.Mode().IsRegular() || before.Size() < f.Size {
+		return result, errors.New("JSONL changed before capture")
+	}
+	in, err := os.Open(f.Path)
+	if err != nil {
+		return result, errors.New("cannot open selected JSONL")
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil || !os.SameFile(before, info) {
+		return result, errors.New("JSONL changed during open")
+	}
+	st := before.Sys().(*syscall.Stat_t)
+	id := fmt.Sprintf("%d/%d", st.Dev, st.Ino)
+	if !strings.HasPrefix(f.Stamp, id+"/") {
+		return result, errors.New("JSONL was replaced after selection")
+	}
+	prefixHash, start, err := resumeJSONL(ctx, in, f, id, prior, verify)
+	if err != nil {
+		return result, err
+	}
+	end, err := completeRange(ctx, in, start, f.Size)
+	if err != nil {
+		return result, err
+	}
+	result, err = freezeJSONL(ctx, in, root, name, start, end, prefixHash)
+	if err != nil {
+		return JSONLSegment{}, err
+	}
+	after, err := os.Lstat(f.Path)
+	if err != nil || !os.SameFile(before, after) || after.Size() < end {
+		return JSONLSegment{}, errors.New("JSONL changed during capture")
+	}
+	if before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+		// While a writer was active, verify the exact byte range we will attest.
+		// A nightly check or full replay attests the complete prefix.
+		verifyFrom := start
+		want := ""
+		if verify || start == 0 || prior != nil && f.Size == prior.SeenSize {
+			verifyFrom, want = 0, result.Prefix.SHA256
+		} else if len(result.Snapshot.Files) != 0 {
+			want = result.Snapshot.Files[0].SHA256
+		}
+		if want != "" {
+			got, err := digestRange(ctx, in, verifyFrom, end-verifyFrom)
+			if err != nil {
+				return JSONLSegment{}, err
+			}
+			if got != want {
+				return JSONLSegment{}, errors.New("JSONL bytes changed during capture")
+			}
+		}
+		if start > 0 {
+			got, err := tailDigest(ctx, in, start)
+			if err != nil {
+				return JSONLSegment{}, err
+			}
+			if got != prior.TailSHA256 {
+				return JSONLSegment{}, errors.New("JSONL prefix changed during capture")
+			}
+		}
+	}
+	result.Prefix.FileID, result.Prefix.SeenSize = id, f.Size
+	result.Replay = prior != nil && (id != prior.FileID || f.Size < prior.SeenSize || start < prior.End)
+	return result, nil
+}
+
+func freezeJSONL(ctx context.Context, in *os.File, root, name string, start, end int64, prefixHash hash.Hash) (JSONLSegment, error) {
+	result := JSONLSegment{Start: start, Snapshot: Snapshot{Root: root}, Prefix: JSONLPrefix{End: end}}
+	var copied int64
+	if end > start {
+		dst := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+			return result, err
+		}
+		out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return result, err
+		}
+		segmentHash := prefixHash
+		var dstWriter io.Writer = io.MultiWriter(out, prefixHash)
+		if start > 0 {
+			segmentHash = sha256.New()
+			dstWriter = io.MultiWriter(out, prefixHash, segmentHash)
+		}
+		rd := sectionReader{ctx, io.NewSectionReader(in, start, end-start)}
+		buf := make([]byte, 128<<10)
+		var last byte
+		for copied < end-start {
+			n, e := rd.Read(buf)
+			if n > 0 {
+				last = buf[n-1]
+				if _, err = dstWriter.Write(buf[:n]); err != nil {
+					break
+				}
+				copied += int64(n)
+				reportBytes(ctx, copied)
+			}
+			if e != nil {
+				if e != io.EOF || copied != end-start {
+					err = e
+				}
+				break
+			}
+		}
+		if err == nil && last != '\n' {
+			err = errors.New("JSONL segment must end at LF")
+		}
+		if err == nil {
+			err = out.Sync()
+		}
+		closeErr := out.Close()
+		if err != nil || closeErr != nil {
+			return result, errors.Join(err, closeErr)
+		}
+		result.Snapshot.Files = []File{{Path: name, SHA256: hex.EncodeToString(segmentHash.Sum(nil)), Size: end - start}}
+	}
+	result.Snapshot.Fingerprint = fileFingerprint(result.Snapshot.Files)
+	result.Prefix.SHA256 = hex.EncodeToString(prefixHash.Sum(nil))
+	if start > 0 {
+		h := sha256.New()
+		fmt.Fprintf(h, "jsonl-segment/1\x00%s\x00%d\x00%s", name, start, result.Prefix.SHA256)
+		result.Snapshot.Fingerprint = hex.EncodeToString(h.Sum(nil))
+	}
+	var err error
+	result.Prefix.HashState, err = prefixHash.(encoding.BinaryMarshaler).MarshalBinary()
+	if err == nil {
+		result.Prefix.TailSHA256, err = tailDigest(ctx, in, end)
+	}
+	return result, err
+}

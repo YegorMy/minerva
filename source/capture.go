@@ -64,6 +64,10 @@ func SelectSync(ctx context.Context, path, provider string) ([]SyncFile, []Diagn
 
 // Capture freezes only this file, keeping its label across later selections.
 func (f SyncFile) Capture(ctx context.Context, name string) (Snapshot, func(), error) {
+	if !f.sqlite {
+		segment, cleanup, err := f.CaptureJSONL(ctx, name, nil, false)
+		return segment.Snapshot, cleanup, err
+	}
 	f.Name = name
 	return freeze(ctx, selection{root: f.root, files: []SyncFile{f}}, true)
 }
@@ -223,21 +227,29 @@ func discover(ctx context.Context, path, provider string, syncing bool) (selecti
 	return selection{abs, files, warnings}, nil
 }
 
-func freeze(ctx context.Context, s selection, syncing bool) (Snapshot, func(), error) {
-	var empty Snapshot
-	abs, files, warnings := s.root, s.files, s.warnings
+func captureRoot(source string) (string, func(), error) {
 	root, err := os.MkdirTemp("", "alune-capture-")
 	if err != nil {
-		return empty, nil, errors.New("cannot create capture directory")
+		return "", nil, errors.New("cannot create capture directory")
 	}
 	cleanup := func() { _ = os.RemoveAll(root) }
-	if pathContains(abs, root) || pathContains(root, abs) {
+	if pathContains(source, root) || pathContains(root, source) {
 		cleanup()
-		return empty, nil, errors.New("capture source overlaps temporary directory")
+		return "", nil, errors.New("capture source overlaps temporary directory")
 	}
 	if err := os.Chmod(root, 0700); err != nil {
 		cleanup()
-		return empty, nil, errors.New("cannot secure capture directory")
+		return "", nil, errors.New("cannot secure capture directory")
+	}
+	return root, cleanup, nil
+}
+
+func freeze(ctx context.Context, s selection, syncing bool) (Snapshot, func(), error) {
+	var empty Snapshot
+	abs, files, warnings := s.root, s.files, s.warnings
+	root, cleanup, err := captureRoot(abs)
+	if err != nil {
+		return empty, nil, err
 	}
 
 	manifest := make([]File, 0, len(files))
@@ -288,12 +300,21 @@ func freeze(ctx context.Context, s selection, syncing bool) (Snapshot, func(), e
 		budget := maxCaptureBytes - total
 		if f.sqlite {
 			digest, e = backupSQLite(fileCtx, f.Path, dst, budget, before)
-		} else {
-			if syncing {
-				// Freeze at most the bytes observed during selection, even if the file grew meanwhile.
-				budget = min(budget, f.Size)
+		} else if syncing {
+			var segment JSONLSegment
+			segment, e = f.jsonlInto(fileCtx, root, f.Name, nil, false)
+			if e == nil && len(segment.Snapshot.Files) != 0 {
+				total += segment.Snapshot.Files[0].Size
+				manifest = append(manifest, segment.Snapshot.Files[0])
 			}
-			digest, e = copyStable(fileCtx, f.Path, dst, before, budget, syncing)
+			if e == nil {
+				progress.FilesDone = int64(i + 1)
+				progress.BytesDone = total
+				ReportProgress(ctx, progress)
+				continue
+			}
+		} else {
+			digest, e = copyStable(fileCtx, f.Path, dst, before, budget)
 		}
 		if e != nil {
 			cleanup()
@@ -312,11 +333,15 @@ func freeze(ctx context.Context, s selection, syncing bool) (Snapshot, func(), e
 		progress.BytesDone = total
 		ReportProgress(ctx, progress)
 	}
+	return Snapshot{Root: root, Files: manifest, Fingerprint: fileFingerprint(manifest), Warnings: warnings}, cleanup, nil
+}
+
+func fileFingerprint(files []File) string {
 	h := sha256.New()
-	for _, f := range manifest {
+	for _, f := range files {
 		_, _ = fmt.Fprintf(h, "%s\x00%s\n", f.Path, f.SHA256)
 	}
-	return Snapshot{Root: root, Files: manifest, Fingerprint: hex.EncodeToString(h.Sum(nil)), Warnings: warnings}, cleanup, nil
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // chatGPTConversationFile matches conversations.json and conversations-<digits>.json.
@@ -346,7 +371,7 @@ func pathContains(parent, child string) bool {
 	return err == nil && (r == "." || (r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))))
 }
 
-func copyStable(ctx context.Context, src, dst string, before os.FileInfo, budget int64, completeLines bool) (string, error) {
+func copyStable(ctx context.Context, src, dst string, before os.FileInfo, budget int64) (string, error) {
 	linkInfo, err := os.Lstat(src)
 	if err != nil || !linkInfo.Mode().IsRegular() || !os.SameFile(before, linkInfo) {
 		return "", errors.New("source changed during capture")
@@ -360,15 +385,6 @@ func copyStable(ctx context.Context, src, dst string, before os.FileInfo, budget
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(before, opened) {
 		return "", errors.New("source changed during capture")
 	}
-	size := before.Size()
-	var reader io.Reader = in
-	if completeLines {
-		size, err = completePrefix(ctx, in, min(size, budget))
-		if err != nil {
-			return "", err
-		}
-		reader = io.LimitReader(in, size)
-	}
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return "", errors.New("cannot create snapshot file")
@@ -376,15 +392,13 @@ func copyStable(ctx context.Context, src, dst string, before os.FileInfo, budget
 	h := sha256.New()
 	buf := make([]byte, 128<<10)
 	var copied int64
-	var last byte
 	for {
 		if err = ctx.Err(); err != nil {
 			_ = out.Close()
 			return "", err
 		}
-		n, re := reader.Read(buf)
+		n, re := in.Read(buf)
 		if n > 0 {
-			last = buf[n-1]
 			copied += int64(n)
 			if copied > before.Size() || copied > budget {
 				_ = out.Close()
@@ -415,45 +429,20 @@ func copyStable(ctx context.Context, src, dst string, before os.FileInfo, budget
 		return "", errors.New("cannot secure snapshot file")
 	}
 	after, err := os.Lstat(src)
-	if err != nil || !os.SameFile(before, after) || copied != size || (completeLines && copied > 0 && last != '\n') {
+	if err != nil || !os.SameFile(before, after) || copied != before.Size() || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
 		return "", errors.New("source changed during capture")
-	}
-	if before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
-		if !completeLines || after.Size() < size {
-			return "", errors.New("source changed during capture")
-		}
-		// A writer may append while we copy. Accept only if the frozen prefix
-		// still matches byte for byte; later lines belong to the next pass.
-		check := sha256.New()
-		r := io.NewSectionReader(in, 0, size)
-		for {
-			if err := ctx.Err(); err != nil {
-				return "", err
-			}
-			n, err := r.Read(buf)
-			check.Write(buf[:n])
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				return "", errors.New("snapshot read failed")
-			}
-		}
-		if !bytes.Equal(h.Sum(nil), check.Sum(nil)) {
-			return "", errors.New("source changed during capture")
-		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // Work backwards from the observed file size. A log may grow throughout the pass.
-func completePrefix(ctx context.Context, f *os.File, end int64) (int64, error) {
+func completeRange(ctx context.Context, f *os.File, start, end int64) (int64, error) {
 	buf := make([]byte, 32<<10)
-	for end > 0 {
+	for end > start {
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		n := min(int64(len(buf)), end)
+		n := min(int64(len(buf)), end-start)
 		end -= n
 		if _, err := f.ReadAt(buf[:n], end); err != nil {
 			return 0, errors.New("source changed during capture")
@@ -462,7 +451,7 @@ func completePrefix(ctx context.Context, f *os.File, end int64) (int64, error) {
 			return end + int64(i) + 1, nil
 		}
 	}
-	return 0, nil
+	return start, nil
 }
 
 func backupSQLite(ctx context.Context, src, dst string, budget int64, before os.FileInfo) (string, error) {

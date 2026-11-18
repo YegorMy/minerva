@@ -157,7 +157,7 @@ func TestCopyStableBoundsGrowthDuringCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := copyStable(context.Background(), src, dst, before, before.Size(), false); err == nil {
+	if _, err := copyStable(context.Background(), src, dst, before, before.Size()); err == nil {
 		t.Fatal("accepted growth beyond initial size")
 	}
 	st, err := os.Stat(dst)
