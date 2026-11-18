@@ -286,13 +286,18 @@ func (s *Service) ImportPath(ctx context.Context, auth model.Auth, provider, ori
 // SyncOnce imports a selected local file or directory. Only newline-terminated
 // JSONL records and committed SQLite rows take part in the input fingerprint.
 func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origin, space, path string) (model.ImportReceipt, error) {
+	return s.SyncOnceMode(ctx, auth, provider, origin, space, path, model.SyncManual)
+}
+
+// SyncOnceMode performs a single manual, polling or verification pass.
+func (s *Service) SyncOnceMode(ctx context.Context, auth model.Auth, provider, origin, space, path string, mode model.SyncMode) (model.ImportReceipt, error) {
 	if err := policy.Authorize(ctx, s.gate, policy.Request{Auth: auth, SpaceID: space, Operation: policy.SourceIngest}); err != nil {
 		return model.ImportReceipt{}, err
 	}
-	if strings.TrimSpace(origin) == "" || len(origin) > 256 || len(space) > 256 || strings.TrimSpace(path) == "" {
+	if !mode.Valid() || strings.TrimSpace(origin) == "" || len(origin) > 256 || len(space) > 256 || strings.TrimSpace(path) == "" {
 		return model.ImportReceipt{}, model.ErrInvalid
 	}
-	return s.core.SyncOnce(ctx, auth, provider, origin, space, path)
+	return s.core.SyncOnce(ctx, auth, provider, origin, space, path, mode)
 }
 
 func (s *Service) ImportSnapshot(ctx context.Context, auth model.Auth, provider, origin, space string, snapshot source.Snapshot) (model.ImportReceipt, error) {

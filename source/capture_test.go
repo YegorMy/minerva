@@ -328,3 +328,32 @@ func TestSyncCaptureFreezesGrowingPrefixAndKeepsRelativeNames(t *testing.T) {
 		t.Fatal("captured a partial or late line", err)
 	}
 }
+
+func TestSyncCaptureStopsAtSelectedSize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(path, []byte("one\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	files, _, err := SelectSync(context.Background(), path, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("two\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	snap, cleanup, err := files[0].Capture(context.Background(), files[0].Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if len(snap.Files) != 1 || snap.Files[0].Size != 4 {
+		t.Fatalf("snapshot exceeded selected prefix %+v", snap.Files)
+	}
+}

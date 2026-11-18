@@ -106,3 +106,51 @@ func TestSyncCodexRetainsEnrolledLabelWhenSelectingTree(t *testing.T) {
 		t.Fatalf("logical label changed %+v %v", r, err)
 	}
 }
+
+func TestPollDefersLargeJSONLAndVerifyFindsSilentRewrite(t *testing.T) {
+	tree := t.TempDir()
+	s := open(t, t.TempDir())
+	p := filepath.Join(tree, "small.jsonl")
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(message("a", "", "user", text)+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(p, "before")
+	large := filepath.Join(tree, "large.jsonl")
+	write(large, "unread")
+	if err := os.Truncate(large, (100<<20)+1); err != nil {
+		t.Fatal(err)
+	}
+	run := func(mode model.SyncMode, path string) model.ImportReceipt {
+		t.Helper()
+		r, err := s.SyncOnceMode(context.Background(), owner, "claude", "mac", "s", path, mode)
+		if err != nil {
+			t.Fatalf("sync %s: %v", mode, err)
+		}
+		return r
+	}
+	if r := run(model.SyncPoll, tree); r.Created != 1 || r.Files.Deferred != 1 || r.Files.Verified != 1 {
+		t.Fatalf("poll %+v", r)
+	}
+	st, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(p, "change")
+	if err := os.Chtimes(p, st.ModTime(), st.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(model.SyncPoll, tree); r.Status != "deferred" || r.Files.Skipped != 1 || r.Files.Deferred != 1 || r.Files.Verified != 0 {
+		t.Fatalf("second poll %+v", r)
+	}
+	if r := run(model.SyncVerify, p); r.Revised != 1 || r.Files.Verified != 1 {
+		t.Fatalf("verified rewrite %+v", r)
+	}
+	// The poll did not mark the deferred bytes imported. A later complete file is eligible.
+	write(large, "manual")
+	if r := run(model.SyncManual, large); r.Files.Imported != 1 || r.Files.Deferred != 0 {
+		t.Fatalf("manual catch-up %+v", r)
+	}
+}

@@ -11,9 +11,11 @@ import (
 	"aluna/minerva/storage"
 )
 
+const maxPollJSONLBytes = 100 << 20
+
 // SyncOnce checks the explicitly selected files and commits each changed file
 // separately. A broken input cannot starve the remaining sessions.
-func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origin, space, path string) (model.ImportReceipt, error) {
+func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origin, space, path string, mode model.SyncMode) (model.ImportReceipt, error) {
 	s.writes.Lock()
 	defer s.writes.Unlock()
 	store, ok := s.Repo.(storage.SyncStore)
@@ -49,11 +51,16 @@ func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origi
 		state := states[id]
 		now := time.Now()
 		age := now.Sub(time.Unix(state.VerifiedAt, 0))
-		if state.Stamp == f.Stamp && age >= 0 && age < time.Hour && strings.HasSuffix(state.Fingerprint, version) {
+		canSkip := mode == model.SyncPoll || (mode == model.SyncManual && age >= 0 && age < 24*time.Hour)
+		if canSkip && state.Stamp == f.Stamp && strings.HasSuffix(state.Fingerprint, version) {
 			counts.Skipped++
 			if state.Fingerprint != "empty"+version && result.Status == "empty" {
 				result.Status = "unchanged"
 			}
+			continue
+		}
+		if mode == model.SyncPoll && provider != "opencode" && f.Size > maxPollJSONLBytes {
+			counts.Deferred++
 			continue
 		}
 		if state.Name == "" {
@@ -95,6 +102,9 @@ func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origi
 	}
 	if counts.Imported != 1 {
 		result.RunID = ""
+	}
+	if counts.Deferred > 0 && counts.Imported == 0 {
+		result.Status = "deferred"
 	}
 	if firstErr != nil {
 		result.Status = "partial"

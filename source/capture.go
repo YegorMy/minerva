@@ -42,7 +42,7 @@ type SyncFile struct {
 	Path, Name, Stamp string
 	root              string
 	sqlite            bool
-	size              int64
+	Size              int64
 }
 
 type selection struct {
@@ -133,7 +133,7 @@ func discover(ctx context.Context, path, provider string, syncing bool) (selecti
 		if !allowed {
 			return errors.New("unsupported capture file")
 		}
-		f := SyncFile{Path: src, Name: filepath.Clean(rel), root: abs, sqlite: sqlite, size: st.Size()}
+		f := SyncFile{Path: src, Name: filepath.Clean(rel), root: abs, sqlite: sqlite, Size: st.Size()}
 		if syncing {
 			f.Stamp = fileStamp(st)
 			if sqlite {
@@ -244,7 +244,7 @@ func freeze(ctx context.Context, s selection, syncing bool) (Snapshot, func(), e
 	var total int64
 	var totalBytes int64
 	for _, f := range files {
-		totalBytes += f.size
+		totalBytes += f.Size
 	}
 	// SQLite's committed WAL may make the backup larger than the main DB file.
 	for _, f := range files {
@@ -289,6 +289,10 @@ func freeze(ctx context.Context, s selection, syncing bool) (Snapshot, func(), e
 		if f.sqlite {
 			digest, e = backupSQLite(fileCtx, f.Path, dst, budget, before)
 		} else {
+			if syncing {
+				// Freeze at most the bytes observed during selection, even if the file grew meanwhile.
+				budget = min(budget, f.Size)
+			}
 			digest, e = copyStable(fileCtx, f.Path, dst, before, budget, syncing)
 		}
 		if e != nil {
@@ -359,7 +363,7 @@ func copyStable(ctx context.Context, src, dst string, before os.FileInfo, budget
 	size := before.Size()
 	var reader io.Reader = in
 	if completeLines {
-		size, err = completePrefix(ctx, in, size)
+		size, err = completePrefix(ctx, in, min(size, budget))
 		if err != nil {
 			return "", err
 		}

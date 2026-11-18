@@ -20,6 +20,21 @@ go run ./cmd/minerva --data ./data sync once --provider claude --path testdata/d
 go run ./cmd/minerva --data ./data search --space demo --query "local project note"
 ```
 
+For histories previously imported one file at a time, run the first `sync once`
+on each original file with its original provider, origin and space. Subsequent
+directory scans then reuse the same source labels. Keep the source files at
+their original absolute paths. Moving the root changes their sync identities.
+If that also changes the relative label, Codex records without native IDs can
+appear twice.
+
+For a minute-by-minute importer, use `sync once --mode poll` for short passes
+and schedule `sync once --mode verify` once nightly on the same selection.
+Polling skips known files with unchanged metadata and reports new or changed
+JSONL files over 100 MiB in `files.deferred_large`. Their new messages become
+searchable after a manual or verification pass. Verification hashes each selected
+file, including files whose modification time and size stayed the same. Each
+changed JSONL currently retains a complete raw snapshot in the local store.
+
 Use the event ID returned by search to explicitly view transcript content (search results and open are intentionally content-revealing operations):
 
 ```sh

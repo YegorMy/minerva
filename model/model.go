@@ -146,7 +146,21 @@ type SearchPage struct {
 	ScopeConversations int    `json:"scope_conversations,omitempty"`
 }
 
+// Sync modes select the amount of work for one explicitly requested pass.
+type SyncMode string
+
+const (
+	SyncManual SyncMode = "manual"
+	SyncPoll   SyncMode = "poll"
+	SyncVerify SyncMode = "verify"
+)
+
+func (m SyncMode) Valid() bool {
+	return m == SyncManual || m == SyncPoll || m == SyncVerify
+}
+
 type SyncFiles struct {
+	Deferred int `json:"deferred_large,omitempty"`
 	Selected int `json:"selected"`
 	Skipped  int `json:"skipped_by_stat"`
 	Verified int `json:"content_verified"`

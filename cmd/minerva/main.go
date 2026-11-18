@@ -41,7 +41,7 @@ type commandOptions struct {
 	limit                                                       int
 	revision                                                    int64
 	raw, confirm                                                bool
-	progress                                                    string
+	progress, syncMode                                          string
 	embeddingConfig, strategy                                   string
 	maxItems                                                    int
 	allowHosted, quotes                                         bool
@@ -87,6 +87,7 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 		providers := "opencode, codex, claude, chatgpt"
 		if name == "sync once" {
 			providers = "opencode, codex, claude"
+			f.StringVar(&o.syncMode, "mode", string(model.SyncManual), "manual, poll, or verify")
 		}
 		f.StringVar(&o.provider, "provider", "", "source adapter: "+providers+" (required)")
 		f.StringVar(&o.path, "path", "", "explicit source file or directory (required)")
@@ -303,7 +304,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		}
 		return encode(out, r)
 	case "sync once":
-		r, err := svc.SyncOnce(ctx, auth, o.provider, o.origin, o.space, o.path)
+		r, err := svc.SyncOnceMode(ctx, auth, o.provider, o.origin, o.space, o.path, model.SyncMode(o.syncMode))
 		if r.Files != nil {
 			if writeErr := encode(out, r); writeErr != nil {
 				return writeErr
@@ -389,6 +390,9 @@ func validate(name string, o commandOptions) error {
 	case "inspect", "import", "sync once":
 		if o.progress != "auto" && o.progress != "always" && o.progress != "never" {
 			return errors.New("--progress must be auto, always, or never")
+		}
+		if name == "sync once" && !model.SyncMode(o.syncMode).Valid() {
+			return errors.New("--mode must be manual, poll, or verify")
 		}
 		if name == "sync once" && o.provider != "claude" && o.provider != "codex" && o.provider != "opencode" {
 			return errors.New("sync requires --provider claude, codex, or opencode")
