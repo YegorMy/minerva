@@ -629,7 +629,7 @@ Both neighbor counts0 default to10 each, maximum50 neighbors plus the anchor.
 {"space_id":"personal","scope":{"conversation_id":"CONVERSATION"},"from":"2026-11-01T00:00:00+03:00","until":"2026-11-08T00:00:00+03:00","limit":20,"max_bytes":16384}
 ```
 
-To continue a session after compaction, read pages in reverse source order:
+To continue a session after compaction, read pages from newest arrivals to oldest:
 
 ```json
 {"space_id":"personal","scope":{"conversation_id":"CONVERSATION"},"order":"session_back","limit":20}
@@ -638,10 +638,10 @@ To continue a session after compaction, read pages in reverse source order:
 Use the compact boundary reference from `memory status` as `before` to start
 immediately before the marker. Omitting it starts at the end of the session.
 Pass `next_before` as `before` to read an older page. This order includes
-undated messages and forks in the named session. Independently imported fragments
-can restart their source ordinals. The first known positive position is retained
-for each event, with ties sorted by event ID. Start at the end to page through
-all fragments when their chronology is uncertain. A returned span opens the
+undated messages and forks in the named session. Schema 15 positions are preserved. Each newly
+observed event then gets the next session position in adapter stream order.
+Replays and edits keep its place. A late historical fragment appears at the top
+with its original source time. A returned span opens the
 exact quote. A clipped message carries its full event reference.
 
 The default timeline lists current raw messages, sorted by source time then event ID.

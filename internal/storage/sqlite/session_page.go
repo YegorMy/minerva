@@ -16,7 +16,7 @@ const sessionSeekSQL = " AND (o.ordinal,o.event_id)<(?,?)"
 const sessionOrderSQL = " ORDER BY o.ordinal DESC,o.event_id DESC LIMIT ?"
 
 func (s *Store) sessionPage(ctx context.Context, auth model.Auth, r model.SourceTimelineRequest) (model.SourcePage, error) {
-	page := model.SourcePage{Items: []model.SourceMessage{}, ScopeConversations: 1, PathStatus: "session_order"}
+	page := model.SourcePage{Items: []model.SourceMessage{}, ScopeConversations: 1, PathStatus: "session_arrival"}
 	limit, remaining := r.Limit, r.MaxBytes
 	if limit == 0 {
 		limit = 20

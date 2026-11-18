@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
+	"strings"
 	"testing"
 
 	"aluna/minerva/internal/app"
@@ -58,18 +58,27 @@ func TestSessionPagesAcrossClaudeArtifactsAndSubagent(t *testing.T) {
 			if p.NextBefore == nil {
 				break
 			}
-			if len(got) > 3 {
+			if len(got) > 9 {
 				t.Fatal("cursor did not advance")
 			}
 			r.Before = p.NextBefore
 		}
 		return got
 	}
-	ties := ids(conv, "a", "c")
-	sort.Sort(sort.Reverse(sort.StringSlice(ties)))
-	want := append(ids(conv, "b"), ties...)
-	if got := pageIDs(cid); !reflect.DeepEqual(got, want) {
-		t.Fatalf("session lost, duplicated or reordered fragments: %v, want %v", got, want)
+	if got, want := pageIDs(cid), ids(conv, "c", "b", "a"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("rotated session: %v, want %v", got, want)
+	}
+	// The tree saw b after a. A later single-file pass starts its native seq
+	// over, but all three new events must appear above b and c in stream order.
+	write("a.jsonl", strings.Join([]string{message("a", "", "user", "first fragment"), message("z-new", "a", "user", "third"), message("y-new", "z-new", "assistant", "fourth"), message("x-new", "y-new", "user", "fifth")}, "\n"))
+	for round := 0; round < 2; round++ {
+		r, err := s.SyncOnce(ctx, owner, "claude", "test-laptop", "p", filepath.Join(dir, "a.jsonl"))
+		if err != nil || round == 0 && r.Created != 3 || round == 1 && r.Status != "unchanged" {
+			t.Fatalf("single file replay %+v: %v", r, err)
+		}
+		if got, want := pageIDs(cid), ids(conv, "x-new", "y-new", "z-new", "c", "b", "a"); !reflect.DeepEqual(got, want) {
+			t.Fatalf("appended batch: %v, want %v", got, want)
+		}
 	}
 	child := conv + "/agent:child.jsonl"
 	if got := pageIDs(app.ConversationID("p", "claude", "test-laptop", child)); !reflect.DeepEqual(got, ids(child, "child")) {

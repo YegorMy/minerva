@@ -17,7 +17,7 @@ func TestSessionBackPageSeeksBeforeLoadingBodies(t *testing.T) {
 	}
 	r := model.SourceTimelineRequest{SpaceID: "a", Scope: model.SourceScope{ConversationID: "c1"}, Order: "session_back", Limit: 2}
 	p, err := f.s.SourceTimeline(f.ctx, owner, r)
-	if err != nil || p.PathStatus != "session_order" || !reflect.DeepEqual(messageIDs(p), []string{"unknown", "day"}) || p.NextBefore == nil {
+	if err != nil || p.PathStatus != "session_arrival" || !reflect.DeepEqual(messageIDs(p), []string{"unknown", "day"}) || p.NextBefore == nil {
 		t.Fatalf("first page %+v %v", p, err)
 	}
 	r.Before = p.NextBefore
@@ -112,5 +112,31 @@ func TestSessionOrderBackfillsOlderStore(t *testing.T) {
 	p, err := f.s.SourceTimeline(f.ctx, owner, model.SourceTimelineRequest{SpaceID: "a", Scope: model.SourceScope{ConversationID: "c1"}, Order: "session_back", Before: &model.SourceRef{EventID: "chosen", Revision: 1}})
 	if err != nil || !reflect.DeepEqual(messageIDs(p), []string{"root"}) || p.Truncated {
 		t.Fatalf("upgraded page %+v %v", p, err)
+	}
+}
+
+func TestArrivalUpgradeKeepsHistoricalPositions(t *testing.T) {
+	f := newFx(t)
+	f.imp("a", "old", map[string][]string{"e1": {"first"}, "e2": {"second"}})
+	if err := f.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db := openRaw(t, f.root)
+	_, err := db.Exec(`DROP TRIGGER session_event_occurrence;
+UPDATE session_event_order SET ordinal=CASE event_id WHEN 'a/e1' THEN 300 ELSE 31 END;
+PRAGMA user_version=15`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.open()
+	f.imp("a", "new", map[string][]string{"e1": {"first edited"}, "e3": {"arrival"}})
+	for event, want := range map[string]int{"a/e1": 300, "a/e2": 31, "a/e3": 301} {
+		var pos int
+		if err := f.s.db.QueryRow("SELECT ordinal FROM session_event_order WHERE event_id=?", event).Scan(&pos); err != nil || pos != want {
+			t.Fatalf("%s position %d, want %d (%v)", event, pos, want, err)
+		}
 	}
 }
