@@ -14,7 +14,8 @@ usage() {
   print -r -- "Usage: ${self:t} [--dry-run | --live [--resume RUN_DIRECTORY]]"
   print 'Default: run the full backup, migration, main Claude/Codex sync and local oMLX build on an APFS clone.'
   print 'Runs detached in tmux. Inspect summary.json, steps.tsv, guard.log and worker.log in the printed directory.'
-  print 'Live writes to store-big-v13.noindex, keeps the schema-13 backup, and can resume its own run.'
+  print 'Live writes to store-big-v13.noindex. After successful source sync it deletes its schema-13 backup.'
+  print 'From that checkpoint --resume retries evidence only. evidence-space.json and disk.jsonl contain disk counters.'
 }
 die() { print -ru2 -- "$*"; exit 1; }
 schema() { /usr/bin/sqlite3 -readonly "file:$1/minerva.db?immutable=1" 'PRAGMA user_version'; }
@@ -22,9 +23,13 @@ dbinfo() { /usr/bin/sqlite3 -readonly "file:$1/minerva.db?immutable=1" 'SELECT j
 bytes() { /usr/bin/du -sk "$1" | awk '{printf "%.0f\n",$1*1024}'; }
 quiet_store() {
   local d=$1 rc=0
-  [[ -f "$d/minerva.db" && -f "$d/.lock" && ! -s "$d/minerva.db-wal" ]] || die "Store incomplete or WAL nonempty: $d"
+  [[ -f "$d/minerva.db" && -f "$d/.lock" ]] || die "Store incomplete: $d"
   /usr/sbin/lsof -nP +D "$d" >"$run/open-files.log" 2>"$run/lsof.err" || rc=$?
   [[ $rc == 1 && ! -s "$run/open-files.log" && ! -s "$run/lsof.err" ]] || die "Open store or lsof error; inspect $run/open-files.log and lsof.err"
+  if [[ -s "$d/minerva.db-wal" ]]; then
+    [[ $mode == live && -f "$run/raw-sync.ok" ]] || die 'WAL must be empty before source work'
+    [[ $(/usr/bin/sqlite3 "$d/minerva.db" 'PRAGMA wal_checkpoint(TRUNCATE)') == '0|0|0' && ! -s "$d/minerva.db-wal" ]] || die 'Could not checkpoint interrupted evidence'
+  fi
 }
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then usage; exit 0; fi
 if [[ ${1:-} != --worker && ${1:-} != --pipeline ]]; then
@@ -37,7 +42,10 @@ if [[ ${1:-} != --worker && ${1:-} != --pipeline ]]; then
   elif (( $# == 0 )); then
     run=$(mktemp -d "$bm/first-main-pass.XXXXXXXX"); print -r -- "$mode" >"$run/mode"
   else usage >&2; exit 2; fi
-  if [[ ! -f "$run/first-main-sync.zsh" ]]; then /bin/cp "$self" "$run/first-main-sync.zsh"; fi
+  if [[ ! -f "$run/first-main-sync.zsh" ]]; then
+    /bin/cp "${self:h}/first-pass-space.py" "$run/first-pass-space.py"
+    /bin/cp "$self" "$run/first-main-sync.zsh"
+  fi
   session="minerva-main-${run:t:e}"
   tmux new-session -d -s "$session" /bin/zsh "$run/first-main-sync.zsh" --worker "$run" "$mode"
   print -r -- "tmux=$session mode=$mode run=$run"
@@ -78,8 +86,13 @@ verify_revision "$old" 8ac5a2c && verify_revision "$new" 343496b || die 'Unexpec
 jq -e '.provider=="openai-compatible" and .base_url=="http://127.0.0.1:3999/v1" and .model=="bge-m3-mlx-fp16"' "$config" >/dev/null || die 'Expected local oMLX profile'
 curl -fsS --max-time 10 'http://127.0.0.1:3999/v1/models' | jq -e --arg m "$(jq -r .model "$config")" 'any(.data[]; .id==$m)' >/dev/null || die 'Expected local embedding model is unavailable'
 quiet_store "$src"
+python3 "$run/first-pass-space.py" watch "$data/minerva.db" "$run/guard.log" >>"$run/disk.jsonl" &
+observer=$!
+trap 'kill "$observer" 2>/dev/null || true; wait "$observer" 2>/dev/null || true' EXIT
 v=$(schema "$src")
-if [[ ! -f "$run/backup.ok" ]]; then
+if [[ -f "$run/raw-sync.ok" ]]; then
+  [[ $mode == live && $v == 18 && -f "$run/backup.ok" && -f "$run/migrate.ok" && -f "$run/claude.ok" && -f "$run/codex.ok" ]] || die 'Invalid post-sync checkpoint'
+elif [[ ! -f "$run/backup.ok" ]]; then
   [[ $v == 13 ]] || die "Expected schema 13 before backup, got $v"
   need=$(/usr/bin/sqlite3 -readonly "file:$src/minerva.db?immutable=1" 'SELECT (p.page_count-f.freelist_count)*s.page_size + (SELECT coalesce(sum(size),0) FROM artifacts WHERE deleted=0) FROM pragma_page_count p, pragma_freelist_count f, pragma_page_size s')
   free=$(/bin/df -k "$bm" | awk 'END{printf "%.0f",$4*1024}')
@@ -114,8 +127,8 @@ for provider in claude codex; do
   # Old imports used basenames. Enrol original paths before the directory scan.
   while IFS= read -r input; do
     [[ -n $input ]] || continue
-    if [[ ! -f "$input" ]]; then (( ++absent )); continue; fi
     (( ++n ))
+    if [[ ! -f "$input" ]]; then (( ++absent )); continue; fi
     receipt="$run/$provider/$n.json"
     if [[ ! -s "$receipt" ]]; then
       invoke "$new" --data "$data" sync once --provider "$provider" --path "$input" "${sync_args[@]}" >"$receipt.tmp" || die "Historical $provider file $n failed"
@@ -125,20 +138,36 @@ for provider in claude codex; do
   printf '%s\t%d\t0\n' "$provider-enrol" $((SECONDS-start)) >>"$run/steps.tsv"
   print -r -- "$absent" >"$run/$provider.absent"
   attempts=("$run/$provider"/tree-*.json(N)); receipt="$run/$provider/tree-$((${#attempts}+1)).json"
-  run_tree() { invoke "$new" --data "$data" sync once --provider "$provider" --path "$tree" "${sync_args[@]}" >"$receipt"; }
+  run_tree() { invoke "$new" --data "$data" sync once --provider "$provider" --path "$tree" "${sync_args[@]}" >"$receipt.tmp"; }
   step "$provider-tree" run_tree || die "Directory sync failed for $provider"
+  /bin/mv "$receipt.tmp" "$receipt"
   cp "$receipt" "$run/$provider-tree.json"; touch "$run/$provider.ok"
 done
+for provider in claude codex; do
+  # The directory receipt and every individual receipt must describe a successful sync.
+  receipts=("$run/$provider/"*.json)
+  jq -se --arg p "$provider" 'length==1 and .[0].provider==$p and .[0].files.failed==0' "$run/$provider-tree.json" >/dev/null || die "Invalid $provider tree receipt"
+  jq -s -e --arg p "$provider" --argjson n "${#receipts}" --argjson missing "$(cat "$run/$provider.absent")" '
+    if length==$n and length>0 and all(.[]; .provider==$p and .files.failed==0 and
+        (.status=="completed" or .status=="unchanged" or .status=="empty") and
+        ((.files.deferred_large // 0)==0) and ([.created,.revised,.unchanged]|all(type=="number")))
+    then {created:map(.created)|add,revised:map(.revised)|add,unchanged:map(.unchanged)|add,absent_historical_paths:$missing}
+    else error("incomplete sync receipt") end' "${receipts[@]}" >"$run/$provider-totals.json" || die "Invalid $provider receipts"
+done
+if [[ $mode == live ]]; then
+  # This persistent marker comes first: a resume can finish a partial removal.
+  [[ $(schema "$data") == 18 ]] || die 'Expected schema 18 after source sync'
+  if [[ ! -f "$run/raw-sync.ok" ]]; then touch "$run/raw-sync.ok"; /bin/sync; fi
+  /bin/rm -rf -- "$backup" || die 'Could not release the run backup'
+fi
 if [[ ! -f "$run/evidence.ok" ]]; then
+  invoke python3 "$run/first-pass-space.py" plan "$data/minerva.db" >"$run/evidence-space.json" || die 'Evidence preflight failed; see evidence-space.json'
   build_evidence() { invoke "$new" --data "$data" evidence build --space owner --embedding-config "$config" --progress never >"$run/evidence.json"; }
   step evidence build_evidence || die 'Evidence build failed'
   jq -e 'any(.generations[]; .kind=="vector" and .state=="ready" and .vectors>0)' "$run/evidence.json" >/dev/null || die 'No ready vector generation'
   touch "$run/evidence.ok"
 fi
-for provider in claude codex; do
-  jq -s --argjson missing "$(cat "$run/$provider.absent")" '{created:map(.created)|add,revised:map(.revised)|add,unchanged:map(.unchanged)|add,absent_historical_paths:$missing}' "$run/$provider/"*.json >"$run/$provider-totals.json"
-done
 dbinfo "$data" >"$run/end-db.json"
 jq -n --arg mode "$mode" --arg path "$backup" --argjson backup_bytes "$(cat "$run/backup-bytes")" --argjson growth "$(( $(bytes "$data") - $(cat "$run/start-bytes") ))" \
   --slurpfile c "$run/claude-totals.json" --slurpfile d "$run/codex-totals.json" --slurpfile ct "$run/claude-tree.json" --slurpfile dt "$run/codex-tree.json" --slurpfile start "$run/start-db.json" --slurpfile end "$run/end-db.json" --slurpfile v "$run/evidence.json" \
-  '{mode:$mode,backup:{path:$path,bytes:$backup_bytes},store_growth_bytes:$growth,db_before:$start[0],db_after:$end[0],claude:$c[0],codex:$d[0],tree_files:{claude:$ct[0].files,codex:$dt[0].files},evidence:$v[0]}' >"$run/summary.json"
+  '{mode:$mode,backup:{path:$path,bytes:$backup_bytes,released_before_evidence:($mode=="live")},store_growth_bytes:$growth,db_before:$start[0],db_after:$end[0],claude:$c[0],codex:$d[0],tree_files:{claude:$ct[0].files,codex:$dt[0].files},evidence:$v[0]}' >"$run/summary.json"
