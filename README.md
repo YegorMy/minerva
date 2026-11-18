@@ -400,8 +400,8 @@ last 512 inserted events reports an observation with `scope=session`. This part
 records the compaction signal. It cannot establish which input the host retained. The preserved segment contains the readable current references
 named by the source, without asserting that intervening messages are in the
 model's input. Missing endpoints are omitted. Accuracy is `partial` for an
-observed marker and `unknown` otherwise. A missing parent or the 512-event
-inspection limit has an explicit reason. Other providers return
+observed marker and `unknown` otherwise. A missing or deleted ancestor or the 32768-event
+branch inspection limit has an explicit reason. Other providers return
 `unsupported_provider`. No model call or index is required.
 
 The server uses `OpenReadRuntime`: the first cosine query loads the entire

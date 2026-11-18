@@ -14,6 +14,10 @@ import (
 // MemoryStatus inspects only the ancestry of one tip. Older stores already
 // retain the native compact records, including ones omitted from visible text.
 func (s *Store) MemoryStatus(ctx context.Context, auth model.Auth, r model.MemoryStatusRequest) (model.MemoryStatus, error) {
+	return s.memoryStatus(ctx, auth, r, 32*1024)
+}
+
+func (s *Store) memoryStatus(ctx context.Context, auth model.Auth, r model.MemoryStatusRequest, maxAncestors int) (model.MemoryStatus, error) {
 	if err := r.Validate(); err != nil {
 		return model.MemoryStatus{}, err
 	}
@@ -47,7 +51,10 @@ func (s *Store) MemoryStatus(ctx context.Context, auth model.Auth, r model.Memor
 			return nil, err
 		}
 		if deleted {
-			return nil, model.ErrDeleted
+			if id == r.LeafID {
+				return nil, model.ErrDeleted
+			}
+			return nil, nil // A missing ancestor or reported endpoint is a gap.
 		}
 		return &model.SourceRef{EventID: id, Revision: rev}, nil
 	}
@@ -56,6 +63,19 @@ func (s *Store) MemoryStatus(ctx context.Context, auth model.Auth, r model.Memor
 	id := selected
 	if r.LeafID != "" {
 		id = r.LeafID
+	}
+	if id != "" {
+		status.Leaf, err = head(id)
+		if err != nil {
+			return model.MemoryStatus{}, err
+		}
+		if status.Leaf == nil {
+			if r.LeafID != "" {
+				return model.MemoryStatus{}, missingFor(auth)
+			}
+			status.Reason = "ancestry_gap"
+			return status, nil
+		}
 	}
 	supported := provider == "claude" || provider == "codex" || provider == "opencode"
 	if supported {
@@ -74,92 +94,101 @@ func (s *Store) MemoryStatus(ctx context.Context, auth model.Auth, r model.Memor
 		}
 		return status, nil
 	}
-	status.Leaf, err = head(id)
-	if err != nil {
-		return model.MemoryStatus{}, err
-	}
-	if status.Leaf == nil {
-		if r.LeafID != "" {
-			return model.MemoryStatus{}, missingFor(auth)
-		}
-		status.Reason = "ancestry_gap"
-		return status, nil
-	}
 	if !supported {
 		status.Reason = "unsupported_provider"
 		return status, nil
 	}
-	ref := status.Leaf
-	seen := map[string]bool{}
-	for ref != nil && len(seen) < 512 {
-		if seen[ref.EventID] {
-			return model.MemoryStatus{}, model.ErrConflict
-		}
-		seen[ref.EventID] = true
-		parent, kind, segment, err := s.branchMarker(ctx, provider, *ref)
-		if err != nil {
-			return model.MemoryStatus{}, err
-		}
-		if kind != "" && kind != "compact_summary" {
-			status.Accuracy, status.Reason, status.Boundary = "partial", kind, ref
-			if segment != nil {
-				resolve := func(uuid string) (*model.SourceRef, error) {
-					if uuid == "" {
-						return nil, nil
-					}
-					return head(app.EventID(r.SpaceID, provider, origin, external, "claude:event:"+uuid))
-				}
-				status.Preserved, err = segment.resolve(resolve)
-				if err != nil {
-					return model.MemoryStatus{}, err
-				}
-			}
-			return status, nil
-		}
-		// Only the summary's immediate parent can be its matching boundary.
-		if status.Summary != nil {
-			return status, nil
-		}
-		if kind == "compact_summary" {
-			status.Accuracy, status.Reason, status.Summary = "partial", kind, ref
-		}
-		if parent == "" {
-			if status.Summary == nil {
-				status.Reason = "no_marker"
-			}
-			return status, nil
-		}
-		ref, err = head(parent)
-		if err != nil {
-			return model.MemoryStatus{}, err
-		}
+	segment, err := s.scanContextBranch(ctx, auth, r, provider, maxAncestors, &status)
+	if err != nil {
+		return model.MemoryStatus{}, err
 	}
-	if status.Summary == nil {
-		status.Reason = "scan_limit"
-		if ref == nil {
-			status.Reason = "ancestry_gap"
+	if segment != nil {
+		status.Preserved, err = segment.resolve(func(uuid string) (*model.SourceRef, error) {
+			if uuid == "" {
+				return nil, nil
+			}
+			return head(app.EventID(r.SpaceID, provider, origin, external, "claude:event:"+uuid))
+		})
+		if err != nil {
+			return model.MemoryStatus{}, err
 		}
 	}
 	return status, nil
 }
 
-// Read the parent and native observation by primary key. Only the provider's
-// control record or part discriminator matters, regardless of its message text.
-func (s *Store) branchMarker(ctx context.Context, provider string, ref model.SourceRef) (parent, kind string, segment *reportedSegment, err error) {
-	var eventKind string
-	var raw []byte
-	var partMarker bool
-	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(body,'$.parent_id'),''), json_extract(body,'$.kind'),
- CASE WHEN (?1='claude' AND json_extract(body,'$.kind') IN ('system','user','subagent'))
-        OR (?1='codex' AND json_extract(body,'$.kind')='subagent') THEN raw END,
- CASE WHEN ?1='opencode' THEN `+openCodeCompactionPart+` ELSE 0 END FROM event_revisions WHERE event_id=?2 AND revision=?3`,
-		provider, ref.EventID, ref.Revision).Scan(&parent, &eventKind, &raw, &partMarker)
+// The recursive term looks up each parent by primary key. Keep only the link
+// and revision in the recursion queue. The outer query streams observations
+// until the first compact, without sorting or loading the conversation.
+const contextBranchSQL = `WITH RECURSIVE edge(id,rev,parent) AS NOT MATERIALIZED (
+ SELECT e.id,e.current_revision,COALESCE(json_extract(v.body,'$.parent_id'),'')
+ FROM events e JOIN event_revisions v ON v.event_id=e.id AND v.revision=e.current_revision
+ WHERE e.conversation_id=?2 AND e.deleted=0 AND NOT EXISTS(SELECT 1 FROM tombstones t WHERE t.kind='event' AND t.id=e.id)
+), branch(id,rev,parent,depth) AS (
+ SELECT id,rev,parent,1 FROM edge WHERE id=?1
+ UNION ALL
+ SELECT e.id,e.rev,e.parent,b.depth+1 FROM branch b CROSS JOIN edge e ON e.id=b.parent WHERE b.depth<?3
+) SELECT b.id,b.rev,b.parent,json_extract(v.body,'$.kind'),
+ CASE WHEN (?4='claude' AND json_extract(v.body,'$.kind') IN ('system','user','subagent'))
+        OR (?4='codex' AND json_extract(v.body,'$.kind')='subagent') THEN v.raw END,
+ CASE WHEN ?4='opencode' THEN ` + openCodeCompactionPart + ` ELSE 0 END
+ FROM branch b CROSS JOIN event_revisions v ON v.event_id=b.id AND v.revision=b.rev`
+
+func (s *Store) scanContextBranch(ctx context.Context, auth model.Auth, r model.MemoryStatusRequest, provider string, limit int, status *model.MemoryStatus) (*reportedSegment, error) {
+	rows, err := s.db.QueryContext(ctx, contextBranchSQL, status.Leaf.EventID, r.ConversationID, limit, provider)
 	if err != nil {
-		return "", "", nil, err
+		return nil, err
 	}
+	defer rows.Close()
+	var parent string
+	seen := map[string]bool{}
+	for rows.Next() {
+		var ref model.SourceRef
+		var eventKind string
+		var raw []byte
+		var partMarker bool
+		if err := rows.Scan(&ref.EventID, &ref.Revision, &parent, &eventKind, &raw, &partMarker); err != nil {
+			return nil, err
+		}
+		if seen[ref.EventID] {
+			return nil, model.ErrConflict
+		}
+		seen[ref.EventID] = true
+		if err := s.authorize(ctx, auth, r.SpaceID, policy.SourceRead, ref.EventID); err != nil {
+			return nil, err
+		}
+		kind, segment := compactMarker(provider, eventKind, raw, partMarker)
+		if kind != "" && kind != "compact_summary" {
+			status.Accuracy, status.Reason, status.Boundary = "partial", kind, &ref
+			return segment, nil
+		}
+		// Only the summary's immediate parent can be its matching boundary.
+		if status.Summary != nil {
+			return nil, nil
+		}
+		if kind == "compact_summary" {
+			status.Accuracy, status.Reason, status.Summary = "partial", kind, &ref
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if status.Summary == nil {
+		switch {
+		case parent == "":
+			status.Reason = "no_marker"
+		case len(seen) == limit:
+			status.Reason = "scan_limit"
+		default:
+			status.Reason = "ancestry_gap"
+		}
+	}
+	return nil, nil
+}
+
+func compactMarker(provider, eventKind string, raw []byte, partMarker bool) (string, *reportedSegment) {
 	switch provider {
 	case "claude":
-		kind, segment = claudeCompactMarker(raw)
+		return claudeCompactMarker(raw)
 	case "codex":
 		if eventKind == "subagent" {
 			var native struct{ Type string }
@@ -168,14 +197,14 @@ func (s *Store) branchMarker(ctx context.Context, provider string, ref model.Sou
 			}
 		}
 		if eventKind == "compacted" {
-			kind = "compacted"
+			return "compacted", nil
 		}
 	case "opencode":
 		if partMarker {
-			kind = "compaction_part"
+			return "compaction_part", nil
 		}
 	}
-	return parent, kind, segment, nil
+	return "", nil
 }
 
 type reportedSegment struct{ HeadUUID, AnchorUUID, TailUUID string }
@@ -241,6 +270,8 @@ func (s *Store) openCodeSessionStatus(ctx context.Context, r model.MemoryStatusR
 	if err != nil {
 		return model.MemoryStatus{}, err
 	}
-	status.Accuracy, status.Reason = "partial", "compaction_part"
+	if status.Boundary != nil {
+		status.Accuracy, status.Reason = "partial", "compaction_part"
+	}
 	return status, nil
 }
