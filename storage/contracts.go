@@ -29,6 +29,7 @@ type SyncFileState struct {
 	HasCursor                bool
 	Cursor                   []byte
 	VerifiedAt               int64
+	ErasedPrefixEnd          int64
 }
 
 // SyncStore applies a changed input and its checkpoint in one transaction. The

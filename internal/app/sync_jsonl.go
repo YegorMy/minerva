@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 
 	"aluna/minerva/model"
@@ -17,6 +18,8 @@ type jsonlCursor struct {
 	Position source.JSONLPosition
 	Class    source.SessionClass
 }
+
+var errDeletedPrefixChanged = fmt.Errorf("deleted prefix changed: %w", model.ErrDeleted)
 
 func (p *syncPass) syncJSONL(ctx context.Context, id string, f source.SyncFile, previous, next storage.SyncFileState) (model.ImportReceipt, error) {
 	var cursor jsonlCursor
@@ -33,11 +36,20 @@ func (p *syncPass) syncJSONL(ctx context.Context, id string, f source.SyncFile, 
 			}
 		}
 	}
+	if previous.ErasedPrefixEnd != 0 {
+		recovered, err := p.recoverErasedPrefix(ctx, f, previous)
+		if err != nil {
+			return model.ImportReceipt{}, err
+		}
+		cursor = recovered
+		prior = &cursor.Prefix
+	}
+
 	var seg source.JSONLSegment
 	var close func()
 	var err error
 	if p.options.Mode == model.SyncPoll {
-		seg, close, err = f.CaptureJSONLBounded(ctx, next.Name, prior, false, maxPollJSONLBytes)
+		seg, close, err = f.CaptureJSONLBounded(ctx, next.Name, prior, previous.ErasedPrefixEnd != 0, maxPollJSONLBytes)
 	} else {
 		seg, close, err = f.CaptureJSONL(ctx, next.Name, prior, true)
 	}
@@ -45,6 +57,9 @@ func (p *syncPass) syncJSONL(ctx context.Context, id string, f source.SyncFile, 
 		return model.ImportReceipt{}, err
 	}
 	defer close()
+	if previous.ErasedPrefixEnd != 0 && seg.Start != previous.ErasedPrefixEnd {
+		return model.ImportReceipt{}, errDeletedPrefixChanged
+	}
 	captured := seg.Prefix.End - seg.Start
 	// All current built-in JSONL adapters provide classification. The all-files
 	// path can still index legacy rollouts with unrecognized headers.
@@ -75,7 +90,9 @@ func (p *syncPass) syncJSONL(ctx context.Context, id string, f source.SyncFile, 
 	cursor.Prefix = seg.Prefix
 	// An unfinished tail or a nightly audit may update seen size and inode
 	// without parsing any records. Persist that observation atomically too.
-	if captured == 0 {
+	if previous.ErasedPrefixEnd != 0 {
+		next.ErasedPrefixEnd = seg.Prefix.End
+	} else if captured == 0 {
 		next.Cursor, err = json.Marshal(cursor)
 		if err != nil {
 			return model.ImportReceipt{}, err
@@ -92,6 +109,9 @@ func (p *syncPass) syncJSONL(ctx context.Context, id string, f source.SyncFile, 
 				return r, importErr
 			}
 			cursor.Position = position
+		}
+		if next.ErasedPrefixEnd != 0 {
+			return r, nil
 		}
 		b, err := json.Marshal(cursor)
 		if err != nil {
@@ -113,6 +133,57 @@ func (p *syncPass) syncJSONL(ctx context.Context, id string, f source.SyncFile, 
 		p.counts.Appended++
 	}
 	return receipt, nil
+}
+
+// Reconstruct provider state transiently from the external bytes. Persisting
+// the parser state or a partial SHA block here could retain erased input.
+// A changed or truncated erased prefix cannot establish the append boundary.
+func (p *syncPass) recoverErasedPrefix(ctx context.Context, f source.SyncFile, state storage.SyncFileState) (jsonlCursor, error) {
+	var c jsonlCursor
+	end := state.ErasedPrefixEnd
+	if end <= 0 || end > f.Size {
+		return c, errDeletedPrefixChanged
+	}
+	if p.options.Mode == model.SyncPoll && f.Size > maxPollJSONLBytes {
+		return c, source.ErrSegmentBudget
+	}
+	f.Size = end
+	base, close, err := f.CaptureJSONL(ctx, state.Name, nil, true)
+	if err != nil {
+		return c, err
+	}
+	defer close()
+	want, _, _ := strings.Cut(state.Fingerprint, ";adapter=")
+	if base.Prefix.End != end || want != "jsonl:"+base.Prefix.SHA256 {
+		return c, errDeletedPrefixChanged
+	}
+	c.Prefix = base.Prefix
+	if classifier, ok := p.adapter.(source.SessionClassifier); ok {
+		c.Class, err = frozenClass(ctx, classifier, f, base.Snapshot)
+		if err != nil {
+			return c, err
+		}
+	}
+	stream, err := p.adapter.Open(ctx, base.Snapshot, source.Checkpoint{})
+	if err != nil {
+		return c, err
+	}
+	defer stream.Close()
+	for {
+		_, err = stream.Next(ctx)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return c, err
+		}
+	}
+	reader, ok := stream.(source.JSONLStream)
+	if !ok {
+		return c, fmt.Errorf("adapter has no JSONL continuation")
+	}
+	c.Position, err = reader.JSONLPosition()
+	return c, err
 }
 
 // Use the physical source path for structural classification and the immutable

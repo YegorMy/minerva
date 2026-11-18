@@ -49,6 +49,14 @@ verification checks the entire prefix, including changes away from the tail.
 The receipt reports appended files, replayed files, captured JSONL bytes and
 the records actually parsed. SQLite sources continue to use online backups.
 
+After artifact deletion, the file keeps its verified digest and byte offset.
+A changed file is read back from the external source to verify that boundary
+and restore parser context. Only complete new lines enter the archive. Polling
+defers this recovery for files over 100 MiB. If the old bytes have changed or
+been truncated, the receipt reports `files.deleted_prefix_changed` and the
+command continues with the other files. The stored boundary stays available
+for a later retry with the original prefix.
+
 Use the event ID returned by search to explicitly view transcript content (search results and open are intentionally content-revealing operations):
 
 ```sh

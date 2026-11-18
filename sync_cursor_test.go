@@ -1,10 +1,12 @@
 package minerva_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -186,6 +188,162 @@ func TestSyncCursorDeletionDropsOnlyAffectedFile(t *testing.T) {
 	}
 	if err = db.QueryRow("SELECT count(*) FROM sync_jsonl_artifacts WHERE artifact_id=?", ev.ArtifactID).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("deleted provenance %d %v", n, err)
+	}
+	// The caller still owns the original file. Appending to it after deletion
+	// must admit the new line without retaining another copy of the erased one.
+	f, err := os.OpenFile(first, os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := message("new", "p", "assistant", "sequoia") + "\n"
+	if _, err := f.WriteString(row); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, root)
+	r, err := s.SyncOnceWithOptions(ctx, owner, "claude", "mac", "s", first, model.SyncOptions{Mode: model.SyncPoll, MainSessionsOnly: true})
+	if err != nil || r.Created != 1 || r.Files.JSONLBytes != int64(len(row)) {
+		t.Fatalf("after deletion %+v %v", r, err)
+	}
+	if hits := search(t, s, "s", "birch").Results; len(hits) != 0 {
+		t.Fatal("erased event returned in search")
+	}
+	if _, err := s.OpenSource(ctx, owner, hit.Ref); !errors.Is(err, model.ErrDeleted) {
+		t.Fatalf("erased reference: %v", err)
+	}
+	hits := search(t, s, "s", "sequoia").Results
+	if len(hits) != 1 {
+		t.Fatalf("new event hits: %d", len(hits))
+	}
+	newEvent, err := s.OpenSource(ctx, owner, hits[0].Ref)
+	if err != nil || !strings.Contains(string(newEvent.Raw), "sequoia") {
+		t.Fatalf("new event: %v", err)
+	}
+	blobs, err := filepath.Glob(filepath.Join(root, "blobs", "*", "*"))
+	if err != nil || len(blobs) != 2 {
+		t.Fatalf("managed artifacts %d: %v", len(blobs), err)
+	}
+	for _, file := range blobs {
+		b, err := os.ReadFile(file)
+		if err != nil || bytes.Contains(b, []byte("birch")) {
+			t.Fatalf("erased bytes in managed artifacts or read error: %v", err)
+		}
+	}
+	if err := db.QueryRow("SELECT count(*) FROM sync_jsonl_cursors").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("private cursor recreated after erasure: %d %v", n, err)
+	}
+	info, err := os.Stat(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var end int64
+	if err := db.QueryRow("SELECT end_offset FROM sync_jsonl_erased_prefix").Scan(&end); err != nil || end != info.Size() {
+		t.Fatalf("recovery boundary %d, file length %d: %v", end, info.Size(), err)
+	}
+
+}
+
+func TestSyncCodexContinuesAfterDeletingMiddleSegment(t *testing.T) {
+	root, file := t.TempDir(), filepath.Join(t.TempDir(), "rollout.jsonl")
+	ctx := context.Background()
+	row := func(text string) string {
+		return `{"type":"response_item","payload":{"type":"message","role":"user","content":"` + text + `"}}` + "\n"
+	}
+	var content string
+	for i, line := range []string{`{"type":"session_meta","payload":{"id":"stable","cwd":"/example"}}` + "\n" + row("cedar"), row("birch"), row("pine"), row("willow")} {
+		content += line
+		if err := os.WriteFile(file, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		s := open(t, root)
+		r, err := s.SyncOnceWithOptions(ctx, owner, "codex", "mac", "s", file, model.SyncOptions{Mode: model.SyncPoll, MainSessionsOnly: true})
+		if err != nil || r.Files.JSONLBytes != int64(len(line)) {
+			t.Fatalf("pass %d: %+v %v", i, r, err)
+		}
+		if i == 1 {
+			hit := search(t, s, "s", "birch").Results[0]
+			e, err := s.OpenSource(ctx, owner, hit.Ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.DeleteArtifact(ctx, owner, e.ArtifactID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.Close()
+	}
+	s := open(t, root)
+	for _, word := range []string{"cedar", "pine", "willow"} {
+		hits := search(t, s, "s", word).Results
+		if len(hits) != 1 {
+			t.Fatalf("missing %s: %d hits", word, len(hits))
+		}
+		e, err := s.OpenSource(ctx, owner, hits[0].Ref)
+		if err != nil || !bytes.Contains(e.Raw, []byte(word)) {
+			t.Fatalf("open %s: %v", word, err)
+		}
+		if word == "willow" && !strings.Contains(e.Locator, "rollout.jsonl#line:5#segment:") {
+			t.Fatalf("lost original line: %s", e.Locator)
+		}
+	}
+	if len(search(t, s, "s", "birch").Results) != 0 {
+		t.Fatal("deleted middle segment returned")
+	}
+}
+
+func TestSyncDeletedPrefixChangedDoesNotBlockOtherFiles(t *testing.T) {
+	for _, change := range []string{"rewrite", "truncate", "replace"} {
+		t.Run(change, func(t *testing.T) {
+			root, tree := t.TempDir(), t.TempDir()
+			file := filepath.Join(tree, "a.jsonl")
+			original := message("erased", "", "user", "oldbirch") + "\n"
+			write := func(path, content string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(file, original)
+			s := open(t, root)
+			ctx := context.Background()
+			opts := model.SyncOptions{Mode: model.SyncVerify, MainSessionsOnly: true}
+			if _, err := s.SyncOnceWithOptions(ctx, owner, "claude", "mac", "s", tree, opts); err != nil {
+				t.Fatal(err)
+			}
+			hit := search(t, s, "s", "oldbirch").Results[0]
+			ev, err := s.OpenSource(ctx, owner, hit.Ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.DeleteArtifact(ctx, owner, ev.ArtifactID); err != nil {
+				t.Fatal(err)
+			}
+			switch change {
+			case "truncate":
+				write(file, original[:len(original)/2])
+			case "rewrite":
+				write(file, strings.Replace(original, "oldbirch", "badbirch", 1))
+			case "replace":
+				replacement := filepath.Join(tree, "replacement")
+				write(replacement, strings.Replace(original, "oldbirch", "badbirch", 1))
+				if err := os.Rename(replacement, file); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(filepath.Join(tree, "b.jsonl"), message("other", "", "user", "willow")+"\n")
+			r, err := s.SyncOnceWithOptions(ctx, owner, "claude", "mac", "s", tree, opts)
+			if !errors.Is(err, model.ErrDeleted) || r.Status != "partial" || r.Files.DeletedPrefixChanged != 1 || r.Files.Failed != 1 || r.Created != 1 || len(search(t, s, "s", "willow").Results) != 1 {
+				t.Fatalf("changed prefix: receipt %+v files %+v error %v", r, r.Files, err)
+			}
+			// Restoring the known prefix makes the same file recoverable.
+			write(file, original+message("new", "erased", "assistant", "sequoia")+"\n")
+			r, err = s.SyncOnceWithOptions(ctx, owner, "claude", "mac", "s", tree, opts)
+			if err != nil || r.Created != 1 || r.Files.DeletedPrefixChanged != 0 || len(search(t, s, "s", "oldbirch").Results) != 0 {
+				t.Fatalf("restored file: %+v %v", r, err)
+			}
+		})
 	}
 }
 

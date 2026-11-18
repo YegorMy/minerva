@@ -15,4 +15,12 @@ CREATE TABLE IF NOT EXISTS sync_jsonl_artifacts (
  FOREIGN KEY(space_id,provider,origin,input) REFERENCES sync_jsonl_cursors(space_id,provider,origin,input) ON DELETE CASCADE
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS sync_jsonl_artifacts_input ON sync_jsonl_artifacts(space_id,provider,origin,input);
+-- After an erasure the existing fingerprint and this LF offset are sufficient
+-- to verify the externally owned prefix. No parser state or SHA block survives.
+CREATE TABLE IF NOT EXISTS sync_jsonl_erased_prefix (
+ space_id TEXT NOT NULL, provider TEXT NOT NULL, origin TEXT NOT NULL, input TEXT NOT NULL,
+ end_offset INTEGER NOT NULL,
+ PRIMARY KEY(space_id,provider,origin,input),
+ FOREIGN KEY(space_id,provider,origin,input) REFERENCES sync_file_checks(space_id,provider,origin,input) ON DELETE CASCADE
+) WITHOUT ROWID;
 PRAGMA user_version = 18;

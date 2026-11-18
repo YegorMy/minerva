@@ -105,6 +105,9 @@ func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origi
 		}
 		if err != nil {
 			counts.Failed++
+			if errors.Is(err, errDeletedPrefixChanged) {
+				counts.DeletedPrefixChanged++
+			}
 			if firstErr == nil {
 				firstErr = fmt.Errorf("sync %s: %w", f.Name, err)
 			}

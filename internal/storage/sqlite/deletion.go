@@ -152,6 +152,16 @@ func (s *Store) applyDeletion(ctx context.Context, e deletionEntry) error {
 		if n, _ := res.RowsAffected(); n > 0 {
 			changed = true
 		}
+		// Keep only the LF boundary. If the cursor was already damaged, the
+		// negative sentinel still permits erasure and prevents unsafe replay.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sync_jsonl_erased_prefix(space_id,provider,origin,input,end_offset)
+ SELECT j.space_id,j.provider,j.origin,j.input,
+ CASE WHEN json_valid(CAST(j.cursor AS TEXT)) THEN CASE WHEN json_type(CAST(j.cursor AS TEXT),'$.Prefix.End')='integer'
+ AND json_extract(CAST(j.cursor AS TEXT),'$.Prefix.End')>0 THEN json_extract(CAST(j.cursor AS TEXT),'$.Prefix.End') ELSE -1 END ELSE -1 END
+ FROM sync_jsonl_cursors j JOIN sync_jsonl_artifacts a USING(space_id,provider,origin,input) WHERE a.artifact_id=?
+ ON CONFLICT(space_id,provider,origin,input) DO UPDATE SET end_offset=excluded.end_offset`, id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sync_jsonl_cursors WHERE (space_id,provider,origin,input) IN
  (SELECT space_id,provider,origin,input FROM sync_jsonl_artifacts WHERE artifact_id=?)`, id); err != nil {
 			return err
