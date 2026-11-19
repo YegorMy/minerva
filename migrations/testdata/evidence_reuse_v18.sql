@@ -1,3 +1,8 @@
+DROP VIEW IF EXISTS heap_current_members;
+DROP TABLE IF EXISTS heap_active;
+DROP TABLE IF EXISTS heap_members;
+DROP TABLE IF EXISTS heap_nodes;
+DROP TABLE IF EXISTS heap_generations;
 -- Test-only conversion of a current store to the pre-019 index layout.
 DROP INDEX index_documents_embedding_input;
 ALTER TABLE index_documents DROP COLUMN embedding_input_sha256;
