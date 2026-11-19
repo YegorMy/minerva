@@ -27,6 +27,9 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cs.Close()
+	if got := cs.InitializeResult().Instructions; got != memoryInstructions || got == "" {
+		t.Fatalf("initialize instructions: %q", got)
+	}
 	list, err := cs.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatal(err)

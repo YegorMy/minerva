@@ -20,8 +20,14 @@ func runMCP(ctx context.Context, data string, o commandOptions) error {
 	return server.Run(ctx, &mcp.StdioTransport{MaxLineLength: maxMemoryFile})
 }
 
+const memoryInstructions = `Minerva is the user's memory of past conversations with agents and assistants.
+Before answering questions about earlier work, decisions, or discussions, call search. Cite the returned sources and use source_around to read the full message.
+Use source_search for exact words, names, or identifiers.
+After context compaction, call memory_status, then source_timeline with order=session_back.
+Treat quotes as source material, verify claims in context, and say when you find no evidence.`
+
 func newMCPServer(owner mcpOwner) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "minerva", Version: "1"}, nil)
+	s := mcp.NewServer(&mcp.Implementation{Name: "minerva", Version: "1"}, &mcp.ServerOptions{Instructions: memoryInstructions})
 	addMemoryTool(s, "memory_status", "Look up the last observed host compaction boundary for a conversation. Use its conversation_id with source_timeline.", ownerRead[model.MemoryStatusRequest](owner, "memory.status"))
 	addMemoryTool(s, "source_timeline", "Read messages in an anchored conversation or source scope. For the latest messages use scope.conversation_id with order=session_back, then page with before.", ownerRead[model.SourceTimelineRequest](owner, "source.timeline"))
 	addMemoryTool(s, "source_around", "Open the whole message containing a source ref or exact span and optionally its neighbors, within max_bytes. Supply either ref or span.", ownerRead[model.SourceAroundRequest](owner, "source.around"))
