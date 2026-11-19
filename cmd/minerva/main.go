@@ -43,7 +43,7 @@ type commandOptions struct {
 	limit                                                       int
 	revision                                                    int64
 	raw, confirm, mainSessions                                  bool
-	progress, syncMode                                          string
+	progress, syncMode, timeZone                                string
 	embeddingConfig, rerankConfig, strategy                     string
 	maxItems                                                    int
 	allowHosted, quotes                                         bool
@@ -62,6 +62,9 @@ type commandOptions struct {
 func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 	f := flag.NewFlagSet(name, flag.ContinueOnError)
 	f.SetOutput(io.Discard) // flag errors can contain user-provided secret values.
+	if name == "owner" || name == "serve" {
+		f.StringVar(&o.timeZone, "time-zone", "", "default IANA time zone for task due dates (default: system local)")
+	}
 	if name == "owner" || name == "serve" || name == "evidence search" || name == "memory recall" {
 		f.StringVar(&o.rerankConfig, "rerank-config", "", "loopback oMLX reranker JSON, at most 64 KiB; scores the query and candidate texts")
 	}
@@ -425,6 +428,11 @@ func validate(name string, o commandOptions) error {
 			return fmt.Errorf("required option --%s is missing; run command --help", flagName)
 		}
 		return nil
+	}
+	if o.timeZone != "" {
+		if _, err := time.LoadLocation(o.timeZone); err != nil {
+			return errors.New("invalid --time-zone: expected an IANA location")
+		}
 	}
 	var pairs [][2]string
 	switch name {

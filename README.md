@@ -86,8 +86,7 @@ Choose a named context and a unique request ID. New tasks use record kind
 or `other:NAME`. An optional `due` is a local calendar date. Updates and closure
 require the note ID and expected revision. Completing or cancelling a task also
 requires a reason. `context_overview` returns current tasks and decisions with
-their source spans. Set `time_zone` to the owner's IANA time zone when it differs
-from the store host. Codex can supply provider `codex`, the configured import
+their source spans. Set `owner --time-zone Europe/Moscow` to use Moscow calendar dates for all clients, including the startup hook and MCP. The default is the host zone. A JSONL client can set `serve --stdio --time-zone`, and an explicit `time_zone` in a request takes precedence. Codex can supply provider `codex`, the configured import
 origin and the value of `CODEX_THREAD_ID` from its shell. Claude and ChatGPT
 accept their native session IDs with the appropriate provider and origin.
 

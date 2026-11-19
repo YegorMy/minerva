@@ -109,6 +109,15 @@ func TestAgentContextOverviewAcrossSessions(t *testing.T) {
 	if unknown.Status != "not_imported" || len(unknown.Contexts) != 0 || len(unknown.Candidates) != 1 || unknown.Candidates[0] != "Birds" {
 		t.Fatal(unknown)
 	}
+	for _, tt := range []struct{ source, cwd, want string }{
+		{"startup", "/unknown", ""}, {"startup", "/shared", "Birds"}, {"compact", "/unknown", "Retry context_overview"},
+	} {
+		hook.Reset()
+		event, _ := json.Marshal(map[string]string{"hook_event_name": "SessionStart", "source": tt.source, "session_id": "unimported", "cwd": tt.cwd})
+		if err := runCompactHook(bytes.NewReader(event), &hook, "personal", "fixture", e.data); err != nil || (tt.want == "" && hook.Len() != 0) || !strings.Contains(hook.String(), tt.want) || (tt.source == "startup" && strings.Contains(hook.String(), "Retry")) {
+			t.Fatal(tt, hook.String(), err)
+		}
+	}
 	task.Action, task.ID, task.RequestID, task.ExpectedRevision, task.SessionID = "complete", receipt.Ref.ID, "close", 1, "two"
 	task.Assignee, task.Due, task.Statement, task.RecordKind = "", nil, "", ""
 	call("memory_note", task, nil)

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"syscall"
@@ -27,7 +28,7 @@ func runServe(ctx context.Context, in io.ReadCloser, out io.Writer, data string,
 	}
 	if client != nil {
 		defer client.Close()
-		return serveLines(ctx, in, out, o.timeout, client.read)
+		return serveLines(ctx, in, out, o, client.read)
 	}
 	opts, err := serveOptions(o, emb)
 	if err != nil {
@@ -41,7 +42,7 @@ func runServe(ctx context.Context, in io.ReadCloser, out io.Writer, data string,
 		return errors.New("cannot open read session")
 	}
 	defer svc.Close()
-	return serveLines(ctx, in, out, o.timeout, func(ctx context.Context, req readRequest) readResponse { return dispatchRead(ctx, svc, req) })
+	return serveLines(ctx, in, out, o, func(ctx context.Context, req readRequest) readResponse { return dispatchRead(ctx, svc, req) })
 }
 
 func serveOptions(o commandOptions, emb embed.Embedder) ([]minerva.Option, error) {
@@ -80,7 +81,7 @@ func dispatchRead(ctx context.Context, svc *minerva.Service, req readRequest) re
 	return readResponse{ID: req.ID, Result: result}
 }
 
-func serveLines(ctx context.Context, in io.ReadCloser, out io.Writer, timeout time.Duration, call func(context.Context, readRequest) readResponse) error {
+func serveLines(ctx context.Context, in io.ReadCloser, out io.Writer, o commandOptions, call func(context.Context, readRequest) readResponse) error {
 	// Closing stdin interrupts an idle scan on SIGTERM as well as an active call.
 	done, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -106,8 +107,8 @@ func serveLines(ctx context.Context, in io.ReadCloser, out io.Writer, timeout ti
 		if decodeReadRequest(bytes.NewReader(scanner.Bytes()), &req) != nil || req.ID <= 0 {
 			res.Error = "invalid"
 		} else {
-			callCtx, cancel := context.WithTimeout(ctx, timeout)
-			res = call(callCtx, req)
+			callCtx, cancel := context.WithTimeout(ctx, o.timeout)
+			res = call(callCtx, overviewDefault(req, o.timeZone))
 			cancel()
 		}
 		res.ElapsedMS = time.Since(started).Milliseconds()
@@ -125,6 +126,19 @@ func serveLines(ctx context.Context, in io.ReadCloser, out io.Writer, timeout ti
 		return errors.New("read session input failed")
 	}
 	return nil
+}
+
+// Apply the serving process's calendar only when the caller omitted its own.
+func overviewDefault(req readRequest, zone string) readRequest {
+	if req.Method != "context.overview" || zone == "" {
+		return req
+	}
+	var p model.ContextOverviewRequest
+	if decodeReadRequest(bytes.NewReader(req.Params), &p) == nil && p.TimeZone == "" {
+		p.TimeZone = zone
+		req.Params, _ = json.Marshal(p)
+	}
+	return req
 }
 
 func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest) (any, error) {

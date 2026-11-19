@@ -119,10 +119,10 @@ func runOwner(ctx context.Context, data string, o commandOptions, emb embed.Embe
 	}
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
-	return serveOwner(ctx, l, svc, config, o.timeout, ticker.C, poll, logger)
+	return serveOwner(ctx, l, svc, config, o, ticker.C, poll, logger)
 }
 
-func ownerHandler(svc *minerva.Service, config http.Header, timeout time.Duration) http.Handler {
+func ownerHandler(svc *minerva.Service, config http.Header, o commandOptions) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for _, k := range []string{"Minerva-Project", "Minerva-Embedding", "Minerva-Rerank"} {
 			if want := r.Header.Get(k); want != "" && config.Get(k) != want {
@@ -140,14 +140,14 @@ func ownerHandler(svc *minerva.Service, config http.Header, timeout time.Duratio
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			ctx, cancel := context.WithTimeout(r.Context(), timeout)
+			ctx, cancel := context.WithTimeout(r.Context(), o.timeout)
 			defer cancel()
 			w.Header().Set("Minerva-Search", string(model.StrategyRerankV1))
 			var res readResponse
 			if r.URL.Path == "/write" {
 				res = dispatchAgentWrite(ctx, svc, req)
 			} else {
-				res = dispatchRead(ctx, svc, req)
+				res = dispatchRead(ctx, svc, overviewDefault(req, o.timeZone))
 			}
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Second))
 			_ = encode(w, res)
@@ -157,9 +157,9 @@ func ownerHandler(svc *minerva.Service, config http.Header, timeout time.Duratio
 	})
 }
 
-func serveOwner(ctx context.Context, l *ownerListener, svc *minerva.Service, config http.Header, timeout time.Duration, ticks <-chan time.Time, poll func(context.Context), logger *log.Logger) error {
+func serveOwner(ctx context.Context, l *ownerListener, svc *minerva.Service, config http.Header, o commandOptions, ticks <-chan time.Time, poll func(context.Context), logger *log.Logger) error {
 	ctx, stop := context.WithCancel(ctx)
-	server := http.Server{Handler: ownerHandler(svc, config, timeout), ReadTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
+	server := http.Server{Handler: ownerHandler(svc, config, o), ReadTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	var workers sync.WaitGroup
 	defer func() {
 		stop()
