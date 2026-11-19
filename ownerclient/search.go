@@ -46,25 +46,30 @@ func (c *Client) Close() { c.socket.Close() }
 // MaxItems, MaxTokens and Scope use the standard Minerva search semantics.
 func (c *Client) SearchEvidence(ctx context.Context, req model.SearchEvidenceRequest) (SearchResult, error) {
 	req.Strategy = model.StrategyRerankV1
-	raw, err := json.Marshal(struct {
+	return call[SearchResult](ctx, c, "/read", "evidence.search", struct {
 		model.SearchEvidenceRequest
 		Quotes bool `json:"quotes"`
 	}{req, true})
+}
+
+func call[T any](ctx context.Context, c *Client, path, method string, params any) (T, error) {
+	var zero T
+	raw, err := json.Marshal(params)
 	if err != nil {
-		return SearchResult{}, err
+		return zero, err
 	}
-	var result SearchResult
-	out := c.socket.Call(ctx, "/read", ownersocket.Request{ID: 1, Method: "evidence.search", Params: raw}, &result)
+	var result *T
+	out := c.socket.Call(ctx, path, ownersocket.Request{ID: 1, Method: method, Params: raw}, &result)
 	if out.Error != "" {
 		if ctx.Err() != nil {
-			return SearchResult{}, ctx.Err()
+			return zero, ctx.Err()
 		}
-		return SearchResult{}, errors.New(out.Error)
+		return zero, errors.New(out.Error)
 	}
-	if out.Result == nil || result.Status == "" {
-		return SearchResult{}, errors.New("invalid owner search response")
+	if result == nil {
+		return zero, errors.New("missing owner result")
 	}
-	return result, nil
+	return *result, nil
 }
 
 type SearchResult struct {

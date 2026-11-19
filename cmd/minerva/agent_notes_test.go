@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"aluna/minerva/model"
+	"aluna/minerva/ownerclient"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -58,6 +59,15 @@ func TestAgentContextOverviewAcrossSessions(t *testing.T) {
 	}
 	var label model.OwnerContext
 	call("context_edit", model.ContextWrite{SpaceID: "personal", Action: "create", Name: "Birds"}, &label)
+	host, err := ownerclient.Open(t.Context(), e.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+	match, err := host.FindOwnerContexts(t.Context(), model.ContextLookup{SpaceID: "personal", Name: "Birds"})
+	if err != nil || match.Exact == nil || match.Exact.ID != label.ID {
+		t.Fatal(match, err)
+	}
 	var citation model.NoteCitation
 	var conv string
 	for _, term := range []string{"зимородок", "nuthatch", "keep"} {
@@ -73,6 +83,16 @@ func TestAgentContextOverviewAcrossSessions(t *testing.T) {
 			part := around.Items[0].Parts[0]
 			citation = model.NoteCitation{Span: part.Ref, Quote: part.Text}
 			conv = h.ConversationID
+		}
+		if term == "nuthatch" {
+			mark, err := host.WriteOwnerMark(t.Context(), model.MarkWrite{SpaceID: "personal", ContextID: label.ID, Action: "attach", Evidence: &h.Ref, SessionID: "harness"})
+			if err != nil || mark.Author != "agent/harness" || mark.Scope != "conversation" {
+				t.Fatal(mark, err)
+			}
+			page, err := host.ContextOverview(t.Context(), model.ContextOverviewRequest{SpaceID: "personal", ConversationID: h.ConversationID, TimeZone: "Europe/Moscow"})
+			if err != nil || len(page.Contexts) != 1 || page.Contexts[0].Context.ID != label.ID {
+				t.Fatal(page, err)
+			}
 		}
 		var mark model.OwnerMark
 		call("context_mark", model.MarkWrite{SpaceID: "personal", ContextID: label.ID, Action: "attach", Evidence: &h.Ref, OwnConversationID: h.ConversationID, SessionID: "one"}, &mark)

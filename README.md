@@ -500,6 +500,7 @@ opening any writer. The ownerbench harness can reuse it with `--transport stdio`
 
 Go hosts can attach to a running owner with `ownerclient.Open(ctx, data)` and
 call `SearchEvidence(ctx, model.SearchEvidenceRequest{SpaceID: space, Query: text, MaxItems: 5, MaxTokens: 1500})`.
+Hosts can also call `FindOwnerContexts`, `ContextOverview`, and `WriteOwnerMark` with their corresponding model requests. Attaching a mark requires an imported source revision and a session ID for attribution.
 Each hit contains exact quotes in `Spans` with their source references. Use a context with a deadline and close the client after use.
 
 To share one store between agents, run `minerva --data ./data owner` in a foreground
