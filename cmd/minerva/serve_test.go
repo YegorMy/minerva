@@ -95,7 +95,7 @@ func TestServeMatchesReadTools(t *testing.T) {
 		}
 		want = append(want, v)
 		params, _ := json.Marshal(tc.params)
-		if err = encode(&input, readRequest{int64(i + 1), tc.method, params}); err != nil {
+		if err = encode(&input, readRequest{ID: int64(i + 1), Method: tc.method, Params: params}); err != nil {
 			t.Fatal(err)
 		}
 	}
