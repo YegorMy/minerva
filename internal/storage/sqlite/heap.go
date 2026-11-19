@@ -68,8 +68,8 @@ func (s *Store) beginHeap(ctx context.Context, auth model.Auth, space, vectorGen
 	var last string
 	for {
 		var page, next string
-		err = snapshot.QueryRowContext(ctx, `SELECT json_group_array(json_array(id,current_revision,conversation_id,ordinal)),coalesce(max(id),'')
-		 FROM (SELECT e.id,e.current_revision,e.conversation_id,o.ordinal FROM events e
+		err = snapshot.QueryRowContext(ctx, `SELECT json_group_array(json_array(id,current_revision,conversation_id,ordinal,position)),coalesce(max(id),'')
+		 FROM (SELECT e.id,e.current_revision,e.conversation_id,o.ordinal,e.rowid AS position FROM events e
 		 CROSS JOIN conversations c ON c.id=e.conversation_id CROSS JOIN session_event_order o ON o.event_id=e.id
 		 WHERE e.id>? AND c.space_id=? AND c.deleted=0 AND e.deleted=0
 		 AND NOT EXISTS(SELECT 1 FROM tombstones WHERE kind='event' AND id=e.id)
@@ -83,8 +83,8 @@ func (s *Store) beginHeap(ctx context.Context, auth model.Auth, space, vectorGen
 		}
 		last = next
 		err = s.heapWrite(ctx, auth, space, id, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `INSERT INTO heap_members(generation,event_id,revision,conversation_id,ordinal)
-			 SELECT ?,value->>0,value->>1,value->>2,value->>3 FROM json_each(?)`, id, page)
+			_, err := tx.ExecContext(ctx, `INSERT INTO heap_members(generation,event_id,revision,conversation_id,ordinal,position)
+			 SELECT ?,value->>0,value->>1,value->>2,value->>3,value->>4 FROM json_each(?)`, id, page)
 			return err
 		})
 		if err != nil {

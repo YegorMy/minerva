@@ -83,7 +83,7 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 	case "node list", "node open":
 		f.StringVar(&o.requestPath, "request", "", "native request JSON file, at most1MiB (required)")
 		f.StringVar(&o.projectMapPath, "project-map", "", "optional explicit owner project-map JSON, at most1MiB")
-	case "memory status", "memory recall", "memory evidence", "evidence open", "source search", "source around", "source timeline":
+	case "heap node list", "heap node open", "heap path", "memory status", "memory recall", "memory evidence", "evidence open", "source search", "source around", "source timeline":
 		f.StringVar(&o.requestPath, "request", "", "native request JSON file, at most 1 MiB (required)")
 		if name == "memory recall" {
 			f.StringVar(&o.embeddingConfig, "embedding-config", "", "embedding profile JSON matching the belief vector index, at most 64 KiB")
@@ -182,7 +182,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	if (name == "heap" || name == "import" || name == "memory" || name == "index" || name == "evidence" || name == "runner" || name == "source" || name == "node" || name == "sync") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 		name += " " + rest[0]
 		rest = rest[1:]
-		if name == "memory index" && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+		if (name == "memory index" || name == "heap node") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 			name += " " + rest[0]
 			rest = rest[1:]
 		}
@@ -197,7 +197,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	} else if parseErr != nil || fs.NArg() != 0 {
 		return errors.New("invalid command arguments; run command --help")
 	}
-	if name == "heap" || name == "memory" || name == "memory index" || name == "index" || name == "evidence" || name == "runner" || name == "source" || name == "node" || name == "sync" {
+	if name == "heap" || name == "heap node" || name == "memory" || name == "memory index" || name == "index" || name == "evidence" || name == "runner" || name == "source" || name == "node" || name == "sync" {
 		return writeHelp(out, name)
 	}
 	if err := validate(name, o); err != nil {
@@ -253,7 +253,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	if name == "serve" {
 		return runServe(ctx, os.Stdin, out, *data, o, emb)
 	}
-	if name == "memory status" || name == "memory recall" || name == "memory evidence" || name == "evidence open" || name == "source search" || name == "source around" || name == "source timeline" || name == "node list" || name == "node open" {
+	if name == "heap node list" || name == "heap node open" || name == "heap path" || name == "memory status" || name == "memory recall" || name == "memory evidence" || name == "evidence open" || name == "source search" || name == "source around" || name == "source timeline" || name == "node list" || name == "node open" {
 		return runReadTool(ctx, out, *data, name, o, emb)
 	}
 	if name == "inspect" || name == "import" || name == "sync once" {
@@ -404,6 +404,8 @@ func validate(name string, o commandOptions) error {
 	}
 	var pairs [][2]string
 	switch name {
+	case "heap node list", "heap node open", "heap path":
+		return required(o.requestPath, "request")
 	case "heap build", "heap status":
 		if name == "heap build" && o.progress != "auto" && o.progress != "always" && o.progress != "never" {
 			return errors.New("--progress must be auto, always, or never")

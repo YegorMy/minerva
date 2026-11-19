@@ -3,7 +3,7 @@ package migrations
 
 import _ "embed"
 
-const Version = 22
+const Version = 23
 
 //go:embed 001_initial.sql
 var Initial string
@@ -78,4 +78,7 @@ var heap string
 //go:embed 022_heap_terms.sql
 var heapTerms string
 
-var Ordered = []string{Initial, occurrenceOrder, contexts, index, beliefs, extractionJobs, extractionStage, extractionOutcomes, extractionApply, jobPlan, workspace, captureSets, beliefScanIndex, syncInputs, sourceHistory, sessionArrival, syncFileChecks, syncCursor, evidenceReuse, evidenceChanges, heap, heapTerms}
+//go:embed 023_heap_sizes.sql
+var heapSizes string
+
+var Ordered = []string{Initial, occurrenceOrder, contexts, index, beliefs, extractionJobs, extractionStage, extractionOutcomes, extractionApply, jobPlan, workspace, captureSets, beliefScanIndex, syncInputs, sourceHistory, sessionArrival, syncFileChecks, syncCursor, evidenceReuse, evidenceChanges, heap, heapTerms, heapSizes}

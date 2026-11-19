@@ -111,3 +111,25 @@ func heapTargets(n int) (targets [4]int) {
 	}
 	return targets
 }
+
+func (s *Service) ListHeapNodes(ctx context.Context, auth model.Auth, r model.HeapBrowseRequest) (model.HeapPage, error) {
+	store, ok := s.core.Repo.(*sqlite.Store)
+	if !ok {
+		return model.HeapPage{}, model.ErrInvalid
+	}
+	return store.BrowseHeap(ctx, auth, r, false)
+}
+func (s *Service) OpenHeapNode(ctx context.Context, auth model.Auth, r model.HeapBrowseRequest) (model.HeapPage, error) {
+	store, ok := s.core.Repo.(*sqlite.Store)
+	if !ok {
+		return model.HeapPage{}, model.ErrInvalid
+	}
+	return store.BrowseHeap(ctx, auth, r, true)
+}
+func (s *Service) HeapPath(ctx context.Context, auth model.Auth, r model.HeapPathRequest) (model.HeapPath, error) {
+	store, ok := s.core.Repo.(*sqlite.Store)
+	if !ok {
+		return model.HeapPath{}, model.ErrInvalid
+	}
+	return store.HeapPath(ctx, auth, r)
+}

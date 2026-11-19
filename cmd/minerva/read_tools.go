@@ -35,11 +35,17 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 	var around model.SourceAroundRequest
 	var timeline model.SourceTimelineRequest
 	var nodes model.NodeListRequest
+	var browse model.HeapBrowseRequest
+	var heapPath model.HeapPathRequest
 	var node model.NodeOpenRequest
 	var req any
 	switch name {
 	case "memory status":
 		req = &status
+	case "heap node list", "heap node open":
+		req = &browse
+	case "heap path":
+		req = &heapPath
 	case "memory recall":
 		req = &recall
 	case "memory evidence":
@@ -63,6 +69,10 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 	switch name {
 	case "memory status":
 		err = status.Validate()
+	case "heap node list", "heap node open":
+		err = browse.Validate(name == "heap node open")
+	case "heap path":
+		err = heapPath.Validate()
 	case "memory recall":
 		err = recall.Validate()
 	case "memory evidence":
@@ -105,6 +115,12 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 	switch name {
 	case "memory status":
 		result, err = svc.MemoryStatus(ctx, auth, status)
+	case "heap node list":
+		result, err = svc.ListHeapNodes(ctx, auth, browse)
+	case "heap node open":
+		result, err = svc.OpenHeapNode(ctx, auth, browse)
+	case "heap path":
+		result, err = svc.HeapPath(ctx, auth, heapPath)
 	case "memory recall":
 		result, err = svc.Recall(ctx, auth, recall)
 	case "memory evidence":

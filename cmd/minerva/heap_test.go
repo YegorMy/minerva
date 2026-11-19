@@ -65,6 +65,29 @@ func TestHeapBuildAndStatusCLI(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(out), &status) != nil || status.Status != "ready" || status.LabelVersion == "" || status.Generation != receipt.Generation || status.Vector != 20 || status.Attached != 20 || status.Unassigned != 2 || stderr != "" {
 		t.Fatal(status, err)
 	}
+	zero := 0
+	var browse struct{ Result model.HeapPage }
+	for _, q := range []struct {
+		verb string
+		req  model.HeapBrowseRequest
+	}{
+		{"list", model.HeapBrowseRequest{SpaceID: "personal", Level: 4}},
+		{"open", model.HeapBrowseRequest{SpaceID: "personal", Level: 1, Node: &zero, Limit: 2}},
+	} {
+		out, _, err = e.run("heap", "node", q.verb, "--request", toolRequest(t, e.dir, q.req))
+		if err != nil || json.Unmarshal([]byte(out), &browse) != nil || browse.Result.Generation != receipt.Generation {
+			t.Fatal(out, err)
+		}
+	}
+	if len(browse.Result.Examples) == 0 {
+		t.Fatal("missing original example")
+	}
+	ref := browse.Result.Examples[0].Ref
+	out, _, err = e.run("heap", "path", "--request", toolRequest(t, e.dir, model.HeapPathRequest{SpaceID: "personal", Source: ref}))
+	var pathResult struct{ Result model.HeapPath }
+	if err != nil || json.Unmarshal([]byte(out), &pathResult) != nil || len(pathResult.Result.Nodes) != 4 {
+		t.Fatal(out, err)
+	}
 	if !reflect.DeepEqual(files, storeBytes(t, e.data)) {
 		t.Fatal("status wrote to store")
 	}
