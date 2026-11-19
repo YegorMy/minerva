@@ -7,6 +7,12 @@ one tracked place. The day-by-day log, with the owner's exact words, is
 experiment scripts are in `.hive-workspace/navigation/c1/` (`c1_clusters.py` … `c10_categories.py`),
 and private outputs are in the same folder (`*.private.*`).
 
+**Product decision, 2026-11-19.** The owner retired automatic card generation for L1–L4.
+In the retrieval experiment, the agent opened a marked source message in 41 of 80 attempts
+with grouped search and in 5 of 80 with static L3/L4 cards. The search design keeps
+distinctive terms and links to matching messages. The experiment covered agent retrieval.
+Whether descriptions help a person browse the graph remains an open question.
+
 Corpus: the owner's big-memory clone `store-big-v13.noindex` holds ChatGPT, Claude Code, Codex
 and `.hive-workspace` documents up to 12–13.11. Message points: 176,489 (hivedocs 85.8k,
 codex 58.3k, claude 29.6k, chatgpt 2.8k). Vectors are local bge-m3 (1024 dims).
@@ -21,9 +27,8 @@ codex 58.3k, claude 29.6k, chatgpt 2.8k). Vectors are local bge-m3 (1024 dims).
 3. **Categorization is the agent's own model.** A Minerva user's agent gets no categories out of
    the box. It builds them and rebuilds them when new input arrives.
 4. **Sleep and daydream read only raw data, never LLM-generated content.** Otherwise "after three
-   runs it is five-times-digested". Cards are descriptive labels for navigating sleep. They are
-   not for answering. They are rebuilt from raw each sleep, never from the previous card, and they
-   need no 100% verification.
+   runs it is five-times-digested". The original card experiment used descriptions drawn from
+   raw messages as navigation aids.
 5. **Higher heap nodes get bigger, more diverse samples, but bounded.** Sleep descends top-down
    and reads all raw messages only at the leaves. Context stays constant per step and depth is
    logarithmic.
