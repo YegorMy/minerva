@@ -149,6 +149,9 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 	if req.ExpectedManifestSHA256 != "" && !model.ValidSHA256Hex(req.ExpectedManifestSHA256) {
 		return gen, model.ErrInvalid
 	}
+	if req.WarmCopy && !req.Incremental {
+		return gen, model.ErrInvalid
+	}
 	if req.Kind != model.GenerationLexical && req.Kind != model.GenerationVector {
 		return gen, model.ErrInvalid
 	}
@@ -175,7 +178,7 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 			return gen, err
 		}
 		if base.ID == req.ExpectedActive && base.EmbeddingProfileID == embedding.ID && base.EmbeddingInputPolicy == inputPolicy {
-			if current && base.ProjectionProfileID == projector.profile.ID && base.ManifestSHA256 != "" && (req.ExpectedManifestSHA256 == "" || base.ManifestSHA256 == req.ExpectedManifestSHA256) {
+			if !req.WarmCopy && current && base.ProjectionProfileID == projector.profile.ID && base.ManifestSHA256 != "" && (req.ExpectedManifestSHA256 == "" || base.ManifestSHA256 == req.ExpectedManifestSHA256) {
 				base.Unchanged = true
 				return base, nil
 			}

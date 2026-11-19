@@ -425,9 +425,18 @@ Methods are `memory.status`, `memory.recall`, `memory.evidence`, `evidence.open`
 Params use the native request types; evidence search also accepts
 `quotes` and returns the existing evidence-search CLI shape. Replies carry the
 same positive `id`, `result` and `elapsed_ms`, or a fixed `error` code. Requests
-run sequentially with a default 5m timeout (`--timeout`). Close the session before
+run sequentially with a default 5m timeout (`--timeout`). In standalone mode, close the session before
 opening any writer. The ownerbench harness can reuse it with `--transport stdio`;
 `--transport cli` keeps the previous process-per-tool path for comparison.
+
+To share one store between agents, run `minerva --data ./data owner` in a foreground
+terminal. In another terminal start `minerva --data ./data serve --stdio` for
+each agent. They use the same JSONL interface and the owner handles all requests
+through a Unix socket (0600). The owner opens the writable store, including schema
+migrations and recovery. Supply its optional project map and local embedding
+configuration at startup. Explicit client config files must match the owner's.
+Stop the owner with Ctrl-C before using standalone import or other writer commands.
+The idle-store mode of `serve --stdio` remains available after the owner stops.
 
 Use `minerva --data ./data memory status --request status.json` to inspect the
 context boundary for an imported branch. The request requires `space_id` and

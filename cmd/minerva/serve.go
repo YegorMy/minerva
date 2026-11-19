@@ -27,21 +27,48 @@ type readResponse struct {
 	ElapsedMS int64  `json:"elapsed_ms"`
 }
 
-// One read session holds the shared store lock until EOF or cancellation. It must
-// be closed before any import, apply, index build or deletion can open a writer.
+// A JSONL client uses the active owner, or opens the legacy idle reader.
 func runServe(ctx context.Context, in io.ReadCloser, out io.Writer, data string, o commandOptions, emb embed.Embedder) error {
-	opts, err := projectMapOptions(o.projectMapPath)
+	client, err := connectOwner(ctx, data, o)
 	if err != nil {
-		return errors.New("invalid project map")
+		return err
 	}
-	if emb != nil {
-		opts = append(opts, minerva.WithEmbedder(emb))
+	if client != nil {
+		defer client.http.CloseIdleConnections()
+		return serveLines(ctx, in, out, o.timeout, client.read)
+	}
+	opts, err := serveOptions(o, emb)
+	if err != nil {
+		return err
 	}
 	svc, err := minerva.OpenReadRuntime(ctx, data, opts...)
 	if err != nil {
 		return errors.New("cannot open read session")
 	}
 	defer svc.Close()
+	return serveLines(ctx, in, out, o.timeout, func(ctx context.Context, req readRequest) readResponse { return dispatchRead(ctx, svc, req) })
+}
+
+func serveOptions(o commandOptions, emb embed.Embedder) ([]minerva.Option, error) {
+	opts, err := projectMapOptions(o.projectMapPath)
+	if err != nil {
+		return nil, errors.New("invalid project map")
+	}
+	if emb != nil {
+		opts = append(opts, minerva.WithEmbedder(emb))
+	}
+	return opts, nil
+}
+
+func dispatchRead(ctx context.Context, svc *minerva.Service, req readRequest) readResponse {
+	result, err := callReadMethod(ctx, svc, req)
+	if err != nil {
+		return readResponse{ID: req.ID, Error: readErrorCode(err)}
+	}
+	return readResponse{ID: req.ID, Result: result}
+}
+
+func serveLines(ctx context.Context, in io.ReadCloser, out io.Writer, timeout time.Duration, call func(context.Context, readRequest) readResponse) error {
 	// Closing stdin interrupts an idle scan on SIGTERM as well as an active call.
 	done, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -67,15 +94,9 @@ func runServe(ctx context.Context, in io.ReadCloser, out io.Writer, data string,
 		if decodeReadRequest(bytes.NewReader(scanner.Bytes()), &req) != nil || req.ID <= 0 {
 			res.Error = "invalid"
 		} else {
-			res.ID = req.ID
-			callCtx, cancel := context.WithTimeout(ctx, o.timeout)
-			result, err := callReadMethod(callCtx, svc, req)
+			callCtx, cancel := context.WithTimeout(ctx, timeout)
+			res = call(callCtx, req)
 			cancel()
-			if err != nil {
-				res.Error = readErrorCode(err)
-			} else {
-				res.Result = result
-			}
 		}
 		res.ElapsedMS = time.Since(started).Milliseconds()
 		if err := encode(out, res); err != nil {
