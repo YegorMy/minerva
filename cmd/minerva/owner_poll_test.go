@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"aluna/minerva"
@@ -128,13 +130,10 @@ func TestOwnerRepairsSocketWhilePollBlocked(t *testing.T) {
 	e := newEvEnv(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	runs, release := make(chan struct{}, 4), make(chan struct{})
+	started := make(chan struct{})
 	poll := func(ctx context.Context) {
-		runs <- struct{}{}
-		select {
-		case <-release:
-		case <-ctx.Done():
-		}
+		close(started)
+		<-ctx.Done()
 	}
 	ticks := make(chan time.Time)
 	tick := func() {
@@ -145,16 +144,12 @@ func TestOwnerRepairsSocketWhilePollBlocked(t *testing.T) {
 			t.Fatal("missed tick")
 		}
 	}
-	waitRun := func() {
-		t.Helper()
-		select {
-		case <-runs:
-		case <-ctx.Done():
-			t.Fatal("missed poll")
-		}
-	}
 	_, path := startTestOwner(t, e, ticks, poll)
-	waitRun()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("missed initial poll")
+	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
@@ -192,17 +187,34 @@ func TestOwnerRepairsSocketWhilePollBlocked(t *testing.T) {
 	replacement.SetUnlinkOnClose(false)
 	defer replacement.Close()
 	checkRepair()
-	for i := 0; i < 8; i++ {
-		tick()
-	}
-	release <- struct{}{}
-	waitRun()
-	close(release)
-	select {
-	case <-runs:
-		t.Fatal("more than one pass queued by ticks during the blocked pass")
-	case <-time.After(50 * time.Millisecond):
-	}
+}
+
+func TestOwnerPollCoalescesWhileBusy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		var workers sync.WaitGroup
+		defer func() {
+			cancel()
+			workers.Wait()
+		}()
+		ran, release := make(chan struct{}, 16), make(chan struct{})
+		wake := startOwnerPoll(ctx, &workers, func(ctx context.Context) {
+			ran <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		})
+		<-ran
+		for i := 0; i < 8; i++ {
+			wake()
+		}
+		close(release)
+		synctest.Wait() // All wake requests returned and the worker drained its queue.
+		if n := len(ran); n != 1 {
+			t.Fatalf("got %d follow-up passes, want one", n)
+		}
+	})
 }
 
 func TestOwnerPollLogsOnlyTransitions(t *testing.T) {
