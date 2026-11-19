@@ -117,7 +117,7 @@ type SearchQuery struct {
 	SpaceID  string      `json:"space_id"`
 	Provider string      `json:"provider,omitempty"`
 	Role     string      `json:"role,omitempty"`
-	Limit    int         `json:"limit"`
+	Limit    int         `json:"limit,omitempty"`
 	Scope    SourceScope `json:"scope,omitempty"`
 	From     *time.Time  `json:"from,omitempty"`
 	Until    *time.Time  `json:"until,omitempty"`

@@ -1,6 +1,6 @@
 # Minerva
 
-Minerva is a standalone, local store for conversation evidence and curated knowledge. It provides a Go API and a local CLI and depends on no other Aluna component. Morpheus handles memory extraction, including asynchronous OpenAI Batch jobs, through explicit runner adapters. Storage works without model calls; there is no network listener. Hosted generation or embedding endpoints require explicit opt-in. An MCP entry point is not implemented yet.
+Minerva is a standalone, local store for conversation evidence and curated knowledge. It provides a Go API and a local CLI and depends on no other Aluna component. Morpheus handles memory extraction, including asynchronous OpenAI Batch jobs, through explicit runner adapters. Storage works without model calls; there is no network listener. Hosted generation or embedding endpoints require explicit opt-in. Agents can read memory through an MCP server on standard input and output.
 
 The module builds two binaries: `minerva` for memory operations and `minerva-lab` for experiments, benchmarks, judges and owner-specific tools. Both use the same product packages. The product does not import the laboratory; unit and integration tests stay beside the code they verify. See [the laboratory guide](experiments/README.md) for experiment commands and the old-to-new command map.
 
@@ -19,6 +19,26 @@ go run ./cmd/minerva --data ./data import --provider claude --path testdata/demo
 go run ./cmd/minerva --data ./data sync once --provider claude --path testdata/demo --origin demo-project --space demo
 go run ./cmd/minerva --data ./data search --space demo --query "local project note"
 ```
+
+### Connect an agent to a running owner
+
+From the Claude Code project that should have access to this store, register the
+product binary with absolute paths:
+
+```sh
+claude mcp add --transport stdio --scope project minerva -- /absolute/path/to/minerva --data /absolute/path/to/store mcp --stdio
+```
+
+The client starts the MCP process. Each tool call connects to the running
+`minerva owner` for that store using its private Unix socket. The server exposes
+the owner's readable spaces to the client. The owner's embedding and reranker
+configuration applies to semantic searches.
+
+Use `search` for ranked evidence with quotes. Pass a hit's source coordinates to
+`source_around` to open the containing message. Use `source_search` for literal
+words and tier filters. `memory_status` locates the last observed compact marker
+for a conversation. `source_timeline` with `order=session_back` and
+`scope.conversation_id` reads its latest messages first.
 
 For histories previously imported one file at a time, run the first `sync once`
 on each original file with its original provider, origin and space. Subsequent

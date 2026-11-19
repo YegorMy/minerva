@@ -71,6 +71,9 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 		if name == "heap build" {
 			f.StringVar(&o.progress, "progress", "auto", "phase progress on stderr: auto, always, never")
 		}
+	case "mcp":
+		f.BoolVar(&o.stdio, "stdio", false, "serve MCP over standard input and output (required)")
+		f.DurationVar(&o.timeout, "timeout", 5*time.Minute, "timeout per owner tool call")
 	case "owner", "serve":
 		f.StringVar(&o.projectMapPath, "project-map", "", "optional explicit owner project-map JSON, at most1MiB; loaded once")
 		if name == "serve" {
@@ -265,6 +268,9 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	if name == "owner" {
 		return runOwner(ctx, *data, o, emb, errOut)
 	}
+	if name == "mcp" {
+		return runMCP(ctx, *data, o)
+	}
 	if name == "serve" {
 		return runServe(ctx, os.Stdin, out, *data, o, emb)
 	}
@@ -435,9 +441,9 @@ func validate(name string, o commandOptions) error {
 		} else if o.space != "" || o.origin != "" {
 			return errors.New("owner polling requires --claude-root or --codex-root")
 		}
-	case "serve":
+	case "serve", "mcp":
 		if !o.stdio || o.timeout <= 0 {
-			return errors.New("serve requires --stdio and a positive --timeout")
+			return errors.New(name + " requires --stdio and a positive --timeout")
 		}
 	case "memory index build":
 		pairs = append(pairs, [2]string{o.space, "space"}, [2]string{o.embeddingConfig, "embedding-config"})
