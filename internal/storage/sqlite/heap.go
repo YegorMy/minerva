@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -52,7 +53,7 @@ func (s *Store) beginHeap(ctx context.Context, auth model.Auth, space, vectorGen
 				return err
 			}
 		}
-		r, err := tx.ExecContext(ctx, `INSERT INTO heap_generations
+		r, err := tx.ExecContext(ctx, `INSERT INTO heap_generations(id,space_id,input_vector,projection,embedding,algorithm,corpus_wm,control_wm,expected_active,state)
 		 SELECT ?,g.space_id,g.id,g.projection_profile_id,g.embedding_profile_id,?,?,?,
 		 COALESCE((SELECT generation FROM heap_active WHERE space_id=g.space_id),''),'draft'
 		 FROM generations g JOIN active_generations a ON a.generation_id=g.id AND a.space_id=g.space_id
@@ -231,6 +232,30 @@ func (s *Store) StageHeap(ctx context.Context, auth model.Auth, space, id string
 			return HeapStageReceipt{}, err
 		}
 	}
+	// Attach in bounded writes so labels can read the complete draft before publication.
+	for start := 0; start < len(short); start += batch {
+		var ids []string
+		for _, ref := range short[start:min(start+batch, len(short))] {
+			ids = append(ids, ref.EventID)
+		}
+		keys, err := json.Marshal(ids)
+		if err != nil {
+			return HeapStageReceipt{}, err
+		}
+		err = s.heapWrite(ctx, auth, space, id, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `WITH links AS MATERIALIZED (
+		 SELECT m.event_id,coalesce(
+		  (SELECT p.leaf FROM heap_current_members p WHERE p.generation=m.generation AND p.event_id=m.short_parent AND p.conversation_id=m.conversation_id AND p.how='vector'),
+		  (SELECT v.leaf FROM heap_current_members v WHERE v.generation=m.generation AND v.conversation_id=m.conversation_id AND v.how='vector'
+		   AND (v.ordinal,v.event_id)<(m.ordinal,m.event_id) ORDER BY v.ordinal DESC,v.event_id DESC LIMIT 1)
+		 ) AS leaf FROM heap_current_members m WHERE m.generation=? AND m.short_parent IS NOT NULL AND m.event_id IN (SELECT value FROM json_each(?)))
+		 UPDATE heap_members AS m SET leaf=links.leaf,how='attached' FROM links WHERE m.generation=? AND m.event_id=links.event_id AND links.leaf IS NOT NULL`, id, string(keys), id)
+			return err
+		})
+		if err != nil {
+			return HeapStageReceipt{}, err
+		}
+	}
 	err = s.heapWrite(ctx, auth, space, id, func(tx *sql.Tx) error {
 		return heapOne(tx.ExecContext(ctx, "UPDATE heap_generations SET state='staged' WHERE id=? AND space_id=? AND state='writing'", id, space))
 	})
@@ -258,16 +283,6 @@ func (s *Store) PublishHeap(ctx context.Context, auth model.Auth, space, id, alg
 		}
 		if !compatible || active != expected || state != "staged" {
 			return model.ErrConflict
-		}
-		_, err = tx.ExecContext(ctx, `WITH links AS MATERIALIZED (
-		 SELECT m.event_id,coalesce(
-		  (SELECT p.leaf FROM heap_current_members p WHERE p.generation=m.generation AND p.event_id=m.short_parent AND p.conversation_id=m.conversation_id AND p.how='vector'),
-		  (SELECT v.leaf FROM heap_current_members v WHERE v.generation=m.generation AND v.conversation_id=m.conversation_id AND v.how='vector'
-		   AND (v.ordinal,v.event_id)<(m.ordinal,m.event_id) ORDER BY v.ordinal DESC,v.event_id DESC LIMIT 1)
-		 ) AS leaf FROM heap_current_members m WHERE m.generation=? AND m.short_parent IS NOT NULL)
-		 UPDATE heap_members AS m SET leaf=links.leaf,how='attached' FROM links WHERE m.generation=? AND m.event_id=links.event_id AND links.leaf IS NOT NULL`, id, id)
-		if err != nil {
-			return err
 		}
 		if active == "" {
 			if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO sleep_receipts SELECT event_id,revision FROM heap_current_members WHERE generation=? AND leaf IS NOT NULL`, id); err != nil {

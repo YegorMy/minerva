@@ -1,3 +1,5 @@
+DROP TABLE IF EXISTS heap_term_vocab;
+DROP TABLE IF EXISTS heap_node_terms;
 DROP VIEW IF EXISTS heap_active_members;
 DROP VIEW IF EXISTS heap_current_members;
 DROP TABLE IF EXISTS heap_active;

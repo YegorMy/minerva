@@ -54,7 +54,7 @@ func TestHeapBuildAndStatusCLI(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(out), &receipt) != nil || receipt.Vectors != 20 || receipt.Short != 22 || hits.Load() != before {
 		t.Fatal(receipt, err)
 	}
-	for _, phase := range []string{"export", "v2", "knn", "leiden", "stage", "publish"} {
+	for _, phase := range []string{"export", "v2", "knn", "leiden", "stage", "labels", "publish"} {
 		if _, ok := receipt.Seconds[phase]; !ok || !strings.Contains(progress, phase) {
 			t.Fatal("missing phase", phase)
 		}
@@ -62,7 +62,7 @@ func TestHeapBuildAndStatusCLI(t *testing.T) {
 	files := storeBytes(t, e.data)
 	out, stderr, err := e.run("heap", "status", "--space", "personal")
 	var status model.HeapStatus
-	if err != nil || json.Unmarshal([]byte(out), &status) != nil || status.Status != "ready" || status.Generation != receipt.Generation || status.Vector != 20 || status.Attached != 20 || status.Unassigned != 2 || stderr != "" {
+	if err != nil || json.Unmarshal([]byte(out), &status) != nil || status.Status != "ready" || status.LabelVersion == "" || status.Generation != receipt.Generation || status.Vector != 20 || status.Attached != 20 || status.Unassigned != 2 || stderr != "" {
 		t.Fatal(status, err)
 	}
 	if !reflect.DeepEqual(files, storeBytes(t, e.data)) {

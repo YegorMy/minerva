@@ -3,6 +3,7 @@ package model
 // HeapStatus describes the active snapshot, including stored assignments that
 // may since have been superseded. Member reads always check current revisions.
 type HeapStatus struct {
+	LabelVersion     string `json:"label_version,omitempty"`
 	SpaceID          string `json:"space_id"`
 	Status           string `json:"status"`
 	Generation       string `json:"generation,omitempty"`

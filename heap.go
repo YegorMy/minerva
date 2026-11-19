@@ -91,6 +91,10 @@ func (s *Service) BuildHeap(ctx context.Context, auth model.Auth, space string, 
 		return r, err
 	}
 	r.Skipped = staged.Skipped
+	next("labels")
+	if err := store.BuildHeapLabels(ctx, auth, space, in.Draft); err != nil {
+		return r, err
+	}
 	next("publish")
 	if err := store.PublishHeap(ctx, auth, space, in.Draft, heap.Algorithm); err != nil {
 		return r, err

@@ -18,8 +18,8 @@ func (s *Store) HeapStatus(ctx context.Context, auth model.Auth, space string) (
 	if err := s.readAuth(ctx, auth, space, ""); err != nil {
 		return result, err
 	}
-	err := s.db.QueryRowContext(ctx, `SELECT g.id,g.input_vector,g.algorithm,g.corpus_wm,g.control_wm FROM heap_generations g
-	 JOIN heap_active a ON a.generation=g.id WHERE a.space_id=?`, space).Scan(&result.Generation, &result.InputVector, &result.Algorithm, &result.CorpusWatermark, &result.ControlWatermark)
+	err := s.db.QueryRowContext(ctx, `SELECT g.id,g.input_vector,g.algorithm,g.label_version,g.corpus_wm,g.control_wm FROM heap_generations g
+	 JOIN heap_active a ON a.generation=g.id WHERE a.space_id=?`, space).Scan(&result.Generation, &result.InputVector, &result.Algorithm, &result.LabelVersion, &result.CorpusWatermark, &result.ControlWatermark)
 	if errors.Is(err, sql.ErrNoRows) {
 		return result, nil
 	}
