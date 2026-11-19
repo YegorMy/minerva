@@ -76,12 +76,12 @@ func (o mcpOwner) rpc(ctx context.Context, path, method string, args any) (any, 
 	if err != nil || c == nil {
 		return nil, errors.New("store owner unavailable")
 	}
-	defer c.http.CloseIdleConnections()
+	defer c.Close()
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return nil, model.ErrInvalid
 	}
-	res := c.call(ctx, path, readRequest{ID: 1, Method: method, Params: raw})
+	res := c.Call(ctx, path, readRequest{ID: 1, Method: method, Params: raw}, nil)
 	if res.Error != "" {
 		return nil, errors.New(res.Error)
 	}

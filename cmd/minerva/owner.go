@@ -1,10 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
+
 	"errors"
 	"fmt"
 	"io"
@@ -14,38 +13,14 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"syscall"
+
 	"time"
 
 	"aluna/minerva"
 	"aluna/minerva/embed"
+	"aluna/minerva/internal/ownersocket"
 	"aluna/minerva/model"
 )
-
-// Directory identity keeps the Unix address short even for deeply nested stores
-// and gives relative and absolute paths to the same store the same endpoint.
-func ownerSocket(data string) (string, error) {
-	info, err := os.Lstat(data)
-	if err != nil {
-		return "", err
-	}
-	if !info.IsDir() {
-		return "", errors.New("invalid store directory")
-	}
-	stat := info.Sys().(*syscall.Stat_t)
-	return filepath.Join("/tmp", fmt.Sprintf("minerva-%d", os.Getuid()), fmt.Sprintf("%x-%x.sock", stat.Dev, stat.Ino)), nil
-}
-
-func checkOwnerDir(dir string) error {
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() || info.Mode().Perm() != 0700 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
-		return errors.New("owner socket directory must be private")
-	}
-	return nil
-}
 
 type ownerListener struct {
 	*net.UnixListener
@@ -62,7 +37,7 @@ func listenOwner(path string) (*ownerListener, error) {
 	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
 		return nil, err
 	}
-	if err := checkOwnerDir(dir); err != nil {
+	if err := ownersocket.CheckDirectory(dir); err != nil {
 		return nil, err
 	}
 	// The caller already holds the store's exclusive flock, including at restart.
@@ -125,7 +100,7 @@ func runOwner(ctx context.Context, data string, o commandOptions, emb embed.Embe
 		return err
 	}
 	defer svc.Close()
-	path, err := ownerSocket(data)
+	path, err := ownersocket.Path(data)
 	if err != nil {
 		return err
 	}
@@ -255,96 +230,25 @@ func startOwnerPoll(ctx context.Context, workers *sync.WaitGroup, poll func(cont
 	return request
 }
 
-type ownerClient struct {
-	http   *http.Client
-	config http.Header
-}
+type ownerClient struct{ *ownersocket.Client }
 
 func connectOwner(ctx context.Context, data string, o commandOptions) (*ownerClient, error) {
-	path, err := ownerSocket(data)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if _, err = os.Lstat(path); os.IsNotExist(err) {
-		return nil, nil
-	} else if err != nil {
-		return nil, err
-	}
-	if err := checkOwnerDir(filepath.Dir(path)); err != nil {
+	path, err := ownersocket.Locate(data)
+	if err != nil || path == "" {
 		return nil, err
 	}
 	config, err := ownerConfig(o)
 	if err != nil {
 		return nil, err
 	}
-	dialer := &net.Dialer{}
-	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return dialer.DialContext(ctx, "unix", path) }}
-	c := &ownerClient{http: &http.Client{Transport: tr}, config: config}
 	probe, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
-	res, err := c.request(probe, http.MethodGet, "/ready", nil)
-	if err != nil {
-		tr.CloseIdleConnections()
-		if errors.Is(err, syscall.ECONNREFUSED) || os.IsNotExist(err) || errors.Is(err, syscall.ENOENT) {
-			return nil, nil
-		}
-		return nil, errors.New("cannot connect to store owner")
-	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusNoContent || (config.Get("Minerva-Rerank") != "" && res.Header.Get("Minerva-Rerank") != config.Get("Minerva-Rerank")) {
-		tr.CloseIdleConnections()
-		return nil, errors.New("store owner configuration does not match this client")
-	}
-	return c, nil
-}
-
-func (c *ownerClient) request(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, "http://minerva"+path, body)
-	if err != nil {
+	c, err := ownersocket.Connect(probe, path, config)
+	if err != nil || c == nil {
 		return nil, err
 	}
-	req.Header = c.config.Clone()
-	return c.http.Do(req)
+	return &ownerClient{c}, nil
 }
-
 func (c *ownerClient) read(ctx context.Context, req readRequest) readResponse {
-	return c.call(ctx, "/read", req)
-}
-
-func (c *ownerClient) call(ctx context.Context, path string, req readRequest) readResponse {
-	fail := readResponse{ID: req.ID, Error: "failed"}
-	raw, err := json.Marshal(req)
-	if err != nil {
-		return fail
-	}
-	res, err := c.request(ctx, http.MethodPost, path, bytes.NewReader(raw))
-	if err != nil {
-		if ctx.Err() != nil {
-			fail.Error = readErrorCode(ctx.Err())
-		}
-		return fail
-	}
-	defer res.Body.Close()
-	if res.StatusCode == http.StatusConflict {
-		fail.Error = "conflict"
-		return fail
-	}
-	if res.StatusCode != http.StatusOK {
-		return fail
-	}
-	// Older owners silently select dense-only for auto; never return that as a product search.
-	if (req.Method == "evidence.search" || req.Method == "memory.recall") && res.Header.Get("Minerva-Search") != string(model.StrategyRerankV1) {
-		fail.Error = "incompatible_owner"
-		return fail
-	}
-	var out readResponse
-	dec := json.NewDecoder(res.Body)
-	dec.UseNumber()
-	if dec.Decode(&out) != nil || out.ID != req.ID {
-		return fail
-	}
-	return out
+	return c.Call(ctx, "/read", req, nil)
 }

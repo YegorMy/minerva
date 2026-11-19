@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"aluna/minerva"
+	"aluna/minerva/internal/ownersocket"
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
 )
@@ -30,7 +31,7 @@ func startTestOwner(t *testing.T, e *evEnv, ticks <-chan time.Time, poll func(co
 			t.Error(err)
 		}
 	})
-	path, err := ownerSocket(e.data)
+	path, err := ownersocket.Path(e.data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +68,7 @@ func TestStoreOwnerServesReadersDuringImport(t *testing.T) {
 		if err != nil || clients[i] == nil {
 			t.Fatal("owner unavailable", err)
 		}
-		defer clients[i].http.CloseIdleConnections()
+		defer clients[i].Close()
 	}
 	different := o
 	different.projectMapPath = e.config("{}")
@@ -126,7 +127,7 @@ func TestStoreOwnerServesReadersDuringImport(t *testing.T) {
 
 func TestStoreOwnerRestartWithStaleSocket(t *testing.T) {
 	e := newEvEnv(t)
-	path, err := ownerSocket(e.data)
+	path, err := ownersocket.Path(e.data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +149,7 @@ func TestStoreOwnerRestartWithStaleSocket(t *testing.T) {
 		for {
 			c, err := connectOwner(ctx, e.data, o)
 			if err == nil && c != nil {
-				c.http.CloseIdleConnections()
+				c.Close()
 				break
 			}
 			select {
@@ -201,7 +202,7 @@ func TestStoreOwnerCancelsDisconnectedRead(t *testing.T) {
 	if err != nil || c == nil {
 		t.Fatal(err)
 	}
-	defer c.http.CloseIdleConnections()
+	defer c.Close()
 	read, cancel := context.WithCancel(ctx)
 	defer cancel()
 	answer := make(chan readResponse, 1)

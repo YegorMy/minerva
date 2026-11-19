@@ -1,0 +1,101 @@
+// Package ownerclient queries the running Minerva owner over its local Unix socket.
+package ownerclient
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"aluna/minerva/internal/ownersocket"
+	"aluna/minerva/model"
+)
+
+// ErrUnavailable means there is no running owner for the selected store.
+var ErrUnavailable = errors.New("Minerva owner unavailable")
+
+type Client struct{ socket *ownersocket.Client }
+
+// Open connects to the existing owner and never opens or creates a database.
+// Supply a context deadline for both connection and individual searches.
+func Open(ctx context.Context, data string) (*Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	path, err := ownersocket.Locate(data)
+	if err != nil {
+		return nil, err
+	}
+	if path == "" {
+		return nil, ErrUnavailable
+	}
+	c, err := ownersocket.Connect(ctx, path, nil)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	if c == nil {
+		return nil, ErrUnavailable
+	}
+	return &Client{socket: c}, nil
+}
+func (c *Client) Close() { c.socket.Close() }
+
+// SearchEvidence always requests reranking and exact quotes with their source spans.
+// MaxItems, MaxTokens and Scope use the standard Minerva search semantics.
+func (c *Client) SearchEvidence(ctx context.Context, req model.SearchEvidenceRequest) (SearchResult, error) {
+	req.Strategy = model.StrategyRerankV1
+	raw, err := json.Marshal(struct {
+		model.SearchEvidenceRequest
+		Quotes bool `json:"quotes"`
+	}{req, true})
+	if err != nil {
+		return SearchResult{}, err
+	}
+	var result SearchResult
+	out := c.socket.Call(ctx, "/read", ownersocket.Request{ID: 1, Method: "evidence.search", Params: raw}, &result)
+	if out.Error != "" {
+		if ctx.Err() != nil {
+			return SearchResult{}, ctx.Err()
+		}
+		return SearchResult{}, errors.New(out.Error)
+	}
+	if out.Result == nil || result.Status == "" {
+		return SearchResult{}, errors.New("invalid owner search response")
+	}
+	return result, nil
+}
+
+type SearchResult struct {
+	Status   string   `json:"status"`
+	Coverage Coverage `json:"coverage"`
+	Hits     []Hit    `json:"hits"`
+}
+
+type Coverage struct {
+	Rerank           *model.RerankCoverage `json:"rerank,omitempty"`
+	SearchProfileID  string                `json:"search_profile_id,omitempty"`
+	Strategy         model.SearchStrategy  `json:"strategy"`
+	Routes           []Route               `json:"routes"`
+	Truncated        bool                  `json:"truncated"`
+	TruncationReason string                `json:"truncation_reason,omitempty"`
+}
+
+type Route struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+}
+
+type Hit struct {
+	Rank   int      `json:"rank"`
+	Routes []string `json:"routes"`
+	Spans  []Span   `json:"spans"`
+}
+
+type Span struct {
+	model.SpanRef
+	Role string `json:"role,omitempty"`
+	Text string `json:"text,omitempty"`
+}

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"aluna/minerva/model"
+	"aluna/minerva/ownerclient"
 )
 
 // The wire protocol returns scores indexed by document and accounts XLM-R pair tokens.
@@ -77,6 +78,15 @@ func TestSemanticOwnerDefaultAndFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	startTestOwner(t, e, nil, nil, opts...)
+	client, err := ownerclient.Open(t.Context(), e.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	got, err := client.SearchEvidence(t.Context(), model.SearchEvidenceRequest{SpaceID: "personal", Query: "зимородок", MaxItems: 1, MaxTokens: 1500})
+	if err != nil || got.Status != "matches" || len(got.Hits) != 1 || len(got.Hits[0].Spans) == 0 || got.Hits[0].Spans[0].Text == "" || got.Hits[0].Spans[0].EventID == "" || got.Coverage.Strategy != model.StrategyRerankV1 {
+		t.Fatal(got, err)
+	}
 	check("matches", "")
 	// This owner inherited its adapters without advertising an explicit config file.
 	if raw, _, err := e.run(append(args, "--rerank-config", cfg)...); err == nil || raw != "" {

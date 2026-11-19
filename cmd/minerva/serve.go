@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"syscall"
@@ -12,22 +11,13 @@ import (
 
 	"aluna/minerva"
 	"aluna/minerva/embed"
+	"aluna/minerva/internal/ownersocket"
 	"aluna/minerva/model"
 	rerankcfg "aluna/minerva/rerank/config"
 )
 
-type readRequest struct {
-	ID     int64           `json:"id"`
-	Method string          `json:"method"`
-	Params json.RawMessage `json:"params"`
-}
-
-type readResponse struct {
-	ID        int64  `json:"id"`
-	Result    any    `json:"result,omitempty"`
-	Error     string `json:"error,omitempty"`
-	ElapsedMS int64  `json:"elapsed_ms"`
-}
+type readRequest = ownersocket.Request
+type readResponse = ownersocket.Response
 
 // A JSONL client uses the active owner, or opens the legacy idle reader.
 func runServe(ctx context.Context, in io.ReadCloser, out io.Writer, data string, o commandOptions, emb embed.Embedder) error {
@@ -36,7 +26,7 @@ func runServe(ctx context.Context, in io.ReadCloser, out io.Writer, data string,
 		return err
 	}
 	if client != nil {
-		defer client.http.CloseIdleConnections()
+		defer client.Close()
 		return serveLines(ctx, in, out, o.timeout, client.read)
 	}
 	opts, err := serveOptions(o, emb)

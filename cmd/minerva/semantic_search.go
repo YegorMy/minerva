@@ -56,7 +56,7 @@ func runSemanticCLI(ctx context.Context, out io.Writer, data, name string, o com
 	}
 	var result any
 	if client != nil {
-		defer client.http.CloseIdleConnections()
+		defer client.Close()
 		res := client.read(ctx, req)
 		if res.Error != "" {
 			return errors.New("read tool: " + res.Error)

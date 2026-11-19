@@ -13,6 +13,7 @@ import (
 	"aluna/minerva/embed"
 	"aluna/minerva/embed/config"
 	"aluna/minerva/model"
+	"aluna/minerva/ownerclient"
 )
 
 // loadEmbedder reads and validates the config, applies the privacy guard and builds the
@@ -236,38 +237,11 @@ func runEvidenceBuild(ctx context.Context, svc *minerva.Service, auth model.Auth
 	return rec, nil
 }
 
-type searchOutput struct {
-	Status   string         `json:"status"`
-	Coverage searchCoverage `json:"coverage"`
-	Hits     []searchHit    `json:"hits"`
-}
-
-type searchCoverage struct {
-	Rerank           *model.RerankCoverage `json:"rerank,omitempty"`
-	SearchProfileID  string                `json:"search_profile_id,omitempty"`
-	Strategy         model.SearchStrategy  `json:"strategy"`
-	Routes           []searchRoute         `json:"routes"`
-	Truncated        bool                  `json:"truncated"`
-	TruncationReason string                `json:"truncation_reason,omitempty"`
-}
-
-type searchRoute struct {
-	Name   string `json:"name"`
-	Status string `json:"status"`
-	Detail string `json:"detail,omitempty"`
-}
-
-type searchHit struct {
-	Rank   int          `json:"rank"`
-	Routes []string     `json:"routes"`
-	Spans  []searchSpan `json:"spans"`
-}
-
-type searchSpan struct {
-	model.SpanRef
-	Role string `json:"role,omitempty"`
-	Text string `json:"text,omitempty"`
-}
+type searchOutput = ownerclient.SearchResult
+type searchCoverage = ownerclient.Coverage
+type searchRoute = ownerclient.Route
+type searchHit = ownerclient.Hit
+type searchSpan = ownerclient.Span
 
 func searchEvidence(ctx context.Context, svc *minerva.Service, auth model.Auth, req model.SearchEvidenceRequest, quotes bool) (searchOutput, error) {
 	res, err := svc.SearchEvidence(ctx, auth, req)

@@ -488,6 +488,10 @@ run sequentially with a default 5m timeout (`--timeout`). In standalone mode, cl
 opening any writer. The ownerbench harness can reuse it with `--transport stdio`;
 `--transport cli` keeps the previous process-per-tool path for comparison.
 
+Go hosts can attach to a running owner with `ownerclient.Open(ctx, data)` and
+call `SearchEvidence(ctx, model.SearchEvidenceRequest{SpaceID: space, Query: text, MaxItems: 5, MaxTokens: 1500})`.
+Each hit contains exact quotes in `Spans` with their source references. Use a context with a deadline and close the client after use.
+
 To share one store between agents, run `minerva --data ./data owner` in a foreground
 terminal. In another terminal start `minerva --data ./data serve --stdio` for
 each agent. They use the same JSONL interface and the owner handles all requests

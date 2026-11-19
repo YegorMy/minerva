@@ -165,7 +165,7 @@ func TestOwnerRepairsSocketWhilePollBlocked(t *testing.T) {
 		if err != nil || c == nil {
 			t.Fatal("socket unavailable during poll", err)
 		}
-		c.http.CloseIdleConnections()
+		c.Close()
 	}
 	checkRepair()
 	if err := os.Remove(path); err != nil {
