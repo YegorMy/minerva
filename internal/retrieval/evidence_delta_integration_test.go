@@ -160,3 +160,30 @@ func TestInterruptedEvidenceCopyCanReplayAndKeepActive(t *testing.T) {
 		t.Fatalf("retry failed %+v %v", next, err)
 	}
 }
+
+func TestWarmThreeEvidenceCopiesWithoutImport(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	fakeModel := &reuseFake{Embedder: fake.New(), policy: fake.New().DocumentReusePolicy()}
+	engine := retrieval.New(h.store, h.service, fakeModel)
+	req := model.BuildRequest{SpaceID: "personal", Kind: model.GenerationVector, Incremental: true}
+	first, err := engine.Build(ctx, owner, req)
+	if err != nil || len(fakeModel.seen) == 0 {
+		t.Fatal("cold build", err)
+	}
+	req.ExpectedActive = first.ID
+	req.WarmCopy = true
+	fakeModel.seen = nil
+	for i := 0; i < 2; i++ {
+		g, err := engine.Build(ctx, owner, req)
+		if err != nil || g.ID == req.ExpectedActive || g.ManifestSHA256 != first.ManifestSHA256 || len(fakeModel.seen) != 0 || g.ReusedVectors != *first.Documents {
+			t.Fatalf("warm copy %d: %+v, %v", i, g, err)
+		}
+		req.ExpectedActive = g.ID
+	}
+	req.WarmCopy = false
+	idle, err := engine.Build(ctx, owner, req)
+	if err != nil || !idle.Unchanged || idle.ID != req.ExpectedActive || len(fakeModel.seen) != 0 {
+		t.Fatal("empty pass", err)
+	}
+}

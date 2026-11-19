@@ -432,6 +432,9 @@ type SearchEvidenceResult struct {
 // BuildRequest asks to build a generation. ExpectedActive is the active generation ID
 // the publish must replace ("" when none).
 type BuildRequest struct {
+	// WarmCopy requests another physical copy of the current evidence index for
+	// incremental rotation. Ordinary builds can reuse the current generation.
+	WarmCopy       bool              `json:"warm_copy,omitempty"`
 	Incremental    bool              `json:"incremental,omitempty"`
 	SpaceID        string            `json:"space_id"`
 	Kind           GenerationKind    `json:"kind"`
