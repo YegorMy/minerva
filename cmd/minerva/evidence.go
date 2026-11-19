@@ -52,6 +52,8 @@ func newUsageEmbedder(e embed.Embedder) *usageEmbedder {
 	return &usageEmbedder{Embedder: e, callsOK: true, tokensOK: true}
 }
 
+func (u *usageEmbedder) DocumentReusePolicy() string { return embed.DocumentReusePolicy(u.Embedder) }
+
 func (u *usageEmbedder) Embed(ctx context.Context, kind string, texts []string) ([][]float32, model.Usage, error) {
 	v, use, err := u.Embedder.Embed(ctx, kind, texts)
 	u.mu.Lock()
@@ -104,13 +106,16 @@ type manifestReceipt struct {
 }
 
 type generationEntry struct {
-	Kind         model.GenerationKind `json:"kind"`
-	GenerationID string               `json:"generation_id"`
-	State        string               `json:"state"`
-	Documents    *int64               `json:"documents"`
-	Vectors      *int64               `json:"vectors"`
-	ElapsedMS    int64                `json:"elapsed_ms"`
-	Usage        *usageReceipt        `json:"usage,omitempty"`
+	Incremental   bool                 `json:"incremental,omitempty"`
+	Unchanged     bool                 `json:"unchanged,omitempty"`
+	ReusedVectors *int64               `json:"reused_vectors,omitempty"`
+	Kind          model.GenerationKind `json:"kind"`
+	GenerationID  string               `json:"generation_id"`
+	State         string               `json:"state"`
+	Documents     *int64               `json:"documents"`
+	Vectors       *int64               `json:"vectors"`
+	ElapsedMS     int64                `json:"elapsed_ms"`
+	Usage         *usageReceipt        `json:"usage,omitempty"`
 }
 
 // phaseProgress prints phase transitions and a periodic elapsed line on stderr. It invents
@@ -188,12 +193,15 @@ func (p *phaseProgress) stop(err error) {
 func runEvidenceBuild(ctx context.Context, svc *minerva.Service, auth model.Auth, o commandOptions, emb *usageEmbedder, errOut io.Writer) (rec buildReceipt, err error) {
 	prog := startPhaseProgress(errOut, o.progress)
 	defer func() { prog.stop(err) }()
-	prog.set("planning chunk manifest")
-	plan, err := svc.PlanEvidenceIndex(ctx, auth, o.space, model.ProjectionProfile{})
-	if err != nil {
-		return rec, err
+	rec.Space = o.space
+	if !o.incremental {
+		prog.set("planning chunk manifest")
+		plan, err := svc.PlanEvidenceIndex(ctx, auth, o.space, model.ProjectionProfile{})
+		if err != nil {
+			return rec, err
+		}
+		rec.Manifest = manifestReceipt{Schema: plan.Schema, SHA256: plan.SHA256, Chunks: plan.Chunks}
 	}
-	rec = buildReceipt{Space: o.space, Manifest: manifestReceipt{Schema: plan.Schema, SHA256: plan.SHA256, Chunks: plan.Chunks}}
 	kinds := []model.GenerationKind{model.GenerationLexical}
 	if emb != nil {
 		kinds = append(kinds, model.GenerationVector)
@@ -208,13 +216,17 @@ func runEvidenceBuild(ctx context.Context, svc *minerva.Service, auth model.Auth
 		case !errors.Is(aerr, model.ErrNotFound):
 			return rec, aerr
 		}
-		gen, err := svc.BuildEvidenceIndex(ctx, auth, model.BuildRequest{SpaceID: o.space, Kind: kind, ExpectedActive: expected, ExpectedManifestSHA256: plan.SHA256})
+		gen, err := svc.BuildEvidenceIndex(ctx, auth, model.BuildRequest{SpaceID: o.space, Kind: kind, ExpectedActive: expected, Incremental: o.incremental, ExpectedManifestSHA256: rec.Manifest.SHA256})
 		if err != nil {
 			return rec, err
 		}
-		entry := generationEntry{Kind: kind, GenerationID: gen.ID, State: gen.State, Documents: gen.Documents, Vectors: gen.Vectors, ElapsedMS: time.Since(start).Milliseconds()}
+		if rec.Manifest.SHA256 == "" {
+			rec.Manifest = manifestReceipt{Schema: model.ChunkManifestStreamSchema, SHA256: gen.ManifestSHA256, Chunks: *gen.Documents}
+		}
+		entry := generationEntry{Incremental: gen.Incremental, Unchanged: gen.Unchanged, Kind: kind, GenerationID: gen.ID, State: gen.State, Documents: gen.Documents, Vectors: gen.Vectors, ElapsedMS: time.Since(start).Milliseconds()}
 		if kind == model.GenerationVector {
 			entry.Usage = emb.snapshot()
+			entry.ReusedVectors = &gen.ReusedVectors
 		}
 		rec.Generations = append(rec.Generations, entry)
 	}

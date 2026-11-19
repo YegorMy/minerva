@@ -3,12 +3,23 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"aluna/minerva/internal/storage/blobfs"
 	"aluna/minerva/migrations"
 )
+
+// Older-schema fixtures synthesized from a current store also remove 019.
+func withoutEvidenceReuse(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "migrations", "testdata", "evidence_reuse_v18.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
 
 func TestUpgradeVersionOnePreservesCanonicalRows(t *testing.T) {
 	ctx := context.Background()

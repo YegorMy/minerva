@@ -59,10 +59,10 @@ func (s *Store) readAuth(ctx context.Context, auth model.Auth, space, object str
 }
 
 // vecTable is the sanitized per-generation vec0 table name.
-func vecTable(gen string) string { return genTable("vec_g_", gen) }
+func vecTable(gen string) string { return genTable("vec_g_", evidenceSlot(gen)) }
 
 // ftsTable is the sanitized per-generation FTS5 table name.
-func ftsTable(gen string) string { return genTable("fts_g_", gen) }
+func ftsTable(gen string) string { return genTable("fts_g_", evidenceSlot(gen)) }
 
 func genTable(prefix, gen string) string {
 	var b strings.Builder
@@ -183,14 +183,14 @@ func (s *Store) OpenEmbeddingProfile(ctx context.Context, auth model.Auth, space
 
 // ---- generations ----
 
-const genCols = "id,space_id,kind,state,projection_profile_id,embedding_profile_id,corpus_wm,control_wm,documents,vectors,fail_reason,created_at,ready_at,memory_wm"
+const genCols = "id,space_id,kind,state,projection_profile_id,embedding_profile_id,corpus_wm,control_wm,documents,vectors,fail_reason,created_at,ready_at,memory_wm,manifest_sha256,embedding_input_policy"
 
 func scanGen(row *sql.Row) (model.GenerationManifest, error) {
 	var m model.GenerationManifest
 	var kind, created string
 	var docs, vecs sql.NullInt64
 	var ready sql.NullString
-	err := row.Scan(&m.ID, &m.SpaceID, &kind, &m.State, &m.ProjectionProfileID, &m.EmbeddingProfileID, &m.CorpusWatermark, &m.ControlWatermark, &docs, &vecs, &m.FailReason, &created, &ready, &m.MemoryWatermark)
+	err := row.Scan(&m.ID, &m.SpaceID, &kind, &m.State, &m.ProjectionProfileID, &m.EmbeddingProfileID, &m.CorpusWatermark, &m.ControlWatermark, &docs, &vecs, &m.FailReason, &created, &ready, &m.MemoryWatermark, &m.ManifestSHA256, &m.EmbeddingInputPolicy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, model.ErrNotFound
 	}
@@ -217,7 +217,7 @@ func scanGen(row *sql.Row) (model.GenerationManifest, error) {
 
 // loadGen returns the generation; one that belongs to another space is a conflict.
 func loadGen(ctx context.Context, q querier, space, gen string) (model.GenerationManifest, error) {
-	m, err := scanGen(q.QueryRowContext(ctx, "SELECT "+genCols+" FROM generations WHERE id=?", gen))
+	m, err := scanGen(q.QueryRowContext(ctx, "SELECT "+genCols+" FROM generations WHERE id=? AND state<>'spare'", gen))
 	if err != nil {
 		return m, err
 	}
@@ -296,6 +296,15 @@ func (s *Store) BeginGeneration(ctx context.Context, auth model.Auth, space stri
 	if _, err := tx.ExecContext(ctx, `INSERT INTO generations(id,space_id,kind,state,projection_profile_id,embedding_profile_id,corpus_wm,control_wm,created_at,memory_wm)
  VALUES(?,?,?,?,?,?,?,?,?,?)`, id, space, string(kind), model.GenerationBuilding, projectionID, embeddingID, corpus, control, now.Format(time.RFC3339Nano), memory); err != nil {
 		return model.GenerationManifest{}, err
+	}
+	if !beliefIndexKind(kind) && s.gate == nil {
+		head, err := changeHead(ctx, tx, space)
+		if err != nil {
+			return model.GenerationManifest{}, err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO evidence_copies(slot,generation_id,applied,target) VALUES(?,?,-1,?)", id, id, head); err != nil {
+			return model.GenerationManifest{}, err
+		}
 	}
 	m, err := loadGen(ctx, tx, space, id)
 	if err != nil {
@@ -376,28 +385,40 @@ func (s *Store) DeleteGeneration(ctx context.Context, auth model.Auth, space, ge
 	if m.State != model.GenerationFailed && m.State != model.GenerationRetired {
 		return model.ErrConflict
 	}
+	if err := deleteGenerationRows(ctx, tx, gen, m.Kind); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func deleteGenerationRows(ctx context.Context, tx *sql.Tx, gen string, kind model.GenerationKind) error {
 	for _, q := range []string{
 		"DELETE FROM index_document_spans WHERE doc_rowid IN (SELECT rowid FROM index_documents WHERE generation_id=?)",
 		"DELETE FROM index_document_memory WHERE doc_rowid IN (SELECT rowid FROM index_documents WHERE generation_id=?)",
 		"DELETE FROM index_document_roots WHERE doc_rowid IN (SELECT rowid FROM index_documents WHERE generation_id=?)",
 		"DELETE FROM index_documents WHERE generation_id=?",
-		"DELETE FROM generations WHERE id=?",
 	} {
-		if _, err := tx.ExecContext(ctx, q, gen); err != nil {
+		if _, err := tx.ExecContext(ctx, q, evidenceSlot(gen)); err != nil {
 			return err
 		}
 	}
-	if lexicalIndexKind(m.Kind) {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM evidence_copies WHERE generation_id=?", gen); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM generations WHERE id=?", gen); err != nil {
+		return err
+	}
+	if lexicalIndexKind(kind) {
 		if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+ftsTable(gen)); err != nil {
 			return err
 		}
 	}
-	if vectorIndexKind(m.Kind) {
+	if vectorIndexKind(kind) {
 		if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+vecTable(gen)); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) PublishGeneration(ctx context.Context, auth model.Auth, space, gen, expectedActive string, seal model.Seal) error {
@@ -445,7 +466,7 @@ func (s *Store) PublishGeneration(ctx context.Context, auth model.Auth, space, g
 		return fmt.Errorf("active generation changed: %w", model.ErrConflict)
 	}
 	var docs, vecs int64
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM index_documents WHERE generation_id=?", gen).Scan(&docs); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM index_documents WHERE generation_id=?", evidenceSlot(gen)).Scan(&docs); err != nil {
 		return err
 	}
 	if docs != seal.Documents {
@@ -461,16 +482,64 @@ func (s *Store) PublishGeneration(ctx context.Context, auth model.Auth, space, g
 	} else if seal.Vectors != 0 {
 		return fmt.Errorf("lexical generation has no vectors: %w", model.ErrInvalid)
 	}
+	if !beliefIndexKind(m.Kind) && s.gate == nil {
+		head, err := changeHead(ctx, tx, space)
+		if err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, "UPDATE evidence_copies SET applied=target WHERE generation_id=? AND target=?", gen, head)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return model.ErrConflict
+		}
+	}
 	if active != "" {
 		if _, err := tx.ExecContext(ctx, "UPDATE generations SET state='retired' WHERE id=?", active); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE generations SET state='ready',ready_at=?,documents=?,vectors=? WHERE id=?", time.Now().UTC().Format(time.RFC3339Nano), docs, vecs, gen); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE generations SET state='ready',ready_at=?,documents=?,vectors=?,manifest_sha256=?,embedding_input_policy=? WHERE id=?", time.Now().UTC().Format(time.RFC3339Nano), docs, vecs, seal.ManifestSHA256, seal.EmbeddingInputPolicy, gen); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO active_generations(space_id,kind,generation_id) VALUES(?,?,?) ON CONFLICT(space_id,kind) DO UPDATE SET generation_id=excluded.generation_id", space, string(m.Kind), gen); err != nil {
 		return err
+	}
+	// Keep the exact generation the new pointer replaced. Existing pinned readers
+	// may still use it. GC and the pointer change commit or roll back together.
+	spare := ""
+	if seal.RetainSpare && !beliefIndexKind(m.Kind) && s.gate == nil {
+		err := tx.QueryRowContext(ctx, `SELECT g.id FROM generations g JOIN evidence_copies c ON c.generation_id=g.id
+   WHERE g.space_id=? AND g.kind=? AND g.state IN ('retired','spare') AND g.id<>? AND g.projection_profile_id=?
+   AND g.embedding_profile_id=? AND g.embedding_input_policy=? AND c.applied>=0
+   ORDER BY c.applied DESC,g.id LIMIT 1`, space, m.Kind, active, m.ProjectionProfileID, m.EmbeddingProfileID, seal.EmbeddingInputPolicy).Scan(&spare)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if spare != "" {
+			if _, err := tx.ExecContext(ctx, "UPDATE generations SET state='spare' WHERE id=?", spare); err != nil {
+				return err
+			}
+		}
+	}
+	for {
+		var obsolete string
+		err := tx.QueryRowContext(ctx, `SELECT id FROM generations WHERE space_id=? AND kind=? AND id NOT IN (?,?)
+    AND (state IN ('retired','spare') OR (state='failed' AND instr(id,'~')>0)) LIMIT 1`, space, m.Kind, active, spare).Scan(&obsolete)
+		if errors.Is(err, sql.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if err = deleteGenerationRows(ctx, tx, obsolete, m.Kind); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -514,6 +583,10 @@ const (
 // at a time only while the running total stays within MaxBytes. An event whose body alone exceeds
 // MaxBytes is Oversized and its body is never loaded.
 func (s *Store) ScanSources(ctx context.Context, auth model.Auth, space string, cur model.SourceCursor, lim model.ScanLimits) (model.SourceBatch, error) {
+	return s.scanSources(ctx, auth, space, cur, lim, nil)
+}
+
+func (s *Store) scanSources(ctx context.Context, auth model.Auth, space string, cur model.SourceCursor, lim model.ScanLimits, since *int64) (model.SourceBatch, error) {
 	var b model.SourceBatch
 	if lim.MaxItems <= 0 || lim.MaxItems > maxScanItems || lim.MaxBytes <= 0 || lim.MaxBytes > maxScanBytes {
 		return b, fmt.Errorf("scan limits out of range: %w", model.ErrInvalid)
@@ -532,23 +605,33 @@ func (s *Store) ScanSources(ctx context.Context, auth model.Auth, space string, 
 	if err != nil {
 		return b, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.current_revision,length(CAST(r.body AS BLOB)),c.id FROM events e
+	from, key, seq := "events e", "e.id", "0"
+	args := []any{cur.AfterEventID}
+	if since != nil {
+		// Page by journal sequence so a mature journal does not walk all previously
+		// changed event IDs for a one-event update. The final v2 digest orders spans.
+		from = "(SELECT event_id,seq FROM evidence_changes WHERE space_id=?) ch CROSS JOIN events e ON e.id=ch.event_id"
+		key, seq = "ch.seq", "ch.seq"
+		args = []any{space, max(*since, cur.AfterChange)}
+	}
+	args = append(args, space, lim.MaxItems+1)
+	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.current_revision,length(CAST(r.body AS BLOB)),c.id,`+seq+` FROM `+from+`
  JOIN conversations c ON c.id=e.conversation_id
  JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
- WHERE e.id>? AND e.deleted=0 AND c.deleted=0 AND c.space_id=?
+ WHERE `+key+`>? AND e.deleted=0 AND c.deleted=0 AND c.space_id=?
  AND NOT EXISTS(SELECT 1 FROM tombstones t WHERE t.kind='event' AND t.id=e.id)
- ORDER BY e.id LIMIT ?`, cur.AfterEventID, space, lim.MaxItems+1)
+ ORDER BY `+key+` LIMIT ?`, args...)
 	if err != nil {
 		return b, err
 	}
 	type head struct {
-		id, conv string
-		rev, n   int64
+		id, conv    string
+		rev, n, seq int64
 	}
 	var heads []head
 	for rows.Next() {
 		var h head
-		if err := rows.Scan(&h.id, &h.rev, &h.n, &h.conv); err != nil {
+		if err := rows.Scan(&h.id, &h.rev, &h.n, &h.conv, &h.seq); err != nil {
 			rows.Close()
 			return b, err
 		}
@@ -593,7 +676,8 @@ func (s *Store) ScanSources(ctx context.Context, auth model.Auth, space string, 
 		b.Items = append(b.Items, item)
 	}
 	if more && len(b.Items) > 0 {
-		b.Next = &model.SourceCursor{AfterEventID: b.Items[len(b.Items)-1].Ref.EventID}
+		last := heads[len(b.Items)-1]
+		b.Next = &model.SourceCursor{AfterEventID: last.id, AfterChange: last.seq}
 	}
 	return b, nil
 }
@@ -711,6 +795,14 @@ func (s *Store) PutDocuments(ctx context.Context, auth model.Auth, space, gen st
 			return fmt.Errorf("index document target differs from generation kind: %w", model.ErrInvalid)
 		}
 	}
+	var prep string
+	if m.Kind == model.GenerationVector {
+		var ep model.EmbeddingProfile
+		if err := loadProfile(ctx, tx, "embedding_profiles", m.EmbeddingProfileID, &ep); err != nil {
+			return err
+		}
+		prep = ep.DocumentPrep
+	}
 	var support supportCache
 	for _, d := range docs {
 		if beliefIndexKind(m.Kind) {
@@ -724,14 +816,14 @@ func (s *Store) PutDocuments(ctx context.Context, auth model.Auth, space, gen st
 				return err
 			}
 		}
-		if err := putDocument(ctx, tx, space, m, d, &support); err != nil {
+		if err := putDocument(ctx, tx, space, m, d, &support, prep); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-func putDocument(ctx context.Context, tx *sql.Tx, space string, m model.GenerationManifest, d model.IndexDocument, support *supportCache) error {
+func putDocument(ctx context.Context, tx *sql.Tx, space string, m model.GenerationManifest, d model.IndexDocument, support *supportCache, prep string) error {
 	if d.ID == "" || d.ID != model.IndexDocumentID(d) {
 		return fmt.Errorf("document id missing or not content-addressed: %w", model.ErrInvalid)
 	}
@@ -751,7 +843,7 @@ func putDocument(ctx context.Context, tx *sql.Tx, space string, m model.Generati
 	}
 	var rowid int64
 	var lt, ls, ss string
-	err = tx.QueryRowContext(ctx, "SELECT rowid,lexical_text,lexical_sha256,source_sha256 FROM index_documents WHERE generation_id=? AND id=?", m.ID, d.ID).Scan(&rowid, &lt, &ls, &ss)
+	err = tx.QueryRowContext(ctx, "SELECT rowid,lexical_text,lexical_sha256,source_sha256 FROM index_documents WHERE generation_id=? AND id=?", evidenceSlot(m.ID), d.ID).Scan(&rowid, &lt, &ls, &ss)
 	if err == nil {
 		if lt != d.LexicalText || ls != d.LexicalSHA256 || ss != d.SourceSHA256 {
 			return model.ErrConflict
@@ -769,8 +861,15 @@ func putDocument(ctx context.Context, tx *sql.Tx, space string, m model.Generati
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, "INSERT INTO index_documents(id,generation_id,projection_profile_id,lexical_text,lexical_sha256,source_sha256) VALUES(?,?,?,?,?,?)",
-		d.ID, m.ID, d.ProjectionProfileID, d.LexicalText, d.LexicalSHA256, d.SourceSHA256)
+	var inputSHA any
+	if m.Kind == model.GenerationVector {
+		inputSHA = d.SourceSHA256
+		if prep != "" {
+			inputSHA = hexSHA(prep + text)
+		}
+	}
+	res, err := tx.ExecContext(ctx, "INSERT INTO index_documents(id,generation_id,projection_profile_id,lexical_text,lexical_sha256,source_sha256,embedding_input_sha256) VALUES(?,?,?,?,?,?,?)",
+		d.ID, evidenceSlot(m.ID), d.ProjectionProfileID, d.LexicalText, d.LexicalSHA256, d.SourceSHA256, inputSHA)
 	if err != nil {
 		return err
 	}
@@ -823,7 +922,7 @@ func (s *Store) PutVectors(ctx context.Context, auth model.Auth, space, gen stri
 			return err
 		}
 		var rowid int64
-		err := tx.QueryRowContext(ctx, "SELECT rowid FROM index_documents WHERE generation_id=? AND id=?", gen, id).Scan(&rowid)
+		err := tx.QueryRowContext(ctx, "SELECT rowid FROM index_documents WHERE generation_id=? AND id=?", evidenceSlot(gen), id).Scan(&rowid)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("document not in generation (deleted or never put): %w", model.ErrNotFound)
 		}
@@ -904,7 +1003,7 @@ func purgeIndexRows(ctx context.Context, tx *sql.Tx, query string, args ...any) 
 	for _, id := range ids {
 		var gen string
 		var kind model.GenerationKind
-		if err := tx.QueryRowContext(ctx, "SELECT g.id,g.kind FROM index_documents d JOIN generations g ON g.id=d.generation_id WHERE d.rowid=?", id).Scan(&gen, &kind); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT d.generation_id,g.kind FROM index_documents d LEFT JOIN evidence_copies c ON c.slot=d.generation_id JOIN generations g ON g.id=coalesce(c.generation_id,d.generation_id) WHERE d.rowid=?", id).Scan(&gen, &kind); err != nil {
 			return err
 		}
 		table := ftsTable(gen) + " WHERE rowid=?"

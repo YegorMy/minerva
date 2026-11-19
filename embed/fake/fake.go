@@ -19,6 +19,8 @@ import (
 
 type Embedder struct{}
 
+func (*Embedder) DocumentReusePolicy() string { return "fake/v1" }
+
 func New() *Embedder { return &Embedder{} }
 func (*Embedder) Profile() model.EmbeddingProfile {
 	p := model.EmbeddingProfile{Provider: "fake", Model: "hash-bow-contract-only", ModelRevision: "1", Dimensions: 64, Metric: "cosine", Normalized: true, Tokenizer: "utf8-bytes@1", MaxTokens: 8192}

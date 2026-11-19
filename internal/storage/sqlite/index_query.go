@@ -3,13 +3,14 @@ package sqlite
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 
 	"aluna/minerva/model"
 )
 
 const maxQueryK = 10000
+
+const spanOrder = "p.event_id,p.revision,p.part_index,p.utf8_start,p.utf8_end"
 
 // queryGen resolves a ready generation of the wanted kind in space.
 func (s *Store) queryGen(ctx context.Context, q querier, space, gen string, kind model.GenerationKind) (model.GenerationManifest, error) {
@@ -84,7 +85,14 @@ func (s *Store) QueryLexical(ctx context.Context, auth model.Auth, space, gen, q
 		return page, err
 	}
 	// Each generation has its own FTS table: scope and BM25 statistics are the generation's alone.
-	rows, err := tx.QueryContext(ctx, "SELECT rowid FROM "+ftsTable(gen)+" WHERE "+ftsTable(gen)+" MATCH ? ORDER BY rank, rowid LIMIT ?", match, k)
+	table := ftsTable(gen)
+	querySQL := "SELECT rowid FROM " + table + " WHERE " + table + " MATCH ? ORDER BY rank,rowid LIMIT ?"
+	if evidenceSlot(gen) != gen {
+		// A full build inserts chunks in canonical span order. Delta inserts arrive
+		// later, so physical rowid no longer reproduces its equal-rank ordering.
+		querySQL = "SELECT f.rowid FROM " + table + " f JOIN index_document_spans p ON p.doc_rowid=f.rowid WHERE " + table + " MATCH ? ORDER BY f.rank," + spanOrder + " LIMIT ?"
+	}
+	rows, err := tx.QueryContext(ctx, querySQL, match, k)
 	if err != nil {
 		return page, err
 	}
@@ -180,33 +188,26 @@ func (s *Store) queryVectors(ctx context.Context, auth model.Auth, space, gen st
 }
 
 func sqlVectorIDs(ctx context.Context, tx querier, gen string, vec []float32, k int) ([]int64, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT doc_rowid,distance FROM "+vecTable(gen)+" WHERE embedding MATCH ? AND k=? ORDER BY distance", encodeVec(vec), k)
+	// vec0 selects the k rows before the outer sort. Its pre-existing cutoff
+	// ambiguity for equal distances remains; order selected ties as in a full build.
+	from := "neighbors n"
+	order := "n.distance,n.doc_rowid"
+	if evidenceSlot(gen) != gen {
+		from += " JOIN index_document_spans p ON p.doc_rowid=n.doc_rowid"
+		order = "n.distance," + spanOrder
+	}
+	rows, err := tx.QueryContext(ctx, "WITH neighbors AS MATERIALIZED (SELECT doc_rowid,distance FROM "+vecTable(gen)+" WHERE embedding MATCH ? AND k=? ORDER BY distance) SELECT n.doc_rowid FROM "+from+" ORDER BY "+order, encodeVec(vec), k)
 	if err != nil {
 		return nil, err
 	}
-	// vec0 allows only a single ORDER BY distance, so the (distance, doc rowid) tie-break is applied
-	// here, after vec0 has chosen its k rows. Known limitation: ties at the k boundary are cut by
-	// vec0 before this tie-break, so which tied document survives is not guaranteed.
-	var found []vectorNeighbor
+	defer rows.Close()
+	var ids []int64
 	for rows.Next() {
-		var r vectorNeighbor
-		if err := rows.Scan(&r.id, &r.dist); err != nil {
-			rows.Close()
+		var id int64
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		found = append(found, r)
+		ids = append(ids, id)
 	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	sort.SliceStable(found, func(i, j int) bool {
-		return nearerVector(found[i], found[j])
-	})
-	ids := make([]int64, len(found))
-	for i, f := range found {
-		ids[i] = f.id
-	}
-	return ids, nil
+	return ids, rows.Err()
 }

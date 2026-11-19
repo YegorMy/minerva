@@ -52,7 +52,7 @@ func downgradeToV6(t *testing.T, root string) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.Exec("PRAGMA user_version=6"); err != nil {
+	if _, err := db.Exec(withoutEvidenceReuse(t) + "PRAGMA user_version=6"); err != nil {
 		t.Fatal(err)
 	}
 }

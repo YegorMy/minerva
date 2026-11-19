@@ -149,7 +149,8 @@ type IndexStore interface {
 	// PublishGeneration atomically, in one transaction, checks that gen is building, both watermarks
 	// equal those taken at Begin, the active generation of (space, kind) equals expectedActive, and
 	// seal matches the actual counts (every vector document has exactly one vector; an empty corpus
-	// with zero counts is valid, unknown completeness is not). On success gen becomes ready and active.
+	// with zero counts is valid, unknown completeness is not). On success gen becomes ready and active. The preceding active generation stays readable;
+	// older retired generations of that space and kind are collected in the same transaction.
 	// Any mismatch returns ErrConflict and the previous active stays.
 	PublishGeneration(ctx context.Context, auth model.Auth, space, gen, expectedActive string, seal model.Seal) error
 	// FailGeneration marks a building generation failed with a reason (e.g. "source_changed").

@@ -160,10 +160,28 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 		return gen, err
 	}
 	var embedding model.EmbeddingProfile
+	var inputPolicy string
 	if req.Kind == model.GenerationVector {
 		embedding, err = embeddingProfile(e.embedder)
 		if err != nil {
 			return gen, err
+		}
+		inputPolicy = embed.DocumentReusePolicy(e.embedder)
+	}
+	var donor model.GenerationManifest
+	if req.ExpectedActive != "" && (req.Kind == model.GenerationLexical || inputPolicy != "") {
+		base, current, err := e.evidenceBase(ctx, auth, req.SpaceID, req.Kind)
+		if err != nil {
+			return gen, err
+		}
+		if base.ID == req.ExpectedActive && base.EmbeddingProfileID == embedding.ID && base.EmbeddingInputPolicy == inputPolicy {
+			if current && base.ProjectionProfileID == projector.profile.ID && base.ManifestSHA256 != "" && (req.ExpectedManifestSHA256 == "" || base.ManifestSHA256 == req.ExpectedManifestSHA256) {
+				base.Unchanged = true
+				return base, nil
+			}
+			if req.Kind == model.GenerationVector {
+				donor = base
+			}
 		}
 	}
 	if err = e.store.PutProjectionProfile(ctx, auth, projector.profile); err != nil {
@@ -174,7 +192,18 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 			return gen, err
 		}
 	}
-	gen, err = e.store.BeginGeneration(ctx, auth, req.SpaceID, req.Kind, projector.profile.ID, embedding.ID)
+	changes, _ := e.store.(storage.EvidenceChanges)
+	var since int64
+	if req.Incremental && changes != nil {
+		gen, since, err = changes.BeginEvidenceDelta(ctx, auth, req, projector.profile.ID, embedding.ID, inputPolicy)
+		if err != nil {
+			return gen, err
+		}
+	}
+	delta := gen.ID != ""
+	if !delta {
+		gen, err = e.store.BeginGeneration(ctx, auth, req.SpaceID, req.Kind, projector.profile.ID, embedding.ID)
+	}
 	if err != nil {
 		return gen, err
 	}
@@ -202,11 +231,9 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 		}
 		gen.State, gen.FailReason = model.GenerationFailed, reason
 	}()
-	var collector *manifestStream
-	if req.ExpectedManifestSHA256 != "" {
-		collector = newManifestStream()
-	}
-	seal := model.Seal{}
+	collector := newManifestStream()
+	seal := model.Seal{EmbeddingInputPolicy: inputPolicy, RetainSpare: req.Incremental && (req.Kind == model.GenerationLexical || inputPolicy != "")}
+	var reused int64
 	cur := model.SourceCursor{}
 	var pending buildBuffer
 	flush := func() error {
@@ -218,7 +245,7 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 		}
 		seal.Documents += int64(len(pending.docs))
 		if req.Kind == model.GenerationVector {
-			vectors, err := e.embedded(ctx, embedding, embed.KindDocument, pending.raw)
+			vectors, n, err := e.documentVectors(ctx, auth, embedding, donor, pending)
 			if err != nil {
 				return err
 			}
@@ -226,12 +253,20 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 				return err
 			}
 			seal.Vectors += int64(len(vectors))
+			reused += int64(n)
 		}
 		pending = buildBuffer{}
 		return nil
 	}
 	for {
-		batch, scanErr := e.store.ScanSources(ctx, auth, req.SpaceID, cur, model.ScanLimits{MaxItems: 32, MaxBytes: 4 << 20})
+		var batch model.SourceBatch
+		var scanErr error
+		lim := model.ScanLimits{MaxItems: 32, MaxBytes: 4 << 20}
+		if delta {
+			batch, scanErr = changes.ScanChangedSources(ctx, auth, req.SpaceID, since, cur, lim)
+		} else {
+			batch, scanErr = e.store.ScanSources(ctx, auth, req.SpaceID, cur, lim)
+		}
 		if scanErr != nil {
 			return gen, scanErr
 		}
@@ -250,7 +285,7 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 				return gen, chunkErr
 			}
 			for _, chunk := range chunks {
-				if collector != nil {
+				if !delta {
 					if err = collector.add(chunk.Document); err != nil {
 						return gen, err
 					}
@@ -273,20 +308,29 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 			seal.ScanComplete = true
 			break
 		}
-		if batch.Next.AfterEventID <= cur.AfterEventID {
+		if (delta && batch.Next.AfterChange <= cur.AfterChange) || (!delta && batch.Next.AfterEventID <= cur.AfterEventID) {
 			return gen, fmt.Errorf("non-progressing source cursor: %w", model.ErrInvalid)
 		}
 		cur = *batch.Next
 	}
-	if collector != nil {
-		manifest, manifestErr := collector.finish(model.ChunkManifestSummary{SpaceID: req.SpaceID, Projection: projector.profile, CorpusWatermark: gen.CorpusWatermark, ControlWatermark: gen.ControlWatermark})
-		if manifestErr != nil {
-			return gen, manifestErr
+	if delta {
+		err = changes.WalkEvidenceDescriptors(ctx, auth, req.SpaceID, gen.ID, collector.add)
+		if err != nil {
+			return gen, err
 		}
-		if manifest.SHA256 != req.ExpectedManifestSHA256 {
-			return gen, fmt.Errorf("chunk manifest changed: %w", model.ErrConflict)
+		seal.Documents = collector.count
+		if req.Kind == model.GenerationVector {
+			seal.Vectors = seal.Documents
 		}
 	}
+	manifest, manifestErr := collector.finish(model.ChunkManifestSummary{SpaceID: req.SpaceID, Projection: projector.profile, CorpusWatermark: gen.CorpusWatermark, ControlWatermark: gen.ControlWatermark})
+	if manifestErr != nil {
+		return gen, manifestErr
+	}
+	if req.ExpectedManifestSHA256 != "" && manifest.SHA256 != req.ExpectedManifestSHA256 {
+		return gen, fmt.Errorf("chunk manifest changed: %w", model.ErrConflict)
+	}
+	seal.ManifestSHA256 = manifest.SHA256
 	if err = e.store.PublishGeneration(ctx, auth, req.SpaceID, gen.ID, req.ExpectedActive, seal); err != nil {
 		return gen, err
 	}
@@ -298,5 +342,7 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 	if readErr != nil {
 		return gen, readErr
 	} // returned manifest still identifies the published generation
+	stored.Incremental = delta
+	stored.ReusedVectors = reused
 	return stored, nil
 }

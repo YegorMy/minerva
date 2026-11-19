@@ -11,9 +11,13 @@ import (
 func (s *Store) scopedVectorIDs(ctx context.Context, tx querier, space string, m model.GenerationManifest, ep model.EmbeddingProfile, query []float32, k int, scope model.SourceScope, conversations []string) ([]int64, error) {
 	where, args := sourceRestrictions(conversations, scope, "", "")
 	args = append([]any{space}, args...)
-	args = append(args, m.ID)
+	args = append(args, evidenceSlot(m.ID))
 	// Source index documents have exactly one span. Start with the selected
 	// conversations' events, then look up their chunks by the existing event index.
+	order := "p.doc_rowid"
+	if evidenceSlot(m.ID) != m.ID {
+		order = spanOrder
+	}
 	rows, err := tx.QueryContext(ctx, `WITH eligible_events AS MATERIALIZED (
  SELECT e.id FROM conversations c JOIN events e ON e.conversation_id=c.id
  LEFT JOIN conversation_workspace cw ON cw.conversation_id=c.id
@@ -22,7 +26,7 @@ func (s *Store) scopedVectorIDs(ctx context.Context, tx querier, space string, m
  CROSS JOIN index_document_spans p INDEXED BY index_document_spans_event ON p.event_id=e.id
  JOIN index_documents d ON d.rowid=p.doc_rowid
  WHERE d.generation_id=?
- ORDER BY p.doc_rowid`, args...)
+ ORDER BY `+order, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +55,7 @@ func (s *Store) scopedVectorIDs(ctx context.Context, tx querier, space string, m
 	}
 	// Cold scoped queries load only these rows. This temporary subset must never
 	// occupy the cache slot that promises a whole generation to global search.
-	g := &ramGeneration{}
+	g := &ramGeneration{sourceOrdered: evidenceSlot(m.ID) != m.ID}
 	for _, id := range ids {
 		var raw []byte
 		if err := tx.QueryRowContext(ctx, "SELECT embedding FROM "+vecTable(m.ID)+" WHERE doc_rowid=?", id).Scan(&raw); err != nil {

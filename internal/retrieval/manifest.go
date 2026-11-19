@@ -49,9 +49,12 @@ func (c *manifestCollector) finish() (model.ChunkManifest, error) {
 // Manifest plans a v2 stream digest without retaining chunk descriptors.
 func (e *Engine) Manifest(ctx context.Context, auth model.Auth, space string, projection model.ProjectionProfile) (model.ChunkManifestSummary, error) {
 	h := newManifestStream()
-	summary, err := e.scanManifest(ctx, auth, space, projection, h.add)
+	summary, err := e.scanManifest(ctx, auth, space, projection, h.add, true)
 	if err != nil {
 		return model.ChunkManifestSummary{}, err
+	}
+	if summary.SHA256 != "" {
+		return summary, nil
 	}
 	return h.finish(summary)
 }
@@ -59,7 +62,7 @@ func (e *Engine) Manifest(ctx context.Context, auth model.Auth, space string, pr
 // InspectChunks retains the bounded v1 inventory for scope inspection in the lab.
 func (e *Engine) InspectChunks(ctx context.Context, auth model.Auth, space string, projection model.ProjectionProfile) (model.ChunkManifest, error) {
 	c := newManifestCollector(space, projection, 0, 0)
-	summary, err := e.scanManifest(ctx, auth, space, projection, c.add)
+	summary, err := e.scanManifest(ctx, auth, space, projection, c.add, false)
 	if err != nil {
 		return model.ChunkManifest{}, err
 	}
@@ -69,7 +72,7 @@ func (e *Engine) InspectChunks(ctx context.Context, auth model.Auth, space strin
 }
 
 // scanManifest shares the projector and epoch checks between planning and inspection.
-func (e *Engine) scanManifest(ctx context.Context, auth model.Auth, space string, projection model.ProjectionProfile, add func(model.IndexDocument) error) (model.ChunkManifestSummary, error) {
+func (e *Engine) scanManifest(ctx context.Context, auth model.Auth, space string, projection model.ProjectionProfile, add func(model.IndexDocument) error, useReceipt bool) (model.ChunkManifestSummary, error) {
 	var empty model.ChunkManifestSummary
 	if err := ctx.Err(); err != nil {
 		return empty, err
@@ -86,6 +89,15 @@ func (e *Engine) scanManifest(ctx context.Context, auth model.Auth, space string
 	projector, err := NewProjector(projection)
 	if err != nil {
 		return empty, err
+	}
+	if useReceipt {
+		m, current, err := e.evidenceBase(ctx, auth, space, model.GenerationLexical)
+		if err != nil {
+			return empty, err
+		}
+		if current && m.ManifestSHA256 != "" && m.ProjectionProfileID == projector.profile.ID && m.Documents != nil {
+			return model.ChunkManifestSummary{Schema: model.ChunkManifestStreamSchema, SpaceID: space, Projection: projector.profile, CorpusWatermark: m.CorpusWatermark, ControlWatermark: m.ControlWatermark, Chunks: *m.Documents, SHA256: m.ManifestSHA256}, nil
+		}
 	}
 	corpus, control, err := e.store.Watermarks(ctx, auth, space)
 	if err != nil {

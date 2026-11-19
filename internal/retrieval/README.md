@@ -143,9 +143,20 @@ fixed profile; a different injected profile makes that route unavailable. Wrong
 vector shape, non-finite values, zero cosine vectors and invalid declared norm
 are refused. No silent normalization or provider fallback occurs.
 
+Evidence builds store the verified manifest digest on the published generation.
+An unchanged epoch, projection and compatible embedding policy can reuse the
+active generation and its manifest. With a changed corpus the builder hashes the
+prepared document bytes and copies matching vectors from the previous active
+generation of the same space, model profile and input limits. The CLI receipt
+counts copied vectors and provider calls separately. OpenAI-compatible and fake
+adapters identify their input policy. Other adapters and pre-019 generations
+use fresh embeddings. A host policy gate requires scanning the sources again
+because its decisions can change independently of database watermarks.
+
 The builder checks both watermarks on every source page and seals only after EOF.
 Storage performs the final CAS against those watermarks and the caller's
-ExpectedActive. On failure/cancellation it attempts a bounded failure-marker
+ExpectedActive. The same transaction retains the immediately preceding generation
+and collects older retired generations of the same space and kind. On failure/cancellation it attempts a bounded failure-marker
 write using a non-cancelled context. Source bodies, projections and provider error
 details are never printed by this package.
 

@@ -228,6 +228,10 @@ func orInt(v, def int) int {
 	return v
 }
 
+func (e *Embedder) DocumentReusePolicy() string {
+	return fmt.Sprintf("openai-compatible/v1/runes=%d/truncation=%d", e.maxRunes, e.truncTok)
+}
+
 // Profile returns the profile fixed at New.
 func (e *Embedder) Profile() model.EmbeddingProfile { return e.profile }
 

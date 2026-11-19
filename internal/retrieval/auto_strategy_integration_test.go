@@ -89,6 +89,7 @@ func TestAutoStrategyResolvesOnceWithoutFailureFallback(t *testing.T) {
 			case "ready", "retired":
 				req.VectorGeneration = vec.ID
 				if tc.pin == "retired" {
+					h.importLinearEvents(t, 1, func(int) string { return "a new event for generation retirement" })
 					if _, err := h.engine.Build(ctx, owner, model.BuildRequest{SpaceID: "personal", Kind: model.GenerationVector, ExpectedActive: vec.ID}); err != nil {
 						t.Fatal(err)
 					}

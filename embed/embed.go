@@ -11,6 +11,15 @@ const (
 	KindDocument = "document"
 )
 
+// DocumentReusePolicy identifies extra input acceptance rules outside Profile.
+// An adapter that cannot identify those rules always embeds fresh documents.
+func DocumentReusePolicy(e Embedder) string {
+	if p, ok := e.(interface{ DocumentReusePolicy() string }); ok {
+		return p.DocumentReusePolicy()
+	}
+	return ""
+}
+
 // Embedder turns texts into dense vectors under one fixed profile.
 type Embedder interface {
 	Profile() model.EmbeddingProfile

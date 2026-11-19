@@ -310,12 +310,13 @@ func TestEvidenceRebuildRepeatable(t *testing.T) {
 	}
 	a := build()
 	b := build()
-	if a["lexical"] == b["lexical"] {
-		t.Fatal("second build reused generation id")
+	if a["lexical"] != b["lexical"] {
+		t.Fatal("unchanged lexical build created another generation")
 	}
 	c := build("--embedding-config", cfg) // lexical already active, vector new
+	before := hits.Load()
 	d := build("--embedding-config", cfg)
-	if c["vector"] == d["vector"] || c["lexical"] == d["lexical"] || d["vector"] == "" {
+	if c["vector"] != d["vector"] || c["lexical"] != d["lexical"] || d["vector"] == "" || before == 0 || hits.Load() != before {
 		t.Fatalf("ids %v %v", c, d)
 	}
 }
@@ -350,10 +351,13 @@ func TestEvidenceRebuildAfterReimportAndFailedVector(t *testing.T) {
 	if second.Manifest.Chunks <= first.Manifest.Chunks {
 		t.Fatalf("chunks %d -> %d", first.Manifest.Chunks, second.Manifest.Chunks)
 	}
-	// Failing embedder: previous vector generation must stay active and searchable.
+	if first.Generations[1].Documents == nil || second.Generations[1].ReusedVectors == nil || *second.Generations[1].ReusedVectors != *first.Generations[1].Documents {
+		t.Fatalf("expected prior chunks to be reused: %+v", second)
+	}
+	// The new profile needs fresh model results. A failed request preserves the active generation.
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "boom", 500) }))
 	defer bad.Close()
-	badCfg := e.config(localCfg(bad.URL) + "\n")
+	badCfg := e.config(strings.Replace(localCfg(bad.URL), `"rev"`, `"new-revision"`, 1))
 	if _, _, err := e.run("evidence", "build", "--space", "personal", "--embedding-config", badCfg, "--progress", "never"); err == nil {
 		t.Fatal("expected vector build failure")
 	}

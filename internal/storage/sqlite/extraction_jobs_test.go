@@ -73,7 +73,7 @@ func TestJ01UpgradeV5PopulatedToV6(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := rawDB.Exec("PRAGMA user_version=5"); err != nil {
+	if _, err := rawDB.Exec(withoutEvidenceReuse(t) + "PRAGMA user_version=5"); err != nil {
 		t.Fatal(err)
 	}
 	rawDB.Close()

@@ -103,7 +103,7 @@ func captureSetsV11SQL(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(b)
+	return withoutEvidenceReuse(t) + string(b)
 }
 
 func captureSetsV11(t *testing.T, f *sfx) {
