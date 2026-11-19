@@ -63,18 +63,19 @@ func (s *Store) beginHeap(ctx context.Context, auth model.Auth, space, vectorGen
 	if err != nil {
 		return "", err
 	}
-	// Walk the destination primary key in order. This bounds dirty pages in the
-	// WAL while the source read transaction is open.
+	// Insert in both primary-key and cursor order. Random positions would
+	// repeatedly dirty the same index pages while the source pins the WAL.
+	const pageSize = 4096
 	var last string
-	for {
+	for first := int64(1); ; first += pageSize {
 		var page, next string
-		err = snapshot.QueryRowContext(ctx, `SELECT json_group_array(json_array(id,current_revision,conversation_id,ordinal,position)),coalesce(max(id),'')
-		 FROM (SELECT e.id,e.current_revision,e.conversation_id,o.ordinal,e.rowid AS position FROM events e
+		err = snapshot.QueryRowContext(ctx, `SELECT json_group_array(json_array(id,current_revision,conversation_id,ordinal)),coalesce(max(id),'')
+		 FROM (SELECT e.id,e.current_revision,e.conversation_id,o.ordinal FROM events e
 		 CROSS JOIN conversations c ON c.id=e.conversation_id CROSS JOIN session_event_order o ON o.event_id=e.id
 		 WHERE e.id>? AND c.space_id=? AND c.deleted=0 AND e.deleted=0
 		 AND NOT EXISTS(SELECT 1 FROM tombstones WHERE kind='event' AND id=e.id)
 		 AND NOT EXISTS(SELECT 1 FROM tombstones WHERE kind='conversation' AND id=c.id)
-		 ORDER BY e.id LIMIT 4096)`, last, space).Scan(&page, &next)
+		 ORDER BY e.id LIMIT ?)`, last, space, pageSize).Scan(&page, &next)
 		if err != nil {
 			return "", err
 		}
@@ -84,7 +85,7 @@ func (s *Store) beginHeap(ctx context.Context, auth model.Auth, space, vectorGen
 		last = next
 		err = s.heapWrite(ctx, auth, space, id, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `INSERT INTO heap_members(generation,event_id,revision,conversation_id,ordinal,position)
-			 SELECT ?,value->>0,value->>1,value->>2,value->>3,value->>4 FROM json_each(?)`, id, page)
+			 SELECT ?,value->>0,value->>1,value->>2,value->>3,?+key FROM json_each(?)`, id, first, page)
 			return err
 		})
 		if err != nil {

@@ -232,7 +232,7 @@ func TestHeapSnapshotAcrossPages(t *testing.T) {
 	f.imp("a", "aa", map[string][]string{"a": {"before"}})
 	gen := f.heapVector("a")
 	_, err := f.s.db.Exec(`WITH RECURSIVE nums(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM nums WHERE n<4100)
-	 INSERT INTO events(id,conversation_id,current_revision) SELECT printf('z%04d',n),'conv-a',1 FROM nums;
+	 INSERT INTO events(id,conversation_id,current_revision) SELECT printf('z%04d',n),'conv-a',1 FROM nums ORDER BY n DESC;
 	 INSERT INTO session_event_order SELECT id,'conv-a',rowid FROM events WHERE id LIKE 'z%'`)
 	if err != nil {
 		t.Fatal(err)
@@ -247,6 +247,11 @@ func TestHeapSnapshotAcrossPages(t *testing.T) {
 		return nil
 	})
 	id := f.heapDraft("a", gen)
+	if n := count(t, f.s, `SELECT count(*) FROM (
+	 SELECT position,row_number() OVER (ORDER BY event_id) AS expected FROM heap_members WHERE generation=?
+	) WHERE position IS NOT expected`, id); n != 0 {
+		t.Fatal("cursor positions must follow the frozen input across page boundaries", n)
+	}
 	if n := count(t, f.s, "SELECT count(*) FROM heap_members WHERE generation=? AND event_id='z4100' AND revision=1", id); n != 1 {
 		t.Fatal("mixed snapshots", n)
 	}
