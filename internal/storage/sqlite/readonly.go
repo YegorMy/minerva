@@ -50,7 +50,7 @@ func OpenContentReadOnly(ctx context.Context, root string, blobs app.BlobStore, 
 	}
 	if err = unix.Flock(int(lock.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
 		lock.Close()
-		return nil, fmt.Errorf("close the store writer before reading content: %w", model.ErrConflict)
+		return nil, fmt.Errorf("close the store writer before reading content: %w: %w", model.ErrConflict, err)
 	}
 	s, err := openReadOnly(ctx, root, blobs, true, gates...)
 	if err != nil {

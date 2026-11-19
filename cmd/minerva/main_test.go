@@ -90,6 +90,13 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 				if (name == "heap node list" || name == "heap node open" || name == "heap path") && (!strings.Contains(out.String(), "single_message") || !strings.Contains(out.String(), "512")) {
 					t.Fatal("missing single-message preview help")
 				}
+				if name == "owner" {
+					for _, word := range []string{"--claude-root", "--codex-root", "--space", "--origin", "--progress", "main sessions", "every minute", "loopback"} {
+						if !strings.Contains(out.String(), word) {
+							t.Errorf("owner help lacks %q", word)
+						}
+					}
+				}
 				if name == "source timeline" && (!strings.Contains(out.String(), "session_back") || !strings.Contains(out.String(), "next_before")) {
 					t.Fatal("missing session paging help")
 				}

@@ -13,7 +13,7 @@ import (
 )
 
 // Keep the former owner-index tool's loopback-only policy before opening a store.
-func loadBeliefEmbedder(path string) (embed.Embedder, error) {
+func loadLoopbackEmbedder(path string) (embed.Embedder, error) {
 	cfg, err := config.Read(path)
 	if err != nil {
 		return nil, err

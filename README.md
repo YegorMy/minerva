@@ -438,6 +438,23 @@ configuration at startup. Explicit client config files must match the owner's.
 Stop the owner with Ctrl-C before using standalone import or other writer commands.
 The idle-store mode of `serve --stdio` remains available after the owner stops.
 
+To keep evidence searchable as main sessions grow, start the owner with the
+same roots, origin and space used for the initial import. Either root can be
+selected independently. For the standard initial import:
+
+```sh
+minerva --data ./data owner --space owner --origin mac \
+  --claude-root "$HOME/.claude/projects" --codex-root "$HOME/.codex/sessions" \
+  --embedding-config ./testdata/embedding/bge-m3-omlx.example.json
+```
+
+Polling starts immediately and repeats every minute. Each pass imports complete
+JSONL records and updates the lexical and vector evidence indexes in order.
+New chunks go to the configured loopback embedding service. If vector indexing
+fails, lexical results remain available and the next pass retries, including
+after a restart. Unchanged inputs reuse the published indexes. A slow pass
+queues one follow-up. The owner also restores a missing socket on its next tick.
+
 Use `minerva --data ./data memory status --request status.json` to inspect the
 context boundary for an imported branch. The request requires `space_id` and
 `conversation_id`. Optional `leaf_id` selects a fork instead of the current tip.

@@ -35,6 +35,7 @@ func main() {
 }
 
 type commandOptions struct {
+	claudeRoot, codexRoot                                       string
 	incremental                                                 bool
 	importRun, completedRun                                     string
 	provider, path, origin, space, query, role, tier            string
@@ -72,6 +73,12 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 		if name == "serve" {
 			f.BoolVar(&o.stdio, "stdio", false, "serve sequential read requests over JSON Lines on stdin/stdout (required)")
 			f.BoolVar(&o.allowHosted, "allow-hosted", false, "permit a hosted embedding endpoint; sends query text to that service")
+		} else {
+			f.StringVar(&o.progress, "progress", "auto", "poll receipts on stderr: auto, always, never")
+			f.StringVar(&o.claudeRoot, "claude-root", "", "Claude Code main-session source to poll every minute")
+			f.StringVar(&o.codexRoot, "codex-root", "", "Codex main-session source to poll every minute")
+			f.StringVar(&o.space, "space", "", "poll namespace, as used by the first import")
+			f.StringVar(&o.origin, "origin", "", "poll source origin, as used by the first import")
 		}
 		f.StringVar(&o.embeddingConfig, "embedding-config", "", "embedding profile JSON matching the vector indexes, at most 64 KiB")
 		f.DurationVar(&o.timeout, "timeout", 300*time.Second, "timeout per request")
@@ -218,12 +225,12 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		return errors.New("restore requires an explicit --data NEW_DIRECTORY before the command")
 	}
 	var emb embed.Embedder
-	if name == "memory index build" {
-		if emb, err = loadBeliefEmbedder(o.embeddingConfig); err != nil {
+	if name == "memory index build" || (name == "owner" && o.embeddingConfig != "") {
+		if emb, err = loadLoopbackEmbedder(o.embeddingConfig); err != nil {
 			return err
 		}
 	}
-	if (name == "evidence build" || name == "evidence search" || name == "memory recall" || name == "serve" || name == "owner") && o.embeddingConfig != "" {
+	if (name == "evidence build" || name == "evidence search" || name == "memory recall" || name == "serve") && o.embeddingConfig != "" {
 		purpose := "search"
 		if name == "evidence build" {
 			purpose = "build"
@@ -253,7 +260,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		return encode(out, result)
 	}
 	if name == "owner" {
-		return runOwner(ctx, *data, o, emb)
+		return runOwner(ctx, *data, o, emb, errOut)
 	}
 	if name == "serve" {
 		return runServe(ctx, os.Stdin, out, *data, o, emb)
@@ -417,8 +424,16 @@ func validate(name string, o commandOptions) error {
 		}
 		return required(o.space, "space")
 	case "owner":
+		if o.progress != "auto" && o.progress != "always" && o.progress != "never" {
+			return errors.New("--progress must be auto, always, or never")
+		}
 		if o.timeout <= 0 {
 			return errors.New("owner requires a positive --timeout")
+		}
+		if o.pollEnabled() {
+			pairs = append(pairs, [2]string{o.space, "space"}, [2]string{o.origin, "origin"}, [2]string{o.embeddingConfig, "embedding-config"})
+		} else if o.space != "" || o.origin != "" {
+			return errors.New("owner polling requires --claude-root or --codex-root")
 		}
 	case "serve":
 		if !o.stdio || o.timeout <= 0 {

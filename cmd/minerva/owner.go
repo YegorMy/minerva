@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -44,7 +46,17 @@ func checkOwnerDir(dir string) error {
 	return nil
 }
 
-func listenOwner(path string) (net.Listener, error) {
+type ownerListener struct {
+	*net.UnixListener
+	entry os.FileInfo
+}
+
+func (l *ownerListener) current() bool {
+	entry, err := os.Lstat(l.Addr().String())
+	return err == nil && os.SameFile(entry, l.entry)
+}
+
+func listenOwner(path string) (*ownerListener, error) {
 	dir := filepath.Dir(path)
 	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
 		return nil, err
@@ -63,7 +75,7 @@ func listenOwner(path string) (net.Listener, error) {
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
-	l, err := net.Listen("unix", path)
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +83,14 @@ func listenOwner(path string) (net.Listener, error) {
 		l.Close()
 		return nil, err
 	}
-	return l, nil
+	entry, err := os.Lstat(path)
+	if err != nil {
+		l.Close()
+		return nil, err
+	}
+	// A rotated listener must never unlink its successor when Serve returns.
+	l.SetUnlinkOnClose(false)
+	return &ownerListener{l, entry}, nil
 }
 
 // An explicit client config must still mean the same thing when connected to
@@ -91,7 +110,7 @@ func ownerConfig(o commandOptions) (http.Header, error) {
 	return h, nil
 }
 
-func runOwner(ctx context.Context, data string, o commandOptions, emb embed.Embedder) error {
+func runOwner(ctx context.Context, data string, o commandOptions, emb embed.Embedder, errOut io.Writer) error {
 	opts, err := serveOptions(o, emb)
 	if err != nil {
 		return err
@@ -113,13 +132,18 @@ func runOwner(ctx context.Context, data string, o commandOptions, emb embed.Embe
 	if err != nil {
 		return err
 	}
-	return serveOwner(ctx, l, svc, config, o.timeout)
+	logger := log.New(errOut, "minerva: owner: ", 0)
+	var poll func(context.Context)
+	if o.pollEnabled() {
+		poll = func(ctx context.Context) { pollOwner(ctx, svc, o, logger) }
+	}
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	return serveOwner(ctx, l, svc, config, o.timeout, ticker.C, poll, logger)
 }
 
-func serveOwner(ctx context.Context, l net.Listener, svc *minerva.Service, config http.Header, timeout time.Duration) error {
-	ctx, stop := context.WithCancel(ctx)
-	defer stop()
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func ownerHandler(svc *minerva.Service, config http.Header, timeout time.Duration) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for _, k := range []string{"Minerva-Project", "Minerva-Embedding"} {
 			if want := r.Header.Get(k); want != "" && config.Get(k) != want {
 				w.WriteHeader(http.StatusConflict)
@@ -144,16 +168,73 @@ func serveOwner(ctx context.Context, l net.Listener, svc *minerva.Service, confi
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	server := http.Server{Handler: handler, ReadTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
-	done := make(chan struct{})
-	go func() { <-ctx.Done(); server.Shutdown(context.Background()); close(done) }()
-	err := server.Serve(l)
-	stop()
-	<-done
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
+}
+
+func serveOwner(ctx context.Context, l *ownerListener, svc *minerva.Service, config http.Header, timeout time.Duration, ticks <-chan time.Time, poll func(context.Context), logger *log.Logger) error {
+	ctx, stop := context.WithCancel(ctx)
+	server := http.Server{Handler: ownerHandler(svc, config, timeout), ReadTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
+	var workers sync.WaitGroup
+	defer func() {
+		stop()
+		server.Shutdown(context.Background())
+		workers.Wait()
+		if l.current() {
+			os.Remove(l.Addr().String())
+		}
+	}()
+	serve := func(listener *ownerListener) <-chan error {
+		done := make(chan error, 1)
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			done <- server.Serve(listener)
+		}()
+		return done
 	}
-	return err
+	serving := serve(l)
+	// One worker for this store. A buffered wake coalesces ticks during a slow pass.
+	var wake chan struct{}
+	if poll != nil {
+		wake = make(chan struct{}, 1)
+		wake <- struct{}{}
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-wake:
+					if ctx.Err() == nil {
+						poll(ctx)
+					}
+				}
+			}
+		}()
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case err := <-serving:
+			return err
+		case <-ticks:
+			if !l.current() {
+				next, err := listenOwner(l.Addr().String())
+				if err != nil {
+					logger.Print("socket unavailable, retrying next minute")
+				} else {
+					l.Close()
+					l = next
+					serving = serve(l)
+				}
+			}
+			select {
+			case wake <- struct{}{}:
+			default:
+			}
+		}
+	}
 }
 
 type ownerClient struct {
