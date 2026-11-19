@@ -2,6 +2,7 @@ package minerva
 
 import (
 	"context"
+	"math"
 	"time"
 
 	"aluna/minerva/internal/heap"
@@ -69,11 +70,7 @@ func (s *Service) BuildHeap(ctx context.Context, auth model.Auth, space string, 
 		}
 		in.Data = nil
 		next("leiden")
-		// Scale towards the C8 reference targets, capped at 10k/3k/300/30.
-		targets := [4]int{}
-		for i, size := range []int{18, 60, 600, 6000} {
-			targets[i] = min([4]int{10000, 3000, 300, 30}[i], max(1, (n+size/2)/size))
-		}
+		targets := heapTargets(n)
 		levels, err = heap.Hierarchy(ctx, n, edges, targets)
 		if err != nil {
 			return r, err
@@ -100,4 +97,13 @@ func (s *Service) BuildHeap(ctx context.Context, auth model.Auth, space string, 
 	}
 	next("")
 	return r, nil
+}
+
+// Each level has the calibrated mean branching factor of the C8 hierarchy.
+func heapTargets(n int) (targets [4]int) {
+	for i, ratio := range [4]float64{18, 3.4, 8.8, 10.5} {
+		n = max(1, int(math.RoundToEven(float64(n)/ratio)))
+		targets[i] = n
+	}
+	return targets
 }
