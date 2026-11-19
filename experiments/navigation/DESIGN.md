@@ -40,6 +40,7 @@ codex 58.3k, claude 29.6k, chatgpt 2.8k). Vectors are local bge-m3 (1024 dims).
 Message vectors are centred per provider, with the top-10 principal components removed ("V2"),
 then a kNN graph with k=15. Leiden finds L1 at about 10k clusters. The graph is then contracted
 (edge weight = kNN edges between clusters) and Leiden runs again at each level.
+Go C8 breaks ties at the k-th neighbor in favor of the smaller row index (owner decision B, 2026-11-19). The historical Python result depended on NumPy introselect.
 
 | level | nodes | median size | project purity* |
 |---|---|---|---|
