@@ -107,20 +107,20 @@ func TestSyncCodexRetainsEnrolledLabelWhenSelectingTree(t *testing.T) {
 	}
 }
 
-func TestPollDefersLargeJSONLAndVerifyFindsSilentRewrite(t *testing.T) {
+func TestPollImportsCompletePrefixAndVerifyFindsSilentRewrite(t *testing.T) {
 	tree := t.TempDir()
 	s := open(t, t.TempDir())
 	p := filepath.Join(tree, "small.jsonl")
 	write := func(path, text string) {
 		t.Helper()
-		if err := os.WriteFile(path, []byte(message("a", "", "user", text)+"\n"), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(message(filepath.Base(path), "", "user", text)+"\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	write(p, "before")
 	large := filepath.Join(tree, "large.jsonl")
 	write(large, "unread")
-	if err := os.Truncate(large, (100<<20)+1); err != nil {
+	if err := os.Truncate(large, (100<<20)+4096); err != nil {
 		t.Fatal(err)
 	}
 	run := func(mode model.SyncMode, path string) model.ImportReceipt {
@@ -131,7 +131,7 @@ func TestPollDefersLargeJSONLAndVerifyFindsSilentRewrite(t *testing.T) {
 		}
 		return r
 	}
-	if r := run(model.SyncPoll, tree); r.Created != 1 || r.Files.Deferred != 1 || r.Files.Verified != 1 {
+	if r := run(model.SyncPoll, tree); r.Created != 2 || r.Revised != 0 || r.Files.CatchingUp != 1 || r.Files.Verified != 2 {
 		t.Fatalf("poll %+v", r)
 	}
 	st, err := os.Stat(p)

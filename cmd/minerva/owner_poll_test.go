@@ -88,7 +88,7 @@ func TestOwnerPollIndexesAppendAfterRestart(t *testing.T) {
 		return nil
 	}
 	var logs bytes.Buffer
-	poll := func() { pollOwner(ctx, svc, o, log.New(&logs, "", 0)) }
+	poll := func() { pollOwner(ctx, svc, o, log.New(&logs, "", 0), nil) }
 	poll()
 	for _, word := range []string{"juniper", "hazel"} {
 		found := routes(word)
@@ -202,5 +202,21 @@ func TestOwnerRepairsSocketWhilePollBlocked(t *testing.T) {
 	case <-runs:
 		t.Fatal("more than one pass queued by ticks during the blocked pass")
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestOwnerPollLogsOnlyTransitions(t *testing.T) {
+	var output bytes.Buffer
+	report := pollInputLogger(log.New(&output, "", 0))
+	report("input1", "completed", "current_stamp")
+	report("input1", "deferred", "unclassified_header")
+	report("input1", "deferred", "unclassified_header")
+	report("input1", "catching_up", "chunk_limit")
+	report("input1", "catching_up", "chunk_limit")
+	report("input1", "completed", "caught_up")
+	report("input1", "completed", "current_stamp")
+	want := "input=input1 state=deferred reason=unclassified_header\ninput=input1 state=catching_up reason=chunk_limit\ninput=input1 state=completed reason=caught_up\n"
+	if output.String() != want {
+		t.Fatal(output.String())
 	}
 }

@@ -98,6 +98,11 @@ func (p *syncPass) syncJSONL(ctx context.Context, id string, f source.SyncFile, 
 			return model.ImportReceipt{}, err
 		}
 	}
+	if seg.Prefix.PendingStamp != "" {
+		// SyncOnce skips a matching stamp without loading the cursor. Only mark
+		// the full file current when all complete records have been committed.
+		next.Stamp = ""
+	}
 	receipt, err := p.store.SyncImport(ctx, p.auth, p.space, p.provider, p.origin, id, previous, &next, force, func(w storage.ImportWriter) (model.ImportReceipt, error) {
 		r := model.ImportReceipt{Provider: p.provider, Status: "empty"}
 		if captured > 0 {
@@ -126,6 +131,12 @@ func (p *syncPass) syncJSONL(ctx context.Context, id string, f source.SyncFile, 
 	if seg.Prefix.End == 0 {
 		receipt.Status = "empty"
 	}
+	if seg.Prefix.PendingStamp != "" {
+		p.counts.CatchingUp++
+		p.reportInput(id, "catching_up", "chunk_limit")
+	} else {
+		p.reportInput(id, "completed", "caught_up")
+	}
 	p.counts.JSONLBytes += captured
 	if seg.Replay || prior == nil && previous.HasCursor {
 		p.counts.Replayed++
@@ -144,7 +155,7 @@ func (p *syncPass) recoverErasedPrefix(ctx context.Context, f source.SyncFile, s
 	if end <= 0 || end > f.Size {
 		return c, errDeletedPrefixChanged
 	}
-	if p.options.Mode == model.SyncPoll && f.Size > maxPollJSONLBytes {
+	if p.options.Mode == model.SyncPoll && end > maxPollJSONLBytes {
 		return c, source.ErrSegmentBudget
 	}
 	f.Size = end

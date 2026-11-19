@@ -10,13 +10,33 @@ import (
 
 func (o commandOptions) pollEnabled() bool { return o.claudeRoot != "" || o.codexRoot != "" }
 
-func pollOwner(ctx context.Context, svc *minerva.Service, o commandOptions, logger *log.Logger) {
+// Keep only inputs with outstanding work. Normal and repeated ticks stay quiet.
+func pollInputLogger(logger *log.Logger) func(string, string, string) {
+	pending := make(map[string]string)
+	return func(id, state, reason string) {
+		old := pending[id]
+		if state == "completed" || state == "excluded" {
+			if old == "" {
+				return
+			}
+			delete(pending, id)
+		} else {
+			if old == state {
+				return
+			}
+			pending[id] = state
+		}
+		logger.Printf("input=%s state=%s reason=%s", id, state, reason)
+	}
+}
+
+func pollOwner(ctx context.Context, svc *minerva.Service, o commandOptions, logger *log.Logger, report func(string, string, string)) {
 	auth := model.Auth{Principal: "local-owner", Owner: true, Writable: true}
 	for _, source := range []struct{ provider, root string }{{"claude", o.claudeRoot}, {"codex", o.codexRoot}} {
 		if source.root == "" || ctx.Err() != nil {
 			continue
 		}
-		rec, err := svc.SyncOnceWithOptions(ctx, auth, source.provider, o.origin, o.space, source.root, model.SyncOptions{Mode: model.SyncPoll, MainSessionsOnly: true})
+		rec, err := svc.SyncOnceWithOptions(ctx, auth, source.provider, o.origin, o.space, source.root, model.SyncOptions{Mode: model.SyncPoll, MainSessionsOnly: true, OnInput: report})
 		if err != nil {
 			logger.Printf("%s poll: %s", source.provider, readErrorCode(err))
 		} else if o.progress != "never" && (rec.Created+rec.Revised+rec.Warnings > 0 || rec.Status == "deferred") {

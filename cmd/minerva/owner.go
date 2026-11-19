@@ -135,7 +135,11 @@ func runOwner(ctx context.Context, data string, o commandOptions, emb embed.Embe
 	logger := log.New(errOut, "minerva: owner: ", 0)
 	var poll func(context.Context)
 	if o.pollEnabled() {
-		poll = func(ctx context.Context) { pollOwner(ctx, svc, o, logger) }
+		var report func(string, string, string)
+		if o.progress != "never" {
+			report = pollInputLogger(logger)
+		}
+		poll = func(ctx context.Context) { pollOwner(ctx, svc, o, logger, report) }
 	}
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()

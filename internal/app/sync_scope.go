@@ -14,7 +14,7 @@ type classifiedFile struct {
 
 // Keep only the last selection for each provider. Exclusions never create
 // durable inputs. A verification pass reads the headers again.
-func (s *Service) mainSessionFiles(ctx context.Context, provider string, classifier source.SessionClassifier, files []source.SyncFile, counts *model.SyncFiles, verify bool) ([]source.SyncFile, error) {
+func (s *Service) mainSessionFiles(ctx context.Context, provider string, classifier source.SessionClassifier, files []source.SyncFile, counts *model.SyncFiles, opts model.SyncOptions) ([]source.SyncFile, error) {
 	if s.sessionClasses == nil {
 		s.sessionClasses = make(map[string]map[string]classifiedFile)
 	}
@@ -27,7 +27,7 @@ func (s *Service) mainSessionFiles(ctx context.Context, provider string, classif
 			return selected, err
 		}
 		item, ok := previous[file.Path]
-		if !ok || item.stamp != file.Stamp || verify {
+		if !ok || item.stamp != file.Stamp || opts.Mode == model.SyncVerify {
 			class, err := classifier.SessionClass(ctx, file.Path, file.Path)
 			if err != nil {
 				counts.Failed++
@@ -35,6 +35,14 @@ func (s *Service) mainSessionFiles(ctx context.Context, provider string, classif
 					firstErr = err
 				}
 				continue
+			}
+			if opts.OnInput != nil && class != source.MainSession {
+				id := Identity("sync-file", file.Path)
+				if class == source.UnclassifiedSession {
+					opts.OnInput(id, "deferred", "unclassified_header")
+				} else {
+					opts.OnInput(id, "excluded", "subagent")
+				}
 			}
 			item = classifiedFile{stamp: file.Stamp, class: class}
 		}

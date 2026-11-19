@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -253,5 +254,65 @@ func TestJSONLSegmentBudgetAppliesToCapturedRange(t *testing.T) {
 	rewrite := write("original altered\nb\n")
 	if _, _, err := rewrite.CaptureJSONLBounded(context.Background(), rewrite.Name, &full.Prefix, false, 8); !errors.Is(err, ErrSegmentBudget) {
 		t.Fatalf("large replay: %v", err)
+	}
+}
+
+func TestBoundedJSONLCatchUpAtLineBoundaries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	const data = "abc\ndef\n12345\nx\nlast\ntail"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	files, _, err := SelectSync(context.Background(), path, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := files[0]
+	var prefix *JSONLPrefix
+	for i, want := range []string{"abc\ndef\n", "12345\nx\n", "last\n", ""} {
+		if i == 1 {
+			ctx, cancel := context.WithCancel(context.Background())
+			ctx = WithProgress(ctx, func(p Progress) {
+				if p.BytesDone > 0 {
+					cancel()
+				}
+			})
+			_, cleanup, err := file.CaptureJSONLBounded(ctx, file.Name, prefix, false, 8)
+			if cleanup != nil {
+				cleanup()
+			}
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("interrupted capture: %v", err)
+			}
+		}
+		seg, done, err := file.CaptureJSONLBounded(context.Background(), file.Name, prefix, false, 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want != "" {
+			got, err := os.ReadFile(filepath.Join(seg.Snapshot.Root, file.Name))
+			if err != nil || string(got) != want {
+				t.Fatalf("portion %d: %q %v", i, got, err)
+			}
+		} else if len(seg.Snapshot.Files) != 0 {
+			t.Fatal("uncommitted tail was imported")
+		}
+		done()
+		if (seg.Prefix.PendingStamp != "") != (i < 3) {
+			t.Fatal("incorrect catch-up marker", i)
+		}
+		// Save and reload the same cursor representation used across process restarts.
+		raw, err := json.Marshal(seg.Prefix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prefix = new(JSONLPrefix)
+		if err = json.Unmarshal(raw, prefix); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte(data[:prefix.End]))
+		if prefix.SHA256 != hex.EncodeToString(sum[:]) {
+			t.Fatal("bad committed prefix hash")
+		}
 	}
 }

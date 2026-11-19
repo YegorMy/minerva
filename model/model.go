@@ -162,9 +162,12 @@ func (m SyncMode) Valid() bool {
 type SyncOptions struct {
 	Mode             SyncMode
 	MainSessionsOnly bool
+	// OnInput observes per-file sync outcomes, keyed by opaque input ID.
+	OnInput func(id, state, reason string) `json:"-"`
 }
 
 type SyncFiles struct {
+	CatchingUp           int   `json:"catching_up,omitempty"`
 	DeletedPrefixChanged int   `json:"deleted_prefix_changed,omitempty"`
 	Appended             int   `json:"appended,omitempty"`
 	Replayed             int   `json:"replayed,omitempty"`

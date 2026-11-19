@@ -43,8 +43,10 @@ Each raw segment, its occurrences, new events, search updates and parser cursor
 commit together. On restart, fallback IDs keep the original file label and
 physical source line. Segment references add their source byte offset and the
 line inside the raw artifact. A changed file identity, truncation or a failed
-prefix check triggers a full replay. Polling defers base captures, replays and
-uncommitted ranges over 100 MiB to a manual or verification pass. A scheduled
+prefix check triggers a full replay. Polling imports up to 100 MiB of complete JSONL records per file per pass.
+A larger input resumes at the last committed newline on the next tick, including
+after a restart. A record that cannot fit or a large prefix that must be verified
+after an erasure remains deferred. A scheduled
 verification checks the entire prefix, including changes away from the tail.
 The receipt reports appended files, replayed files, captured JSONL bytes and
 the records actually parsed. SQLite sources continue to use online backups.
@@ -453,7 +455,7 @@ JSONL records and updates the lexical and vector evidence indexes in order.
 New chunks go to the configured loopback embedding service. If vector indexing
 fails, lexical results remain available and the next pass retries, including
 after a restart. Unchanged inputs reuse the published indexes. A slow pass
-queues one follow-up. The owner also restores a missing socket on its next tick.
+queues one follow-up. The log records entry into and exit from catch-up by opaque input ID. The owner also restores a missing socket on its next tick.
 
 Use `minerva --data ./data memory status --request status.json` to inspect the
 context boundary for an imported branch. The request requires `space_id` and

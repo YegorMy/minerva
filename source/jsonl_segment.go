@@ -29,6 +29,8 @@ type JSONLPrefix struct {
 	SHA256     string
 	TailSHA256 string
 	HashState  []byte
+	// PendingStamp identifies an unchanged file with more complete ranges to fetch.
+	PendingStamp string `json:",omitempty"`
 }
 
 // JSONLSegment contains only the complete bytes [Start, Prefix.End). A replay
@@ -68,7 +70,7 @@ func tailDigest(ctx context.Context, f *os.File, end int64) (string, error) {
 
 // resumeJSONL validates the saved digest and checks the last committed block.
 // Verification reads the entire saved prefix, including changes away from the tail.
-func resumeJSONL(ctx context.Context, in *os.File, f SyncFile, id string, prior *JSONLPrefix, verify bool) (hash.Hash, int64, error) {
+func resumeJSONL(ctx context.Context, in *os.File, f SyncFile, id string, prior *JSONLPrefix, verify bool, limit int64) (hash.Hash, int64, error) {
 	h := sha256.New()
 	if prior == nil || prior.FileID != id || prior.End < 0 || prior.End > prior.SeenSize || prior.SeenSize > f.Size {
 		return h, 0, nil
@@ -78,7 +80,12 @@ func resumeJSONL(ctx context.Context, in *os.File, f SyncFile, id string, prior 
 	}
 	var digest, want string
 	var err error
-	if verify || f.Size == prior.SeenSize {
+	if verify || f.Size == prior.SeenSize && prior.PendingStamp != f.Stamp {
+		// A changed same-size file requires a full prefix check. Replay it in
+		// bounded portions when verifying the old prefix would exceed the poll budget.
+		if !verify && prior.End > limit {
+			return sha256.New(), 0, nil
+		}
 		digest, err = digestRange(ctx, in, 0, prior.End)
 		want = prior.SHA256
 	} else {
@@ -100,7 +107,7 @@ func (f SyncFile) CaptureJSONL(ctx context.Context, name string, prior *JSONLPre
 	return f.CaptureJSONLBounded(ctx, name, prior, verify, maxCaptureBytes)
 }
 
-// CaptureJSONLBounded defers an oversized append or base before copying its bytes.
+// CaptureJSONLBounded freezes at most limit bytes, ending at a complete line.
 func (f SyncFile) CaptureJSONLBounded(ctx context.Context, name string, prior *JSONLPrefix, verify bool, limit int64) (JSONLSegment, func(), error) {
 	root, cleanup, err := captureRoot(f.root)
 	if err != nil {
@@ -152,20 +159,24 @@ func (f SyncFile) jsonlInto(ctx context.Context, root, name string, prior *JSONL
 	if !strings.HasPrefix(f.Stamp, id+"/") {
 		return result, errors.New("JSONL was replaced after selection")
 	}
-	if !verify && prior != nil && f.Size == prior.SeenSize && f.Size > limit {
-		// A same-size rewrite needs a full check of the old bytes.
+	if limit <= 0 {
 		return result, ErrSegmentBudget
 	}
-	prefixHash, start, err := resumeJSONL(ctx, in, f, id, prior, verify)
+	if prior != nil && prior.PendingStamp == f.Stamp && before.Size() == f.Size && fileStamp(before) != f.Stamp {
+		return result, errors.New("JSONL changed before resuming capture")
+	}
+	prefixHash, start, err := resumeJSONL(ctx, in, f, id, prior, verify, limit)
 	if err != nil {
 		return result, err
 	}
-	if f.Size-start > limit {
-		return result, ErrSegmentBudget
-	}
-	end, err := completeRange(ctx, in, start, f.Size)
+	stop := start + min(limit, f.Size-start)
+	end, err := completeRange(ctx, in, start, stop)
 	if err != nil {
 		return result, err
+	}
+	if end == start && stop < f.Size {
+		// Even a single line will not fit. Keep the last committed cursor.
+		return result, ErrSegmentBudget
 	}
 	result, err = freezeJSONL(ctx, in, root, name, start, end, prefixHash)
 	if err != nil {
@@ -180,7 +191,7 @@ func (f SyncFile) jsonlInto(ctx context.Context, root, name string, prior *JSONL
 		// A nightly check or full replay attests the complete prefix.
 		verifyFrom := start
 		want := ""
-		if verify || start == 0 || prior != nil && f.Size == prior.SeenSize {
+		if verify || start == 0 || prior != nil && f.Size == prior.SeenSize && prior.PendingStamp != f.Stamp {
 			verifyFrom, want = 0, result.Prefix.SHA256
 		} else if len(result.Snapshot.Files) != 0 {
 			want = result.Snapshot.Files[0].SHA256
@@ -203,6 +214,9 @@ func (f SyncFile) jsonlInto(ctx context.Context, root, name string, prior *JSONL
 				return JSONLSegment{}, errors.New("JSONL prefix changed during capture")
 			}
 		}
+	}
+	if stop < f.Size {
+		result.Prefix.PendingStamp = f.Stamp
 	}
 	result.Prefix.FileID, result.Prefix.SeenSize = id, f.Size
 	result.Replay = prior != nil && (id != prior.FileID || f.Size < prior.SeenSize || start < prior.End)

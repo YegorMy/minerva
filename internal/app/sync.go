@@ -25,6 +25,12 @@ type syncPass struct {
 	counts                           *model.SyncFiles
 }
 
+func (p *syncPass) reportInput(id, state, reason string) {
+	if p.options.OnInput != nil {
+		p.options.OnInput(id, state, reason)
+	}
+}
+
 // SyncOnce checks the explicitly selected files and commits each changed file
 // separately. A broken input cannot starve the remaining sessions.
 func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origin, space, path string, opts model.SyncOptions) (model.ImportReceipt, error) {
@@ -62,7 +68,7 @@ func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origi
 	result := model.ImportReceipt{Provider: provider, Status: "empty", Files: counts, Warnings: len(warnings)}
 	var firstErr error
 	if classifier != nil {
-		files, firstErr = s.mainSessionFiles(ctx, provider, classifier, files, counts, opts.Mode == model.SyncVerify)
+		files, firstErr = s.mainSessionFiles(ctx, provider, classifier, files, counts, opts)
 	}
 	pass := syncPass{Service: s, store: store, adapter: a, classifier: classifier, auth: auth, provider: provider, origin: origin, space: space, version: version, options: opts, counts: counts}
 	_, resumable := a.(source.JSONLParser)
@@ -78,6 +84,7 @@ func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origi
 		canSkip := opts.Mode == model.SyncPoll || (opts.Mode == model.SyncManual && age >= 0 && age < 24*time.Hour)
 		if canSkip && state.Stamp == f.Stamp && strings.HasSuffix(state.Fingerprint, version) {
 			counts.Skipped++
+			pass.reportInput(id, "completed", "current_stamp")
 			if state.Fingerprint != "empty"+version && result.Status == "empty" {
 				result.Status = "unchanged"
 			}
@@ -100,6 +107,11 @@ func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origi
 			r, err = pass.syncFile(ctx, id, f, state, next)
 		}
 		if errors.Is(err, source.ErrSegmentBudget) {
+			reason := "record_exceeds_chunk"
+			if state.ErasedPrefixEnd != 0 {
+				reason = "erased_prefix_verification"
+			}
+			pass.reportInput(id, "deferred", reason)
 			counts.Deferred++
 			continue
 		}
