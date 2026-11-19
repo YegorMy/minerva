@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +17,7 @@ import (
 	"aluna/minerva/policy"
 )
 
-func startTestOwner(t *testing.T, e *evEnv, opts ...minerva.Option) (*minerva.Service, string) {
+func startTestOwner(t *testing.T, e *evEnv, ticks <-chan time.Time, poll func(context.Context), opts ...minerva.Option) (*minerva.Service, string) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -39,7 +39,7 @@ func startTestOwner(t *testing.T, e *evEnv, opts ...minerva.Option) (*minerva.Se
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- serveOwner(ctx, l, svc, nil, time.Minute) }()
+	go func() { done <- serveOwner(ctx, l, svc, nil, time.Minute, ticks, poll, log.New(io.Discard, "", 0)) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -52,13 +52,13 @@ func startTestOwner(t *testing.T, e *evEnv, opts ...minerva.Option) (*minerva.Se
 func TestStoreOwnerServesReadersDuringImport(t *testing.T) {
 	e := newEvEnv(t)
 	ctx := context.Background()
-	svc, path := startTestOwner(t, e)
+	svc, path := startTestOwner(t, e, nil, nil)
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0600 {
 		t.Fatal(info, err)
 	}
 	var err error
 	o := commandOptions{timeout: 3 * time.Second}
-	if err := runOwner(ctx, e.data, o, nil); err == nil {
+	if err := runOwner(ctx, e.data, o, nil, io.Discard); err == nil {
 		t.Fatal("second owner opened the store")
 	}
 	clients := make([]*ownerClient, 2)
@@ -134,7 +134,6 @@ func TestStoreOwnerRestartWithStaleSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stale.(*net.UnixListener).SetUnlinkOnClose(false)
 	stale.Close()
 	o := commandOptions{timeout: time.Second}
 	var wire bytes.Buffer
@@ -144,7 +143,7 @@ func TestStoreOwnerRestartWithStaleSocket(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
-		go func() { done <- runOwner(ctx, e.data, o, nil) }()
+		go func() { done <- runOwner(ctx, e.data, o, nil, io.Discard) }()
 		deadline := time.Now().Add(4 * time.Second)
 		for {
 			c, err := connectOwner(ctx, e.data, o)
@@ -189,7 +188,7 @@ func TestStoreOwnerCancelsDisconnectedRead(t *testing.T) {
 	e := newEvEnv(t)
 	ctx := context.Background()
 	began, finished := make(chan struct{}), make(chan struct{})
-	startTestOwner(t, e, minerva.WithPolicyGate(policy.GateFunc(func(ctx context.Context, r policy.Request) error {
+	startTestOwner(t, e, nil, nil, minerva.WithPolicyGate(policy.GateFunc(func(ctx context.Context, r policy.Request) error {
 		if r.Operation == policy.SourceRead {
 			close(began)
 			<-ctx.Done()

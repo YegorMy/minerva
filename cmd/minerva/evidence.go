@@ -204,7 +204,7 @@ func runEvidenceBuild(ctx context.Context, svc *minerva.Service, auth model.Auth
 		rec.Manifest = manifestReceipt{Schema: plan.Schema, SHA256: plan.SHA256, Chunks: plan.Chunks}
 	}
 	kinds := []model.GenerationKind{model.GenerationLexical}
-	if emb != nil {
+	if o.embeddingConfig != "" {
 		kinds = append(kinds, model.GenerationVector)
 	}
 	for _, kind := range kinds {
@@ -226,7 +226,9 @@ func runEvidenceBuild(ctx context.Context, svc *minerva.Service, auth model.Auth
 		}
 		entry := generationEntry{Incremental: gen.Incremental, Unchanged: gen.Unchanged, Kind: kind, GenerationID: gen.ID, State: gen.State, Documents: gen.Documents, Vectors: gen.Vectors, ElapsedMS: time.Since(start).Milliseconds()}
 		if kind == model.GenerationVector {
-			entry.Usage = emb.snapshot()
+			if emb != nil {
+				entry.Usage = emb.snapshot()
+			}
 			entry.ReusedVectors = &gen.ReusedVectors
 		}
 		rec.Generations = append(rec.Generations, entry)

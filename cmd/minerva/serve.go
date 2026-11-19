@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"syscall"
 	"time"
 
 	"aluna/minerva"
@@ -43,6 +44,9 @@ func runServe(ctx context.Context, in io.ReadCloser, out io.Writer, data string,
 	}
 	svc, err := minerva.OpenReadRuntime(ctx, data, opts...)
 	if err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return errors.New("store owner or writer is active but the owner socket is unavailable")
+		}
 		return errors.New("cannot open read session")
 	}
 	defer svc.Close()

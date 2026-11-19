@@ -1,0 +1,206 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"aluna/minerva"
+	"aluna/minerva/embed/fake"
+	"aluna/minerva/model"
+)
+
+type pollEmbedder struct {
+	*fake.Embedder
+	calls   int
+	offline bool
+}
+
+func (e *pollEmbedder) Embed(ctx context.Context, kind string, texts []string) ([][]float32, model.Usage, error) {
+	e.calls++
+	if e.offline {
+		return nil, model.Usage{}, errors.New("offline")
+	}
+	return e.Embedder.Embed(ctx, kind, texts)
+}
+
+func TestOwnerPollIndexesAppendAfterRestart(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	o := commandOptions{space: "owner", origin: "mac", claudeRoot: t.TempDir(), codexRoot: t.TempDir(), embeddingConfig: "local"}
+	put := func(root, file, records string) {
+		t.Helper()
+		f, err := os.OpenFile(filepath.Join(root, file), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.WriteString(records + "\n")
+		if cerr := f.Close(); err != nil || cerr != nil {
+			t.Fatal(err, cerr)
+		}
+	}
+	put(o.codexRoot, "main.jsonl", `{"type":"session_meta","payload":{"id":"codexmain"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":"juniper"}}`)
+	put(o.claudeRoot, "main.jsonl", `{"type":"user","sessionId":"main","uuid":"a","message":{"role":"user","content":"hazel"}}`)
+	put(o.claudeRoot, "agent-one.jsonl", `{"type":"user","sessionId":"child","uuid":"x","message":{"role":"user","content":"excluded"}}`)
+	emb := &pollEmbedder{Embedder: fake.New()}
+	openStore := func() *minerva.Service {
+		t.Helper()
+		s, err := minerva.Open(ctx, data, minerva.WithEmbedder(emb))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	svc := openStore()
+	defer func() { svc.Close() }()
+	auth := model.Auth{Principal: "local-owner", Owner: true, Writable: true}
+	active := func(kind model.GenerationKind) string {
+		t.Helper()
+		g, err := svc.ActiveEvidenceGeneration(ctx, auth, o.space, kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.ID
+	}
+	routes := func(word string) []string {
+		t.Helper()
+		out, err := searchEvidence(ctx, svc, auth, model.SearchEvidenceRequest{SpaceID: o.space, Query: word, Strategy: model.StrategyHybridRRFV1}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, hit := range out.Hits {
+			for _, s := range hit.Spans {
+				if s.Text == word {
+					return hit.Routes
+				}
+			}
+		}
+		return nil
+	}
+	var logs bytes.Buffer
+	poll := func() { pollOwner(ctx, svc, o, log.New(&logs, "", 0)) }
+	poll()
+	for _, word := range []string{"juniper", "hazel"} {
+		found := routes(word)
+		if !slices.Contains(found, "lexical") || !slices.Contains(found, "vector") {
+			t.Fatalf("%s routes %v, %s", word, found, &logs)
+		}
+	}
+	if r := routes("excluded"); len(r) != 0 {
+		t.Fatal("subagent imported", r)
+	}
+	lex, vec := active(model.GenerationLexical), active(model.GenerationVector)
+	put(o.codexRoot, "main.jsonl", `{"type":"response_item","payload":{"type":"message","role":"assistant","content":"quartz"}}`)
+	emb.offline = true
+	poll()
+	newLex := active(model.GenerationLexical)
+	if lex == newLex || active(model.GenerationVector) != vec || !slices.Contains(routes("quartz"), "lexical") {
+		t.Fatal("partial publication", logs.String())
+	}
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	svc = openStore()
+	emb.offline = false
+	poll()
+	newVec := active(model.GenerationVector)
+	if newVec == vec || active(model.GenerationLexical) != newLex || !slices.Contains(routes("quartz"), "vector") {
+		t.Fatal("failed to catch up", logs.String())
+	}
+	before := emb.calls
+	poll()
+	if emb.calls != before || active(model.GenerationVector) != newVec || active(model.GenerationLexical) != newLex {
+		t.Fatal("idle pass rebuilt an index", logs.String())
+	}
+}
+
+func TestOwnerRepairsSocketWhilePollBlocked(t *testing.T) {
+	e := newEvEnv(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	runs, release := make(chan struct{}, 4), make(chan struct{})
+	poll := func(ctx context.Context) {
+		runs <- struct{}{}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	}
+	ticks := make(chan time.Time)
+	tick := func() {
+		t.Helper()
+		select {
+		case ticks <- time.Now():
+		case <-ctx.Done():
+			t.Fatal("missed tick")
+		}
+	}
+	waitRun := func() {
+		t.Helper()
+		select {
+		case <-runs:
+		case <-ctx.Done():
+			t.Fatal("missed poll")
+		}
+	}
+	_, path := startTestOwner(t, e, ticks, poll)
+	waitRun()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	o := commandOptions{timeout: time.Second}
+	if err := runServe(ctx, io.NopCloser(strings.NewReader("")), io.Discard, e.data, o, nil); err == nil || !strings.Contains(err.Error(), "owner socket is unavailable") {
+		t.Fatal("missing busy diagnostic", err)
+	}
+	checkRepair := func() {
+		t.Helper()
+		tick()
+		tick() // the first tick has finished its socket check
+		c, err := connectOwner(ctx, e.data, o)
+		if err != nil || c == nil {
+			t.Fatal("socket unavailable during poll", err)
+		}
+		c.http.CloseIdleConnections()
+	}
+	checkRepair()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, "preserve")
+	tick()
+	tick()
+	if body, err := os.ReadFile(path); err != nil || string(body) != "preserve" {
+		t.Fatal("removed occupied path", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement.SetUnlinkOnClose(false)
+	defer replacement.Close()
+	checkRepair()
+	for i := 0; i < 8; i++ {
+		tick()
+	}
+	release <- struct{}{}
+	waitRun()
+	close(release)
+	select {
+	case <-runs:
+		t.Fatal("more than one pass queued by ticks during the blocked pass")
+	case <-time.After(50 * time.Millisecond):
+	}
+}
