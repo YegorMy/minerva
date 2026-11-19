@@ -17,6 +17,8 @@ type Edge struct {
 
 const neighbors = 15
 
+const Algorithm = "c8/v1-pc10-k15-stable-row-seed16"
+
 // Graph returns the union of exact per-row top-15 neighbours of normalized
 // vectors. Float32 BLAS multiplies tiles in parallel; no N-by-N score matrix
 // is retained. Equal similarities prefer the smaller stable row index.
@@ -32,6 +34,17 @@ type topNeighbors struct {
 	ids    [neighbors]int
 	scores [neighbors]float32
 	count  int
+}
+
+// selectScores is the top-k policy. Candidate IDs increase across tiles, so
+// the stable-row policy keeps the earlier ID at an equal boundary score.
+func (top *topNeighbors) selectScores(scores []float32, first, self int) {
+	for j, value := range scores {
+		id := first + j
+		if id != self && (top.count < neighbors || value > top.scores[neighbors-1]) {
+			top.add(id, value)
+		}
+	}
 }
 
 func (top *topNeighbors) add(id int, score float32) {
@@ -71,11 +84,7 @@ func graphWithTiles(ctx context.Context, data []float32, dim, rows, cols int) ([
 			width := min(n-first, cols)
 			blas32.Gemm(blas.NoTrans, blas.Trans, 1, left, matrix(data[first*dim:], width, dim), 0, matrix(score, count, width))
 			for i := range count {
-				for j, value := range score[i*width : (i+1)*width] {
-					if first+j != start+i && (top[i].count < neighbors || value > top[i].scores[neighbors-1]) {
-						top[i].add(first+j, value)
-					}
-				}
+				top[i].selectScores(score[i*width:(i+1)*width], first, start+i)
 			}
 		}
 		for i, t := range top[:count] {

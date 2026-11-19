@@ -29,10 +29,10 @@ func normalize(row []float32) {
 // Transform updates the owned row-major matrix in place. Rows are sums of the
 // active chunk vectors of one event, in the same order as providers.
 func Transform(ctx context.Context, data []float32, dim int, providers []string) error {
-	const pcs = 10
 	n := len(providers)
-	if dim <= pcs || n <= pcs || len(data)%dim != 0 || len(data)/dim != n {
-		return errors.New("expected an event matrix with more than ten rows and dimensions")
+	pcs := min(10, dim-1, n-1)
+	if dim < 1 || n < 1 || len(data)%dim != 0 || len(data)/dim != n {
+		return errors.New("invalid event matrix")
 	}
 	type group struct {
 		sum   []float64
@@ -76,6 +76,9 @@ func Transform(ctx context.Context, data []float32, dim int, providers []string)
 		for j, v := range row {
 			mean[j] += float64(v)
 		}
+	}
+	if pcs == 0 {
+		return ctx.Err()
 	}
 	for j := range mean {
 		mean[j] /= float64(n)

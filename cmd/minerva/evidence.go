@@ -121,6 +121,7 @@ type generationEntry struct {
 // phaseProgress prints phase transitions and a periodic elapsed line on stderr. It invents
 // no totals. stop joins the ticker goroutine.
 type phaseProgress struct {
+	action  string
 	mu      sync.Mutex
 	w       io.Writer
 	phase   string
@@ -129,8 +130,8 @@ type phaseProgress struct {
 	stopped chan struct{}
 }
 
-func startPhaseProgress(w io.Writer, mode string) *phaseProgress {
-	p := &phaseProgress{w: w, started: time.Now(), done: make(chan struct{}), stopped: make(chan struct{})}
+func startPhaseProgress(w io.Writer, mode, action string) *phaseProgress {
+	p := &phaseProgress{action: action, w: w, started: time.Now(), done: make(chan struct{}), stopped: make(chan struct{})}
 	if mode == "never" || w == nil {
 		p.w = nil
 		close(p.stopped)
@@ -158,7 +159,7 @@ func (p *phaseProgress) line(suffix string) {
 	if p.w == nil || p.phase == "" {
 		return
 	}
-	fmt.Fprintf(p.w, "minerva: evidence: %s%s | %s\n", p.phase, suffix, time.Since(p.started).Round(time.Second))
+	fmt.Fprintf(p.w, "minerva: %s: %s%s | %s\n", p.action, p.phase, suffix, time.Since(p.started).Round(time.Second))
 }
 
 func (p *phaseProgress) set(phase string) {
@@ -191,7 +192,7 @@ func (p *phaseProgress) stop(err error) {
 }
 
 func runEvidenceBuild(ctx context.Context, svc *minerva.Service, auth model.Auth, o commandOptions, emb *usageEmbedder, errOut io.Writer) (rec buildReceipt, err error) {
-	prog := startPhaseProgress(errOut, o.progress)
+	prog := startPhaseProgress(errOut, o.progress, "evidence")
 	defer func() { prog.stop(err) }()
 	rec.Space = o.space
 	if !o.incremental {

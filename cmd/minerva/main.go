@@ -62,6 +62,11 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 	f := flag.NewFlagSet(name, flag.ContinueOnError)
 	f.SetOutput(io.Discard) // flag errors can contain user-provided secret values.
 	switch name {
+	case "heap build", "heap status":
+		f.StringVar(&o.space, "space", "", "memory namespace (required)")
+		if name == "heap build" {
+			f.StringVar(&o.progress, "progress", "auto", "phase progress on stderr: auto, always, never")
+		}
 	case "serve":
 		f.StringVar(&o.projectMapPath, "project-map", "", "optional explicit owner project-map JSON, at most1MiB; loaded once")
 		f.BoolVar(&o.stdio, "stdio", false, "serve sequential read requests over JSON Lines on stdin/stdout (required)")
@@ -174,7 +179,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		return runExtract(args[1:], *data, out, errOut, d)
 	}
 	name, rest := args[0], args[1:]
-	if (name == "import" || name == "memory" || name == "index" || name == "evidence" || name == "runner" || name == "source" || name == "node" || name == "sync") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+	if (name == "heap" || name == "import" || name == "memory" || name == "index" || name == "evidence" || name == "runner" || name == "source" || name == "node" || name == "sync") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 		name += " " + rest[0]
 		rest = rest[1:]
 		if name == "memory index" && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
@@ -192,7 +197,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	} else if parseErr != nil || fs.NArg() != 0 {
 		return errors.New("invalid command arguments; run command --help")
 	}
-	if name == "memory" || name == "memory index" || name == "index" || name == "evidence" || name == "runner" || name == "source" || name == "node" || name == "sync" {
+	if name == "heap" || name == "memory" || name == "memory index" || name == "index" || name == "evidence" || name == "runner" || name == "source" || name == "node" || name == "sync" {
 		return writeHelp(out, name)
 	}
 	if err := validate(name, o); err != nil {
@@ -233,6 +238,18 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if name == "heap status" {
+		svc, err := minerva.OpenReadOnly(ctx, *data)
+		if err != nil {
+			return err
+		}
+		defer svc.Close()
+		result, err := svc.HeapStatus(ctx, model.Auth{Principal: "local-owner", Owner: true}, o.space)
+		if err != nil {
+			return err
+		}
+		return encode(out, result)
+	}
 	if name == "serve" {
 		return runServe(ctx, os.Stdin, out, *data, o, emb)
 	}
@@ -286,6 +303,14 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		}
 	}()
 	switch name {
+	case "heap build":
+		progress := startPhaseProgress(errOut, o.progress, "heap")
+		result, err := svc.BuildHeap(ctx, auth, o.space, progress.set)
+		progress.stop(err)
+		if err != nil {
+			return err
+		}
+		return encode(out, result)
 	case "memory index build":
 		return runBeliefIndexBuild(ctx, svc, auth, o.space, out)
 	case "import recover":
@@ -379,6 +404,11 @@ func validate(name string, o commandOptions) error {
 	}
 	var pairs [][2]string
 	switch name {
+	case "heap build", "heap status":
+		if name == "heap build" && o.progress != "auto" && o.progress != "always" && o.progress != "never" {
+			return errors.New("--progress must be auto, always, or never")
+		}
+		return required(o.space, "space")
 	case "serve":
 		if !o.stdio || o.timeout <= 0 {
 			return errors.New("serve requires --stdio and a positive --timeout")

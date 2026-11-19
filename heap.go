@@ -1,0 +1,103 @@
+package minerva
+
+import (
+	"context"
+	"time"
+
+	"aluna/minerva/internal/heap"
+	"aluna/minerva/internal/storage/sqlite"
+	"aluna/minerva/model"
+)
+
+type HeapBuildReceipt struct {
+	Generation  string             `json:"generation"`
+	InputVector string             `json:"input_vector"`
+	Algorithm   string             `json:"algorithm"`
+	Dimension   int                `json:"dimension"`
+	Vectors     int                `json:"input_vectors"`
+	Short       int                `json:"short"`
+	Skipped     int                `json:"skipped"`
+	Nodes       [4]int             `json:"nodes"`
+	Seconds     map[string]float64 `json:"seconds"`
+}
+
+func (s *Service) HeapStatus(ctx context.Context, auth model.Auth, space string) (model.HeapStatus, error) {
+	store, ok := s.core.Repo.(*sqlite.Store)
+	if !ok {
+		return model.HeapStatus{}, model.ErrInvalid
+	}
+	return store.HeapStatus(ctx, auth, space)
+}
+
+// BuildHeap builds locally from existing evidence. observe receives phase
+// transitions on the caller's goroutine; timings include each completed phase.
+func (s *Service) BuildHeap(ctx context.Context, auth model.Auth, space string, observe func(string)) (HeapBuildReceipt, error) {
+	r := HeapBuildReceipt{Algorithm: heap.Algorithm, Seconds: make(map[string]float64)}
+	store, ok := s.core.Repo.(*sqlite.Store)
+	if !ok {
+		return r, model.ErrInvalid
+	}
+	var phase string
+	var started time.Time
+	next := func(name string) {
+		if phase != "" {
+			r.Seconds[phase] = time.Since(started).Seconds()
+		}
+		phase = name
+		started = time.Now()
+		if name != "" && observe != nil {
+			observe(name)
+		}
+	}
+	next("export")
+	in, err := store.BeginHeapInput(ctx, auth, space, heap.Algorithm)
+	if err != nil {
+		return r, err
+	}
+	n := len(in.Vectors)
+	r.Generation, r.InputVector, r.Vectors, r.Short, r.Dimension = in.Draft, in.VectorGeneration, n, len(in.Short), in.Dimension
+	var levels [4]heap.Level
+	if n > 15 {
+		next("v2")
+		if err := heap.Transform(ctx, in.Data, in.Dimension, in.Providers); err != nil {
+			return r, err
+		}
+		next("knn")
+		edges, err := heap.Graph(ctx, in.Data, in.Dimension)
+		if err != nil {
+			return r, err
+		}
+		in.Data = nil
+		next("leiden")
+		// Scale towards the C8 reference targets, capped at 10k/3k/300/30.
+		targets := [4]int{}
+		for i, size := range []int{18, 60, 600, 6000} {
+			targets[i] = min([4]int{10000, 3000, 300, 30}[i], max(1, (n+size/2)/size))
+		}
+		levels, err = heap.Hierarchy(ctx, n, edges, targets)
+		if err != nil {
+			return r, err
+		}
+	} else if n > 0 {
+		// A single leaf keeps tiny spaces navigable before they can supply 15 neighbours.
+		levels[0] = heap.Level{Count: 1, Membership: make([]int, n)}
+		for i := 1; i < len(levels); i++ {
+			levels[i] = heap.Level{Count: 1, Membership: []int{0}}
+		}
+	}
+	for i, l := range levels {
+		r.Nodes[i] = l.Count
+	}
+	next("stage")
+	staged, err := store.StageHeap(ctx, auth, space, in.Draft, levels, in.Vectors, in.Short)
+	if err != nil {
+		return r, err
+	}
+	r.Skipped = staged.Skipped
+	next("publish")
+	if err := store.PublishHeap(ctx, auth, space, in.Draft, heap.Algorithm); err != nil {
+		return r, err
+	}
+	next("")
+	return r, nil
+}
