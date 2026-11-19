@@ -64,7 +64,7 @@ func call[T any](ctx context.Context, c *Client, path, method string, params any
 		if ctx.Err() != nil {
 			return zero, ctx.Err()
 		}
-		return zero, errors.New(out.Error)
+		return zero, ownersocket.ErrorForCode(out.Error)
 	}
 	if result == nil {
 		return zero, errors.New("missing owner result")

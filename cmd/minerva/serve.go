@@ -230,14 +230,4 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest) 
 	}
 }
 
-func readErrorCode(err error) string {
-	for _, kind := range []struct {
-		err  error
-		code string
-	}{{model.ErrDenied, "denied"}, {model.ErrDeleted, "deleted"}, {model.ErrNotFound, "not_found"}, {model.ErrInvalid, "invalid"}, {model.ErrConflict, "conflict"}, {context.Canceled, "canceled"}, {context.DeadlineExceeded, "timeout"}} {
-		if errors.Is(err, kind.err) {
-			return kind.code
-		}
-	}
-	return "failed"
-}
+func readErrorCode(err error) string { return ownersocket.ErrorCode(err) }
