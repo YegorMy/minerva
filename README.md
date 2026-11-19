@@ -195,13 +195,11 @@ cited like typed text.
 
 ### Search your ChatGPT export semantically
 
-After importing, build the evidence index and search it from the terminal. The
-embedding server (for example oMLX serving `bge-m3-mlx-fp16`) must already be
-running on loopback with the model loaded; Minerva downloads nothing.
+After importing, build the evidence index and search it from the terminal. Start oMLX on loopback with both the embedding model and the BGE reranker available.
 
 ```sh
 go run ./cmd/minerva --data ./data evidence build --space personal --embedding-config testdata/embedding/bge-m3-omlx.example.json
-go run ./cmd/minerva --data ./data evidence search --space personal --query 'planning a trip to Japan' --embedding-config testdata/embedding/bge-m3-omlx.example.json --quotes
+go run ./cmd/minerva --data ./data evidence search --space personal --query 'planning a trip to Japan' --embedding-config testdata/embedding/bge-m3-omlx.example.json --rerank-config testdata/rerank/bge-reranker-omlx.example.json --quotes
 ```
 
 `evidence build` always builds the lexical index and, with `--embedding-config`,
@@ -209,8 +207,7 @@ also the vector index; it prints a JSON receipt (generation ids, document and
 vector counts, provider usage) and phase progress on stderr. The lexical and vector indexes publish one after another, not
 atomically: if the vector build fails, the lexical index from that run may already
 be active while the previous vector index stays active. Search needs the
-same embedding config as the build, otherwise the vector route is reported
-unavailable in `coverage.routes` (there is no silent lexical retry). Without
+same embedding config as the build. The CLI and stdio default to `rerank-v1`, including when the request specifies `auto-v1`. The loopback reranker scores the union of dense and lexical candidates. Scoped evidence search limits both candidate lists before top-k. Missing routes return `route_unavailable`. A failed reranker returns `route_failed` and empty hits. Inspect `coverage.rerank` for the cause. Without
 `--quotes` the output contains span references only; `--quotes` adds the exact
 text and reveals private content. Copy and edit the example config for another
 model: `model_revision` must identify the exact checkpoint, and `query_prep` /
@@ -258,7 +255,7 @@ res, err := svc.SearchEvidence(ctx, auth, model.SearchEvidenceRequest{SpaceID: "
 quote, err := svc.OpenSpan(ctx, auth, res.Hits[0].Spans[0]) // hits carry refs, not text
 ```
 
-An empty `Projection` selects the pinned default. `SearchEvidenceRequest.Strategy` picks the ranking; empty means `auto-v1`, which the engine resolves per request to a concrete strategy:
+An empty `Projection` selects the pinned default. `SearchEvidenceRequest.Strategy` in the Go API picks the ranking; empty means `auto-v1`, which the engine resolves per request to a concrete strategy:
 
 - `dense-only-v1` when the space has an active vector generation or the request pins `VectorGeneration`. It ranks by the vector route alone.
 - `hybrid-rrf-v1` only when there is confirmed to be no active vector generation and nothing is pinned. It fuses the exact, lexical and vector routes with RRF (k=60).
@@ -334,7 +331,7 @@ admitted retries as `counts.transport_retries` when nonzero, and remaining unkno
 
 `rerank/omlx` implements `rerank.Reranker` for a local oMLX server (audited: 0.7.2) serving `BAAI/bge-reranker-v2-m3` over `POST {base_url}/rerank`; `rerank/config` reads a strict settings file (see `testdata/rerank/bge-reranker-omlx.example.json`; non-loopback endpoints need `AllowHosted`, checked before any environment lookup). The server silently truncates each (query, document) pair at `min(max_length, tokenizer_limit)` tokens, so the adapter always sends `max_length = max_pair_tokens`, accepts a request group only when `usage.total_tokens` is a valid integer strictly below it (then no pair was truncated), splits a failing group in halves, and rejects a single pair at or above the limit with an error naming only its index. Missing or invalid usage is an error ("cannot verify truncation"). There are no hidden retries and no redirects (at most 2N-1 requests for N documents; the initial grouping policy `bytes-greedy/1` is pinned in the profile's adapter version); scores come back in input order, each in [0,1]. `Usage.Calls` counts every HTTP attempt including discarded split groups; `TotalTokens` is the sum of valid reported totals and nil when any attempt failed or lacked a count. The proof is valid only for an audited combination: New accepts only the XLM-R `tokenizer.json` revision of bge-reranker-v2-m3 with framing `xlmr-pair/1`, tokenizer limit 8192 and `;omlx:0.7.2` in `model_revision` (anything else is rejected as unsupported; a smaller `max_pair_tokens` is allowed), and the response must name the requested model. Query and document byte caps are fixed (4096 and 8192) and recorded in the adapter version. Tests use `httptest` with a simulated server only; real-server behaviour is untested here.
 
-Search integration is opt-in through `WithReranker(r, searchProfile)` together with `WithEmbedder(e)`. The binding is validated before opening storage. `rerank-v1` requires dense and lexical candidate routes; `dense-rerank-v1` requires only dense. Candidate K and maximum pairs belong to the hashed search profile. Candidates are deduplicated by exact span, opened from current authorized canonical sources, checked before sending text, and checked again after scoring. Failures return empty hits without fallback. Scores sort descending with a canonical span-key tie break, then the usual output prefix budget applies. `auto-v1` remains unchanged. `Coverage.Rerank` records candidate/drop counts and provider usage; `Coverage.SearchProfileID` binds the configuration. An optional `WithRerankObserver` receives submitted span refs without text for evaluation; callbacks must be concurrency safe and cannot reenter the service.
+In the Go API, search integration is opt-in through `WithReranker(r, searchProfile)` together with `WithEmbedder(e)`. The binding is validated before opening storage. `rerank-v1` requires dense and lexical candidate routes; `dense-rerank-v1` requires only dense. Candidate K and maximum pairs belong to the hashed search profile. Candidates are deduplicated by exact span, opened from current authorized canonical sources, checked before sending text, and checked again after scoring. Failures return empty hits without fallback. Scores sort descending with a canonical span-key tie break, then the usual output prefix budget applies. `auto-v1` remains unchanged. `Coverage.Rerank` records candidate/drop counts and provider usage; `Coverage.SearchProfileID` binds the configuration. An optional `WithRerankObserver` receives submitted span refs without text for evaluation; callbacks must be concurrency safe and cannot reenter the service.
 
 `minerva-lab eval --retrieval` supports both strategies. Real runs require `--reranker-config testdata/rerank/bge-reranker-omlx.example.json` (loopback only); `B3-contract` uses a fake without measuring quality. The eval candidate policies are fixed at dense 50 + lexical 50 / max 100, or dense 50 / max 50. Reports separate candidate-pool support, final budgeted hits, complete-adapter latency, and reranker usage including discarded requests. `B3-qwen` uses the audited native 4096-dimensional Qwen3-Embedding-8B-4bit-DWQ profile in `testdata/eval/m0c/qwen-omlx.example.json`, with `normalized=false` and a fixed query-only conversation-retrieval instruction. Quantized output is not reliably unit length; cosine uses the original finite, nonzero vectors, without rescaling or weakening the unit-norm check for other profiles. Example requiring no provider:
 
@@ -390,7 +387,7 @@ cat > recall.json <<'JSON'
 {"space_id":"personal","queries":["editor preference"],"max_items":8,"max_tokens":16384,"strategy":"auto-v1"}
 JSON
 go run ./cmd/minerva --data ./data memory recall --request recall.json
-# Add --embedding-config matching.json for an existing belief-vector index.
+# With an idle store, add --embedding-config matching.json --rerank-config reranker.json.
 cat > evidence.json <<'JSON'
 {"ref":{"kind":"belief","id":"BELIEF_ID","revision":1},"max_items":20,"max_bytes":16384,"max_depth":8}
 JSON
@@ -406,7 +403,7 @@ Each command emits `{"result":<native result>,"elapsed_ms":N}`; refs, time preci
 coverage, cursors and truncation retain their public API meaning. Short handles
 are assigned by the caller. Errors are nonzero and redact request/source/provider
 contents; no progress is printed. Results and request files contain private text.
-Only recall may embed queries; hosted endpoints require `--allow-hosted`.
+Semantic reads use the active owner’s adapters, or the matching embedding and loopback rerank configs when standalone. Hosted query embedding requires `--allow-hosted`.
 Request files must be regular JSON files up to 1 MiB, with no unknown fields or
 trailing JSON. `--help` documents native budgets and defaults.
 
@@ -418,7 +415,7 @@ refused; close/recover the writable service before invoking tools. Public
 `OpenReadOnly` accepts the same retrieval options as `Open`; SQLite rejects writes.
 Belief-index construction still uses the public Go API above.
 
-`minerva --data ./data serve --stdio --embedding-config matching.json` keeps that
+`minerva --data ./data serve --stdio --embedding-config matching.json --rerank-config reranker.json` keeps that
 read-only session open until EOF or SIGINT/SIGTERM. It first emits
 `{"ready":"minerva-read/1"}`, then accepts one JSON object per line (up to 1 MiB):
 `{"id":1,"method":"memory.recall","params":{"space_id":"personal","queries":["editor preference"]}}`.
@@ -435,8 +432,8 @@ To share one store between agents, run `minerva --data ./data owner` in a foregr
 terminal. In another terminal start `minerva --data ./data serve --stdio` for
 each agent. They use the same JSONL interface and the owner handles all requests
 through a Unix socket (0600). The owner opens the writable store, including schema
-migrations and recovery. Supply its optional project map and local embedding
-configuration at startup. Explicit client config files must match the owner's.
+migrations and recovery. Supply its optional project map and local embedding and rerank
+configurations at startup. Explicit client config files must match the owner's.
 Stop the owner with Ctrl-C before using standalone import or other writer commands.
 The idle-store mode of `serve --stdio` remains available after the owner stops.
 
@@ -447,7 +444,8 @@ selected independently. For the standard initial import:
 ```sh
 minerva --data ./data owner --space owner --origin mac \
   --claude-root "$HOME/.claude/projects" --codex-root "$HOME/.codex/sessions" \
-  --embedding-config ./testdata/embedding/bge-m3-omlx.example.json
+  --embedding-config ./testdata/embedding/bge-m3-omlx.example.json \
+  --rerank-config ./testdata/rerank/bge-reranker-omlx.example.json
 ```
 
 Polling starts immediately and repeats every minute. Each pass imports complete
@@ -492,7 +490,7 @@ non-belief kinds and continuation are rejected. Output budgets count serialized
 item UTF-8 bytes including metadata: defaults 20 items / 8192 bytes, maxima
 100 / 65536. Up to eight queries of 2 KiB share that budget.
 
-Auto uses dense belief retrieval when a belief-vector generation exists; otherwise
+The Go API’s auto strategy uses dense belief retrieval when a belief-vector generation exists; otherwise
 it uses available lexical/vector belief routes with RRF. Explicit dense-only and
 hybrid RRF are supported. Explicit `dense-rerank-v1` and `rerank-v1` use the same
 `WithReranker(r, searchProfile)` binding as evidence search; auto never selects them.

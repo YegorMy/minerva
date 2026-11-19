@@ -157,7 +157,8 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 			Space, Lexical, Vector, SearchProfile string
 			Corpus, Control                       int64
 			Strategy                              model.SearchStrategy
-		}{req.SpaceID, lex.status.GenerationID, vec.status.GenerationID, out.Coverage.SearchProfileID, beforeCorpus, beforeControl, req.Strategy})
+			Scope                                 *model.SourceScope `json:",omitempty"`
+		}{req.SpaceID, lex.status.GenerationID, vec.status.GenerationID, out.Coverage.SearchProfileID, beforeCorpus, beforeControl, req.Strategy, req.Scope})
 		out.Coverage.Snapshot = hashText(string(snapshot))
 		out.Limits.ItemsEmitted = len(out.Hits)
 		if len(cutReasons) > 0 {
@@ -221,14 +222,22 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 			var v [][]float32
 			v, queryErr = e.embedded(ctx, r.embedding, embed.KindQuery, []string{req.Query})
 			if queryErr == nil {
-				page, queryErr = e.store.QueryVectors(ctx, auth, req.SpaceID, r.gen.ID, v[0], k)
+				if req.Scope != nil {
+					page, queryErr = e.store.QueryScopedVectors(ctx, auth, req.SpaceID, r.gen.ID, v[0], k, *req.Scope)
+				} else {
+					page, queryErr = e.store.QueryVectors(ctx, auth, req.SpaceID, r.gen.ID, v[0], k)
+				}
 			}
 		} else {
 			k = p.LexicalTopK
 			var q string
 			q, queryErr = r.projector.Normalize(req.Query)
 			if queryErr == nil && q != "" {
-				page, queryErr = e.store.QueryLexical(ctx, auth, req.SpaceID, r.gen.ID, q, k)
+				if req.Scope != nil {
+					page, queryErr = e.store.QueryScopedLexical(ctx, auth, req.SpaceID, r.gen.ID, q, k, *req.Scope)
+				} else {
+					page, queryErr = e.store.QueryLexical(ctx, auth, req.SpaceID, r.gen.ID, q, k)
+				}
 			} else if queryErr == nil {
 				page.Exhausted = true
 			}

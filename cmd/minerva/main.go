@@ -44,7 +44,7 @@ type commandOptions struct {
 	revision                                                    int64
 	raw, confirm, mainSessions                                  bool
 	progress, syncMode                                          string
-	embeddingConfig, strategy                                   string
+	embeddingConfig, rerankConfig, strategy                     string
 	maxItems                                                    int
 	allowHosted, quotes                                         bool
 	stdio                                                       bool
@@ -62,6 +62,9 @@ type commandOptions struct {
 func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 	f := flag.NewFlagSet(name, flag.ContinueOnError)
 	f.SetOutput(io.Discard) // flag errors can contain user-provided secret values.
+	if name == "owner" || name == "serve" || name == "evidence search" || name == "memory recall" {
+		f.StringVar(&o.rerankConfig, "rerank-config", "", "loopback oMLX reranker JSON, at most 64 KiB; scores the query and candidate texts")
+	}
 	switch name {
 	case "heap build", "heap status":
 		f.StringVar(&o.space, "space", "", "memory namespace (required)")
@@ -128,7 +131,7 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 			f.StringVar(&o.progress, "progress", "auto", "stderr progress: auto, always (same plain phase lines), never")
 		} else {
 			f.StringVar(&o.query, "query", "", "semantic query text, at most 4096 bytes (required)")
-			f.StringVar(&o.strategy, "strategy", "", "auto-v1 (default when empty), dense-only-v1, hybrid-rrf-v1, dense-identifier-priority-v1")
+			f.StringVar(&o.strategy, "strategy", "", "rerank-v1 (default, including auto-v1), dense-only-v1, hybrid-rrf-v1, dense-identifier-priority-v1, dense-rerank-v1")
 			f.IntVar(&o.maxItems, "max-items", 10, "maximum hits, from 1 to 100")
 			f.BoolVar(&o.quotes, "quotes", false, "include the quoted span text for each hit (reveals private content)")
 		}
@@ -265,8 +268,11 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	if name == "serve" {
 		return runServe(ctx, os.Stdin, out, *data, o, emb)
 	}
-	if name == "heap node list" || name == "heap node open" || name == "heap path" || name == "memory status" || name == "memory recall" || name == "memory evidence" || name == "evidence open" || name == "source search" || name == "source around" || name == "source timeline" || name == "node list" || name == "node open" {
-		return runReadTool(ctx, out, *data, name, o, emb)
+	if name == "evidence search" || name == "memory recall" {
+		return runSemanticCLI(ctx, out, *data, name, o, emb)
+	}
+	if name == "heap node list" || name == "heap node open" || name == "heap path" || name == "memory status" || name == "memory evidence" || name == "evidence open" || name == "source search" || name == "source around" || name == "source timeline" || name == "node list" || name == "node open" {
+		return runReadTool(ctx, out, *data, name, o)
 	}
 	if name == "inspect" || name == "import" || name == "sync once" {
 		var finish func(error)
@@ -333,12 +339,6 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		return encode(out, r)
 	case "evidence build":
 		r, err := runEvidenceBuild(ctx, svc, auth, o, usage, errOut)
-		if err != nil {
-			return err
-		}
-		return encode(out, r)
-	case "evidence search":
-		r, err := runEvidenceSearch(ctx, svc, auth, o)
 		if err != nil {
 			return err
 		}
@@ -494,7 +494,7 @@ func validate(name string, o commandOptions) error {
 			return errors.New("query exceeds 4096 bytes")
 		}
 		if _, err := model.EffectiveStrategy(model.SearchStrategy(o.strategy)); err != nil {
-			return errors.New("--strategy must be auto-v1, dense-only-v1, hybrid-rrf-v1, or dense-identifier-priority-v1")
+			return errors.New("--strategy must be rerank-v1, auto-v1, dense-only-v1, hybrid-rrf-v1, dense-identifier-priority-v1, or dense-rerank-v1")
 		}
 	case "open":
 		pairs = append(pairs, [2]string{o.event, "event"})

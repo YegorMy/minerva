@@ -228,10 +228,14 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 		if err := req.Scope.Validate(); err != nil || !req.Scope.HasAnchor() {
 			return out, model.ErrInvalid
 		}
-		if strategy != model.StrategyAutoV1 && strategy != model.StrategyDenseOnlyV1 {
-			return out, fmt.Errorf("scope requires dense-only-v1: %w", model.ErrInvalid)
+		switch strategy {
+		case model.StrategyAutoV1, model.StrategyDenseOnlyV1:
+			strategy = model.StrategyDenseOnlyV1
+		case model.StrategyRerankV1, model.StrategyDenseRerankV1:
+			// Both candidate queries apply the scope before their top-k.
+		default:
+			return out, fmt.Errorf("strategy does not support scope: %w", model.ErrInvalid)
 		}
-		strategy = model.StrategyDenseOnlyV1
 	}
 	if req.Continuation != "" {
 		return out, fmt.Errorf("continuation unsupported in M0b: %w", model.ErrInvalid)

@@ -183,7 +183,7 @@ func TestEvidenceVectorBuildAndSearch(t *testing.T) {
 	if rec.Generations[1].Vectors == nil || *rec.Generations[1].Vectors < 1 {
 		t.Fatalf("vectors %s", out)
 	}
-	out, _, err = e.run("evidence", "search", "--space", "personal", "--query", "зимородок", "--embedding-config", cfg)
+	out, _, err = e.run("evidence", "search", "--space", "personal", "--query", "зимородок", "--strategy", "dense-only-v1", "--embedding-config", cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestEvidenceVectorBuildAndSearch(t *testing.T) {
 		t.Fatalf("coverage %s", out)
 	}
 	// Without the config the vector route is unavailable; no lexical fallback.
-	out, _, err = e.run("evidence", "search", "--space", "personal", "--query", "зимородок")
+	out, _, err = e.run("evidence", "search", "--space", "personal", "--query", "зимородок", "--strategy", "dense-only-v1")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ import (
 	"aluna/minerva"
 	"aluna/minerva/embed"
 	"aluna/minerva/model"
+	rerankcfg "aluna/minerva/rerank/config"
 )
 
 type readRequest struct {
@@ -60,6 +61,25 @@ func serveOptions(o commandOptions, emb embed.Embedder) ([]minerva.Option, error
 	}
 	if emb != nil {
 		opts = append(opts, minerva.WithEmbedder(emb))
+	}
+	if o.rerankConfig != "" {
+		settings, err := rerankcfg.Read(o.rerankConfig)
+		if err != nil {
+			return nil, err
+		}
+		r, err := rerankcfg.New(settings, rerankcfg.Options{})
+		if errors.Is(err, rerankcfg.ErrHosted) {
+			return nil, errors.New("rerank config requires a loopback endpoint")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if emb == nil {
+			return nil, errors.New("--rerank-config requires --embedding-config for standalone search or owner")
+		}
+		profile := model.SearchProfile{EmbeddingProfileID: model.EmbeddingProfileID(emb.Profile()), RerankerProfileID: model.RerankerProfileID(r.Profile()),
+			CandidatePolicy: model.CandidatePolicyRerankV1, DenseTopK: 50, LexicalTopK: 50, MaxPairs: 100}
+		opts = append(opts, minerva.WithReranker(r, profile))
 	}
 	return opts, nil
 }
@@ -164,6 +184,7 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest) 
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
+		p.Strategy = semanticStrategy(p.Strategy)
 		return svc.Recall(ctx, auth, p)
 	case "memory.evidence":
 		var p model.EvidenceRequest
@@ -178,13 +199,11 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest) 
 		}
 		return svc.OpenSpan(ctx, auth, p)
 	case "evidence.search":
-		var p struct {
-			model.SearchEvidenceRequest
-			Quotes bool `json:"quotes"`
-		}
+		var p evidenceSearchParams
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
+		p.Strategy = semanticStrategy(p.Strategy)
 		return searchEvidence(ctx, svc, auth, p.SearchEvidenceRequest, p.Quotes)
 	default:
 		return nil, model.ErrInvalid

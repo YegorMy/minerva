@@ -22,6 +22,7 @@ func TestServeMatchesReadTools(t *testing.T) {
 	var calls atomic.Int64
 	server := embedServer(t, &calls)
 	cfg := e.config(localCfg(server.URL))
+	rr, _ := localReranker(t, e)
 	emb, err := loadEmbedder(cfg, false, "build")
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +70,9 @@ func TestServeMatchesReadTools(t *testing.T) {
 	var want []any
 	for i, tc := range cases {
 		args := append([]string{}, tc.args...)
+		if tc.method == "memory.recall" || tc.method == "evidence.search" {
+			args = append(args, "--rerank-config", rr)
+		}
 		if tc.method != "evidence.search" {
 			args = append(args, "--request", toolRequest(t, e.dir, tc.params))
 		}
@@ -83,6 +87,12 @@ func TestServeMatchesReadTools(t *testing.T) {
 		if tc.method != "evidence.search" {
 			v = v.(map[string]any)["result"]
 		}
+		if tc.method == "memory.recall" || tc.method == "evidence.search" {
+			coverage := v.(map[string]any)["coverage"].(map[string]any)
+			if coverage["strategy"] != "rerank-v1" || coverage["rerank"].(map[string]any)["status"] != "ok" {
+				t.Fatal("semantic default", v)
+			}
+		}
 		want = append(want, v)
 		params, _ := json.Marshal(tc.params)
 		if err = encode(&input, readRequest{int64(i + 1), tc.method, params}); err != nil {
@@ -92,7 +102,7 @@ func TestServeMatchesReadTools(t *testing.T) {
 	// A failed request must not echo its payload or desynchronize the next call.
 	input.WriteString("{\"id\":5,\"method\":\"PRIVATE\",\"params\":{}}\n{\"id\":6,\"method\":\"evidence.open\",\"params\":{\"PRIVATE\":1}}\n")
 	before := storeBytes(t, e.data)
-	if err = runServe(ctx, io.NopCloser(&input), &output, e.data, commandOptions{timeout: time.Second}, emb); err != nil {
+	if err = runServe(ctx, io.NopCloser(&input), &output, e.data, commandOptions{timeout: time.Second, rerankConfig: rr}, emb); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(output.String(), "PRIVATE") {
@@ -128,7 +138,7 @@ func TestServeMatchesReadTools(t *testing.T) {
 	if err = encode(&input, readRequest{ID: 1, Method: "evidence.search", Params: params}); err != nil {
 		t.Fatal(err)
 	}
-	if err = runServe(ctx, io.NopCloser(&input), &output, e.data, commandOptions{timeout: time.Second}, emb); err != nil {
+	if err = runServe(ctx, io.NopCloser(&input), &output, e.data, commandOptions{timeout: time.Second, rerankConfig: rr}, emb); err != nil {
 		t.Fatal(err)
 	}
 	d = json.NewDecoder(&output)

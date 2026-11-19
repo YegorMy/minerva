@@ -243,10 +243,12 @@ type searchOutput struct {
 }
 
 type searchCoverage struct {
-	Strategy         model.SearchStrategy `json:"strategy"`
-	Routes           []searchRoute        `json:"routes"`
-	Truncated        bool                 `json:"truncated"`
-	TruncationReason string               `json:"truncation_reason,omitempty"`
+	Rerank           *model.RerankCoverage `json:"rerank,omitempty"`
+	SearchProfileID  string                `json:"search_profile_id,omitempty"`
+	Strategy         model.SearchStrategy  `json:"strategy"`
+	Routes           []searchRoute         `json:"routes"`
+	Truncated        bool                  `json:"truncated"`
+	TruncationReason string                `json:"truncation_reason,omitempty"`
 }
 
 type searchRoute struct {
@@ -267,17 +269,13 @@ type searchSpan struct {
 	Text string `json:"text,omitempty"`
 }
 
-func runEvidenceSearch(ctx context.Context, svc *minerva.Service, auth model.Auth, o commandOptions) (searchOutput, error) {
-	return searchEvidence(ctx, svc, auth, model.SearchEvidenceRequest{SpaceID: o.space, Query: o.query, MaxItems: o.maxItems, Strategy: model.SearchStrategy(o.strategy)}, o.quotes)
-}
-
 func searchEvidence(ctx context.Context, svc *minerva.Service, auth model.Auth, req model.SearchEvidenceRequest, quotes bool) (searchOutput, error) {
 	res, err := svc.SearchEvidence(ctx, auth, req)
 	if err != nil {
 		return searchOutput{}, err
 	}
 	out := searchOutput{Status: res.Status, Hits: []searchHit{}}
-	out.Coverage = searchCoverage{Strategy: res.Coverage.Strategy, Routes: []searchRoute{}, Truncated: res.Coverage.Truncated, TruncationReason: res.Coverage.TruncationReason}
+	out.Coverage = searchCoverage{Rerank: res.Coverage.Rerank, SearchProfileID: res.Coverage.SearchProfileID, Strategy: res.Coverage.Strategy, Routes: []searchRoute{}, Truncated: res.Coverage.Truncated, TruncationReason: res.Coverage.TruncationReason}
 	for _, r := range res.Coverage.Routes {
 		out.Coverage.Routes = append(out.Coverage.Routes, searchRoute{Name: r.Name, Status: r.Status, Detail: r.Detail})
 	}

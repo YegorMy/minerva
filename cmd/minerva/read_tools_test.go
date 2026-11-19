@@ -100,7 +100,7 @@ func TestReadToolsCanary(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := storeBytes(t, e.data)
-	req := toolRequest(t, e.dir, model.RecallRequest{SpaceID: "personal", Queries: []string{"kingfisher"}, MaxItems: 8, MaxTokens: 16384})
+	req := toolRequest(t, e.dir, model.RecallRequest{SpaceID: "personal", Strategy: model.StrategyDenseOnlyV1, Queries: []string{"kingfisher"}, MaxItems: 8, MaxTokens: 16384})
 	raw, stderr, err := e.run("memory", "recall", "--request", req, "--embedding-config", cfgPath)
 	if err != nil || stderr != "" {
 		t.Fatalf("recall %v %s", err, stderr)
@@ -174,7 +174,7 @@ func TestReadToolsCanary(t *testing.T) {
 	if err == nil && strings.Contains(raw, event.Parts[0].Text) {
 		t.Fatal("deleted evidence leaked")
 	}
-	req = toolRequest(t, e.dir, model.RecallRequest{SpaceID: "personal", Queries: []string{"kingfisher"}})
+	req = toolRequest(t, e.dir, model.RecallRequest{SpaceID: "personal", Strategy: model.StrategyDenseOnlyV1, Queries: []string{"kingfisher"}})
 	raw, _, err = e.run("memory", "recall", "--request", req, "--embedding-config", cfgPath)
 	if err != nil {
 		t.Fatal(err)

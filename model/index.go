@@ -360,7 +360,7 @@ type SearchEvidenceRequest struct {
 	MaxItems          int    `json:"max_items"`
 	MaxTokens         int    `json:"max_tokens"`
 	Continuation      string `json:"continuation,omitempty"`
-	// Scope restricts dense search before top-k. It requires a source anchor.
+	// Scope restricts dense or reranked evidence candidates before top-k. It requires a source anchor.
 	Scope *SourceScope `json:"scope,omitempty"`
 	// Strategy selects the retrieval strategy; empty means StrategyAutoV1 (see EffectiveStrategy).
 	Strategy SearchStrategy `json:"strategy,omitempty"`

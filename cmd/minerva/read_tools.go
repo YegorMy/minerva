@@ -10,12 +10,11 @@ import (
 	"time"
 
 	"aluna/minerva"
-	"aluna/minerva/embed"
 	"aluna/minerva/model"
 )
 
 // All failure messages are independent of provider, request and source contents.
-func runReadTool(ctx context.Context, out io.Writer, data, name string, o commandOptions, emb embed.Embedder) (err error) {
+func runReadTool(ctx context.Context, out io.Writer, data, name string, o commandOptions) (err error) {
 	defer func() {
 		if err != nil {
 			for _, kind := range []error{model.ErrDenied, model.ErrDeleted, model.ErrNotFound, model.ErrInvalid, model.ErrConflict, context.Canceled, context.DeadlineExceeded} {
@@ -28,7 +27,6 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 		}
 	}()
 	var status model.MemoryStatusRequest
-	var recall model.RecallRequest
 	var evidence model.EvidenceRequest
 	var span model.SpanRef
 	var search model.SearchQuery
@@ -46,8 +44,6 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 		req = &browse
 	case "heap path":
 		req = &heapPath
-	case "memory recall":
-		req = &recall
 	case "memory evidence":
 		req = &evidence
 	case "evidence open":
@@ -73,8 +69,6 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 		err = browse.Validate(name == "heap node open")
 	case "heap path":
 		err = heapPath.Validate()
-	case "memory recall":
-		err = recall.Validate()
 	case "memory evidence":
 		err = evidence.Validate()
 	case "evidence open":
@@ -98,9 +92,6 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 	if err != nil {
 		return err
 	}
-	if emb != nil {
-		opts = append(opts, minerva.WithEmbedder(emb))
-	}
 	svc, err := minerva.OpenReadOnly(ctx, data, opts...)
 	if err != nil {
 		return err
@@ -121,8 +112,6 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 		result, err = svc.OpenHeapNode(ctx, auth, browse)
 	case "heap path":
 		result, err = svc.HeapPath(ctx, auth, heapPath)
-	case "memory recall":
-		result, err = svc.Recall(ctx, auth, recall)
 	case "memory evidence":
 		result, err = svc.Evidence(ctx, auth, evidence)
 	case "evidence open":

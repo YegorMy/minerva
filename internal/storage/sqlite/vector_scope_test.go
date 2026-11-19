@@ -36,6 +36,22 @@ func TestScopedVectorsBeforeTopKColdAndWarm(t *testing.T) {
 	if err := f.s.PublishGeneration(f.ctx, owner, "a", g.ID, "", seal(523, 523)); err != nil {
 		t.Fatal(err)
 	}
+	lex := f.begin("a", model.GenerationLexical, p.ID, "")
+	if err := f.s.PutDocuments(f.ctx, owner, "a", lex.ID, docs); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.PublishGeneration(f.ctx, owner, "a", lex.ID, "", seal(int64(len(docs)), 0)); err != nil {
+		t.Fatal(err)
+	}
+	scoped, err := f.s.QueryScopedLexical(f.ctx, owner, "a", lex.ID, "chunk", 2, model.SourceScope{ConversationID: "c1"})
+	if err != nil || len(scoped.Hits) != 2 {
+		t.Fatal("scoped lexical top-k", scoped, err)
+	}
+	for _, h := range scoped.Hits {
+		if h.Spans[0].EventID != "chosen" {
+			t.Fatal("lexical candidate outside scope", h)
+		}
+	}
 	belief := mustRemember(t, f, bw("", 0, "scope-vector", model.StatusActive, ev("chosen")))
 	union := mustRemember(t, f, bw("", 0, "scope-vector-union", model.StatusActive, ev("chosen"), ev("other")))
 	query := []float32{1, 0, 0}

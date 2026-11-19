@@ -19,6 +19,7 @@ import (
 
 	"aluna/minerva"
 	"aluna/minerva/embed"
+	"aluna/minerva/model"
 )
 
 // Directory identity keeps the Unix address short even for deeply nested stores
@@ -97,7 +98,7 @@ func listenOwner(path string) (*ownerListener, error) {
 // the owner. Compare only fingerprints; paths and credentials stay local.
 func ownerConfig(o commandOptions) (http.Header, error) {
 	h := make(http.Header)
-	for header, path := range map[string]string{"Minerva-Project": o.projectMapPath, "Minerva-Embedding": o.embeddingConfig} {
+	for header, path := range map[string]string{"Minerva-Project": o.projectMapPath, "Minerva-Embedding": o.embeddingConfig, "Minerva-Rerank": o.rerankConfig} {
 		if path == "" {
 			continue
 		}
@@ -148,7 +149,7 @@ func runOwner(ctx context.Context, data string, o commandOptions, emb embed.Embe
 
 func ownerHandler(svc *minerva.Service, config http.Header, timeout time.Duration) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		for _, k := range []string{"Minerva-Project", "Minerva-Embedding"} {
+		for _, k := range []string{"Minerva-Project", "Minerva-Embedding", "Minerva-Rerank"} {
 			if want := r.Header.Get(k); want != "" && config.Get(k) != want {
 				w.WriteHeader(http.StatusConflict)
 				return
@@ -156,6 +157,7 @@ func ownerHandler(svc *minerva.Service, config http.Header, timeout time.Duratio
 		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/ready":
+			w.Header().Set("Minerva-Rerank", config.Get("Minerva-Rerank"))
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodPost && r.URL.Path == "/read":
 			var req readRequest
@@ -165,6 +167,7 @@ func ownerHandler(svc *minerva.Service, config http.Header, timeout time.Duratio
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), timeout)
 			defer cancel()
+			w.Header().Set("Minerva-Search", string(model.StrategyRerankV1))
 			res := dispatchRead(ctx, svc, req)
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Second))
 			_ = encode(w, res)
@@ -280,7 +283,7 @@ func connectOwner(ctx context.Context, data string, o commandOptions) (*ownerCli
 		return nil, errors.New("cannot connect to store owner")
 	}
 	res.Body.Close()
-	if res.StatusCode != http.StatusNoContent {
+	if res.StatusCode != http.StatusNoContent || (config.Get("Minerva-Rerank") != "" && res.Header.Get("Minerva-Rerank") != config.Get("Minerva-Rerank")) {
 		tr.CloseIdleConnections()
 		return nil, errors.New("store owner configuration does not match this client")
 	}
@@ -315,6 +318,11 @@ func (c *ownerClient) read(ctx context.Context, req readRequest) readResponse {
 		return fail
 	}
 	if res.StatusCode != http.StatusOK {
+		return fail
+	}
+	// Older owners silently select dense-only for auto; never return that as a product search.
+	if (req.Method == "evidence.search" || req.Method == "memory.recall") && res.Header.Get("Minerva-Search") != string(model.StrategyRerankV1) {
+		fail.Error = "incompatible_owner"
 		return fail
 	}
 	var out readResponse

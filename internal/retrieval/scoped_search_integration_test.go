@@ -40,7 +40,7 @@ func TestScopedEvidenceDenseRoutingAndCanonicalQuotes(t *testing.T) {
 			}
 		}
 	}
-	for _, strategy := range []model.SearchStrategy{model.StrategyHybridRRFV1, model.StrategyDenseIdentifierPriorityV1, model.StrategyRerankV1, model.StrategyDenseRerankV1} {
+	for _, strategy := range []model.SearchStrategy{model.StrategyHybridRRFV1, model.StrategyDenseIdentifierPriorityV1} {
 		req.Strategy = strategy
 		if _, err := engine.Search(ctx, owner, req); !errors.Is(err, model.ErrInvalid) {
 			t.Fatal("scope accepted an unscoped route", strategy, err)

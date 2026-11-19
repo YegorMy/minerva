@@ -58,6 +58,17 @@ func spansOf(ctx context.Context, q querier, rowids []int64) ([]model.DocHit, er
 }
 
 func (s *Store) QueryLexical(ctx context.Context, auth model.Auth, space, gen, query string, k int) (model.QueryPage, error) {
+	return s.queryLexical(ctx, auth, space, gen, query, k, nil)
+}
+
+func (s *Store) QueryScopedLexical(ctx context.Context, auth model.Auth, space, gen, query string, k int, scope model.SourceScope) (model.QueryPage, error) {
+	if err := scope.Validate(); err != nil || !scope.HasAnchor() {
+		return model.QueryPage{}, model.ErrInvalid
+	}
+	return s.queryLexical(ctx, auth, space, gen, query, k, &scope)
+}
+
+func (s *Store) queryLexical(ctx context.Context, auth model.Auth, space, gen, query string, k int, scope *model.SourceScope) (model.QueryPage, error) {
 	var page model.QueryPage
 	if k <= 0 || k > maxQueryK {
 		return page, fmt.Errorf("k out of range: %w", model.ErrInvalid)
@@ -75,6 +86,17 @@ func (s *Store) QueryLexical(ctx context.Context, auth model.Auth, space, gen, q
 	if err := s.readAuth(ctx, auth, space, gen); err != nil {
 		return page, err
 	}
+	filter := ""
+	args := []any{match}
+	if scope != nil {
+		conversations, err := s.sourceScope(ctx, auth, space, *scope)
+		if err != nil {
+			return page, err
+		}
+		scoped, values := scopedDocuments(space, gen, *scope, conversations)
+		filter = " AND f.rowid IN (" + scoped + ")"
+		args = append(args, values...)
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return page, err
@@ -85,14 +107,17 @@ func (s *Store) QueryLexical(ctx context.Context, auth model.Auth, space, gen, q
 		return page, err
 	}
 	// Each generation has its own FTS table: scope and BM25 statistics are the generation's alone.
+	if scope != nil && m.Kind != model.GenerationLexical {
+		return page, model.ErrInvalid
+	}
 	table := ftsTable(gen)
-	querySQL := "SELECT rowid FROM " + table + " WHERE " + table + " MATCH ? ORDER BY rank,rowid LIMIT ?"
+	querySQL := "SELECT f.rowid FROM " + table + " f WHERE " + table + " MATCH ?" + filter + " ORDER BY f.rank,f.rowid LIMIT ?"
 	if evidenceSlot(gen) != gen {
 		// A full build inserts chunks in canonical span order. Delta inserts arrive
 		// later, so physical rowid no longer reproduces its equal-rank ordering.
-		querySQL = "SELECT f.rowid FROM " + table + " f JOIN index_document_spans p ON p.doc_rowid=f.rowid WHERE " + table + " MATCH ? ORDER BY f.rank," + spanOrder + " LIMIT ?"
+		querySQL = "SELECT f.rowid FROM " + table + " f JOIN index_document_spans p ON p.doc_rowid=f.rowid WHERE " + table + " MATCH ?" + filter + " ORDER BY f.rank," + spanOrder + " LIMIT ?"
 	}
-	rows, err := tx.QueryContext(ctx, querySQL, match, k)
+	rows, err := tx.QueryContext(ctx, querySQL, append(args, k)...)
 	if err != nil {
 		return page, err
 	}
