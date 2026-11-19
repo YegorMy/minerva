@@ -145,6 +145,17 @@ func (s *Store) WriteOwnerContext(ctx context.Context, auth model.Auth, r model.
 }
 
 func (s *Store) FindOwnerContexts(ctx context.Context, auth model.Auth, r model.ContextLookup) (model.ContextMatches, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.readTx(ctx)
+	if err != nil {
+		return model.ContextMatches{}, err
+	}
+	defer tx.Rollback()
+	return s.findContexts(ctx, tx, auth, r)
+}
+
+func (s *Store) findContexts(ctx context.Context, tx *sql.Tx, auth model.Auth, r model.ContextLookup) (model.ContextMatches, error) {
 	out := model.ContextMatches{Candidates: []model.OwnerContext{}}
 	if err := r.Validate(); err != nil {
 		return out, err
@@ -152,13 +163,7 @@ func (s *Store) FindOwnerContexts(ctx context.Context, auth model.Auth, r model.
 	if err := s.authorize(ctx, auth, r.SpaceID, policy.MemoryHistory, r.ID); err != nil {
 		return out, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := s.readTx(ctx)
-	if err != nil {
-		return out, err
-	}
-	defer tx.Rollback()
+	var err error
 	id := r.ID
 	key := model.NormalizeContextName(r.Name)
 	if id != "" {

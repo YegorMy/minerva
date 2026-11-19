@@ -18,6 +18,9 @@ import (
 	"aluna/minerva/source"
 )
 
+// SessionKey is the conversation key used by the Codex importer.
+func SessionKey(id string) string { return "codex:session:" + id }
+
 type Adapter struct{}
 
 func New() source.Adapter   { return &Adapter{} }
@@ -233,7 +236,7 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 			if id == "" {
 				id = fmt.Sprintf("%s:%d", file, n)
 			}
-			t.conv = "codex:session:" + id
+			t.conv = SessionKey(id)
 			if cwd != "" {
 				t.title = filepath.Base(cwd)
 				t.ws = source.WorkspaceOf(cwd)
@@ -242,7 +245,7 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 			t.subagent = isSubagent(payload)
 		}
 		if t.conv == "" {
-			t.conv = "codex:session:" + strings.TrimSuffix(filepath.Base(file), ".jsonl")
+			t.conv = SessionKey(strings.TrimSuffix(filepath.Base(file), ".jsonl"))
 		}
 		role, kind, parts, _ := messageParts(typ, payload, t.subagent, b)
 		var id string
@@ -258,7 +261,7 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 			t.pendingFile, t.pendingLine = file, n
 			parent := ""
 			if t.parent != "" {
-				parent = "codex:session:" + t.parent
+				parent = SessionKey(t.parent)
 			}
 			return source.Record{Conversation: &source.Conversation{Key: t.conv, Title: t.title, Workspace: t.ws, ParentKey: parent, ActiveLeafKey: "codex:event:" + id}, File: file, Locator: loc}, nil
 		}

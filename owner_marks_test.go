@@ -42,6 +42,10 @@ func TestOwnerMarksScopeHistoryAndDelete(t *testing.T) {
 		return rows
 	}
 	wide := write(model.MarkWrite{Action: "attach", ContextID: atHome, Evidence: &first.Ref, OwnConversationID: first.ConversationID})
+	otherAnchor := write(model.MarkWrite{Action: "attach", ContextID: atHome, Evidence: &second.Ref, OwnConversationID: first.ConversationID})
+	if otherAnchor != wide {
+		t.Fatal("same conversation received two marks", wide, otherAnchor)
+	}
 	req := model.MarkWrite{Action: "attach", ContextID: travel, Evidence: &second.Ref, OwnConversationID: "different"}
 	point := write(req)
 	if dup := write(req); dup.ID != point.ID || dup.Revision != 1 {

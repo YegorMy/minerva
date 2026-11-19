@@ -1,0 +1,100 @@
+package minerva
+
+import (
+	"context"
+	"strings"
+
+	"aluna/minerva/model"
+)
+
+// WriteAgentNote checks literal quotations. Remember rechecks their visibility,
+// the expected revision, context membership and request receipt in one transaction.
+func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.AgentNoteWrite) (model.BeliefReceipt, error) {
+	var zero model.BeliefReceipt
+	if strings.TrimSpace(r.SessionID) == "" || len(r.SessionID) > 256 || r.ContextID == "" || len(r.Citations) == 0 || len(r.Citations) > model.MaxEvidenceRefs {
+		return zero, model.ErrInvalid
+	}
+	w := model.BeliefWrite{ID: r.ID, SpaceID: r.SpaceID, RequestID: r.RequestID, ExpectedRevision: r.ExpectedRevision, Statement: r.Statement,
+		RecordKind: r.RecordKind, Reason: r.Reason, Basis: model.BasisReported, Status: model.StatusActive, HomeContexts: []string{r.ContextID}, Note: &model.NoteDetails{Assignee: r.Assignee}}
+	switch r.Action {
+	case "create":
+		if r.ID != "" || r.ExpectedRevision != 0 {
+			return zero, model.ErrInvalid
+		}
+		if w.RecordKind == "" {
+			w.RecordKind = model.RecordNote
+		}
+	case "update", "complete", "cancel", "retire":
+		if r.ID == "" || r.ExpectedRevision < 1 {
+			return zero, model.ErrInvalid
+		}
+		v, err := s.OpenMemory(ctx, auth, model.MemoryRef{Kind: model.RefBelief, ID: r.ID, Revision: r.ExpectedRevision})
+		if err != nil {
+			return zero, err
+		}
+		b := v.Belief
+		if b == nil || b.Note == nil || b.SpaceID != r.SpaceID {
+			return zero, model.ErrDenied
+		}
+		if w.RecordKind != "" && w.RecordKind != b.RecordKind {
+			return zero, model.ErrInvalid
+		}
+		w.RecordKind = b.RecordKind
+		if w.Statement == "" {
+			w.Statement = b.Statement
+		}
+		if w.Note.Assignee == "" {
+			w.Note.Assignee = b.Note.Assignee
+		}
+		w.Note.Due = b.Note.Due
+		if b.Status != model.StatusActive {
+			return zero, model.ErrConflict
+		}
+		switch r.Action {
+		case "complete", "cancel":
+			if !model.TaskKind(b.RecordKind) {
+				return zero, model.ErrInvalid
+			}
+			w.Status = model.StatusCompleted
+			if r.Action == "cancel" {
+				w.Status = model.StatusArchived
+			}
+		case "retire":
+			w.Status = model.StatusArchived
+		}
+	default:
+		return zero, model.ErrInvalid
+	}
+	if r.Due != nil {
+		w.Note.Due = *r.Due
+	}
+	for _, c := range r.Citations {
+		if c.Quote == "" || c.Span.ValidateShape() != nil || len(c.Quote) != c.Span.End-c.Span.Start {
+			return zero, model.ErrInvalid
+		}
+		q, err := s.OpenSpan(ctx, auth, c.Span)
+		if err != nil {
+			return zero, err
+		}
+		if q.Text != c.Quote {
+			return zero, model.ErrInvalid
+		}
+		var attr model.Attribution
+		switch q.Role {
+		case "user":
+			attr = model.AttributionUser
+		case "assistant":
+			attr = model.AttributionAssistant
+		default:
+			return zero, model.ErrInvalid
+		}
+		if w.Attribution == "" {
+			w.Attribution = attr
+		} else if w.Attribution != attr {
+			w.Attribution = model.AttributionMixed
+		}
+		span := c.Span
+		w.Evidence = append(w.Evidence, model.EvidenceRef{Span: &span})
+	}
+	return s.Remember(ctx, auth, w)
+}

@@ -229,6 +229,7 @@ type Belief struct {
 	Basis         Basis         `json:"basis"`
 	Status        string        `json:"status"`
 	Scope         Scope         `json:"scope"`
+	Note          *NoteDetails  `json:"note,omitempty"`
 	HomeContexts  []string      `json:"home_context_ids,omitempty"`
 	Evidence      []EvidenceRef `json:"evidence,omitempty"`
 	Premises      []MemoryRef   `json:"premises,omitempty"`   // beliefs only in M1a
@@ -263,6 +264,7 @@ type BeliefWrite struct {
 	Basis         Basis         `json:"basis"`
 	Status        string        `json:"status"`
 	Scope         Scope         `json:"scope"`
+	Note          *NoteDetails  `json:"note,omitempty"`
 	HomeContexts  []string      `json:"home_context_ids,omitempty"`
 	Evidence      []EvidenceRef `json:"evidence,omitempty"`
 	Premises      []MemoryRef   `json:"premises,omitempty"`
@@ -389,6 +391,11 @@ func (w BeliefWrite) Validate() error {
 	}
 	if err := w.Scope.Validate(); err != nil {
 		return err
+	}
+	if w.Note != nil {
+		if err := w.Note.validate(w); err != nil {
+			return err
+		}
 	}
 	if len(w.HomeContexts) > MaxHomeContexts {
 		return bad("more than %d home contexts", MaxHomeContexts)

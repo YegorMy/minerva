@@ -24,6 +24,12 @@ func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readReque
 			}
 			result, err = svc.WriteOwnerContext(ctx, auth, p)
 		}
+	case "memory.note":
+		var p model.AgentNoteWrite
+		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {
+			auth := model.Auth{Principal: "agent/" + p.SessionID, Spaces: []string{p.SpaceID}, Writable: true}
+			result, err = svc.WriteAgentNote(ctx, auth, p)
+		}
 	case "context.mark":
 		var p model.MarkWrite
 		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {

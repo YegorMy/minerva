@@ -3,6 +3,9 @@ package minerva
 import (
 	"context"
 
+	"aluna/minerva/internal/adapters/claude"
+	"aluna/minerva/internal/adapters/codex"
+	"aluna/minerva/internal/app"
 	"aluna/minerva/model"
 )
 
@@ -47,4 +50,30 @@ func (s *Service) WriteOwnerMark(ctx context.Context, auth model.Auth, r model.M
 		return model.OwnerMark{}, model.ErrDenied
 	}
 	return store.WriteOwnerMark(ctx, auth, r)
+}
+
+func (s *Service) ContextOverview(ctx context.Context, auth model.Auth, r model.ContextOverviewRequest) (model.ContextOverview, error) {
+	if r.Provider != "" || r.SessionID != "" || r.Origin != "" {
+		if r.SessionID == "" || r.Origin == "" || r.ConversationID != "" {
+			return model.ContextOverview{}, model.ErrInvalid
+		}
+		key := r.SessionID
+		switch r.Provider {
+		case "claude":
+			key = claude.SessionKey(key)
+		case "codex":
+			key = codex.SessionKey(key)
+		case "chatgpt":
+		default:
+			return model.ContextOverview{}, model.ErrInvalid
+		}
+		r.ConversationID = app.ConversationID(r.SpaceID, r.Provider, r.Origin, key)
+	}
+	store, ok := s.core.Repo.(interface {
+		ContextOverview(context.Context, model.Auth, model.ContextOverviewRequest) (model.ContextOverview, error)
+	})
+	if !ok {
+		return model.ContextOverview{}, model.ErrInvalid
+	}
+	return store.ContextOverview(ctx, auth, r)
 }

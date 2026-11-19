@@ -137,6 +137,12 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest) 
 			return nil, err
 		}
 		return svc.FindOwnerMarks(ctx, auth, p)
+	case "context.overview":
+		var p model.ContextOverviewRequest
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return svc.ContextOverview(ctx, auth, p)
 	case "context.find":
 		var p model.ContextLookup
 		if err := decode(&p); err != nil {
