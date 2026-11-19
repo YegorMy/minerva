@@ -605,30 +605,33 @@ func (s *Store) scanSources(ctx context.Context, auth model.Auth, space string, 
 	if err != nil {
 		return b, err
 	}
-	from := "events e"
-	var args []any
+	from, key, seq := "events e", "e.id", "0"
+	args := []any{cur.AfterEventID}
 	if since != nil {
-		from = "(SELECT event_id FROM evidence_changes WHERE space_id=? AND seq>?) ch CROSS JOIN events e ON e.id=ch.event_id"
-		args = append(args, space, *since)
+		// Page by journal sequence so a mature journal does not walk all previously
+		// changed event IDs for a one-event update. The final v2 digest orders spans.
+		from = "(SELECT event_id,seq FROM evidence_changes WHERE space_id=?) ch CROSS JOIN events e ON e.id=ch.event_id"
+		key, seq = "ch.seq", "ch.seq"
+		args = []any{space, max(*since, cur.AfterChange)}
 	}
-	args = append(args, cur.AfterEventID, space, lim.MaxItems+1)
-	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.current_revision,length(CAST(r.body AS BLOB)),c.id FROM `+from+`
+	args = append(args, space, lim.MaxItems+1)
+	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.current_revision,length(CAST(r.body AS BLOB)),c.id,`+seq+` FROM `+from+`
  JOIN conversations c ON c.id=e.conversation_id
  JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
- WHERE e.id>? AND e.deleted=0 AND c.deleted=0 AND c.space_id=?
+ WHERE `+key+`>? AND e.deleted=0 AND c.deleted=0 AND c.space_id=?
  AND NOT EXISTS(SELECT 1 FROM tombstones t WHERE t.kind='event' AND t.id=e.id)
- ORDER BY e.id LIMIT ?`, args...)
+ ORDER BY `+key+` LIMIT ?`, args...)
 	if err != nil {
 		return b, err
 	}
 	type head struct {
-		id, conv string
-		rev, n   int64
+		id, conv    string
+		rev, n, seq int64
 	}
 	var heads []head
 	for rows.Next() {
 		var h head
-		if err := rows.Scan(&h.id, &h.rev, &h.n, &h.conv); err != nil {
+		if err := rows.Scan(&h.id, &h.rev, &h.n, &h.conv, &h.seq); err != nil {
 			rows.Close()
 			return b, err
 		}
@@ -673,7 +676,8 @@ func (s *Store) scanSources(ctx context.Context, auth model.Auth, space string, 
 		b.Items = append(b.Items, item)
 	}
 	if more && len(b.Items) > 0 {
-		b.Next = &model.SourceCursor{AfterEventID: b.Items[len(b.Items)-1].Ref.EventID}
+		last := heads[len(b.Items)-1]
+		b.Next = &model.SourceCursor{AfterEventID: last.id, AfterChange: last.seq}
 	}
 	return b, nil
 }

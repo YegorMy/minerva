@@ -240,6 +240,7 @@ type Seal struct {
 }
 
 type SourceCursor struct {
+	AfterChange  int64  `json:"after_change,omitempty"` // journal scan order; zero for canonical scans
 	AfterEventID string `json:"after_event_id"`
 }
 

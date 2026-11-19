@@ -308,7 +308,7 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 			seal.ScanComplete = true
 			break
 		}
-		if batch.Next.AfterEventID <= cur.AfterEventID {
+		if (delta && batch.Next.AfterChange <= cur.AfterChange) || (!delta && batch.Next.AfterEventID <= cur.AfterEventID) {
 			return gen, fmt.Errorf("non-progressing source cursor: %w", model.ErrInvalid)
 		}
 		cur = *batch.Next
