@@ -199,26 +199,7 @@ func serveOwner(ctx context.Context, l *ownerListener, svc *minerva.Service, con
 		return done
 	}
 	serving := serve(l)
-	// One worker for this store. A buffered wake coalesces ticks during a slow pass.
-	var wake chan struct{}
-	if poll != nil {
-		wake = make(chan struct{}, 1)
-		wake <- struct{}{}
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-wake:
-					if ctx.Err() == nil {
-						poll(ctx)
-					}
-				}
-			}
-		}()
-	}
+	wakePoll := startOwnerPoll(ctx, &workers, poll)
 	for {
 		select {
 		case <-ctx.Done():
@@ -236,12 +217,37 @@ func serveOwner(ctx context.Context, l *ownerListener, svc *minerva.Service, con
 					serving = serve(l)
 				}
 			}
-			select {
-			case wake <- struct{}{}:
-			default:
-			}
+			wakePoll()
 		}
 	}
+}
+
+// A single worker owns polling. Requests during a pass coalesce into one pending pass.
+func startOwnerPoll(ctx context.Context, workers *sync.WaitGroup, poll func(context.Context)) func() {
+	if poll == nil {
+		return func() {}
+	}
+	wake := make(chan struct{}, 1)
+	request := func() {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+	request()
+	workers.Go(func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-wake:
+				if ctx.Err() == nil {
+					poll(ctx)
+				}
+			}
+		}
+	})
+	return request
 }
 
 type ownerClient struct {
