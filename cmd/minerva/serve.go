@@ -77,9 +77,7 @@ func serveOptions(o commandOptions, emb embed.Embedder) ([]minerva.Option, error
 		if emb == nil {
 			return nil, errors.New("--rerank-config requires --embedding-config for standalone search or owner")
 		}
-		profile := model.SearchProfile{EmbeddingProfileID: model.EmbeddingProfileID(emb.Profile()), RerankerProfileID: model.RerankerProfileID(r.Profile()),
-			CandidatePolicy: model.CandidatePolicyRerankV1, DenseTopK: 50, LexicalTopK: 50, MaxPairs: 100}
-		opts = append(opts, minerva.WithReranker(r, profile))
+		opts = append(opts, minerva.WithReranker(r, settings.SearchProfile(emb.Profile(), r.Profile())))
 	}
 	return opts, nil
 }

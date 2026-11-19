@@ -43,6 +43,11 @@ func TestSemanticOwnerDefaultAndFailure(t *testing.T) {
 	e := newEvEnv(t)
 	embCfg := e.config(localCfg(embedServer(t, new(atomic.Int64)).URL))
 	cfg, server := localReranker(t, e)
+	rawCfg, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg = e.config(strings.Replace(string(rawCfg), "{", `{"candidates_per_route":20,`, 1))
 	emb, err := loadLoopbackEmbedder(embCfg)
 	if err != nil {
 		t.Fatal(err)
@@ -57,6 +62,9 @@ func TestSemanticOwnerDefaultAndFailure(t *testing.T) {
 		var out searchOutput
 		if err != nil || json.Unmarshal([]byte(raw), &out) != nil || out.Status != status || out.Coverage.Strategy != model.StrategyRerankV1 || out.Coverage.Rerank == nil || out.Coverage.Rerank.Detail != detail {
 			t.Fatalf("result %s, %v", raw, err)
+		}
+		if status == "matches" && out.Coverage.Rerank.PoolCap != 40 {
+			t.Fatal("configured candidate pool", raw)
 		}
 		if (status == "matches") != (len(out.Hits) > 0) {
 			t.Fatalf("unexpected hits %s", raw)

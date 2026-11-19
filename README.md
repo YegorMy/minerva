@@ -207,7 +207,7 @@ also the vector index; it prints a JSON receipt (generation ids, document and
 vector counts, provider usage) and phase progress on stderr. The lexical and vector indexes publish one after another, not
 atomically: if the vector build fails, the lexical index from that run may already
 be active while the previous vector index stays active. Search needs the
-same embedding config as the build. The CLI and stdio default to `rerank-v1`, including when the request specifies `auto-v1`. The loopback reranker scores the union of dense and lexical candidates. Scoped evidence search limits both candidate lists before top-k. Missing routes return `route_unavailable`. A failed reranker returns `route_failed` and empty hits. Inspect `coverage.rerank` for the cause. Without
+same embedding config as the build. The CLI and stdio default to `rerank-v1`, including when the request specifies `auto-v1`. The loopback reranker scores the union of dense and lexical candidates. Set `candidates_per_route` in its JSON file to choose the top-k from each index (default 50, maximum 500 per index). Scoped evidence search limits both candidate lists before top-k. Missing routes return `route_unavailable`. A failed reranker returns `route_failed` and empty hits. Inspect `coverage.rerank` for the cause. Without
 `--quotes` the output contains span references only; `--quotes` adds the exact
 text and reveals private content. Copy and edit the example config for another
 model: `model_revision` must identify the exact checkpoint, and `query_prep` /

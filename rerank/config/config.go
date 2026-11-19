@@ -32,16 +32,18 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // Settings is the on-disk reranker profile. It holds public model metadata and an environment
 // variable NAME, never a key.
 type Settings struct {
-	Provider          string `json:"provider"`
-	BaseURL           string `json:"base_url"`
-	Model             string `json:"model"`
-	ModelRevision     string `json:"model_revision"`
-	Tokenizer         string `json:"tokenizer"`
-	TokenizerRevision string `json:"tokenizer_revision"`
-	TokenizerLimit    int    `json:"tokenizer_limit"`
-	MaxPairTokens     int    `json:"max_pair_tokens"`
-	Framing           string `json:"framing"`
-	APIKeyEnv         string `json:"api_key_env"`
+	Provider           string `json:"provider"`
+	BaseURL            string `json:"base_url"`
+	Model              string `json:"model"`
+	ModelRevision      string `json:"model_revision"`
+	Tokenizer          string `json:"tokenizer"`
+	TokenizerRevision  string `json:"tokenizer_revision"`
+	TokenizerLimit     int    `json:"tokenizer_limit"`
+	MaxPairTokens      int    `json:"max_pair_tokens"`
+	Framing            string `json:"framing"`
+	APIKeyEnv          string `json:"api_key_env"`
+	CandidatesPerRoute int    `json:"candidates_per_route,omitempty"` // product search, zero uses the default
+
 }
 
 func invalid(format string, a ...any) error {
@@ -65,6 +67,9 @@ func parseBaseURL(raw string) (*url.URL, bool) {
 
 // Validate checks the settings shape without environment access or network.
 func (s Settings) Validate() error {
+	if s.CandidatesPerRoute < 0 || s.CandidatesPerRoute > model.MaxSearchPairs/2 {
+		return invalid("candidates_per_route must be between 1 and %d when set, or zero for default", model.MaxSearchPairs/2)
+	}
 	if s.APIKeyEnv != "" && !envName.MatchString(s.APIKeyEnv) {
 		return invalid("api_key_env must be an environment variable NAME")
 	}
@@ -89,6 +94,16 @@ func (s Settings) Validate() error {
 		return invalid("provider must be omlx")
 	}
 	return nil
+}
+
+// SearchProfile binds the two adapters to equal dense and lexical candidate budgets.
+func (s Settings) SearchProfile(ep model.EmbeddingProfile, rp model.RerankerProfile) model.SearchProfile {
+	k := s.CandidatesPerRoute
+	if k == 0 {
+		k = 50
+	}
+	return model.SearchProfile{EmbeddingProfileID: model.EmbeddingProfileID(ep), RerankerProfileID: model.RerankerProfileID(rp),
+		CandidatePolicy: model.CandidatePolicyRerankV1, DenseTopK: k, LexicalTopK: k, MaxPairs: 2 * k}
 }
 
 // Hosted classifies the endpoint only: it reports whether the settings may send text to a
