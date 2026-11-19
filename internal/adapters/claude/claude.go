@@ -18,6 +18,9 @@ import (
 
 type Adapter struct{}
 
+// SessionKey identifies the main conversation for a Claude Code session.
+func SessionKey(sessionID string) string { return "claude:session:" + sessionID }
+
 func New() source.Adapter   { return &Adapter{} }
 func (*Adapter) ID() string { return "claude" }
 func relevant(p string) bool {
@@ -225,7 +228,7 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 		if agent == "" && strings.Contains("/"+filepath.ToSlash(file), "/subagents/") {
 			agent = filepath.Base(file)
 		}
-		conv := "claude:session:" + session
+		conv := SessionKey(session)
 		if agent != "" {
 			conv += "/agent:" + agent
 		}
@@ -265,7 +268,7 @@ func (t *stream) Next(ctx context.Context) (source.Record, error) {
 			}
 			rec := source.Record{Conversation: &source.Conversation{Key: conv, Title: filepath.Base(file), ActiveLeafKey: leaf, Workspace: t.ws[conv], ParentKey: func() string {
 				if parent != "" {
-					return "claude:session:" + parent
+					return SessionKey(parent)
 				}
 				return ""
 			}()}, File: file, Locator: loc}

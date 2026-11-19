@@ -40,6 +40,33 @@ words and tier filters. `memory_status` locates the last observed compact marker
 for a conversation. `source_timeline` with `order=session_back` and
 `scope.conversation_id` reads its latest messages first.
 
+### Restore the memory pointer after Claude Code compacts
+
+In a project where the MCP server is registered as `minerva`, add this entry
+to the `hooks.SessionStart` array in `.claude/settings.local.json`. Keep any
+existing hooks and add this entry once. Set the binary path and use the exact
+space and origin of the Claude Code import.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{
+      "matcher": "compact",
+      "hooks": [{
+        "type": "command",
+        "command": "'/absolute/path/to/minerva' compact-hook --space owner --origin mac"
+      }]
+    }]
+  }
+}
+```
+
+After `/compact` or automatic compaction, Claude Code receives one line with
+the `memory_status` arguments for the current main session. The hook derives
+the conversation ID locally from the session ID in the hook event. The owner
+can serve that session once the importer has seen it. To remove the pointer,
+remove this entry from the array.
+
 For histories previously imported one file at a time, run the first `sync once`
 on each original file with its original provider, origin and space. Subsequent
 directory scans then reuse the same source labels. Keep the source files at
