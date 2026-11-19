@@ -75,10 +75,7 @@ type segment struct {
 // before) an unclosed wrapper and the marker lines also count. Whitespace
 // before a leading excluded segment is excluded with it.
 func split(text, provider string) []segment {
-	var notices []noticeRange
-	if provider == "claude" {
-		notices = claudeNotices(text)
-	}
+	notices := notificationRanges(text, provider)
 	var out []segment
 	cursor, i := 0, 0
 	real := false

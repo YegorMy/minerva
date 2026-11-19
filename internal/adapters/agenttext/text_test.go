@@ -90,7 +90,7 @@ func TestClaudeNotificationBoundaries(t *testing.T) {
 			for _, who := range []struct {
 				provider, role string
 				apply          bool
-			}{{"claude", "user", true}, {"claude", "assistant", false}, {"codex", "user", false}} {
+			}{{"claude", "user", true}, {"claude", "assistant", false}} {
 				parts, c := Normalize(who.provider, []model.Part{{Kind: "text", Text: tc.input}}, who.role, "", false)
 				var all, visible strings.Builder
 				for _, p := range parts {
@@ -108,5 +108,15 @@ func TestClaudeNotificationBoundaries(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCodexBoardNotifications(t *testing.T) {
+	const peer = "<teammate-message teammate_id=\"reviewer\">hi</teammate-message>"
+	const board = "agent-board: T0001.M001 for you (fixture)"
+	input := peer + "\n" + board + "\nkeep"
+	parts, c := Normalize("codex", []model.Part{{Kind: "text", Text: input}}, "user", "", false)
+	if len(parts) != 3 || parts[0].Text != peer+"\n" || parts[1].Kind != "injected_text" || parts[1].Text != board+"\n" || parts[2].Text != "keep" || c.Excluded["injected"].Parts != 1 {
+		t.Fatal(parts, c)
 	}
 }

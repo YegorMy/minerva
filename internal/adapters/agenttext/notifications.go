@@ -10,10 +10,11 @@ var boardLine = regexp.MustCompile(`^agent-board: T[0-9]{4,}\.M[0-9]{3,} for you
 
 type noticeRange struct{ start, end int }
 
-// Claude can journal a peer notification as user text. Only cut a complete
+// Board deliveries appear in both providers. Claude also journals peer messages. Cut a complete
 // envelope on line boundaries. Leave quoted examples and adjacent prose intact.
-func claudeNotices(text string) []noticeRange {
-	if !strings.Contains(text, "agent-board:") && !strings.Contains(text, "<teammate-message ") {
+func notificationRanges(text, provider string) []noticeRange {
+	peer := provider == "claude" && strings.Contains(text, "<teammate-message ")
+	if !peer && !strings.Contains(text, "agent-board:") {
 		return nil
 	}
 	const closeTag = "</teammate-message>"
@@ -34,7 +35,7 @@ func claudeNotices(text string) []noticeRange {
 			}
 			continue
 		}
-		if strings.HasPrefix(line, "<teammate-message ") {
+		if peer && strings.HasPrefix(line, "<teammate-message ") {
 			rest, ok := afterPeerHeader(line)
 			if ok && rest == "" {
 				if peerDepth == 0 {

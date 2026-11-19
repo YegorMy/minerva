@@ -28,7 +28,7 @@ func (*Adapter) ID() string { return "codex" }
 func relevant(p string) bool {
 	return strings.HasSuffix(strings.ToLower(p), ".jsonl")
 }
-func (*Adapter) Version() string { return "2" }
+func (*Adapter) Version() string { return "3" }
 
 func (a *Adapter) Inspect(ctx context.Context, s source.Snapshot) (source.Manifest, error) {
 	m := source.Manifest{Adapter: "codex", Version: a.Version(), TextCoverage: &model.TextCoverage{}, Warnings: []source.Diagnostic{}}

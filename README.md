@@ -148,9 +148,9 @@ manifests and import receipts: visible UTF-8 message bytes and excluded segments
 reason. These count normalized message text, not tool/thinking/raw-artifact bytes.
 Known leading runtime wrappers and Claude `isMeta` text remain stored but stay out
 of P2 and text indexes; genuine text following a closed wrapper stays visible.
-Claude adapter v3 also marks complete teammate notifications and standalone
-agent-board delivery lines as injected. Adjacent author text and Markdown
-examples stay visible. Starting a polling owner with v3 re-reads Claude inputs
+Claude and Codex adapters v3 mark standalone agent-board delivery lines as
+injected. Claude also recognizes complete teammate notifications. Adjacent author text and Markdown
+examples stay visible. Starting a polling owner with v3 re-reads inputs for these providers
 whose saved cursor used v2. The original records remain available in storage.
 Claude sidechain/agent records and Codex subagent sessions are marked `subagent`
 and remain excluded from P2. Codex analysis-channel messages are also excluded.
