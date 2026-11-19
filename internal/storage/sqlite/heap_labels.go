@@ -4,13 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"slices"
 
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
 )
 
-const heapLabelVersion = "fts-df/v1"
+const heapLabelVersion = "fts-kl/v1"
 
 type heapNodeKey struct{ level, id int }
 type heapTerm struct {
@@ -156,10 +157,12 @@ func rankHeapTerms(ctx context.Context, tx *sql.Tx, members map[int64]*labelMemb
 			if n.hits < 2 {
 				continue
 			}
-			score := (float64(n.hits+1) / float64(n.size+2)) / (float64(n.parent.hits+1) / float64(n.parent.size+2))
-			if score <= 1 {
+			p := float64(n.hits+1) / float64(n.size+2)
+			q := float64(n.parent.hits+1) / float64(n.parent.size+2)
+			if p <= q {
 				continue
 			}
+			score := p * math.Log(p/q)
 			term := heapTerm{word, score, n.hits, n.source}
 			// FTS emits terms in lexical order, so an exact tie keeps the earlier word.
 			at := len(n.best)
