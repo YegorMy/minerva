@@ -1,3 +1,4 @@
+DROP VIEW IF EXISTS heap_active_members;
 DROP VIEW IF EXISTS heap_current_members;
 DROP TABLE IF EXISTS heap_active;
 DROP TABLE IF EXISTS heap_members;
