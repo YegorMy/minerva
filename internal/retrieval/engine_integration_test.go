@@ -24,6 +24,7 @@ import (
 var owner = model.Auth{Principal: "synthetic-retrieval-test", Owner: true, Writable: true}
 
 type harness struct {
+	root    string
 	service *minerva.Service
 	store   *sqlite.Store
 	engine  *retrieval.Engine
@@ -57,7 +58,7 @@ func newHarnessWithGate(t *testing.T, gate policy.Gate) *harness {
 			t.Error(err)
 		}
 	})
-	h := &harness{service: service, store: store, input: filepath.Join(t.TempDir(), "conversations.json")}
+	h := &harness{root: root, service: service, store: store, input: filepath.Join(t.TempDir(), "conversations.json")}
 	h.engine = retrieval.New(store, service, fake.New())
 	h.importFixture(t, "base")
 	return h

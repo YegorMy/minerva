@@ -206,6 +206,12 @@ const (
 // GenerationManifest describes one immutable-once-ready index generation of a space.
 // Documents and Vectors are nil while unknown.
 type GenerationManifest struct {
+	ManifestSHA256       string `json:"manifest_sha256,omitempty"`
+	EmbeddingInputPolicy string `json:"embedding_input_policy,omitempty"`
+	// Per-build receipt. Unchanged references the existing active generation;
+	// ReusedVectors counts vectors copied into a newly published generation.
+	Unchanged           bool           `json:"unchanged,omitempty"`
+	ReusedVectors       int64          `json:"reused_vectors,omitempty"`
 	ID                  string         `json:"id"`
 	SpaceID             string         `json:"space_id"`
 	Kind                GenerationKind `json:"kind"`
@@ -224,9 +230,11 @@ type GenerationManifest struct {
 
 // Seal is the builder's claim of completeness, verified by storage at publish.
 type Seal struct {
-	ScanComplete bool  `json:"scan_complete"`
-	Documents    int64 `json:"documents"`
-	Vectors      int64 `json:"vectors"`
+	ManifestSHA256       string `json:"manifest_sha256,omitempty"`
+	EmbeddingInputPolicy string `json:"embedding_input_policy,omitempty"`
+	ScanComplete         bool   `json:"scan_complete"`
+	Documents            int64  `json:"documents"`
+	Vectors              int64  `json:"vectors"`
 }
 
 type SourceCursor struct {
@@ -427,7 +435,7 @@ type BuildRequest struct {
 	ExpectedActive string            `json:"expected_active,omitempty"`
 	// ExpectedManifestSHA256 is the v2 ChunkManifestSummary.SHA256 the build must reproduce; it must be
 	// lowercase 64-hex (see ValidSHA256Hex) and is validated before side effects. Empty
-	// keeps the M0b behaviour; when set, the builder recomputes the canonical manifest during
-	// the scan and refuses to publish (ErrConflict, previous active generation kept) on mismatch.
+	// accepts the current manifest. A matching verified receipt can satisfy the pin when the
+	// generation is current. A changed build reproduces the digest before publication.
 	ExpectedManifestSHA256 string `json:"expected_manifest_sha256,omitempty"`
 }

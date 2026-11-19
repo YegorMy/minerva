@@ -101,7 +101,7 @@ func TestSessionOrderBackfillsOlderStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := openRaw(t, f.root)
-	_, err := db.Exec("DROP TRIGGER session_event_occurrence; DROP TRIGGER session_event_deleted; DROP TABLE session_event_order; DROP TABLE sleep_receipts; PRAGMA user_version=14")
+	_, err := db.Exec(withoutEvidenceReuse + "DROP TRIGGER session_event_occurrence; DROP TRIGGER session_event_deleted; DROP TABLE session_event_order; DROP TABLE sleep_receipts; PRAGMA user_version=14")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestArrivalUpgradeKeepsHistoricalPositions(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := openRaw(t, f.root)
-	_, err := db.Exec(`DROP TRIGGER session_event_occurrence;
+	_, err := db.Exec(withoutEvidenceReuse + `DROP TRIGGER session_event_occurrence;
 UPDATE session_event_order SET ordinal=CASE event_id WHEN 'a/e1' THEN 300 ELSE 31 END;
 PRAGMA user_version=15`)
 	if err != nil {

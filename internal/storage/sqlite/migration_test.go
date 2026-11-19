@@ -10,6 +10,13 @@ import (
 	"aluna/minerva/migrations"
 )
 
+// Older-schema fixtures synthesized from a current store also remove 019.
+const withoutEvidenceReuse = `DROP INDEX index_documents_embedding_input;
+ALTER TABLE index_documents DROP COLUMN embedding_input_sha256;
+ALTER TABLE generations DROP COLUMN embedding_input_policy;
+ALTER TABLE generations DROP COLUMN manifest_sha256;
+`
+
 func TestUpgradeVersionOnePreservesCanonicalRows(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()

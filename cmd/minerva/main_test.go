@@ -94,7 +94,7 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 					t.Fatal("missing tier help")
 				}
 				if name == "evidence build" {
-					for _, token := range []string{"v2", "100,000", "replanned", "schema, sha256, chunks"} {
+					for _, token := range []string{"v2", "100,000", "replanned", "schema, sha256, chunks", "unchanged=true", "reused_vectors"} {
 						if !strings.Contains(out.String(), token) {
 							t.Errorf("evidence build help lacks %q", token)
 						}

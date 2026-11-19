@@ -1,0 +1,13 @@
+package storage
+
+import (
+	"aluna/minerva/model"
+	"context"
+)
+
+// EvidenceReuse provides a consistent active-generation receipt and bounded
+// lookup by exact prepared input. Stores without it retain full rebuilds.
+type EvidenceReuse interface {
+	ActiveEvidenceBase(context.Context, model.Auth, string, model.GenerationKind) (model.GenerationManifest, bool, error)
+	EvidenceVectorsByInput(context.Context, model.Auth, model.GenerationManifest, []string) (map[string][]float32, error)
+}

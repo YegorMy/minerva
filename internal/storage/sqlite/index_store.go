@@ -183,14 +183,14 @@ func (s *Store) OpenEmbeddingProfile(ctx context.Context, auth model.Auth, space
 
 // ---- generations ----
 
-const genCols = "id,space_id,kind,state,projection_profile_id,embedding_profile_id,corpus_wm,control_wm,documents,vectors,fail_reason,created_at,ready_at,memory_wm"
+const genCols = "id,space_id,kind,state,projection_profile_id,embedding_profile_id,corpus_wm,control_wm,documents,vectors,fail_reason,created_at,ready_at,memory_wm,manifest_sha256,embedding_input_policy"
 
 func scanGen(row *sql.Row) (model.GenerationManifest, error) {
 	var m model.GenerationManifest
 	var kind, created string
 	var docs, vecs sql.NullInt64
 	var ready sql.NullString
-	err := row.Scan(&m.ID, &m.SpaceID, &kind, &m.State, &m.ProjectionProfileID, &m.EmbeddingProfileID, &m.CorpusWatermark, &m.ControlWatermark, &docs, &vecs, &m.FailReason, &created, &ready, &m.MemoryWatermark)
+	err := row.Scan(&m.ID, &m.SpaceID, &kind, &m.State, &m.ProjectionProfileID, &m.EmbeddingProfileID, &m.CorpusWatermark, &m.ControlWatermark, &docs, &vecs, &m.FailReason, &created, &ready, &m.MemoryWatermark, &m.ManifestSHA256, &m.EmbeddingInputPolicy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, model.ErrNotFound
 	}
@@ -466,7 +466,7 @@ func (s *Store) PublishGeneration(ctx context.Context, auth model.Auth, space, g
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE generations SET state='ready',ready_at=?,documents=?,vectors=? WHERE id=?", time.Now().UTC().Format(time.RFC3339Nano), docs, vecs, gen); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE generations SET state='ready',ready_at=?,documents=?,vectors=?,manifest_sha256=?,embedding_input_policy=? WHERE id=?", time.Now().UTC().Format(time.RFC3339Nano), docs, vecs, seal.ManifestSHA256, seal.EmbeddingInputPolicy, gen); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO active_generations(space_id,kind,generation_id) VALUES(?,?,?) ON CONFLICT(space_id,kind) DO UPDATE SET generation_id=excluded.generation_id", space, string(m.Kind), gen); err != nil {
@@ -711,6 +711,14 @@ func (s *Store) PutDocuments(ctx context.Context, auth model.Auth, space, gen st
 			return fmt.Errorf("index document target differs from generation kind: %w", model.ErrInvalid)
 		}
 	}
+	var prep string
+	if m.Kind == model.GenerationVector {
+		var ep model.EmbeddingProfile
+		if err := loadProfile(ctx, tx, "embedding_profiles", m.EmbeddingProfileID, &ep); err != nil {
+			return err
+		}
+		prep = ep.DocumentPrep
+	}
 	var support supportCache
 	for _, d := range docs {
 		if beliefIndexKind(m.Kind) {
@@ -724,14 +732,14 @@ func (s *Store) PutDocuments(ctx context.Context, auth model.Auth, space, gen st
 				return err
 			}
 		}
-		if err := putDocument(ctx, tx, space, m, d, &support); err != nil {
+		if err := putDocument(ctx, tx, space, m, d, &support, prep); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-func putDocument(ctx context.Context, tx *sql.Tx, space string, m model.GenerationManifest, d model.IndexDocument, support *supportCache) error {
+func putDocument(ctx context.Context, tx *sql.Tx, space string, m model.GenerationManifest, d model.IndexDocument, support *supportCache, prep string) error {
 	if d.ID == "" || d.ID != model.IndexDocumentID(d) {
 		return fmt.Errorf("document id missing or not content-addressed: %w", model.ErrInvalid)
 	}
@@ -769,8 +777,15 @@ func putDocument(ctx context.Context, tx *sql.Tx, space string, m model.Generati
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, "INSERT INTO index_documents(id,generation_id,projection_profile_id,lexical_text,lexical_sha256,source_sha256) VALUES(?,?,?,?,?,?)",
-		d.ID, m.ID, d.ProjectionProfileID, d.LexicalText, d.LexicalSHA256, d.SourceSHA256)
+	var inputSHA any
+	if m.Kind == model.GenerationVector {
+		inputSHA = d.SourceSHA256
+		if prep != "" {
+			inputSHA = hexSHA(prep + text)
+		}
+	}
+	res, err := tx.ExecContext(ctx, "INSERT INTO index_documents(id,generation_id,projection_profile_id,lexical_text,lexical_sha256,source_sha256,embedding_input_sha256) VALUES(?,?,?,?,?,?,?)",
+		d.ID, m.ID, d.ProjectionProfileID, d.LexicalText, d.LexicalSHA256, d.SourceSHA256, inputSHA)
 	if err != nil {
 		return err
 	}

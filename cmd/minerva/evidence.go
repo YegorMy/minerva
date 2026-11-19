@@ -52,6 +52,8 @@ func newUsageEmbedder(e embed.Embedder) *usageEmbedder {
 	return &usageEmbedder{Embedder: e, callsOK: true, tokensOK: true}
 }
 
+func (u *usageEmbedder) DocumentReusePolicy() string { return embed.DocumentReusePolicy(u.Embedder) }
+
 func (u *usageEmbedder) Embed(ctx context.Context, kind string, texts []string) ([][]float32, model.Usage, error) {
 	v, use, err := u.Embedder.Embed(ctx, kind, texts)
 	u.mu.Lock()
@@ -104,13 +106,15 @@ type manifestReceipt struct {
 }
 
 type generationEntry struct {
-	Kind         model.GenerationKind `json:"kind"`
-	GenerationID string               `json:"generation_id"`
-	State        string               `json:"state"`
-	Documents    *int64               `json:"documents"`
-	Vectors      *int64               `json:"vectors"`
-	ElapsedMS    int64                `json:"elapsed_ms"`
-	Usage        *usageReceipt        `json:"usage,omitempty"`
+	Unchanged     bool                 `json:"unchanged,omitempty"`
+	ReusedVectors *int64               `json:"reused_vectors,omitempty"`
+	Kind          model.GenerationKind `json:"kind"`
+	GenerationID  string               `json:"generation_id"`
+	State         string               `json:"state"`
+	Documents     *int64               `json:"documents"`
+	Vectors       *int64               `json:"vectors"`
+	ElapsedMS     int64                `json:"elapsed_ms"`
+	Usage         *usageReceipt        `json:"usage,omitempty"`
 }
 
 // phaseProgress prints phase transitions and a periodic elapsed line on stderr. It invents
@@ -212,9 +216,10 @@ func runEvidenceBuild(ctx context.Context, svc *minerva.Service, auth model.Auth
 		if err != nil {
 			return rec, err
 		}
-		entry := generationEntry{Kind: kind, GenerationID: gen.ID, State: gen.State, Documents: gen.Documents, Vectors: gen.Vectors, ElapsedMS: time.Since(start).Milliseconds()}
+		entry := generationEntry{Unchanged: gen.Unchanged, Kind: kind, GenerationID: gen.ID, State: gen.State, Documents: gen.Documents, Vectors: gen.Vectors, ElapsedMS: time.Since(start).Milliseconds()}
 		if kind == model.GenerationVector {
 			entry.Usage = emb.snapshot()
+			entry.ReusedVectors = &gen.ReusedVectors
 		}
 		rec.Generations = append(rec.Generations, entry)
 	}
