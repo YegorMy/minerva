@@ -14,7 +14,14 @@ import (
 // BeginHeap freezes the candidate revisions and their session order before numerical work.
 // The builder owns the corresponding vector input in memory or in its input file.
 func (s *Store) BeginHeap(ctx context.Context, auth model.Auth, space, vectorGeneration, algorithm string) (string, error) {
-	if space == "" || vectorGeneration == "" || algorithm == "" {
+	if vectorGeneration == "" {
+		return "", model.ErrInvalid
+	}
+	return s.beginHeap(ctx, auth, space, vectorGeneration, algorithm, nil)
+}
+
+func (s *Store) beginHeap(ctx context.Context, auth model.Auth, space, vectorGeneration, algorithm string, export func(*sql.Tx, string) error) (string, error) {
+	if space == "" || algorithm == "" {
 		return "", model.ErrInvalid
 	}
 	// The separate WAL reader keeps one source snapshot while the writer yields
@@ -35,6 +42,15 @@ func (s *Store) BeginHeap(ctx context.Context, auth model.Auth, space, vectorGen
 		corpus, control, err := readWatermarks(ctx, snapshot)
 		if err != nil {
 			return err
+		}
+		if vectorGeneration == "" {
+			err = snapshot.QueryRowContext(ctx, "SELECT generation_id FROM active_generations WHERE space_id=? AND kind='vector'", space).Scan(&vectorGeneration)
+			if errors.Is(err, sql.ErrNoRows) {
+				return model.ErrNotFound
+			}
+			if err != nil {
+				return err
+			}
 		}
 		r, err := tx.ExecContext(ctx, `INSERT INTO heap_generations
 		 SELECT ?,g.space_id,g.id,g.projection_profile_id,g.embedding_profile_id,?,?,?,
@@ -71,6 +87,11 @@ func (s *Store) BeginHeap(ctx context.Context, auth model.Auth, space, vectorGen
 			return err
 		})
 		if err != nil {
+			return "", err
+		}
+	}
+	if export != nil {
+		if err := export(snapshot, vectorGeneration); err != nil {
 			return "", err
 		}
 	}
