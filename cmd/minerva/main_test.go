@@ -60,6 +60,19 @@ func TestOverviewTimeZone(t *testing.T) {
 	}
 }
 
+func TestHelpListsAlunaJournal(t *testing.T) {
+	var owner commandOptions
+	if commandFlags("owner", &owner).Lookup("aluna-root") == nil {
+		t.Fatal("missing journal polling flag")
+	}
+	for _, args := range [][]string{{"--help"}, {"inspect", "--help"}, {"import", "--help"}, {"sync", "once", "--help"}} {
+		var out, diag bytes.Buffer
+		if err := execute(args, &out, &diag); err != nil || !strings.Contains(strings.ToLower(out.String()), "aluna") {
+			t.Fatal(args, err, out.String())
+		}
+	}
+}
+
 func TestHelpListsChatGPTProvider(t *testing.T) {
 	for _, path := range [][]string{{}, {"inspect"}, {"import"}} {
 		var out, stderr bytes.Buffer

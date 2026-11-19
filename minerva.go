@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"aluna/minerva/embed"
+	"aluna/minerva/internal/adapters/aluna"
 	"aluna/minerva/internal/adapters/chatgpt"
 	"aluna/minerva/internal/adapters/claude"
 	"aluna/minerva/internal/adapters/codex"
@@ -156,7 +157,7 @@ func Open(ctx context.Context, dataDir string, options ...Option) (*Service, err
 	if err != nil {
 		return nil, err
 	}
-	s, err := New(repo, repo, blobs, opencode.New(), codex.New(), claude.New(), chatgpt.New())
+	s, err := New(repo, repo, blobs, opencode.New(), codex.New(), claude.New(), chatgpt.New(), aluna.New())
 	if err != nil {
 		repo.Close()
 		return nil, err

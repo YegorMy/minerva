@@ -87,7 +87,7 @@ func nodeSummary(ref model.NodeRef, label string, sources []nodeSource) model.No
 		n.Provider, n.Origin, n.Workspace, n.Assignment = x.provider, x.origin, x.workspace, x.assignment
 		n.SourceKind = "conversation"
 		switch x.provider {
-		case "claude", "codex", "opencode":
+		case "aluna", "claude", "codex", "opencode":
 			n.SourceKind = "session"
 		case "hivedocs":
 			n.SourceKind = "document"

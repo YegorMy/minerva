@@ -28,7 +28,7 @@ var maxCaptureBytes int64 = 20 << 30
 // Nested symlinks are reported and skipped, never followed. An explicitly
 // selected symlink root is still rejected.
 func Capture(ctx context.Context, path, provider string) (Snapshot, func(), error) {
-	return capture(ctx, path, provider, false)
+	return capture(ctx, path, provider, strings.EqualFold(strings.TrimSpace(provider), "aluna"))
 }
 
 // CaptureSync freezes only complete JSONL lines or a committed OpenCode database.
@@ -83,9 +83,9 @@ func capture(ctx context.Context, path, provider string, syncing bool) (Snapshot
 func discover(ctx context.Context, path, provider string, syncing bool) (selection, error) {
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	if syncing && provider == "chatgpt" {
-		return selection{}, errors.New("sync requires claude, codex, or opencode")
+		return selection{}, errors.New("sync requires aluna, claude, codex, or opencode")
 	}
-	if provider != "claude" && provider != "codex" && provider != "opencode" && provider != "chatgpt" {
+	if provider != "aluna" && provider != "claude" && provider != "codex" && provider != "opencode" && provider != "chatgpt" {
 		return selection{}, errors.New("unsupported capture provider")
 	}
 	if strings.TrimSpace(path) == "" {

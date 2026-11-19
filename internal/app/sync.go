@@ -97,7 +97,7 @@ func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origi
 		next.Stamp = f.Stamp
 		next.VerifiedAt = now.Unix()
 		var r model.ImportReceipt
-		if resumable && (provider == "codex" || provider == "claude") {
+		if resumable {
 			r, err = pass.syncJSONL(ctx, id, f, state, next)
 		} else {
 			if opts.Mode == model.SyncPoll && provider != "opencode" && f.Size > maxPollJSONLBytes {

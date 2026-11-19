@@ -28,3 +28,8 @@ func (c *Client) WriteOwnerMark(ctx context.Context, req model.MarkWrite) (model
 	}
 	return call[model.OwnerMark](ctx, c, "/write", "context.mark", req)
 }
+
+// LookupJournalEvent resolves the harness's native identifiers to a source revision after import.
+func (c *Client) LookupJournalEvent(ctx context.Context, space, origin, sessionID, eventID string) (model.SourceRef, error) {
+	return call[model.SourceRef](ctx, c, "/read", "aluna.event", model.JournalEventLookup{SpaceID: space, Origin: origin, SessionID: sessionID, EventID: eventID})
+}

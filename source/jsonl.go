@@ -32,6 +32,15 @@ func (r *JSONLReader) Next() ([]byte, int, error) {
 
 // NextContext also observes cancellation while draining an oversized record.
 func (r *JSONLReader) NextContext(ctx context.Context) ([]byte, int, error) {
+	return r.next(ctx, false)
+}
+
+// NextCompleteContext withholds an unterminated final record from append-only readers.
+func (r *JSONLReader) NextCompleteContext(ctx context.Context) ([]byte, int, error) {
+	return r.next(ctx, true)
+}
+
+func (r *JSONLReader) next(ctx context.Context, completeOnly bool) ([]byte, int, error) {
 	r.line++
 	var b []byte
 	tooLarge := false
@@ -52,7 +61,7 @@ func (r *JSONLReader) NextContext(ctx context.Context) ([]byte, int, error) {
 		if err != nil && err != io.EOF {
 			return nil, r.line, err
 		}
-		if err == io.EOF && len(frag) == 0 && len(b) == 0 {
+		if err == io.EOF && (completeOnly || (len(frag) == 0 && len(b) == 0)) {
 			r.line--
 			return nil, r.line, io.EOF
 		}

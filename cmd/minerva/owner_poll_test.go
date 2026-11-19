@@ -38,7 +38,7 @@ func (e *pollEmbedder) Embed(ctx context.Context, kind string, texts []string) (
 func TestOwnerPollIndexesAppendAfterRestart(t *testing.T) {
 	ctx := context.Background()
 	data := t.TempDir()
-	o := commandOptions{space: "owner", origin: "mac", claudeRoot: t.TempDir(), codexRoot: t.TempDir(), embeddingConfig: "local"}
+	o := commandOptions{space: "owner", origin: "mac", claudeRoot: t.TempDir(), codexRoot: t.TempDir(), alunaRoot: t.TempDir(), embeddingConfig: "local"}
 	put := func(root, file, records string) {
 		t.Helper()
 		f, err := os.OpenFile(filepath.Join(root, file), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
@@ -50,6 +50,7 @@ func TestOwnerPollIndexesAppendAfterRestart(t *testing.T) {
 			t.Fatal(err, cerr)
 		}
 	}
+	put(o.alunaRoot, "harness.jsonl", `{"conversation_id":"harness","event_id":"e000001","turn_id":"t0001","role":"owner","kind":"message","time":"2026-11-19T19:28:00.000Z","text":"heron"}`)
 	put(o.codexRoot, "main.jsonl", `{"type":"session_meta","payload":{"id":"codexmain"}}
 {"type":"response_item","payload":{"type":"message","role":"user","content":"juniper"}}`)
 	put(o.claudeRoot, "main.jsonl", `{"type":"user","sessionId":"main","uuid":"a","message":{"role":"user","content":"hazel"}}`)
@@ -92,7 +93,7 @@ func TestOwnerPollIndexesAppendAfterRestart(t *testing.T) {
 	var logs bytes.Buffer
 	poll := func() { pollOwner(ctx, svc, o, log.New(&logs, "", 0), nil) }
 	poll()
-	for _, word := range []string{"juniper", "hazel"} {
+	for _, word := range []string{"juniper", "hazel", "heron"} {
 		found := routes(word)
 		if !slices.Contains(found, "lexical") || !slices.Contains(found, "vector") {
 			t.Fatalf("%s routes %v, %s", word, found, &logs)

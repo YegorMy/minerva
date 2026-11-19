@@ -17,6 +17,7 @@ import (
 
 	"aluna/minerva"
 	"aluna/minerva/embed"
+	"aluna/minerva/internal/adapters/aluna"
 	"aluna/minerva/internal/adapters/chatgpt"
 	"aluna/minerva/internal/adapters/claude"
 	"aluna/minerva/internal/adapters/codex"
@@ -35,7 +36,7 @@ func main() {
 }
 
 type commandOptions struct {
-	claudeRoot, codexRoot                                       string
+	claudeRoot, codexRoot, alunaRoot                            string
 	incremental                                                 bool
 	importRun, completedRun                                     string
 	provider, path, origin, space, query, role, tier            string
@@ -87,6 +88,7 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 			f.BoolVar(&o.allowHosted, "allow-hosted", false, "permit a hosted embedding endpoint; sends query text to that service")
 		} else {
 			f.StringVar(&o.progress, "progress", "auto", "poll receipts on stderr: auto, always, never")
+			f.StringVar(&o.alunaRoot, "aluna-root", "", "Aluna journal directory to poll every minute")
 			f.StringVar(&o.claudeRoot, "claude-root", "", "Claude Code main-session source to poll every minute")
 			f.StringVar(&o.codexRoot, "codex-root", "", "Codex main-session source to poll every minute")
 			f.StringVar(&o.space, "space", "", "poll namespace, as used by the first import")
@@ -111,9 +113,9 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 			f.BoolVar(&o.allowHosted, "allow-hosted", false, "permit a hosted embedding endpoint; sends query text to that service")
 		}
 	case "inspect", "import", "sync once":
-		providers := "opencode, codex, claude, chatgpt"
+		providers := "aluna, opencode, codex, claude, chatgpt"
 		if name == "sync once" {
-			providers = "opencode, codex, claude"
+			providers = "aluna, opencode, codex, claude"
 			f.BoolVar(&o.mainSessions, "main-sessions", false, "select only main Claude or Codex sessions")
 			f.StringVar(&o.syncMode, "mode", string(model.SyncManual), "manual, poll, or verify")
 		}
@@ -453,7 +455,7 @@ func validate(name string, o commandOptions) error {
 		if o.pollEnabled() {
 			pairs = append(pairs, [2]string{o.space, "space"}, [2]string{o.origin, "origin"}, [2]string{o.embeddingConfig, "embedding-config"})
 		} else if o.space != "" || o.origin != "" {
-			return errors.New("owner polling requires --claude-root or --codex-root")
+			return errors.New("owner polling requires --claude-root, --codex-root or --aluna-root")
 		}
 	case "compact-hook":
 		pairs = append(pairs, [2]string{o.space, "space"}, [2]string{o.origin, "origin"})
@@ -478,11 +480,11 @@ func validate(name string, o commandOptions) error {
 		if name == "sync once" && !model.SyncMode(o.syncMode).Valid() {
 			return errors.New("--mode must be manual, poll, or verify")
 		}
-		if name == "sync once" && o.provider != "claude" && o.provider != "codex" && o.provider != "opencode" {
-			return errors.New("sync requires --provider claude, codex, or opencode")
+		if name == "sync once" && o.provider != "claude" && o.provider != "codex" && o.provider != "opencode" && o.provider != "aluna" {
+			return errors.New("sync requires --provider aluna, claude, codex, or opencode")
 		}
 		if adapter(o.provider) == nil {
-			return errors.New("--provider must be opencode, codex, claude, or chatgpt")
+			return errors.New("--provider must be aluna, opencode, codex, claude, or chatgpt")
 		}
 		pairs = append(pairs, [2]string{o.path, "path"})
 		if name != "inspect" {
@@ -611,6 +613,8 @@ func adapter(provider string) source.Adapter {
 		return chatgpt.New()
 	case "claude":
 		return claude.New()
+	case "aluna":
+		return aluna.New()
 	case "codex":
 		return codex.New()
 	case "opencode":

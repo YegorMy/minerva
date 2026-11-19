@@ -77,6 +77,9 @@ func (s *Service) importSnapshot(ctx context.Context, w storage.ImportWriter, au
 	if err != nil {
 		return receipt, err
 	}
+	if provider == "aluna" && len(snapshot.Files) == 0 {
+		return model.ImportReceipt{Provider: provider, Status: "empty", Warnings: len(snapshot.Warnings)}, nil
+	}
 	manifest, err := source.Inspect(ctx, a, snapshot)
 	if err != nil {
 		return receipt, err

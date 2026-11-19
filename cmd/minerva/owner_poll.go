@@ -8,7 +8,9 @@ import (
 	"aluna/minerva/model"
 )
 
-func (o commandOptions) pollEnabled() bool { return o.claudeRoot != "" || o.codexRoot != "" }
+func (o commandOptions) pollEnabled() bool {
+	return o.claudeRoot != "" || o.codexRoot != "" || o.alunaRoot != ""
+}
 
 // Keep only inputs with outstanding work. Normal and repeated ticks stay quiet.
 func pollInputLogger(logger *log.Logger) func(string, string, string) {
@@ -32,11 +34,11 @@ func pollInputLogger(logger *log.Logger) func(string, string, string) {
 
 func pollOwner(ctx context.Context, svc *minerva.Service, o commandOptions, logger *log.Logger, report func(string, string, string)) {
 	auth := model.Auth{Principal: "local-owner", Owner: true, Writable: true}
-	for _, source := range []struct{ provider, root string }{{"claude", o.claudeRoot}, {"codex", o.codexRoot}} {
+	for _, source := range []struct{ provider, root string }{{"claude", o.claudeRoot}, {"codex", o.codexRoot}, {"aluna", o.alunaRoot}} {
 		if source.root == "" || ctx.Err() != nil {
 			continue
 		}
-		rec, err := svc.SyncOnceWithOptions(ctx, auth, source.provider, o.origin, o.space, source.root, model.SyncOptions{Mode: model.SyncPoll, MainSessionsOnly: true, OnInput: report})
+		rec, err := svc.SyncOnceWithOptions(ctx, auth, source.provider, o.origin, o.space, source.root, model.SyncOptions{Mode: model.SyncPoll, MainSessionsOnly: source.provider != "aluna", OnInput: report})
 		if err != nil {
 			logger.Printf("%s poll: %s", source.provider, readErrorCode(err))
 		} else if o.progress != "never" && (rec.Created+rec.Revised+rec.Warnings > 0 || rec.Status == "deferred") {

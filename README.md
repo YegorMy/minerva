@@ -90,6 +90,8 @@ their source spans. Set `owner --time-zone Europe/Moscow` to use Moscow calendar
 origin and the value of `CODEX_THREAD_ID` from its shell. Claude and ChatGPT
 accept their native session IDs with the appropriate provider and origin.
 
+Import an Aluna harness journal with `minerva --data ./data sync once --provider aluna --path ./sessions --origin laptop --space personal`. Files are named `<conversation_id>.jsonl`. Each pass imports complete lines; a later pass reads new lines after the saved position. Only owner and Aluna message text enters dialogue search and extraction. Tool output, recalled quotes and replay metadata remain in the raw journal. A host can call `LookupJournalEvent(ctx, space, origin, sessionID, eventID)` after import and pass the returned source revision to `WriteOwnerMark`.
+
 For histories previously imported one file at a time, run the first `sync once`
 on each original file with its original provider, origin and space. Subsequent
 directory scans then reuse the same source labels. Keep the source files at
@@ -513,8 +515,7 @@ Stop the owner with Ctrl-C before using standalone import or other writer comman
 The idle-store mode of `serve --stdio` remains available after the owner stops.
 
 To keep evidence searchable as main sessions grow, start the owner with the
-same roots, origin and space used for the initial import. Either root can be
-selected independently. For the standard initial import:
+same roots, origin and space used for the initial import. Select each source independently. Add `--aluna-root ~/.local/share/aluna/sessions` to ingest harness journals while the owner is serving. For the standard initial import:
 
 ```sh
 minerva --data ./data owner --space owner --origin mac \

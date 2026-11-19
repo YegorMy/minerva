@@ -12,6 +12,7 @@ import (
 
 	"aluna/minerva"
 	"aluna/minerva/embed"
+	"aluna/minerva/internal/adapters/aluna"
 	"aluna/minerva/internal/ownersocket"
 	"aluna/minerva/model"
 	rerankcfg "aluna/minerva/rerank/config"
@@ -145,6 +146,15 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest) 
 	auth := model.Auth{Principal: "local-owner", Owner: true}
 	decode := func(dst any) error { return decodeReadRequest(bytes.NewReader(req.Params), dst) }
 	switch req.Method {
+	case "aluna.event":
+		var p model.JournalEventLookup
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		if p.SessionID == "" {
+			return nil, model.ErrInvalid
+		}
+		return svc.LookupCurrent(ctx, auth, model.LookupKey{Space: p.SpaceID, Provider: "aluna", Origin: p.Origin, ConversationExternalID: aluna.SessionKey(p.SessionID), EventExternalID: p.EventID})
 	case "context.marks":
 		var p model.MarkLookup
 		if err := decode(&p); err != nil {

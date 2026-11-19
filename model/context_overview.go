@@ -37,3 +37,11 @@ type ContextNotePointer struct {
 	Due       string    `json:"due,omitempty"`
 	Source    SpanRef   `json:"source"`
 }
+
+// JournalEventLookup names a record with the identifiers written by the Aluna harness.
+type JournalEventLookup struct {
+	SpaceID   string `json:"space_id"`
+	Origin    string `json:"origin"`
+	SessionID string `json:"session_id"`
+	EventID   string `json:"event_id"`
+}

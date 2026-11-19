@@ -3,6 +3,7 @@ package minerva
 import (
 	"context"
 
+	"aluna/minerva/internal/adapters/aluna"
 	"aluna/minerva/internal/adapters/claude"
 	"aluna/minerva/internal/adapters/codex"
 	"aluna/minerva/internal/app"
@@ -59,6 +60,8 @@ func (s *Service) ContextOverview(ctx context.Context, auth model.Auth, r model.
 		}
 		key := r.SessionID
 		switch r.Provider {
+		case "aluna":
+			key = aluna.SessionKey(key)
 		case "claude":
 			key = claude.SessionKey(key)
 		case "codex":
