@@ -1015,3 +1015,40 @@ func TestDocumentBatchSupportCacheChecksEachRangeAndReloadsNextBatch(t *testing.
 	f.imp("a", "art2", map[string][]string{"e": {"alpha gamma"}})
 	is(t, f.s.PutDocuments(f.ctx, owner, "a", g.ID, []model.IndexDocument{second}), model.ErrConflict, "next batch must reload current revision")
 }
+
+func TestPublicationKeepsOnlyPrecedingRetiredGeneration(t *testing.T) {
+	f := newFx(t)
+	p, ep := f.proj(), f.emb(true)
+	publish := func(space string, kind model.GenerationKind, previous string) string {
+		t.Helper()
+		embedding := ""
+		if kind == model.GenerationVector {
+			embedding = ep.ID
+		}
+		g := f.begin(space, kind, p.ID, embedding)
+		if err := f.s.PublishGeneration(f.ctx, owner, space, g.ID, previous, seal(0, 0)); err != nil {
+			t.Fatal(err)
+		}
+		return g.ID
+	}
+	old := publish("a", model.GenerationVector, "")
+	prev := publish("a", model.GenerationVector, old)
+	otherSpace := publish("b", model.GenerationVector, "")
+	publish("b", model.GenerationVector, otherSpace)
+	otherKind := publish("a", model.GenerationLexical, "")
+	publish("a", model.GenerationLexical, otherKind)
+	active := publish("a", model.GenerationVector, prev)
+	if count(t, f.s, "SELECT count(*) FROM generations WHERE space_id='a' AND kind='vector'") != 2 || count(t, f.s, "SELECT count(*) FROM sqlite_master WHERE name=?", vecTable(old)) != 0 {
+		t.Fatal("obsolete generation or its vector table survived")
+	}
+	got, err := f.s.ActiveGeneration(f.ctx, owner, "a", model.GenerationVector)
+	if err != nil || got.ID != active {
+		t.Fatalf("active %+v %v", got, err)
+	}
+	for _, g := range []struct{ space, id string }{{"a", prev}, {"b", otherSpace}, {"a", otherKind}} {
+		m, err := f.s.OpenGeneration(f.ctx, owner, g.space, g.id)
+		if err != nil || m.State != model.GenerationRetired {
+			t.Fatalf("retained generation lost: %+v %v", m, err)
+		}
+	}
+}

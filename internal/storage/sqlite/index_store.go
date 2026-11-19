@@ -376,6 +376,13 @@ func (s *Store) DeleteGeneration(ctx context.Context, auth model.Auth, space, ge
 	if m.State != model.GenerationFailed && m.State != model.GenerationRetired {
 		return model.ErrConflict
 	}
+	if err := deleteGenerationRows(ctx, tx, gen, m.Kind); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func deleteGenerationRows(ctx context.Context, tx *sql.Tx, gen string, kind model.GenerationKind) error {
 	for _, q := range []string{
 		"DELETE FROM index_document_spans WHERE doc_rowid IN (SELECT rowid FROM index_documents WHERE generation_id=?)",
 		"DELETE FROM index_document_memory WHERE doc_rowid IN (SELECT rowid FROM index_documents WHERE generation_id=?)",
@@ -387,17 +394,17 @@ func (s *Store) DeleteGeneration(ctx context.Context, auth model.Auth, space, ge
 			return err
 		}
 	}
-	if lexicalIndexKind(m.Kind) {
+	if lexicalIndexKind(kind) {
 		if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+ftsTable(gen)); err != nil {
 			return err
 		}
 	}
-	if vectorIndexKind(m.Kind) {
+	if vectorIndexKind(kind) {
 		if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+vecTable(gen)); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) PublishGeneration(ctx context.Context, auth model.Auth, space, gen, expectedActive string, seal model.Seal) error {
@@ -471,6 +478,21 @@ func (s *Store) PublishGeneration(ctx context.Context, auth model.Auth, space, g
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO active_generations(space_id,kind,generation_id) VALUES(?,?,?) ON CONFLICT(space_id,kind) DO UPDATE SET generation_id=excluded.generation_id", space, string(m.Kind), gen); err != nil {
 		return err
+	}
+	// Keep the exact generation the new pointer replaced. Existing pinned readers
+	// may still use it. GC and the pointer change commit or roll back together.
+	for {
+		var obsolete string
+		err := tx.QueryRowContext(ctx, "SELECT id FROM generations WHERE space_id=? AND kind=? AND state='retired' AND id<>? LIMIT 1", space, m.Kind, active).Scan(&obsolete)
+		if errors.Is(err, sql.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if err = deleteGenerationRows(ctx, tx, obsolete, m.Kind); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

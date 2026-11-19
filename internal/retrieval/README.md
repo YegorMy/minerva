@@ -155,7 +155,8 @@ because its decisions can change independently of database watermarks.
 
 The builder checks both watermarks on every source page and seals only after EOF.
 Storage performs the final CAS against those watermarks and the caller's
-ExpectedActive. On failure/cancellation it attempts a bounded failure-marker
+ExpectedActive. The same transaction retains the immediately preceding generation
+and collects older retired generations of the same space and kind. On failure/cancellation it attempts a bounded failure-marker
 write using a non-cancelled context. Source bodies, projections and provider error
 details are never printed by this package.
 
