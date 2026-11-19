@@ -97,6 +97,11 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 						}
 					}
 				}
+				if name == "search" || name == "source search" {
+					if !strings.Contains(out.String(), "eligible for the heap") {
+						t.Fatal("missing heap eligibility in tier help")
+					}
+				}
 				if name == "owner" {
 					for _, word := range []string{"--claude-root", "--codex-root", "--space", "--origin", "--progress", "main sessions", "every minute", "loopback"} {
 						if !strings.Contains(out.String(), word) {

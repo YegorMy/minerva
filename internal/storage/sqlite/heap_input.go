@@ -12,6 +12,18 @@ import (
 	"aluna/minerva/model"
 )
 
+// Both tier search and the heap classify the current event from its canonical
+// visible message parts. The trim set is Unicode White_Space, as in the evidence projector.
+// This also works between an import and index publication.
+const heapMessageSQL = `(
+ ((r.body->>'$.role' IN ('user','assistant') AND r.body->>'$.kind' IN
+   ('message','text','multimodal_text','audio_transcription','response_item',r.body->>'$.role'))
+  OR (r.body->>'$.kind'='document' AND r.body->>'$.role' IN ('user','assistant','other')))
+ AND EXISTS (SELECT 1 FROM json_each(r.body,'$.parts') hp
+  WHERE hp.value->>'$.kind' IN ('text','audio_transcription')
+  AND trim(hp.value->>'$.text',char(9,10,11,12,13,32,133,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288))!='')
+)`
+
 // HeapInput owns its matrix. No vector slot or SQLite read transaction stays
 // pinned while the caller computes the hierarchy.
 type HeapInput struct {
@@ -53,7 +65,7 @@ func readHeapInput(ctx context.Context, tx *sql.Tx, space string, in *HeapInput)
 	 JOIN events e ON e.id=p.event_id AND e.current_revision=p.revision AND e.deleted=0
 	 JOIN conversations c ON c.id=e.conversation_id AND c.space_id=? AND c.deleted=0
 	 JOIN event_revisions r ON r.event_id=p.event_id AND r.revision=p.revision
-	 WHERE d.generation_id=? AND NOT EXISTS(SELECT 1 FROM tombstones WHERE kind='event' AND id=e.id)
+	 WHERE d.generation_id=? AND `+heapMessageSQL+` AND NOT EXISTS(SELECT 1 FROM tombstones WHERE kind='event' AND id=e.id)
 	 AND NOT EXISTS(SELECT 1 FROM tombstones WHERE kind='conversation' AND id=c.id)
 	 ORDER BY d.id,p.event_id`, space, slot)
 	if err != nil {

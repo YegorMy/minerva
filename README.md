@@ -646,9 +646,7 @@ They do not load vectors or call a model. Each supports `--help` and `-h`.
 ```
 
 Both `search --tier` and the `source search` request field `tier` accept
-`all` (default), `short` and `long`. A current revision with a sleep receipt
-is long. A new or revised message without a receipt is short. Selecting a tier
-also reports the tier of each hit.
+`all` (default), `short` and `long`. For messages eligible for the heap, a receipt for the current revision means long. A new or revised message awaiting a receipt is short. An explicit `all` also returns matching tool and system records, with the tier field omitted for those records.
 
 Search uses the existing literal FTS5 AND tokens. `scope` selects one of
 `conversation_id`, `source:{event_id,revision}` or `memory:{kind,id,revision}`.

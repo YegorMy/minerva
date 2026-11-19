@@ -91,19 +91,22 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 	args = append(args, timeArgs...)
 	// Tier belongs to the current event revision. Apply it before the FTS
 	// candidate limit; unfiltered legacy queries need no receipt lookup.
-	tierJoin, hasReceipt := "", "0"
+	tierJoin, hitTier := "", "''"
 	if q.Tier != "" {
 		tierJoin = " LEFT JOIN sleep_receipts sr ON sr.event_id=e.id AND sr.revision=e.current_revision "
-		hasReceipt = "sr.event_id IS NOT NULL"
 		switch q.Tier {
 		case "short":
-			where += " AND sr.event_id IS NULL"
+			hitTier = "'short'"
+			where += " AND " + heapMessageSQL + " AND sr.event_id IS NULL"
 		case "long":
-			where += " AND sr.event_id IS NOT NULL"
+			hitTier = "'long'"
+			where += " AND " + heapMessageSQL + " AND sr.event_id IS NOT NULL"
+		case "all":
+			hitTier = "CASE WHEN " + heapMessageSQL + " THEN CASE WHEN sr.event_id IS NULL THEN 'short' ELSE 'long' END ELSE '' END"
 		}
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.current_revision,e.conversation_id,c.title,
- json_extract(r.body,'$.role'),r.body,r.raw,r.part_raw,r.artifact_id,bm25(event_fts),`+highlight+","+hasReceipt+`
+ json_extract(r.body,'$.role'),r.body,r.raw,r.part_raw,r.artifact_id,bm25(event_fts),`+highlight+","+hitTier+`
  FROM event_fts JOIN events e ON e.id=event_fts.event_id
  JOIN conversations c ON c.id=e.conversation_id
  JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
@@ -125,8 +128,7 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 		var body, raw, partRaw []byte
 		var artifact string
 		var marked sql.NullString
-		var processed bool
-		if err := rows.Scan(&h.Ref.EventID, &h.Ref.Revision, &h.ConversationID, &h.Title, &h.Role, &body, &raw, &partRaw, &artifact, &h.Score, &marked, &processed); err != nil {
+		if err := rows.Scan(&h.Ref.EventID, &h.Ref.Revision, &h.ConversationID, &h.Title, &h.Role, &body, &raw, &partRaw, &artifact, &h.Score, &marked, &h.Tier); err != nil {
 			return page, err
 		}
 		if err := s.authorize(ctx, auth, q.SpaceID, policy.SourceRead, h.Ref.EventID); err != nil {
@@ -160,12 +162,6 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 			}
 		}
 		h.Excerpt = text
-		if q.Tier != "" {
-			h.Tier = "short"
-			if processed {
-				h.Tier = "long"
-			}
-		}
 		h.Representation = "canonical_text"
 		if h.Span != nil {
 			h.Representation = "canonical_span"
