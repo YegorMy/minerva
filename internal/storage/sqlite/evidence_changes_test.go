@@ -32,6 +32,8 @@ func TestEvidenceJournalTracksCanonicalEditsAcrossRestart(t *testing.T) {
 		"UPDATE conversations SET deleted=1 WHERE id='conv-a'",
 		"UPDATE conversations SET deleted=0 WHERE id='conv-a'",
 		"INSERT INTO tombstones(kind,id,space_id) VALUES('event','a/one','a')",
+		"UPDATE tombstones SET kind='artifact' WHERE id='a/one'",
+		"UPDATE tombstones SET kind='event' WHERE id='a/one'",
 		"DELETE FROM tombstones WHERE kind='event' AND id='a/one'",
 	} {
 		if _, err := f.s.db.Exec(q); err != nil {

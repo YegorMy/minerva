@@ -39,4 +39,11 @@ END;
 CREATE TRIGGER IF NOT EXISTS evidence_tombstone_delete BEFORE DELETE ON tombstones WHEN OLD.kind='event' BEGIN
  INSERT INTO evidence_changes(space_id,event_id) VALUES(OLD.space_id,OLD.id) ON CONFLICT(space_id,event_id) DO UPDATE SET seq=excluded.seq;
 END;
+-- The canonical eraser inserts tombstones. An update by another SQLite writer
+-- must also invalidate both the former and the new event.
+CREATE TRIGGER IF NOT EXISTS evidence_tombstone_update AFTER UPDATE ON tombstones
+WHEN (OLD.kind,OLD.id,OLD.space_id) IS NOT (NEW.kind,NEW.id,NEW.space_id) BEGIN
+ INSERT INTO evidence_changes(space_id,event_id) SELECT OLD.space_id,OLD.id WHERE OLD.kind='event' ON CONFLICT(space_id,event_id) DO UPDATE SET seq=excluded.seq;
+ INSERT INTO evidence_changes(space_id,event_id) SELECT NEW.space_id,NEW.id WHERE NEW.kind='event' ON CONFLICT(space_id,event_id) DO UPDATE SET seq=excluded.seq;
+END;
 PRAGMA user_version = 20;
