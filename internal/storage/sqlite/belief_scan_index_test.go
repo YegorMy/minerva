@@ -23,7 +23,7 @@ func TestBeliefScanIndexUpgradePreservesRows(t *testing.T) {
 	f.s = nil
 	// 013 changes only this index and user_version, so this is an exact v12 schema.
 	db := openRaw(t, f.root)
-	if _, err := db.Exec(withoutEvidenceReuse + "DROP INDEX beliefs_space; CREATE INDEX beliefs_space ON beliefs(space_id); PRAGMA user_version=12"); err != nil {
+	if _, err := db.Exec(withoutEvidenceReuse(t) + "DROP INDEX beliefs_space; CREATE INDEX beliefs_space ON beliefs(space_id); PRAGMA user_version=12"); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()

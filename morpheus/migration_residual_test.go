@@ -32,7 +32,11 @@ func TestSolP24NewMigrationMustNotEraseUnknownDenominator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.raw.Exec(string(legacy)); err != nil {
+	v18, err := os.ReadFile(filepath.Join("..", "migrations", "testdata", "evidence_reuse_v18.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.raw.Exec(string(v18) + string(legacy)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.raw.Exec("DROP TABLE extraction_job_plan"); err != nil {
