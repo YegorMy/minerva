@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"aluna/minerva/model"
 	"aluna/minerva/ownerclient"
@@ -87,6 +88,11 @@ func TestSemanticOwnerDefaultAndFailure(t *testing.T) {
 	if err != nil || got.Status != "matches" || len(got.Hits) != 1 || len(got.Hits[0].Spans) == 0 || got.Hits[0].Spans[0].Text == "" || got.Hits[0].Spans[0].EventID == "" || got.Coverage.Strategy != model.StrategyRerankV1 {
 		t.Fatal(got, err)
 	}
+	sp := got.Hits[0].Spans[0]
+	if sp.OccurredAt == nil || sp.SourceTime == nil || sp.OccurredAt.Format(time.RFC3339) != sp.SourceTime.At || sp.SourceTime.Precision != model.SourceTimeInstant {
+		t.Fatal(sp)
+	}
+
 	check("matches", "")
 	// This owner inherited its adapters without advertising an explicit config file.
 	if raw, _, err := e.run(append(args, "--rerank-config", cfg)...); err == nil || raw != "" {

@@ -314,3 +314,41 @@ func TestSourceSearchChronologicalOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCalendarRangeKeepsDayPrecisionAcrossDST(t *testing.T) {
+	f := navFixture(t)
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := model.SourceScope{ConversationID: "c1"}
+	// The day-only Nov 4 source starts at 05:00Z, even though the range
+	// begins at a local midnight that still observed daylight saving.
+	from := navTime("2026-10-31T00:00:00-04:00")
+	for _, tc := range []struct {
+		until string
+		want  bool
+	}{{"2026-11-04T04:30:00Z", false}, {"2026-11-04T05:00:00.000000001Z", true}} {
+		until := navTime(tc.until)
+		res, err := f.s.Search(f.ctx, owner, model.SearchQuery{SpaceID: "a", Text: "calendar", Scope: scope, From: from, Until: until, Calendar: loc, Order: "oldest"})
+		if err != nil || (len(res.Results) == 1) != tc.want {
+			t.Fatal(tc, res, err)
+		}
+		page, err := f.s.SourceTimeline(f.ctx, owner, model.SourceTimelineRequest{SpaceID: "a", Scope: scope, From: from, Until: until, Calendar: loc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, m := range page.Items {
+			if m.Ref.EventID == "day" {
+				found = true
+				if m.OccurredAt != nil || m.SourceTime.Precision != model.SourceTimeDay {
+					t.Fatal(m)
+				}
+			}
+		}
+		if found != tc.want {
+			t.Fatal(tc, page)
+		}
+	}
+}

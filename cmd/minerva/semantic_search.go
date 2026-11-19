@@ -72,7 +72,7 @@ func runSemanticCLI(ctx context.Context, out io.Writer, data, name string, o com
 			return err
 		}
 		defer svc.Close()
-		result, err = callReadMethod(ctx, svc, req)
+		result, err = callReadMethod(ctx, svc, req, o.timeZone)
 		if err != nil {
 			return errors.New("read tool: " + readErrorCode(err))
 		}

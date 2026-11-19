@@ -29,8 +29,10 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 	var status model.MemoryStatusRequest
 	var evidence model.EvidenceRequest
 	var span model.SpanRef
+	var searchParams sourceSearchParams
 	var search model.SearchQuery
 	var around model.SourceAroundRequest
+	var timelineParams sourceTimelineParams
 	var timeline model.SourceTimelineRequest
 	var nodes model.NodeListRequest
 	var browse model.HeapBrowseRequest
@@ -49,11 +51,11 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 	case "evidence open":
 		req = &span
 	case "source search":
-		req = &search
+		req = &searchParams
 	case "source around":
 		req = &around
 	case "source timeline":
-		req = &timeline
+		req = &timelineParams
 	case "node list":
 		req = &nodes
 	case "node open":
@@ -74,11 +76,17 @@ func runReadTool(ctx context.Context, out io.Writer, data, name string, o comman
 	case "evidence open":
 		err = span.ValidateShape()
 	case "source search":
-		err = search.Validate()
+		search, err = searchParams.query(o.timeZone)
+		if err == nil {
+			err = search.Validate()
+		}
 	case "source around":
 		err = around.Validate()
 	case "source timeline":
-		err = timeline.Validate()
+		timeline, err = timelineParams.query(o.timeZone)
+		if err == nil {
+			err = timeline.Validate()
+		}
 	case "node list":
 		err = nodes.Validate()
 	case "node open":

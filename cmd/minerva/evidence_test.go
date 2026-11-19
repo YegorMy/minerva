@@ -86,20 +86,7 @@ func localCfg(url string) string {
 	return fmt.Sprintf(`{"provider":"openai-compatible","base_url":"%s/v1","model":"m","model_revision":"rev","dimensions":4,"normalized":false,"tokenizer":"t","max_tokens":8192,"max_input_runes":4000}`, url)
 }
 
-type searchResp struct {
-	Status   string `json:"status"`
-	Coverage struct {
-		Strategy string `json:"strategy"`
-		Routes   []struct{ Name, Status, Detail string }
-	} `json:"coverage"`
-	Hits []struct {
-		Rank  int `json:"rank"`
-		Spans []struct {
-			EventID string `json:"event_id"`
-			Text    string `json:"text"`
-		} `json:"spans"`
-	} `json:"hits"`
-}
+type searchResp struct{ searchOutput }
 
 func (r searchResp) route(name string) string {
 	for _, x := range r.Coverage.Routes {
@@ -149,6 +136,10 @@ func TestEvidenceLexicalBuildAndSearch(t *testing.T) {
 	r := decodeSearch(t, out)
 	if r.Status != "matches" || len(r.Hits) == 0 || r.Coverage.Strategy != "hybrid-rrf-v1" {
 		t.Fatalf("search %+v", r)
+	}
+	sp := r.Hits[0].Spans[0]
+	if sp.OccurredAt == nil || sp.OccurredAt.Unix() != 10 || sp.SourceTime == nil || sp.SourceTime.Precision != model.SourceTimeInstant {
+		t.Fatalf("refs-only search lost event time: %+v", sp)
 	}
 	out, _, err = e.run("evidence", "search", "--space", "personal", "--query", "зимородок", "--strategy", "hybrid-rrf-v1", "--quotes")
 	if err != nil {

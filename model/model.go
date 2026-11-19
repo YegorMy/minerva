@@ -122,6 +122,8 @@ type SearchQuery struct {
 	Scope    SourceScope `json:"scope,omitempty"`
 	From     *time.Time  `json:"from,omitempty"`
 	Until    *time.Time  `json:"until,omitempty"`
+
+	Calendar *time.Location `json:"-"` // Calendar for day-precision sources when a bound was a local date.
 }
 
 type Hit struct {

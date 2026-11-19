@@ -32,7 +32,8 @@ func (s *Store) SourceTimeline(ctx context.Context, auth model.Auth, r model.Sou
 	}
 	page.ScopeConversations = len(conversations)
 	where, args := sourceRestrictions(conversations, r.Scope, r.Provider, r.Role)
-	expr, timeWhere, timeArgs := sourceTimeSQL(r.From, r.Until)
+	loc := sourceLocation(r.From, r.Until, r.Calendar)
+	expr, timeWhere, timeArgs := sourceTimeSQL(r.From, r.Until, loc)
 	args = append([]any{r.SpaceID}, args...)
 	args = append(args, timeArgs...)
 	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.current_revision FROM events e
@@ -76,10 +77,10 @@ func (s *Store) SourceTimeline(ctx context.Context, auth model.Auth, r model.Sou
 		if err != nil {
 			return model.SourcePage{}, err
 		}
-		if !sourceInRange(event, r.From, r.Until) {
+		if !sourceInRange(event, r.From, r.Until, loc) {
 			continue
 		}
-		at, _, ok := sourceInterval(event, sourceLocation(r.From, r.Until))
+		at, _, ok := sourceInterval(event, loc)
 		if ok {
 			found = append(found, candidate{ref, at})
 		}

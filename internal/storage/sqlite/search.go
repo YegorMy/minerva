@@ -86,7 +86,8 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 	}
 	page.ScopeConversations = len(conversations)
 	where, args := sourceRestrictions(conversations, q.Scope, q.Provider, q.Role)
-	_, timeWhere, timeArgs := sourceTimeSQL(q.From, q.Until)
+	loc := sourceLocation(q.From, q.Until, q.Calendar)
+	_, timeWhere, timeArgs := sourceTimeSQL(q.From, q.Until, loc)
 	args = append([]any{match, q.SpaceID, q.SpaceID}, args...)
 	args = append(args, timeArgs...)
 	// Tier belongs to the current event revision. Apply it before the FTS
@@ -111,7 +112,7 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 		if q.Order == "newest" {
 			direction = "DESC"
 		}
-		order = "minerva_source_order_key(" + sourceStampSQL(q.From, q.Until) + ") " + direction + " NULLS LAST,e.id"
+		order = "minerva_source_order_key(" + sourceStampSQL(loc) + ") " + direction + " NULLS LAST,e.id"
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.current_revision,e.conversation_id,c.title,
  json_extract(r.body,'$.role'),r.body,r.raw,r.part_raw,r.artifact_id,bm25(event_fts),`+highlight+","+hitTier+`
@@ -149,7 +150,7 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 		if err != nil {
 			return page, err
 		}
-		if !sourceInRange(e, q.From, q.Until) {
+		if !sourceInRange(e, q.From, q.Until, loc) {
 			continue
 		}
 		if len(page.Results) == q.Limit {

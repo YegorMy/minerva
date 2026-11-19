@@ -81,6 +81,8 @@ type SourceTimelineRequest struct {
 	Until    *time.Time  `json:"until,omitempty"`
 	Limit    int         `json:"limit,omitempty"`
 	MaxBytes int         `json:"max_bytes,omitempty"`
+
+	Calendar *time.Location `json:"-"` // Calendar for day-precision sources when a bound was a local date.
 }
 
 func (r SourceTimelineRequest) Validate() error {

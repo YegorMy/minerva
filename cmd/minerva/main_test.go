@@ -38,7 +38,7 @@ func TestDeleteRequiresConfirm(t *testing.T) {
 }
 
 func TestOverviewTimeZone(t *testing.T) {
-	for _, name := range []string{"owner", "serve"} {
+	for _, name := range []string{"owner", "serve", "source search", "source timeline"} {
 		var o commandOptions
 		flags := commandFlags(name, &o)
 		if flags.Lookup("time-zone") == nil || flags.Parse([]string{"--time-zone", "Bogus/Place"}) != nil || validate(name, o) == nil {
@@ -150,6 +150,9 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 				}
 				if name == "source search" && (!strings.Contains(out.String(), "oldest") || !strings.Contains(out.String(), "newest")) {
 					t.Fatal("missing chronological search help")
+				}
+				if (name == "source search" || name == "source timeline") && (!strings.Contains(out.String(), "YYYY-MM-DD") || !strings.Contains(out.String(), "--time-zone")) {
+					t.Fatal("missing source calendar help")
 				}
 				if name == "source timeline" && (!strings.Contains(out.String(), "session_back") || !strings.Contains(out.String(), "next_before")) {
 					t.Fatal("missing session paging help")

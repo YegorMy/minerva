@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"aluna/minerva/internal/ownersocket"
 	"aluna/minerva/model"
@@ -102,6 +103,8 @@ type Hit struct {
 
 type Span struct {
 	model.SpanRef
-	Role string `json:"role,omitempty"`
-	Text string `json:"text,omitempty"`
+	OccurredAt *time.Time        `json:"occurred_at,omitempty"`
+	SourceTime *model.SourceTime `json:"source_time,omitempty"`
+	Role       string            `json:"role,omitempty"`
+	Text       string            `json:"text,omitempty"`
 }

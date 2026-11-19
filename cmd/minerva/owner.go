@@ -147,7 +147,7 @@ func ownerHandler(svc *minerva.Service, config http.Header, o commandOptions) ht
 			if r.URL.Path == "/write" {
 				res = dispatchAgentWrite(ctx, svc, req)
 			} else {
-				res = dispatchRead(ctx, svc, overviewDefault(req, o.timeZone))
+				res = dispatchRead(ctx, svc, overviewDefault(req, o.timeZone), o.timeZone)
 			}
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Second))
 			_ = encode(w, res)

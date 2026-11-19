@@ -63,8 +63,8 @@ type commandOptions struct {
 func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 	f := flag.NewFlagSet(name, flag.ContinueOnError)
 	f.SetOutput(io.Discard) // flag errors can contain user-provided secret values.
-	if name == "owner" || name == "serve" {
-		f.StringVar(&o.timeZone, "time-zone", "", "default IANA time zone for task due dates (default: system local)")
+	if name == "owner" || name == "serve" || name == "source search" || name == "source timeline" {
+		f.StringVar(&o.timeZone, "time-zone", "", "default IANA time zone for calendar dates (default: system local)")
 	}
 	if name == "owner" || name == "serve" || name == "evidence search" || name == "memory recall" {
 		f.StringVar(&o.rerankConfig, "rerank-config", "", "loopback oMLX reranker JSON, at most 64 KiB; scores the query and candidate texts")

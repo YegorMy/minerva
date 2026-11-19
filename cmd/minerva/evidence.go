@@ -256,12 +256,12 @@ func searchEvidence(ctx context.Context, svc *minerva.Service, auth model.Auth, 
 	for _, h := range res.Hits {
 		hit := searchHit{Rank: h.Rank, Score: h.Score, Routes: h.Routes, Spans: []searchSpan{}}
 		for _, sp := range h.Spans {
-			s := searchSpan{SpanRef: sp}
+			q, err := svc.OpenSpan(ctx, auth, sp)
+			if err != nil {
+				return searchOutput{}, err
+			}
+			s := searchSpan{SpanRef: sp, OccurredAt: q.OccurredAt, SourceTime: q.SourceTime}
 			if quotes {
-				q, err := svc.OpenSpan(ctx, auth, sp)
-				if err != nil {
-					return searchOutput{}, errors.New("cannot open a hit span for --quotes")
-				}
 				s.Role, s.Text = q.Role, q.Text
 			}
 			hit.Spans = append(hit.Spans, s)

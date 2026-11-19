@@ -126,6 +126,28 @@ func (s *SourceTime) DayTime() (time.Time, bool) {
 	return d, err == nil
 }
 
+// StartOfSourceDay returns the first instant of a civil date in loc. If a
+// clock change skips local midnight, the day starts at the transition.
+func StartOfSourceDay(date time.Time, loc *time.Location) time.Time {
+	y, m, d := date.Date()
+	midnight := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	// Approach midnight with the preceding offset so a repeated midnight
+	// selects its first occurrence. A skipped midnight begins at the jump.
+	before := midnight.Add(-24 * time.Hour).In(loc)
+	_, offset := before.Zone()
+	first := midnight.Add(-time.Duration(offset) * time.Second).In(loc)
+	_, transition := before.ZoneBounds()
+	if transition.IsZero() || transition.After(first) {
+		return first
+	}
+	_, offset = transition.Zone()
+	first = midnight.Add(-time.Duration(offset) * time.Second).In(loc)
+	if first.Before(transition) {
+		return transition
+	}
+	return first
+}
+
 // InstantSourceTime builds the instant source time of t.
 func InstantSourceTime(t time.Time, source string) *SourceTime {
 	return &SourceTime{At: t.UTC().Format(time.RFC3339Nano), Precision: SourceTimeInstant, Source: source}

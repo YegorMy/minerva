@@ -43,7 +43,9 @@ func runServe(ctx context.Context, in io.ReadCloser, out io.Writer, data string,
 		return errors.New("cannot open read session")
 	}
 	defer svc.Close()
-	return serveLines(ctx, in, out, o, func(ctx context.Context, req readRequest) readResponse { return dispatchRead(ctx, svc, req) })
+	return serveLines(ctx, in, out, o, func(ctx context.Context, req readRequest) readResponse {
+		return dispatchRead(ctx, svc, req, o.timeZone)
+	})
 }
 
 func serveOptions(o commandOptions, emb embed.Embedder) ([]minerva.Option, error) {
@@ -74,8 +76,8 @@ func serveOptions(o commandOptions, emb embed.Embedder) ([]minerva.Option, error
 	return opts, nil
 }
 
-func dispatchRead(ctx context.Context, svc *minerva.Service, req readRequest) readResponse {
-	result, err := callReadMethod(ctx, svc, req)
+func dispatchRead(ctx context.Context, svc *minerva.Service, req readRequest, zone string) readResponse {
+	result, err := callReadMethod(ctx, svc, req, zone)
 	if err != nil {
 		return readResponse{ID: req.ID, Error: readErrorCode(err)}
 	}
@@ -142,7 +144,7 @@ func overviewDefault(req readRequest, zone string) readRequest {
 	return req
 }
 
-func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest) (any, error) {
+func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest, zone string) (any, error) {
 	auth := model.Auth{Principal: "local-owner", Owner: true}
 	decode := func(dst any) error { return decodeReadRequest(bytes.NewReader(req.Params), dst) }
 	switch req.Method {
@@ -186,11 +188,15 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest) 
 		}
 		return svc.OpenNode(ctx, auth, p)
 	case "source.search":
-		var p model.SearchQuery
+		var p sourceSearchParams
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
-		return svc.SearchSources(ctx, auth, p)
+		q, err := p.query(zone)
+		if err != nil {
+			return nil, err
+		}
+		return svc.SearchSources(ctx, auth, q)
 	case "source.around":
 		var p model.SourceAroundRequest
 		if err := decode(&p); err != nil {
@@ -198,11 +204,15 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest) 
 		}
 		return svc.SourceAround(ctx, auth, p)
 	case "source.timeline":
-		var p model.SourceTimelineRequest
+		var p sourceTimelineParams
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
-		return svc.SourceTimeline(ctx, auth, p)
+		q, err := p.query(zone)
+		if err != nil {
+			return nil, err
+		}
+		return svc.SourceTimeline(ctx, auth, q)
 	case "memory.status":
 		var p model.MemoryStatusRequest
 		if err := decode(&p); err != nil {

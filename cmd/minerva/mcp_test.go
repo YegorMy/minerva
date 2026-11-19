@@ -112,6 +112,21 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 		t.Fatal("explicit space did not override default")
 	}
 	hit := literals.Results[0]
+	dated := search.Hits[0].Spans[0]
+	if dated.OccurredAt == nil || dated.SourceTime == nil || dated.OccurredAt.Format(time.RFC3339) != dated.SourceTime.At || dated.SourceTime.Source != "source_record" {
+		t.Fatalf("missing source timestamp: %+v", dated)
+	}
+	day := time.Unix(10, 0).In(time.Local).Format(time.DateOnly)
+	call("source_search", map[string]string{"text": "зимородок", "from": day, "until": day}, &literals)
+	if len(literals.Results) != 1 {
+		t.Fatal(literals)
+	}
+	var times model.SourcePage
+	call("source_timeline", map[string]any{"scope": model.SourceScope{ConversationID: hit.ConversationID}, "from": day, "until": day}, &times)
+	if len(times.Items) != 2 {
+		t.Fatal(times)
+	}
+	call("source_search", map[string]string{"text": "зимородок", "until": "2026-02-30"}, nil)
 	var around model.SourcePage
 	span := search.Hits[0].Spans[0].SpanRef
 	span.End = span.Start + 2 // Only the first Cyrillic character of the source.

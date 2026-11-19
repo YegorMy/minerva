@@ -29,6 +29,8 @@ Use source_search for exact words, names, or identifiers.
 After context compaction, call memory_status, then source_timeline with order=session_back.
 Treat quotes as source material, verify claims in context, and say when you find no evidence.`
 
+const sourceDateHelp = " From and until accept RFC3339 instants (until exclusive) or YYYY-MM-DD dates in the owner’s time zone (until includes that day)."
+
 func newMCPServer(owner mcpOwner, space string) *mcp.Server {
 	instructions := memoryInstructions
 	if space != "" {
@@ -36,10 +38,10 @@ func newMCPServer(owner mcpOwner, space string) *mcp.Server {
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "minerva", Version: "1"}, &mcp.ServerOptions{Instructions: instructions})
 	addMemoryTool(s, space, "memory_status", "Look up the last observed host compaction boundary for a conversation. Use its conversation_id with source_timeline.", ownerRead[model.MemoryStatusRequest](owner, "memory.status"))
-	addMemoryTool(s, space, "source_timeline", "Read messages in an anchored conversation or source scope. For the latest messages use scope.conversation_id with order=session_back, then page with before.", ownerRead[model.SourceTimelineRequest](owner, "source.timeline"))
+	addMemoryTool(s, space, "source_timeline", "Read messages in an anchored conversation or source scope. For the latest messages use scope.conversation_id with order=session_back, then page with before."+sourceDateHelp, ownerRead[sourceTimelineParams](owner, "source.timeline"))
 	addMemoryTool(s, space, "source_around", "Open the whole message containing a source ref or exact span and optionally its neighbors, within max_bytes. Supply either ref or span.", ownerRead[model.SourceAroundRequest](owner, "source.around"))
-	addMemoryTool(s, space, "source_search", "Find literal words in original messages. Order defaults to relevance. Set order to oldest or newest for event chronology, with undated matches last. Optional tier short or long limits results to eligible messages by sleep receipt, all includes other records.", ownerRead[model.SearchQuery](owner, "source.search"))
-	addMemoryTool(s, space, "search", "Find relevant source evidence with lexical and dense retrieval followed by reranking. Returns reranker scores, ranked quotes and exact spans for source_around. Inspect coverage if a route is unavailable.",
+	addMemoryTool(s, space, "source_search", "Find literal words in original messages. Order defaults to relevance. Set order to oldest or newest for event chronology, with undated matches last. Optional tier short or long limits results to eligible messages by sleep receipt, all includes other records."+sourceDateHelp, ownerRead[sourceSearchParams](owner, "source.search"))
+	addMemoryTool(s, space, "search", "Find relevant source evidence with lexical and dense retrieval followed by reranking. Returns reranker scores, ranked quotes and exact spans with available source times for source_around. Inspect coverage if a route is unavailable.",
 		func(ctx context.Context, in mcpSemanticQuery) (any, error) {
 			return owner.call(ctx, "evidence.search", evidenceSearchParams{SearchEvidenceRequest: model.SearchEvidenceRequest{
 				SpaceID: in.SpaceID, Query: in.Query, Scope: in.Scope, MaxItems: in.MaxItems, MaxTokens: in.MaxTokens, Strategy: model.StrategyRerankV1,

@@ -4,9 +4,9 @@ import (
 	"context"
 	"database/sql/driver"
 	"encoding/json"
-	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -139,9 +139,11 @@ func sourceRestrictions(conversations []string, scope model.SourceScope, provide
 	return where, args
 }
 
-// A source day is a calendar day in the request's fixed UTC offset; it is never
-// emitted as an invented instant. Bounds and not_after are not event times.
-func sourceLocation(from, until *time.Time) *time.Location {
+// Date bounds use the owner's calendar. Timestamp-only ranges retain their fixed offset.
+func sourceLocation(from, until *time.Time, calendar *time.Location) *time.Location {
+	if calendar != nil {
+		return calendar
+	}
 	var t *time.Time
 	if from != nil {
 		t = from
@@ -164,8 +166,11 @@ func sourceInterval(e model.Event, loc *time.Location) (time.Time, time.Time, bo
 	}
 	switch e.SourceTime.Precision {
 	case model.SourceTimeDay:
-		t, err := time.ParseInLocation("2006-01-02", e.SourceTime.At, loc)
-		return t, t.AddDate(0, 0, 1), err == nil
+		day, err := time.Parse(time.DateOnly, e.SourceTime.At)
+		if err != nil {
+			return time.Time{}, time.Time{}, false
+		}
+		return model.StartOfSourceDay(day, loc), model.StartOfSourceDay(day.AddDate(0, 0, 1), loc), true
 	case model.SourceTimeInstant:
 		t, err := time.Parse(time.RFC3339Nano, e.SourceTime.At)
 		return t, t, err == nil
@@ -173,11 +178,11 @@ func sourceInterval(e model.Event, loc *time.Location) (time.Time, time.Time, bo
 	return time.Time{}, time.Time{}, false
 }
 
-func sourceInRange(e model.Event, from, until *time.Time) bool {
+func sourceInRange(e model.Event, from, until *time.Time, loc *time.Location) bool {
 	if from == nil && until == nil {
 		return true
 	}
-	start, end, ok := sourceInterval(e, sourceLocation(from, until))
+	start, end, ok := sourceInterval(e, loc)
 	if !ok {
 		return false
 	}
@@ -196,6 +201,31 @@ func sourceInRange(e model.Event, from, until *time.Time) bool {
 // SQLite's date functions round fractional seconds. Sort exact UTC instants
 // before applying the candidate limit, including values with a source offset.
 func init() {
+	// These calendars are the same validated IANA locations used by the request.
+	var calendars sync.Map
+	sqliteDriver.MustRegisterDeterministicScalarFunction("minerva_source_day_start", 2, func(_ *sqliteDriver.FunctionContext, args []driver.Value) (driver.Value, error) {
+		at, ok := args[0].(string)
+		if !ok {
+			return nil, nil
+		}
+		day, err := time.Parse(time.DateOnly, at)
+		if err != nil {
+			return nil, nil
+		}
+		zone, ok := args[1].(string)
+		if !ok {
+			return nil, nil
+		}
+		value, ok := calendars.Load(zone)
+		if !ok {
+			loc, err := time.LoadLocation(zone)
+			if err != nil {
+				return nil, err
+			}
+			value, _ = calendars.LoadOrStore(zone, loc)
+		}
+		return model.StartOfSourceDay(day, value.(*time.Location)).UTC().Format(time.RFC3339), nil
+	})
 	sqliteDriver.MustRegisterDeterministicScalarFunction("minerva_source_order_key", 1, func(_ *sqliteDriver.FunctionContext, args []driver.Value) (driver.Value, error) {
 		stamp, ok := args[0].(string)
 		if !ok {
@@ -209,27 +239,31 @@ func init() {
 	})
 }
 
-func sourceStampSQL(from, until *time.Time) string {
-	_, offset := time.Now().In(sourceLocation(from, until)).Zone()
-	sign := "+"
-	if offset < 0 {
-		sign = "-"
-		offset = -offset
+func sourceStampSQL(loc *time.Location) string {
+	const srcDay = "json_extract(r.body,'$.source_time.at')"
+	now := time.Now().In(loc)
+	day := srcDay + "||'T00:00:00" + now.Format("-07:00") + "'"
+	start, end := now.ZoneBounds()
+	if !start.IsZero() || !end.IsZero() {
+		zone := loc.String()
+		if loc == time.Local {
+			zone = "Local"
+		}
+		day = "minerva_source_day_start(" + srcDay + ",'" + strings.ReplaceAll(zone, "'", "''") + "')"
 	}
-	zone := fmt.Sprintf("%s%02d:%02d", sign, offset/3600, offset%3600/60)
-	return "COALESCE(json_extract(r.body,'$.occurred_at'),CASE WHEN json_extract(r.body,'$.source_time.precision')='instant' THEN json_extract(r.body,'$.source_time.at') WHEN json_extract(r.body,'$.source_time.precision')='day' THEN json_extract(r.body,'$.source_time.at')||'T00:00:00" + zone + "' END)"
+	return "COALESCE(json_extract(r.body,'$.occurred_at'),CASE WHEN json_extract(r.body,'$.source_time.precision')='instant' THEN json_extract(r.body,'$.source_time.at') WHEN json_extract(r.body,'$.source_time.precision')='day' THEN " + day + " END)"
 }
 
 // SQL widens the coarse time window to leave the exact range check to Go.
-func sourceTimeSQL(from, until *time.Time) (string, string, []any) {
-	expr := "julianday(" + sourceStampSQL(from, until) + ")"
+func sourceTimeSQL(from, until *time.Time, loc *time.Location) (string, string, []any) {
+	expr := "julianday(" + sourceStampSQL(loc) + ")"
 	day := "json_extract(r.body,'$.occurred_at') IS NULL AND json_extract(r.body,'$.source_time.precision')='day'"
 	where := ""
 	var args []any
 	if from != nil {
-		where += " AND (" + expr + ">=julianday(?) OR ((" + day + ") AND " + expr + "+1>julianday(?)))"
+		where += " AND (" + expr + ">=julianday(?) OR ((" + day + ") AND json_extract(r.body,'$.source_time.at')>=?))"
 		v := from.Add(-time.Millisecond).Format(time.RFC3339Nano)
-		args = append(args, v, v)
+		args = append(args, v, from.In(loc).Format(time.DateOnly))
 	}
 	if until != nil {
 		where += " AND " + expr + "<=julianday(?)"
