@@ -1,6 +1,6 @@
 # Minerva
 
-Minerva is a standalone, local store for conversation evidence and curated knowledge. It provides a Go API and a local CLI and depends on no other Aluna component. Morpheus handles memory extraction, including asynchronous OpenAI Batch jobs, through explicit runner adapters. Storage works without model calls; there is no network listener. Hosted generation or embedding endpoints require explicit opt-in. An MCP entry point is not implemented yet.
+Minerva is a standalone, local store for conversation evidence and curated knowledge. It provides a Go API and a local CLI and depends on no other Aluna component. Morpheus handles memory extraction, including asynchronous OpenAI Batch jobs, through explicit runner adapters. Storage works without model calls; there is no network listener. Hosted generation or embedding endpoints require explicit opt-in. Agents can read memory through an MCP server on standard input and output.
 
 The module builds two binaries: `minerva` for memory operations and `minerva-lab` for experiments, benchmarks, judges and owner-specific tools. Both use the same product packages. The product does not import the laboratory; unit and integration tests stay beside the code they verify. See [the laboratory guide](experiments/README.md) for experiment commands and the old-to-new command map.
 
@@ -19,6 +19,53 @@ go run ./cmd/minerva --data ./data import --provider claude --path testdata/demo
 go run ./cmd/minerva --data ./data sync once --provider claude --path testdata/demo --origin demo-project --space demo
 go run ./cmd/minerva --data ./data search --space demo --query "local project note"
 ```
+
+### Connect an agent to a running owner
+
+From the Claude Code project that should have access to this store, register the
+product binary with absolute paths:
+
+```sh
+claude mcp add --transport stdio --scope project minerva -- /absolute/path/to/minerva --data /absolute/path/to/store mcp --stdio
+```
+
+The client starts the MCP process. Each tool call connects to the running
+`minerva owner` for that store using its private Unix socket. The server exposes
+the owner's readable spaces to the client. The owner's embedding and reranker
+configuration applies to semantic searches.
+
+Use `search` for ranked evidence with quotes. Pass a hit's source coordinates to
+`source_around` to open the containing message. Use `source_search` for literal
+words and tier filters. `memory_status` locates the last observed compact marker
+for a conversation. `source_timeline` with `order=session_back` and
+`scope.conversation_id` reads its latest messages first.
+
+### Restore the memory pointer after Claude Code compacts
+
+In a project where the MCP server is registered as `minerva`, add this entry
+to the `hooks.SessionStart` array in `.claude/settings.local.json`. Keep any
+existing hooks and add this entry once. Set the binary path and use the exact
+space and origin of the Claude Code import.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{
+      "matcher": "compact",
+      "hooks": [{
+        "type": "command",
+        "command": "'/absolute/path/to/minerva' compact-hook --space owner --origin mac"
+      }]
+    }]
+  }
+}
+```
+
+After `/compact` or automatic compaction, Claude Code receives one line with
+the `memory_status` arguments for the current main session. The hook derives
+the conversation ID locally from the session ID in the hook event. The owner
+can serve that session once the importer has seen it. To remove the pointer,
+remove this entry from the array.
 
 For histories previously imported one file at a time, run the first `sync once`
 on each original file with its original provider, origin and space. Subsequent
@@ -646,9 +693,7 @@ They do not load vectors or call a model. Each supports `--help` and `-h`.
 ```
 
 Both `search --tier` and the `source search` request field `tier` accept
-`all` (default), `short` and `long`. A current revision with a sleep receipt
-is long. A new or revised message without a receipt is short. Selecting a tier
-also reports the tier of each hit.
+`all` (default), `short` and `long`. For messages eligible for the heap, a receipt for the current revision means long. A new or revised message awaiting a receipt is short. An explicit `all` also returns matching tool and system records, with the tier field omitted for those records.
 
 Search uses the existing literal FTS5 AND tokens. `scope` selects one of
 `conversation_id`, `source:{event_id,revision}` or `memory:{kind,id,revision}`.

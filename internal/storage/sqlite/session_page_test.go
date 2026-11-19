@@ -64,6 +64,10 @@ func TestSessionBackPageSeeksBeforeLoadingBodies(t *testing.T) {
 func TestSearchTierFollowsExactRevision(t *testing.T) {
 	f := newFx(t)
 	f.imp("a", "one", map[string][]string{"e1": {"needle before"}, "e2": {"needle beside"}})
+	f.imp("a", "tool-run", map[string][]string{"tool": {"needle tool"}})
+	if _, err := f.s.db.Exec(`UPDATE event_revisions SET body=json_set(body,'$.parts[0].kind','tool_result') WHERE event_id='a/tool'`); err != nil {
+		t.Fatal(err)
+	}
 	q := model.SearchQuery{SpaceID: "a", Text: "needle", Limit: 5}
 	count := func(tier string, want int) {
 		t.Helper()
@@ -73,7 +77,10 @@ func TestSearchTierFollowsExactRevision(t *testing.T) {
 			t.Fatalf("%s: %+v %v", tier, p, err)
 		}
 		for _, h := range p.Results {
-			if tier != "all" && h.Tier != tier {
+			if h.Ref.EventID == "a/tool" && h.Tier != "" {
+				t.Fatal("tool record has a tier", h)
+			}
+			if tier != "" && tier != "all" && h.Tier != tier {
 				t.Fatal("tier missing from hit", h)
 			}
 		}
@@ -83,9 +90,13 @@ func TestSearchTierFollowsExactRevision(t *testing.T) {
 	if _, err := f.s.db.Exec("INSERT INTO sleep_receipts(event_id,revision) VALUES('a/e1',1)"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.s.db.Exec("INSERT INTO sleep_receipts VALUES('a/tool',1)"); err != nil {
+		t.Fatal(err)
+	}
 	count("long", 1)
 	count("short", 1)
-	count("all", 2)
+	count("all", 3)
+	count("", 3)
 	f.imp("a", "two", map[string][]string{"e1": {"needle revised"}})
 	count("short", 2)
 	count("long", 0)

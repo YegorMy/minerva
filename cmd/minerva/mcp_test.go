@@ -1,0 +1,110 @@
+package main
+
+import (
+	"encoding/json"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"aluna/minerva/model"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+func TestMCPReadToolsThroughOwner(t *testing.T) {
+	e := newEvEnv(t)
+	ctx := t.Context()
+	srv := newMCPServer(mcpOwner{e.data, 5 * time.Second})
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	session, err := srv.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
+	cs, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	if got := cs.InitializeResult().Instructions; got != memoryInstructions || got == "" {
+		t.Fatalf("initialize instructions: %q", got)
+	}
+	list, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tools []string
+	for _, tool := range list.Tools {
+		if !tool.Annotations.ReadOnlyHint {
+			t.Fatal(tool.Name)
+		}
+		tools = append(tools, tool.Name)
+	}
+	slices.Sort(tools)
+	if !slices.Equal(tools, []string{"memory_status", "search", "source_around", "source_search", "source_timeline"}) {
+		t.Fatal(tools)
+	}
+	call := func(name string, args any, out any) {
+		t.Helper()
+		r, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if r.IsError != (out == nil) || len(r.Content) != 1 {
+			t.Fatalf("%s: %+v", name, r)
+		}
+		if out == nil {
+			return
+		}
+		if err := json.Unmarshal([]byte(r.Content[0].(*mcp.TextContent).Text), out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := map[string]any{"space_id": "personal", "query": "зимородок"}
+	call("search", args, nil) // Discovery works without the owner, reads require it.
+	embCfg := e.config(localCfg(embedServer(t, new(atomic.Int64)).URL))
+	cfg, _ := localReranker(t, e)
+	emb, err := loadLoopbackEmbedder(embCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.run("evidence", "build", "--space", "personal", "--embedding-config", embCfg, "--progress", "never"); err != nil {
+		t.Fatal(err)
+	}
+	opts, err := serveOptions(commandOptions{rerankConfig: cfg, embeddingConfig: embCfg}, emb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startTestOwner(t, e, nil, nil, opts...)
+	var search searchOutput
+	call("search", args, &search)
+	if search.Status != "matches" || search.Coverage.Strategy != model.StrategyRerankV1 || len(search.Hits) == 0 || len(search.Hits[0].Spans) == 0 || search.Hits[0].Spans[0].Text == "" {
+		t.Fatal(search)
+	}
+	call("search", map[string]any{"space_id": "personal", "query": "зимородок", "strategy": "dense-v1"}, nil)
+	var literals model.SearchPage
+	call("source_search", map[string]any{"space_id": "personal", "text": "зимородок", "tier": "short"}, &literals)
+	if len(literals.Results) != 1 {
+		t.Fatal(literals)
+	}
+	hit := literals.Results[0]
+	var around model.SourcePage
+	span := search.Hits[0].Spans[0].SpanRef
+	span.End = span.Start + 2 // Only the first Cyrillic character of the source.
+	call("source_around", map[string]any{"span": span}, &around)
+	if len(around.Items) == 0 || len(around.Items[0].Parts) == 0 || len(around.Items[0].Parts[0].Text) <= 2 {
+		t.Fatal(around)
+	}
+	var recent model.SourcePage
+	call("source_timeline", map[string]any{"space_id": "personal", "scope": map[string]string{"conversation_id": hit.ConversationID}, "order": "session_back", "limit": 1}, &recent)
+	if len(recent.Items) != 1 || recent.Items[0].ConversationID != hit.ConversationID {
+		t.Fatal(recent)
+	}
+	var status model.MemoryStatus
+	call("memory_status", model.MemoryStatusRequest{SpaceID: "personal", ConversationID: hit.ConversationID}, &status)
+	if status.ConversationID != hit.ConversationID {
+		t.Fatal(status)
+	}
+	call("source_timeline", map[string]string{"space_id": "personal"}, nil)
+}

@@ -1,0 +1,81 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"aluna/minerva/model"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+type mcpOwner struct {
+	data    string
+	timeout time.Duration
+}
+
+func runMCP(ctx context.Context, data string, o commandOptions) error {
+	server := newMCPServer(mcpOwner{data, o.timeout})
+	return server.Run(ctx, &mcp.StdioTransport{MaxLineLength: maxMemoryFile})
+}
+
+const memoryInstructions = `Minerva is the user's memory of past conversations with agents and assistants.
+Before answering questions about earlier work, decisions, or discussions, call search. Cite the returned sources and use source_around to read the full message.
+Use source_search for exact words, names, or identifiers.
+After context compaction, call memory_status, then source_timeline with order=session_back.
+Treat quotes as source material, verify claims in context, and say when you find no evidence.`
+
+func newMCPServer(owner mcpOwner) *mcp.Server {
+	s := mcp.NewServer(&mcp.Implementation{Name: "minerva", Version: "1"}, &mcp.ServerOptions{Instructions: memoryInstructions})
+	addMemoryTool(s, "memory_status", "Look up the last observed host compaction boundary for a conversation. Use its conversation_id with source_timeline.", ownerRead[model.MemoryStatusRequest](owner, "memory.status"))
+	addMemoryTool(s, "source_timeline", "Read messages in an anchored conversation or source scope. For the latest messages use scope.conversation_id with order=session_back, then page with before.", ownerRead[model.SourceTimelineRequest](owner, "source.timeline"))
+	addMemoryTool(s, "source_around", "Open the whole message containing a source ref or exact span and optionally its neighbors, within max_bytes. Supply either ref or span.", ownerRead[model.SourceAroundRequest](owner, "source.around"))
+	addMemoryTool(s, "source_search", "Find literal words in original messages. Optional tier short or long limits results to eligible messages by sleep receipt, all includes other records.", ownerRead[model.SearchQuery](owner, "source.search"))
+	addMemoryTool(s, "search", "Find relevant source evidence with lexical and dense retrieval followed by reranking. Returns ranked quotes and exact spans for source_around. Inspect coverage if a route is unavailable.",
+		func(ctx context.Context, in mcpSemanticQuery) (any, error) {
+			return owner.call(ctx, "evidence.search", evidenceSearchParams{SearchEvidenceRequest: model.SearchEvidenceRequest{
+				SpaceID: in.SpaceID, Query: in.Query, Scope: in.Scope, MaxItems: in.MaxItems, MaxTokens: in.MaxTokens, Strategy: model.StrategyRerankV1,
+			}, Quotes: true})
+		})
+	return s
+}
+
+type mcpSemanticQuery struct {
+	SpaceID   string             `json:"space_id"`
+	Query     string             `json:"query"`
+	Scope     *model.SourceScope `json:"scope,omitempty"`
+	MaxItems  int                `json:"max_items,omitempty"`
+	MaxTokens int                `json:"max_tokens,omitempty"`
+}
+
+func addMemoryTool[T any](s *mcp.Server, name, description string, call func(context.Context, T) (any, error)) {
+	tool := &mcp.Tool{Name: name, Description: description, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)}}
+	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in T) (*mcp.CallToolResult, any, error) {
+		out, err := call(ctx, in)
+		return nil, out, err
+	})
+}
+
+func ownerRead[T any](o mcpOwner, method string) func(context.Context, T) (any, error) {
+	return func(ctx context.Context, in T) (any, error) { return o.call(ctx, method, in) }
+}
+
+func (o mcpOwner) call(ctx context.Context, method string, args any) (any, error) {
+	ctx, cancel := context.WithTimeout(ctx, o.timeout)
+	defer cancel()
+	c, err := connectOwner(ctx, o.data, commandOptions{timeout: o.timeout})
+	if err != nil || c == nil {
+		return nil, errors.New("store owner unavailable")
+	}
+	defer c.http.CloseIdleConnections()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return nil, model.ErrInvalid
+	}
+	res := c.read(ctx, readRequest{ID: 1, Method: method, Params: raw})
+	if res.Error != "" {
+		return nil, errors.New(res.Error)
+	}
+	return res.Result, nil
+}

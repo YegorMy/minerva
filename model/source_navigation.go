@@ -109,7 +109,7 @@ func (r SourceTimelineRequest) Validate() error {
 }
 
 type SourceAroundRequest struct {
-	Ref      SourceRef `json:"ref"`
+	Ref      SourceRef `json:"ref,omitempty"`
 	Span     *SpanRef  `json:"span,omitempty"`
 	Before   int       `json:"before,omitempty"`
 	After    int       `json:"after,omitempty"`
