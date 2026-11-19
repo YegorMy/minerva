@@ -50,6 +50,12 @@ func TestHeapSingleMessagePreview(t *testing.T) {
 	if len(opened.Examples) != 1 || len(opened.Examples[0].Parts[0].Text) != 8 || opened.Node.PreviewRef == nil || opened.Nodes[0].PreviewRef == nil || *opened.Node.PreviewRef != *opened.Nodes[0].PreviewRef {
 		t.Fatal(opened)
 	}
+	req = model.HeapBrowseRequest{SpaceID: "a", Level: 3, MaxBytes: 8}
+	group := browse()
+	if len(group.Nodes) != 1 || group.Nodes[0].SingleMessage || group.Nodes[0].Size != 2 || len(group.Nodes[0].Terms) != 0 || group.Nodes[0].PreviewRef == nil || len(group.Examples) != 1 || group.Examples[0].Ref != *group.Nodes[0].PreviewRef || len(group.Examples[0].Parts[0].Text) != 8 {
+		t.Fatal(group)
+	}
+	req.Level, req.Node = 2, &zero
 	path, err := f.s.HeapPath(f.ctx, owner, model.HeapPathRequest{SpaceID: "a", Source: opened.Examples[0].Ref})
 	if err != nil || path.Preview == nil || len(path.Preview.Parts[0].Text) != 512 || path.Nodes[0].PreviewRef == nil || path.Nodes[1].PreviewRef == nil || path.Nodes[2].SingleMessage {
 		t.Fatal(path, err)

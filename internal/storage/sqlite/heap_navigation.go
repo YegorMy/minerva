@@ -93,7 +93,7 @@ func (s *Store) BrowseHeap(ctx context.Context, auth model.Auth, r model.HeapBro
 				}
 				if msg != nil {
 					out.Examples = append(out.Examples, *msg)
-					if out.Node.SingleMessage {
+					if r.Level > 0 && len(out.Node.Terms) == 0 && out.Node.PreviewRef == nil {
 						out.Node.PreviewRef = &msg.Ref
 					}
 				}
@@ -137,25 +137,25 @@ func (s *Store) BrowseHeap(ctx context.Context, auth model.Auth, r model.HeapBro
 		if err != nil {
 			return out, err
 		}
-		if (open || n.SingleMessage) && remaining > 0 && n.Size > 0 {
+		if (open || len(n.Terms) == 0) && n.Size > 0 {
 			msg, err := s.heapSample(ctx, auth, gen, n, &remaining)
 			if err != nil {
 				return out, err
 			}
 			if msg != nil {
 				out.Examples = append(out.Examples, *msg)
-				if n.SingleMessage {
+				if len(n.Terms) == 0 {
 					n.PreviewRef = &msg.Ref
 				}
-				if open && out.Node.SingleMessage {
+				if open && len(out.Node.Terms) == 0 && out.Node.PreviewRef == nil {
 					out.Node.PreviewRef = &msg.Ref
 				}
 			}
 		}
 		out.Nodes = append(out.Nodes, n)
 	}
-	// A one-message branch can have empty siblings on this child page.
-	if open && out.Node.SingleMessage && out.Node.PreviewRef == nil && remaining > 0 {
+	// The visible example may be outside the current child page.
+	if open && out.Node.Size > 0 && len(out.Node.Terms) == 0 && out.Node.PreviewRef == nil && remaining > 0 {
 		msg, err := s.heapSample(ctx, auth, gen, *out.Node, &remaining)
 		if err != nil {
 			return out, err
@@ -278,7 +278,7 @@ func (s *Store) HeapPath(ctx context.Context, auth model.Auth, r model.HeapPathR
 		if err != nil {
 			return out, err
 		}
-		if n.SingleMessage {
+		if len(n.Terms) == 0 {
 			if out.Preview == nil {
 				remaining := 512
 				out.Preview, err = s.heapPreview(ctx, auth, heapCandidate{ref: r.Source, visible: true}, &remaining)
