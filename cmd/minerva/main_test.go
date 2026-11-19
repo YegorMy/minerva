@@ -37,6 +37,29 @@ func TestDeleteRequiresConfirm(t *testing.T) {
 	}
 }
 
+func TestOverviewTimeZone(t *testing.T) {
+	for _, name := range []string{"owner", "serve"} {
+		var o commandOptions
+		flags := commandFlags(name, &o)
+		if flags.Lookup("time-zone") == nil || flags.Parse([]string{"--time-zone", "Bogus/Place"}) != nil || validate(name, o) == nil {
+			t.Fatal(name, o)
+		}
+	}
+	for _, tt := range []struct{ in, zone, want string }{
+		{`{"space_id":"s"}`, "Europe/Moscow", "Europe/Moscow"},
+		{`{"space_id":"s","time_zone":"UTC"}`, "Europe/Moscow", "UTC"},
+		{`{"space_id":"s"}`, "", ""},
+	} {
+		req := overviewDefault(readRequest{Method: "context.overview", Params: []byte(tt.in)}, tt.zone)
+		var out struct {
+			TimeZone string `json:"time_zone"`
+		}
+		if json.Unmarshal(req.Params, &out) != nil || out.TimeZone != tt.want {
+			t.Fatal(string(req.Params))
+		}
+	}
+}
+
 func TestHelpListsChatGPTProvider(t *testing.T) {
 	for _, path := range [][]string{{}, {"inspect"}, {"import"}} {
 		var out, stderr bytes.Buffer

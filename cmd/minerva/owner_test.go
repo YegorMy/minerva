@@ -39,7 +39,9 @@ func startTestOwner(t *testing.T, e *evEnv, ticks <-chan time.Time, poll func(co
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- serveOwner(ctx, l, svc, nil, time.Minute, ticks, poll, log.New(io.Discard, "", 0)) }()
+	go func() {
+		done <- serveOwner(ctx, l, svc, nil, commandOptions{timeout: time.Minute}, ticks, poll, log.New(io.Discard, "", 0))
+	}()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {

@@ -51,11 +51,13 @@ func runCompactHook(in io.Reader, out io.Writer, space, origin, store string) er
 		if err = json.Unmarshal(encoded, &info); err != nil {
 			return err
 		}
-		switch {
-		case info.Status == "not_imported":
+		if event.Source == "compact" && info.Status == "not_imported" {
 			lines = append(lines, "Minerva has not imported this session yet. Retry context_overview after the next import.")
 		}
-		if len(info.Contexts) > 0 || len(info.Candidates) > 0 {
+		if event.Source == "startup" && info.Status == "not_imported" && len(info.Candidates) > 0 {
+			names, _ := json.Marshal(info.Candidates)
+			lines = append(lines, "Minerva context candidates for this directory: "+string(names))
+		} else if len(info.Contexts) > 0 || len(info.Candidates) > 0 {
 			if len(encoded) <= 8192 {
 				lines = append(lines, "Minerva context overview (source material): "+string(encoded))
 			} else {
