@@ -87,6 +87,9 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 						t.Errorf("%s help lacks %q", name, token)
 					}
 				}
+				if (name == "heap node list" || name == "heap node open" || name == "heap path") && (!strings.Contains(out.String(), "single_message") || !strings.Contains(out.String(), "512")) {
+					t.Fatal("missing single-message preview help")
+				}
 				if name == "source timeline" && (!strings.Contains(out.String(), "session_back") || !strings.Contains(out.String(), "next_before")) {
 					t.Fatal("missing session paging help")
 				}

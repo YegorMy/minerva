@@ -33,6 +33,10 @@ func (s *Store) heapNode(ctx context.Context, auth model.Auth, space, gen string
 	if err != nil {
 		return n, err
 	}
+	if n.Size == 1 {
+		n.SingleMessage = true
+		return n, nil
+	}
 	n.Terms, err = s.heapTerms(ctx, auth, space, gen, level, node)
 	return n, err
 }
@@ -83,8 +87,15 @@ func (s *Store) BrowseHeap(ctx context.Context, auth model.Auth, r model.HeapBro
 				}
 				cur.AfterMember = c.position
 				cur.AfterNode = 0
-				if err := s.heapExample(ctx, auth, c, &remaining, &out); err != nil {
+				msg, err := s.heapPreview(ctx, auth, c, &remaining)
+				if err != nil {
 					return out, err
+				}
+				if msg != nil {
+					out.Examples = append(out.Examples, *msg)
+					if out.Node.SingleMessage {
+						out.Node.PreviewRef = &msg.Ref
+					}
 				}
 			}
 			return out, nil
@@ -117,7 +128,7 @@ func (s *Store) BrowseHeap(ctx context.Context, auth model.Auth, r model.HeapBro
 		return out, err
 	}
 	for i, id := range ids {
-		if i == limit {
+		if i == limit || remaining <= 0 {
 			out.Next = &cur
 			break
 		}
@@ -126,31 +137,55 @@ func (s *Store) BrowseHeap(ctx context.Context, auth model.Auth, r model.HeapBro
 		if err != nil {
 			return out, err
 		}
-		out.Nodes = append(out.Nodes, n)
-		if open && remaining > 0 && n.Size > 0 {
-			leaf := id
-			for l := level; l > 1; l-- {
-				err = s.db.QueryRowContext(ctx, "SELECT node FROM heap_nodes WHERE generation=? AND parent_level=? AND parent=? AND member_count>0 ORDER BY node LIMIT 1", gen, l, leaf).Scan(&leaf)
-				if err != nil {
-					return out, err
-				}
-			}
-			first, err := s.heapCandidates(ctx, gen, 1, leaf, 0, 4)
+		if (open || n.SingleMessage) && remaining > 0 && n.Size > 0 {
+			msg, err := s.heapSample(ctx, auth, gen, n, &remaining)
 			if err != nil {
 				return out, err
 			}
-			for _, c := range first {
-				before := len(out.Examples)
-				if err := s.heapExample(ctx, auth, c, &remaining, &out); err != nil {
-					return out, err
+			if msg != nil {
+				out.Examples = append(out.Examples, *msg)
+				if n.SingleMessage {
+					n.PreviewRef = &msg.Ref
 				}
-				if len(out.Examples) > before {
-					break
+				if open && out.Node.SingleMessage {
+					out.Node.PreviewRef = &msg.Ref
 				}
 			}
 		}
+		out.Nodes = append(out.Nodes, n)
+	}
+	// A one-message branch can have empty siblings on this child page.
+	if open && out.Node.SingleMessage && out.Node.PreviewRef == nil && remaining > 0 {
+		msg, err := s.heapSample(ctx, auth, gen, *out.Node, &remaining)
+		if err != nil {
+			return out, err
+		}
+		if msg != nil {
+			out.Node.PreviewRef = &msg.Ref
+			out.Examples = append(out.Examples, *msg)
+		}
 	}
 	return out, nil
+}
+
+func (s *Store) heapSample(ctx context.Context, auth model.Auth, gen string, n model.HeapNode, remaining *int) (*model.SourceMessage, error) {
+	leaf := n.Node
+	for l := n.Level; l > 1; l-- {
+		err := s.db.QueryRowContext(ctx, "SELECT node FROM heap_nodes WHERE generation=? AND parent_level=? AND parent=? AND member_count>0 ORDER BY node LIMIT 1", gen, l, leaf).Scan(&leaf)
+		if err != nil {
+			return nil, err
+		}
+	}
+	first, err := s.heapCandidates(ctx, gen, 1, leaf, 0, 4)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range first {
+		if msg, err := s.heapPreview(ctx, auth, c, remaining); err != nil || msg != nil {
+			return msg, err
+		}
+	}
+	return nil, nil
 }
 
 type heapCandidate struct {
@@ -182,24 +217,23 @@ func (s *Store) heapCandidates(ctx context.Context, gen string, level, leaf int,
 	}
 	return out, rows.Err()
 }
-func (s *Store) heapExample(ctx context.Context, auth model.Auth, c heapCandidate, remaining *int, out *model.HeapPage) error {
+func (s *Store) heapPreview(ctx context.Context, auth model.Auth, c heapCandidate, remaining *int) (*model.SourceMessage, error) {
 	if !c.visible {
-		return nil
+		return nil, nil
 	}
 	e, err := s.navigationEvent(ctx, auth, c.ref)
 	if errors.Is(err, model.ErrDenied) && ctx.Err() == nil {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	page := model.SourcePage{}
 	limit := min(512, *remaining)
 	left := limit
 	appendSourceMessage(&page, e, &left)
 	*remaining -= limit - left
-	out.Examples = append(out.Examples, page.Items...)
-	return nil
+	return &page.Items[0], nil
 }
 
 func (s *Store) HeapPath(ctx context.Context, auth model.Auth, r model.HeapPathRequest) (model.HeapPath, error) {
@@ -243,6 +277,18 @@ func (s *Store) HeapPath(ctx context.Context, auth model.Auth, r model.HeapPathR
 		n, err := s.heapNode(ctx, auth, space, gen, l, id)
 		if err != nil {
 			return out, err
+		}
+		if n.SingleMessage {
+			if out.Preview == nil {
+				remaining := 512
+				out.Preview, err = s.heapPreview(ctx, auth, heapCandidate{ref: r.Source, visible: true}, &remaining)
+				if err != nil {
+					return out, err
+				}
+			}
+			if out.Preview != nil {
+				n.PreviewRef = &out.Preview.Ref
+			}
 		}
 		out.Nodes = append(out.Nodes, n)
 		if l < 4 {

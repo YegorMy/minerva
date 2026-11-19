@@ -18,10 +18,12 @@ type HeapStatus struct {
 }
 
 type HeapNode struct {
-	Level int      `json:"level"`
-	Node  int      `json:"node"`
-	Size  int      `json:"size_at_build"`
-	Terms []string `json:"terms"`
+	Level         int        `json:"level"`
+	Node          int        `json:"node"`
+	Size          int        `json:"size_at_build"`
+	Terms         []string   `json:"terms"`
+	SingleMessage bool       `json:"single_message,omitempty"`
+	PreviewRef    *SourceRef `json:"preview_ref,omitempty"`
 }
 type HeapCursor struct {
 	Generation  string `json:"generation"`
@@ -43,7 +45,7 @@ func (r HeapBrowseRequest) Validate(open bool) error {
 	if r.SpaceID == "" || r.Level < 0 || r.Level > 4 || r.Limit < 0 || r.Limit > 50 || r.MaxBytes < 0 || r.MaxBytes > 32768 || open != (r.Node != nil) {
 		return ErrInvalid
 	}
-	if r.Node == nil && (r.Level == 0 || r.MaxBytes != 0) || r.Node != nil && (*r.Node < 0 || r.Level == 0 && *r.Node != 0) {
+	if r.Node == nil && r.Level == 0 || r.Node != nil && (*r.Node < 0 || r.Level == 0 && *r.Node != 0) {
 		return ErrInvalid
 	}
 	if c := r.Cursor; c != nil {
@@ -81,8 +83,9 @@ func (r HeapPathRequest) Validate() error {
 }
 
 type HeapPath struct {
-	Generation string     `json:"generation"`
-	Status     string     `json:"status"`
-	How        string     `json:"how,omitempty"`
-	Nodes      []HeapNode `json:"nodes,omitempty"`
+	Generation string         `json:"generation"`
+	Status     string         `json:"status"`
+	How        string         `json:"how,omitempty"`
+	Nodes      []HeapNode     `json:"nodes,omitempty"`
+	Preview    *SourceMessage `json:"preview,omitempty"`
 }
