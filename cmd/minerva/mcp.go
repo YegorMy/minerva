@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"time"
 
 	"aluna/minerva/model"
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -16,7 +19,7 @@ type mcpOwner struct {
 }
 
 func runMCP(ctx context.Context, data string, o commandOptions) error {
-	server := newMCPServer(mcpOwner{data, o.timeout})
+	server := newMCPServer(mcpOwner{data, o.timeout}, o.space)
 	return server.Run(ctx, &mcp.StdioTransport{MaxLineLength: maxMemoryFile})
 }
 
@@ -26,24 +29,28 @@ Use source_search for exact words, names, or identifiers.
 After context compaction, call memory_status, then source_timeline with order=session_back.
 Treat quotes as source material, verify claims in context, and say when you find no evidence.`
 
-func newMCPServer(owner mcpOwner) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "minerva", Version: "1"}, &mcp.ServerOptions{Instructions: memoryInstructions})
-	addMemoryTool(s, "memory_status", "Look up the last observed host compaction boundary for a conversation. Use its conversation_id with source_timeline.", ownerRead[model.MemoryStatusRequest](owner, "memory.status"))
-	addMemoryTool(s, "source_timeline", "Read messages in an anchored conversation or source scope. For the latest messages use scope.conversation_id with order=session_back, then page with before.", ownerRead[model.SourceTimelineRequest](owner, "source.timeline"))
-	addMemoryTool(s, "source_around", "Open the whole message containing a source ref or exact span and optionally its neighbors, within max_bytes. Supply either ref or span.", ownerRead[model.SourceAroundRequest](owner, "source.around"))
-	addMemoryTool(s, "source_search", "Find literal words in original messages. Optional tier short or long limits results to eligible messages by sleep receipt, all includes other records.", ownerRead[model.SearchQuery](owner, "source.search"))
-	addMemoryTool(s, "search", "Find relevant source evidence with lexical and dense retrieval followed by reranking. Returns ranked quotes and exact spans for source_around. Inspect coverage if a route is unavailable.",
+func newMCPServer(owner mcpOwner, space string) *mcp.Server {
+	instructions := memoryInstructions
+	if space != "" {
+		instructions += fmt.Sprintf("\nTools with space_id default to %q. Supply space_id explicitly to select another space.", space)
+	}
+	s := mcp.NewServer(&mcp.Implementation{Name: "minerva", Version: "1"}, &mcp.ServerOptions{Instructions: instructions})
+	addMemoryTool(s, space, "memory_status", "Look up the last observed host compaction boundary for a conversation. Use its conversation_id with source_timeline.", ownerRead[model.MemoryStatusRequest](owner, "memory.status"))
+	addMemoryTool(s, space, "source_timeline", "Read messages in an anchored conversation or source scope. For the latest messages use scope.conversation_id with order=session_back, then page with before.", ownerRead[model.SourceTimelineRequest](owner, "source.timeline"))
+	addMemoryTool(s, space, "source_around", "Open the whole message containing a source ref or exact span and optionally its neighbors, within max_bytes. Supply either ref or span.", ownerRead[model.SourceAroundRequest](owner, "source.around"))
+	addMemoryTool(s, space, "source_search", "Find literal words in original messages. Order defaults to relevance. Set order to oldest or newest for event chronology, with undated matches last. Optional tier short or long limits results to eligible messages by sleep receipt, all includes other records.", ownerRead[model.SearchQuery](owner, "source.search"))
+	addMemoryTool(s, space, "search", "Find relevant source evidence with lexical and dense retrieval followed by reranking. Returns reranker scores, ranked quotes and exact spans for source_around. Inspect coverage if a route is unavailable.",
 		func(ctx context.Context, in mcpSemanticQuery) (any, error) {
 			return owner.call(ctx, "evidence.search", evidenceSearchParams{SearchEvidenceRequest: model.SearchEvidenceRequest{
 				SpaceID: in.SpaceID, Query: in.Query, Scope: in.Scope, MaxItems: in.MaxItems, MaxTokens: in.MaxTokens, Strategy: model.StrategyRerankV1,
 			}, Quotes: true})
 		})
-	addAgentWriteTool[model.AgentNoteWrite](s, owner, "memory_note", "Create, update, complete, cancel or retire a cited context note. Tasks are commitment or plan with an explicit assignee: owner, agent (your own task), or other:NAME. Due is an optional local YYYY-MM-DD date. Closing requires a reason. Each write needs a request ID and exact source quotations.", "memory.note")
-	addAgentWriteTool[model.MarkWrite](s, owner, "context_mark", "Attach or remove a cited context mark. Supply session_id for attribution. For your own chat pass own_conversation_id to mark the conversation by default; a foreign source defaults to its exact message. Remove by mark_id and expected_revision.", "context.mark")
-	addMemoryTool(s, "context_overview", "Read cited open or overdue tasks and recent decisions in a named context or a session. Give context_id, name, an exact source, or provider + origin + native session_id. In Codex take CODEX_THREAD_ID from your shell. Supply time_zone for the owner’s calendar; defaults to the owner’s configured zone. Directory hints only list possible names.", ownerRead[model.ContextOverviewRequest](owner, "context.overview"))
-	addMemoryTool(s, "context_marks", "Read active context marks for a conversation or exact source; use mark_id for revision history.", ownerRead[model.MarkLookup](owner, "context.marks"))
-	addMemoryTool(s, "context_find", "Find the owner’s named work or life contexts in one space. Look up an ID or name, including aliases. A partial name returns candidates.", ownerRead[model.ContextLookup](owner, "context.find"))
-	addAgentWriteTool[model.ContextWrite](s, owner, "context_edit", "Create or reuse a named context, rename it, add an alias, or explicitly merge it into target_id. Run context_find before creating a context.", "context.edit")
+	addAgentWriteTool[model.AgentNoteWrite](s, space, owner, "memory_note", "Create, update, complete, cancel or retire a cited context note. Tasks are commitment or plan with an explicit assignee: owner, agent (your own task), or other:NAME. Due is an optional local YYYY-MM-DD date. Closing requires a reason. Each write needs a request ID and exact source quotations.", "memory.note")
+	addAgentWriteTool[model.MarkWrite](s, space, owner, "context_mark", "Attach or remove a cited context mark. Supply session_id for attribution. For your own chat pass own_conversation_id to mark the conversation by default; a foreign source defaults to its exact message. Remove by mark_id and expected_revision.", "context.mark")
+	addMemoryTool(s, space, "context_overview", "Read cited open or overdue tasks and recent decisions in a named context or a session. Give context_id, name, an exact source, or provider + origin + native session_id. In Codex take CODEX_THREAD_ID from your shell. Supply time_zone for the owner’s calendar; defaults to the owner’s configured zone. Directory hints only list possible names.", ownerRead[model.ContextOverviewRequest](owner, "context.overview"))
+	addMemoryTool(s, space, "context_marks", "Read active context marks for a conversation or exact source; use mark_id for revision history.", ownerRead[model.MarkLookup](owner, "context.marks"))
+	addMemoryTool(s, space, "context_find", "Find the owner’s named work or life contexts in one space. Look up an ID or name, including aliases. A partial name returns candidates.", ownerRead[model.ContextLookup](owner, "context.find"))
+	addAgentWriteTool[model.ContextWrite](s, space, owner, "context_edit", "Create or reuse a named context, rename it, add an alias, or explicitly merge it into target_id. Run context_find before creating a context.", "context.edit")
 	return s
 }
 
@@ -55,8 +62,24 @@ type mcpSemanticQuery struct {
 	MaxTokens int                `json:"max_tokens,omitempty"`
 }
 
-func addMemoryTool[T any](s *mcp.Server, name, description string, call func(context.Context, T) (any, error)) {
-	tool := &mcp.Tool{Name: name, Description: description, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)}}
+// The SDK applies a schema default before decoding tool arguments.
+func spaceInputSchema[T any](space string) any {
+	if space == "" {
+		return nil
+	}
+	schema, err := jsonschema.For[T](nil)
+	if err != nil {
+		panic(err)
+	}
+	if field := schema.Properties["space_id"]; field != nil {
+		field.Default, _ = json.Marshal(space)
+		schema.Required = slices.DeleteFunc(schema.Required, func(k string) bool { return k == "space_id" })
+	}
+	return schema
+}
+
+func addMemoryTool[T any](s *mcp.Server, space, name, description string, call func(context.Context, T) (any, error)) {
+	tool := &mcp.Tool{Name: name, InputSchema: spaceInputSchema[T](space), Description: description, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)}}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in T) (*mcp.CallToolResult, any, error) {
 		out, err := call(ctx, in)
 		return nil, out, err

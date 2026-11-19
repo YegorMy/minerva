@@ -37,7 +37,7 @@ func navFixture(t *testing.T) *fx {
 			{ID: "day", ParentID: "leaf", Role: "user", SourceTime: &model.SourceTime{At: "2026-11-04", Precision: model.SourceTimeDay, Source: "source_record"}, Parts: []model.Part{{Kind: "text", Text: "needle calendar"}}},
 			{ID: "unknown", ParentID: "day", Role: "assistant", SourceTime: &model.SourceTime{At: "2026-11-05T00:00:00Z", Precision: model.SourceTimeNotAfter, Source: "file_mtime"}, Parts: []model.Part{{Kind: "text", Text: "needle undated"}}},
 		}},
-		{"c2", "fix", "/work/minerva-extra", "other", []model.Event{{ID: "other", Role: "user", OccurredAt: navTime("2026-11-02T00:00:00.0000001Z"), Parts: []model.Part{{Kind: "text", Text: "needle other"}}}}},
+		{"c2", "fix", "/work/minerva-extra", "other", []model.Event{{ID: "other", Role: "user", OccurredAt: navTime("2026-11-02T02:00:00.0000001+02:00"), Parts: []model.Part{{Kind: "text", Text: "needle other"}}}}},
 		{"c3", "alt", "/work/minerva/sub", "nested", []model.Event{{ID: "nested", Role: "assistant", OccurredAt: navTime("2026-11-02T00:00:00.0000009Z"), Parts: []model.Part{{Kind: "text", Text: "needle nested"}}}}},
 	}
 	for _, g := range groups {
@@ -280,5 +280,37 @@ func TestOpenSpanCarriesSourceTime(t *testing.T) {
 	bound := open("unknown", "needle undated")
 	if bound.OccurredAt != nil || bound.SourceTime == nil || bound.SourceTime.At != "2026-11-05T00:00:00Z" || bound.SourceTime.Precision != model.SourceTimeNotAfter {
 		t.Fatalf("not_after event: %+v", bound)
+	}
+}
+
+func TestSourceSearchChronologicalOrder(t *testing.T) {
+	f := navFixture(t)
+	for _, tc := range []struct {
+		order string
+		limit int
+		want  []string
+	}{
+		{"oldest", 8, []string{"root", "other", "chosen", "nested", "sibling", "leaf", "day", "unknown"}},
+		{"newest", 8, []string{"day", "leaf", "sibling", "nested", "chosen", "other", "root", "unknown"}},
+		{"oldest", 1, []string{"root"}},
+		{"newest", 1, []string{"day"}},
+	} {
+		page, err := f.s.Search(f.ctx, owner, model.SearchQuery{SpaceID: "a", Text: "needle", Order: tc.order, Limit: tc.limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, h := range page.Results {
+			got = append(got, h.Ref.EventID)
+			if h.OccurredAt == nil && h.SourceTime == nil {
+				t.Fatal("missing time metadata", h.Ref.EventID)
+			}
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s limit %d: %v", tc.order, tc.limit, got)
+		}
+	}
+	if _, err := f.s.Search(f.ctx, owner, model.SearchQuery{SpaceID: "a", Text: "needle", Order: "other"}); !errors.Is(err, model.ErrInvalid) {
+		t.Fatal(err)
 	}
 }

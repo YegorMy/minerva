@@ -100,7 +100,8 @@ func TestRerankCanonicalPoolOrderingAndBudget(t *testing.T) {
 					t.Fatal("duplicate span sent")
 				}
 				seen[string(b)] = true
-				if !reflect.DeepEqual(out.Hits[len(out.Hits)-1-i].Spans[0], sp) {
+				hit := out.Hits[len(out.Hits)-1-i]
+				if hit.Score == nil || *hit.Score != float64(i)/float64(len(submitted)) || !reflect.DeepEqual(hit.Spans[0], sp) {
 					t.Fatal("reranker score order lost")
 				}
 			}

@@ -105,6 +105,14 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 			hitTier = "CASE WHEN " + heapMessageSQL + " THEN CASE WHEN sr.event_id IS NULL THEN 'short' ELSE 'long' END ELSE '' END"
 		}
 	}
+	order := "bm25(event_fts),e.id"
+	if q.Order != "" {
+		direction := "ASC"
+		if q.Order == "newest" {
+			direction = "DESC"
+		}
+		order = "minerva_source_order_key(" + sourceStampSQL(q.From, q.Until) + ") " + direction + " NULLS LAST,e.id"
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.current_revision,e.conversation_id,c.title,
  json_extract(r.body,'$.role'),r.body,r.raw,r.part_raw,r.artifact_id,bm25(event_fts),`+highlight+","+hitTier+`
  FROM event_fts JOIN events e ON e.id=event_fts.event_id
@@ -112,7 +120,7 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
  JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
  LEFT JOIN conversation_workspace cw ON cw.conversation_id=c.id `+tierJoin+`
  WHERE event_fts MATCH ? AND c.space_id=? AND event_fts.space_id=? AND e.deleted=0 AND c.deleted=0
- `+where+timeWhere+` ORDER BY bm25(event_fts),e.id LIMIT 5001`, args...)
+ `+where+timeWhere+` ORDER BY `+order+` LIMIT 5001`, args...)
 	if err != nil {
 		return page, err
 	}
@@ -148,7 +156,7 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 			page.Truncated = true
 			break
 		}
-		if q.Scope.HasAnchor() || q.From != nil || q.Until != nil {
+		if q.Order != "" || q.Scope.HasAnchor() || q.From != nil || q.Until != nil {
 			h.OccurredAt, h.SourceTime = e.OccurredAt, e.SourceTime
 		}
 		text := searchable(e)

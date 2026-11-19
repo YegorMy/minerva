@@ -16,7 +16,7 @@ import (
 
 func noteClient(t *testing.T, e *evEnv) *mcp.ClientSession {
 	t.Helper()
-	srv := newMCPServer(mcpOwner{e.data, 3 * time.Second})
+	srv := newMCPServer(mcpOwner{e.data, 3 * time.Second}, "")
 	st, ct := mcp.NewInMemoryTransports()
 	ss, err := srv.Connect(t.Context(), st, nil)
 	if err != nil {

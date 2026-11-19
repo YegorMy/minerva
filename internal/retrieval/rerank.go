@@ -386,7 +386,7 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 			break
 		}
 		c := eligible[i]
-		hit := model.EvidenceHit{Spans: []model.SpanRef{c.span}, Routes: c.routes, Rank: len(out.Hits) + 1}
+		hit := model.EvidenceHit{Score: &scores[i], Spans: []model.SpanRef{c.span}, Routes: c.routes, Rank: len(out.Hits) + 1}
 		b, _ := json.Marshal(hit)
 		if len(b) > req.MaxTokens-out.Limits.TokensEmitted {
 			cutReasons = append(cutReasons, "tokens")

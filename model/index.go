@@ -417,6 +417,7 @@ type SearchCoverage struct {
 
 // EvidenceHit carries no text: quotes are obtained through OpenSpan.
 type EvidenceHit struct {
+	Score  *float64  `json:"score,omitempty"` // Present only for reranked hits, including a real zero.
 	Spans  []SpanRef `json:"spans"`
 	Routes []string  `json:"routes"`
 	Rank   int       `json:"rank"`

@@ -112,6 +112,7 @@ type Memory struct {
 }
 
 type SearchQuery struct {
+	Order    string      `json:"order,omitempty"`
 	Tier     string      `json:"tier,omitempty"`
 	Text     string      `json:"text"`
 	SpaceID  string      `json:"space_id"`

@@ -145,6 +145,12 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 						}
 					}
 				}
+				if name == "mcp" && !strings.Contains(out.String(), "--space") {
+					t.Fatal("missing default space help")
+				}
+				if name == "source search" && (!strings.Contains(out.String(), "oldest") || !strings.Contains(out.String(), "newest")) {
+					t.Fatal("missing chronological search help")
+				}
 				if name == "source timeline" && (!strings.Contains(out.String(), "session_back") || !strings.Contains(out.String(), "next_before")) {
 					t.Fatal("missing session paging help")
 				}

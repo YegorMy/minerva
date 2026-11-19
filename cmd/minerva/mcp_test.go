@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,7 +15,7 @@ import (
 func TestMCPReadToolsThroughOwner(t *testing.T) {
 	e := newEvEnv(t)
 	ctx := t.Context()
-	srv := newMCPServer(mcpOwner{e.data, 5 * time.Second})
+	srv := newMCPServer(mcpOwner{e.data, 5 * time.Second}, "personal")
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	session, err := srv.Connect(ctx, serverTransport, nil)
 	if err != nil {
@@ -27,7 +28,7 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cs.Close()
-	if got := cs.InitializeResult().Instructions; got != memoryInstructions || got == "" {
+	if got := cs.InitializeResult().Instructions; !strings.Contains(got, memoryInstructions) || !strings.Contains(got, `default to "personal"`) {
 		t.Fatalf("initialize instructions: %q", got)
 	}
 	list, err := cs.ListTools(ctx, nil)
@@ -38,6 +39,12 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 	for _, tool := range list.Tools {
 		if tool.Annotations.ReadOnlyHint != (tool.Name != "context_edit" && tool.Name != "context_mark" && tool.Name != "memory_note") {
 			t.Fatal(tool.Name)
+		}
+		schema := tool.InputSchema.(map[string]any)
+		props := schema["properties"].(map[string]any)
+		field, hasSpace := props["space_id"].(map[string]any)
+		if hasSpace != (tool.Name != "source_around") || hasSpace && field["default"] != "personal" {
+			t.Fatalf("bad space default on %s", tool.Name)
 		}
 		tools = append(tools, tool.Name)
 	}
@@ -61,7 +68,7 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	args := map[string]any{"space_id": "personal", "query": "зимородок"}
+	args := map[string]any{"query": "зимородок"}
 	call("search", args, nil) // Discovery works without the owner, reads require it.
 	embCfg := e.config(localCfg(embedServer(t, new(atomic.Int64)).URL))
 	cfg, _ := localReranker(t, e)
@@ -78,7 +85,7 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 	}
 	startTestOwner(t, e, nil, nil, opts...)
 	var label model.OwnerContext
-	call("context_edit", model.ContextWrite{SpaceID: "personal", Action: "create", Name: "Лето"}, &label)
+	call("context_edit", map[string]string{"action": "create", "name": "Лето"}, &label)
 	var found model.ContextMatches
 	call("context_find", model.ContextLookup{SpaceID: "personal", Name: "ЛЕТО"}, &found)
 	if label.ID == "" || found.Exact == nil || found.Exact.ID != label.ID {
@@ -90,7 +97,7 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 	}
 	var search searchOutput
 	call("search", args, &search)
-	if search.Status != "matches" || search.Coverage.Strategy != model.StrategyRerankV1 || len(search.Hits) == 0 || len(search.Hits[0].Spans) == 0 || search.Hits[0].Spans[0].Text == "" {
+	if search.Status != "matches" || search.Coverage.Strategy != model.StrategyRerankV1 || len(search.Hits) == 0 || search.Hits[0].Score == nil || len(search.Hits[0].Spans) == 0 || search.Hits[0].Spans[0].Text == "" {
 		t.Fatal(search)
 	}
 	call("search", map[string]any{"space_id": "personal", "query": "зимородок", "strategy": "dense-v1"}, nil)
@@ -98,6 +105,11 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 	call("source_search", map[string]any{"space_id": "personal", "text": "зимородок", "tier": "short"}, &literals)
 	if len(literals.Results) != 1 {
 		t.Fatal(literals)
+	}
+	var other model.SearchPage
+	call("source_search", map[string]any{"space_id": "another", "text": "зимородок"}, &other)
+	if len(other.Results) != 0 {
+		t.Fatal("explicit space did not override default")
 	}
 	hit := literals.Results[0]
 	var around model.SourcePage

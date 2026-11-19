@@ -79,6 +79,7 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 		f.StringVar(&o.space, "space", "", "namespace used by the Claude importer (required)")
 		f.StringVar(&o.origin, "origin", "", "origin used by the Claude importer (required)")
 	case "mcp":
+		f.StringVar(&o.space, "space", "", "optional default space_id for MCP tools")
 		f.BoolVar(&o.stdio, "stdio", false, "serve MCP over standard input and output (required)")
 		f.DurationVar(&o.timeout, "timeout", 5*time.Minute, "timeout per owner tool call")
 	case "owner", "serve":

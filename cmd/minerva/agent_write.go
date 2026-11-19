@@ -45,8 +45,8 @@ func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readReque
 	return readResponse{ID: req.ID, Result: result}
 }
 
-func addAgentWriteTool[T any](s *mcp.Server, owner mcpOwner, name, description, method string) {
-	tool := &mcp.Tool{Name: name, Description: description, Annotations: &mcp.ToolAnnotations{OpenWorldHint: new(false)}}
+func addAgentWriteTool[T any](s *mcp.Server, space string, owner mcpOwner, name, description, method string) {
+	tool := &mcp.Tool{Name: name, InputSchema: spaceInputSchema[T](space), Description: description, Annotations: &mcp.ToolAnnotations{OpenWorldHint: new(false)}}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in T) (*mcp.CallToolResult, any, error) {
 		out, err := owner.rpc(ctx, "/write", method, in)
 		return nil, out, err

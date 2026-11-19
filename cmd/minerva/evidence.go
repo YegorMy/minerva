@@ -254,7 +254,7 @@ func searchEvidence(ctx context.Context, svc *minerva.Service, auth model.Auth, 
 		out.Coverage.Routes = append(out.Coverage.Routes, searchRoute{Name: r.Name, Status: r.Status, Detail: r.Detail})
 	}
 	for _, h := range res.Hits {
-		hit := searchHit{Rank: h.Rank, Routes: h.Routes, Spans: []searchSpan{}}
+		hit := searchHit{Rank: h.Rank, Score: h.Score, Routes: h.Routes, Spans: []searchSpan{}}
 		for _, sp := range h.Spans {
 			s := searchSpan{SpanRef: sp}
 			if quotes {

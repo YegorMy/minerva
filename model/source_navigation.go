@@ -58,7 +58,7 @@ func ValidSourceTier(tier string) bool {
 }
 
 func (q SearchQuery) Validate() error {
-	if !ValidSourceTier(q.Tier) {
+	if !ValidSourceTier(q.Tier) || (q.Order != "" && q.Order != "oldest" && q.Order != "newest") {
 		return ErrInvalid
 	}
 	if q.SpaceID == "" || len(q.Text) > 4096 || !utf8.ValidString(q.Text) || len(strings.Fields(q.Text)) == 0 || len(strings.Fields(q.Text)) > 32 || q.Limit < 0 || q.Limit > 100 {

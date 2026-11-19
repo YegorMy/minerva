@@ -94,6 +94,7 @@ type Route struct {
 }
 
 type Hit struct {
+	Score  *float64 `json:"score,omitempty"` // Raw reranker score when supplied by the owner.
 	Rank   int      `json:"rank"`
 	Routes []string `json:"routes"`
 	Spans  []Span   `json:"spans"`

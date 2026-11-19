@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -11,6 +12,7 @@ import (
 
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
+	sqliteDriver "modernc.org/sqlite"
 )
 
 // Called under Store.mu. Resolve provenance without materializing its quotes.
@@ -191,9 +193,23 @@ func sourceInRange(e model.Event, from, until *time.Time) bool {
 	return end.After(*from)
 }
 
-// SQL uses a widened coarse time window; Go performs the exact timestamp/day
-// check. This avoids SQLite Julian-day rounding deciding nanosecond boundaries.
-func sourceTimeSQL(from, until *time.Time) (string, string, []any) {
+// SQLite's date functions round fractional seconds. Sort exact UTC instants
+// before applying the candidate limit, including values with a source offset.
+func init() {
+	sqliteDriver.MustRegisterDeterministicScalarFunction("minerva_source_order_key", 1, func(_ *sqliteDriver.FunctionContext, args []driver.Value) (driver.Value, error) {
+		stamp, ok := args[0].(string)
+		if !ok {
+			return nil, nil
+		}
+		t, err := time.Parse(time.RFC3339Nano, stamp)
+		if err != nil {
+			return nil, nil
+		}
+		return t.UTC().Format("2006-01-02T15:04:05.000000000"), nil
+	})
+}
+
+func sourceStampSQL(from, until *time.Time) string {
 	_, offset := time.Now().In(sourceLocation(from, until)).Zone()
 	sign := "+"
 	if offset < 0 {
@@ -201,8 +217,13 @@ func sourceTimeSQL(from, until *time.Time) (string, string, []any) {
 		offset = -offset
 	}
 	zone := fmt.Sprintf("%s%02d:%02d", sign, offset/3600, offset%3600/60)
+	return "COALESCE(json_extract(r.body,'$.occurred_at'),CASE WHEN json_extract(r.body,'$.source_time.precision')='instant' THEN json_extract(r.body,'$.source_time.at') WHEN json_extract(r.body,'$.source_time.precision')='day' THEN json_extract(r.body,'$.source_time.at')||'T00:00:00" + zone + "' END)"
+}
+
+// SQL widens the coarse time window to leave the exact range check to Go.
+func sourceTimeSQL(from, until *time.Time) (string, string, []any) {
+	expr := "julianday(" + sourceStampSQL(from, until) + ")"
 	day := "json_extract(r.body,'$.occurred_at') IS NULL AND json_extract(r.body,'$.source_time.precision')='day'"
-	expr := "julianday(COALESCE(json_extract(r.body,'$.occurred_at'),CASE WHEN json_extract(r.body,'$.source_time.precision')='instant' THEN json_extract(r.body,'$.source_time.at') WHEN json_extract(r.body,'$.source_time.precision')='day' THEN json_extract(r.body,'$.source_time.at')||'T00:00:00" + zone + "' END))"
 	where := ""
 	var args []any
 	if from != nil {
