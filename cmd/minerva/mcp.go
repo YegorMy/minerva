@@ -38,6 +38,8 @@ func newMCPServer(owner mcpOwner) *mcp.Server {
 				SpaceID: in.SpaceID, Query: in.Query, Scope: in.Scope, MaxItems: in.MaxItems, MaxTokens: in.MaxTokens, Strategy: model.StrategyRerankV1,
 			}, Quotes: true})
 		})
+	addAgentWriteTool[model.MarkWrite](s, owner, "context_mark", "Attach or remove a cited context mark. Supply session_id for attribution. For your own chat pass own_conversation_id to mark the conversation by default; a foreign source defaults to its exact message. Remove by mark_id and expected_revision.", "context.mark")
+	addMemoryTool(s, "context_marks", "Read active context marks for a conversation or exact source; use mark_id for revision history.", ownerRead[model.MarkLookup](owner, "context.marks"))
 	addMemoryTool(s, "context_find", "Find the owner’s named work or life contexts in one space. Look up an ID or name, including aliases. A partial name returns candidates.", ownerRead[model.ContextLookup](owner, "context.find"))
 	addAgentWriteTool[model.ContextWrite](s, owner, "context_edit", "Create or reuse a named context, rename it, add an alias, or explicitly merge it into target_id. Run context_find before creating a context.", "context.edit")
 	return s

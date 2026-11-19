@@ -46,6 +46,13 @@ rename it, add an alias, or explicitly merge two entries. Renaming preserves the
 old spelling as an alias. Old IDs and names resolve directly to the surviving entry
 after a merge. Catalog edits apply only to the requested space.
 
+Use `context_mark` to attach a context to an exact `event_id` and `revision`.
+Supply your session ID for attribution. A source in your own conversation
+(`own_conversation_id`) marks the conversation by default. A source found in
+another chat marks just its message. Use `context_marks` with an exact source to
+read both scopes, with a conversation ID for conversation-wide marks, or with a
+mark ID for history. Remove a mark with its ID and expected revision.
+
 ### Restore the memory pointer after Claude Code compacts
 
 In a project where the MCP server is registered as `minerva`, add this entry

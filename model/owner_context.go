@@ -31,6 +31,7 @@ type ContextMatches struct {
 }
 
 type ContextWrite struct {
+	SessionID   string `json:"session_id,omitempty"`
 	SpaceID     string `json:"space_id"`
 	Action      string `json:"action"`
 	ID          string `json:"id,omitempty"`
@@ -56,7 +57,7 @@ func (r ContextLookup) Validate() error {
 }
 
 func (r ContextWrite) Validate() error {
-	if r.SpaceID == "" || !validContextText(r.Name, 256) || !validContextText(r.Description, 2048) {
+	if r.SpaceID == "" || !validContextText(r.SessionID, 256) || !validContextText(r.Name, 256) || !validContextText(r.Description, 2048) {
 		return ErrInvalid
 	}
 	name := NormalizeContextName(r.Name)

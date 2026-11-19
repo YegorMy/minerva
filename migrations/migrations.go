@@ -3,7 +3,7 @@ package migrations
 
 import _ "embed"
 
-const Version = 24
+const Version = 25
 
 //go:embed 001_initial.sql
 var Initial string
@@ -84,4 +84,7 @@ var heapSizes string
 //go:embed 024_owner_contexts.sql
 var ownerContexts string
 
-var Ordered = []string{Initial, occurrenceOrder, contexts, index, beliefs, extractionJobs, extractionStage, extractionOutcomes, extractionApply, jobPlan, workspace, captureSets, beliefScanIndex, syncInputs, sourceHistory, sessionArrival, syncFileChecks, syncCursor, evidenceReuse, evidenceChanges, heap, heapTerms, heapSizes, ownerContexts}
+//go:embed 025_owner_context_marks.sql
+var ownerMarks string
+
+var Ordered = []string{Initial, occurrenceOrder, contexts, index, beliefs, extractionJobs, extractionStage, extractionOutcomes, extractionApply, jobPlan, workspace, captureSets, beliefScanIndex, syncInputs, sourceHistory, sessionArrival, syncFileChecks, syncCursor, evidenceReuse, evidenceChanges, heap, heapTerms, heapSizes, ownerContexts, ownerMarks}

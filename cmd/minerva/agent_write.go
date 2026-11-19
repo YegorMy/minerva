@@ -12,14 +12,27 @@ import (
 // Only the owner's write socket path dispatches mutations. The read-only
 // JSON-lines transport and /read do not accept these methods.
 func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readRequest) readResponse {
-	if req.Method != "context.edit" {
-		return readResponse{ID: req.ID, Error: "invalid"}
+	var result any
+	var err error
+	switch req.Method {
+	case "context.edit":
+		var p model.ContextWrite
+		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {
+			auth := model.Auth{Principal: "local-owner", Owner: true}
+			if p.SessionID != "" {
+				auth = model.Auth{Principal: "agent/" + p.SessionID, Spaces: []string{p.SpaceID}, Writable: true}
+			}
+			result, err = svc.WriteOwnerContext(ctx, auth, p)
+		}
+	case "context.mark":
+		var p model.MarkWrite
+		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {
+			auth := model.Auth{Principal: "agent/" + p.SessionID, Spaces: []string{p.SpaceID}, Writable: true}
+			result, err = svc.WriteOwnerMark(ctx, auth, p)
+		}
+	default:
+		err = model.ErrInvalid
 	}
-	var p model.ContextWrite
-	if decodeReadRequest(bytes.NewReader(req.Params), &p) != nil {
-		return readResponse{ID: req.ID, Error: "invalid"}
-	}
-	result, err := svc.WriteOwnerContext(ctx, model.Auth{Principal: "local-owner", Owner: true}, p)
 	if err != nil {
 		return readResponse{ID: req.ID, Error: readErrorCode(err)}
 	}

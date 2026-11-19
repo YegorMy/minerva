@@ -1,3 +1,4 @@
+DROP TABLE IF EXISTS owner_context_marks;
 DROP TABLE IF EXISTS owner_context_names;
 DROP TABLE IF EXISTS owner_contexts;
 DROP TABLE IF EXISTS heap_term_vocab;

@@ -36,13 +36,13 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 	}
 	var tools []string
 	for _, tool := range list.Tools {
-		if tool.Annotations.ReadOnlyHint != (tool.Name != "context_edit") {
+		if tool.Annotations.ReadOnlyHint != (tool.Name != "context_edit" && tool.Name != "context_mark") {
 			t.Fatal(tool.Name)
 		}
 		tools = append(tools, tool.Name)
 	}
 	slices.Sort(tools)
-	if !slices.Equal(tools, []string{"context_edit", "context_find", "memory_status", "search", "source_around", "source_search", "source_timeline"}) {
+	if !slices.Equal(tools, []string{"context_edit", "context_find", "context_mark", "context_marks", "memory_status", "search", "source_around", "source_search", "source_timeline"}) {
 		t.Fatal(tools)
 	}
 	call := func(name string, args any, out any) {
@@ -106,6 +106,13 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 	call("source_around", map[string]any{"span": span}, &around)
 	if len(around.Items) == 0 || len(around.Items[0].Parts) == 0 || len(around.Items[0].Parts[0].Text) <= 2 {
 		t.Fatal(around)
+	}
+	var mark model.OwnerMark
+	call("context_mark", model.MarkWrite{Action: "attach", SpaceID: "personal", SessionID: "test", ContextID: label.ID, Evidence: &model.SourceRef{EventID: span.EventID, Revision: span.Revision}}, &mark)
+	var marks model.MarkPage
+	call("context_marks", model.MarkLookup{SpaceID: "personal", Evidence: &mark.Evidence}, &marks)
+	if len(marks.Marks) != 1 || marks.Marks[0].Scope != "point" || marks.Marks[0].Author != "agent/test" {
+		t.Fatal(marks)
 	}
 	var recent model.SourcePage
 	call("source_timeline", map[string]any{"space_id": "personal", "scope": map[string]string{"conversation_id": hit.ConversationID}, "order": "session_back", "limit": 1}, &recent)

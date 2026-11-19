@@ -47,6 +47,11 @@ func TestOwnerContextCatalog(t *testing.T) {
 	if err != nil || partial.Exact != nil || len(partial.Candidates) != 2 {
 		t.Fatal(partial, err)
 	}
+	edit(model.ContextWrite{Action: "create", Name: "Игрушки"})
+	short, err := s.FindOwnerContexts(ctx, owner, model.ContextLookup{SpaceID: "home", Name: "и бюджет"})
+	if err != nil || len(short.Candidates) != 0 {
+		t.Fatal(short, err)
+	}
 	if _, err = s.WriteOwnerContext(ctx, owner, model.ContextWrite{SpaceID: "home", Action: "alias", ID: first.ID, Name: second.Name}); !errors.Is(err, model.ErrConflict) {
 		t.Fatal(err)
 	}

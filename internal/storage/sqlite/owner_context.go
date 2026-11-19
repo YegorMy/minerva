@@ -3,8 +3,10 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"aluna/minerva/internal/app"
 	"aluna/minerva/model"
@@ -92,6 +94,16 @@ func (s *Store) WriteOwnerContext(ctx context.Context, auth model.Auth, r model.
 			return zero, model.ErrConflict
 		}
 		if r.Action == "rename" {
+			var old string
+			if err = tx.QueryRowContext(ctx, "SELECT name FROM owner_contexts WHERE id=?", id).Scan(&old); err != nil {
+				return zero, err
+			}
+			if old != name {
+				change, _ := json.Marshal([]string{id, old, name})
+				if err = audit(ctx, tx, auth.Principal, "context.rename", string(change)); err != nil {
+					return zero, err
+				}
+			}
 			if _, err = tx.ExecContext(ctx, "UPDATE owner_contexts SET name=? WHERE id=?", name, id); err != nil {
 				return zero, err
 			}
@@ -105,6 +117,9 @@ func (s *Store) WriteOwnerContext(ctx context.Context, auth model.Auth, r model.
 			return zero, err
 		}
 		if target != id {
+			if err = audit(ctx, tx, auth.Principal, "context.merge", id+"->"+target); err != nil {
+				return zero, err
+			}
 			if _, err = tx.ExecContext(ctx, "UPDATE owner_context_names SET context_id=? WHERE space_id=? AND context_id=?", target, r.SpaceID, id); err != nil {
 				return zero, err
 			}
@@ -173,7 +188,17 @@ func (s *Store) FindOwnerContexts(ctx context.Context, auth model.Auth, r model.
 	args := []any{r.SpaceID}
 	if key != "" {
 		var parts []string
-		for _, word := range strings.Fields(key) {
+		words := strings.Fields(key)
+		var significant []string
+		for _, word := range words {
+			if utf8.RuneCountInString(word) >= 3 {
+				significant = append(significant, word)
+			}
+		}
+		if len(significant) == 0 {
+			significant = []string{key}
+		}
+		for _, word := range significant {
 			parts = append(parts, "instr(n.normalized,?)>0 OR instr(?,n.normalized)>0")
 			args = append(args, word, word)
 		}

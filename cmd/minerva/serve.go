@@ -141,6 +141,12 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest) 
 	auth := model.Auth{Principal: "local-owner", Owner: true}
 	decode := func(dst any) error { return decodeReadRequest(bytes.NewReader(req.Params), dst) }
 	switch req.Method {
+	case "context.marks":
+		var p model.MarkLookup
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return svc.FindOwnerMarks(ctx, auth, p)
 	case "context.find":
 		var p model.ContextLookup
 		if err := decode(&p); err != nil {

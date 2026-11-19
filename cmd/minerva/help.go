@@ -96,7 +96,7 @@ var commandHelp = map[string]helpPage{
 	},
 	"mcp": {
 		syntax:   "[--data PATH] mcp --stdio [--timeout DUR]",
-		summary:  "Expose memory search, source navigation and the owner’s named context catalog over MCP.",
+		summary:  "Expose memory search, source navigation and named contexts with cited conversation or message marks over MCP.",
 		examples: "minerva --data ./data mcp --stdio",
 		notes:    "search returns flat reranked evidence with exact quotes. source_search matches literal words. Use source_around for the full message, source_timeline for a conversation, and memory_status for its last observed compact boundary. Only protocol frames go to stdout. Start the owner for the same data directory before calling a tool.",
 	},
