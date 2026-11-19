@@ -159,7 +159,7 @@ func ownerHandler(svc *minerva.Service, config http.Header, timeout time.Duratio
 		case r.Method == http.MethodGet && r.URL.Path == "/ready":
 			w.Header().Set("Minerva-Rerank", config.Get("Minerva-Rerank"))
 			w.WriteHeader(http.StatusNoContent)
-		case r.Method == http.MethodPost && r.URL.Path == "/read":
+		case r.Method == http.MethodPost && (r.URL.Path == "/read" || r.URL.Path == "/write"):
 			var req readRequest
 			if decodeReadRequest(http.MaxBytesReader(w, r.Body, maxMemoryFile), &req) != nil || req.ID <= 0 {
 				w.WriteHeader(http.StatusBadRequest)
@@ -168,7 +168,12 @@ func ownerHandler(svc *minerva.Service, config http.Header, timeout time.Duratio
 			ctx, cancel := context.WithTimeout(r.Context(), timeout)
 			defer cancel()
 			w.Header().Set("Minerva-Search", string(model.StrategyRerankV1))
-			res := dispatchRead(ctx, svc, req)
+			var res readResponse
+			if r.URL.Path == "/write" {
+				res = dispatchAgentWrite(ctx, svc, req)
+			} else {
+				res = dispatchRead(ctx, svc, req)
+			}
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Second))
 			_ = encode(w, res)
 		default:
@@ -306,12 +311,16 @@ func (c *ownerClient) request(ctx context.Context, method, path string, body io.
 }
 
 func (c *ownerClient) read(ctx context.Context, req readRequest) readResponse {
+	return c.call(ctx, "/read", req)
+}
+
+func (c *ownerClient) call(ctx context.Context, path string, req readRequest) readResponse {
 	fail := readResponse{ID: req.ID, Error: "failed"}
 	raw, err := json.Marshal(req)
 	if err != nil {
 		return fail
 	}
-	res, err := c.request(ctx, http.MethodPost, "/read", bytes.NewReader(raw))
+	res, err := c.request(ctx, http.MethodPost, path, bytes.NewReader(raw))
 	if err != nil {
 		if ctx.Err() != nil {
 			fail.Error = readErrorCode(ctx.Err())

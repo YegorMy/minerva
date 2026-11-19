@@ -1,3 +1,5 @@
+DROP TABLE IF EXISTS owner_context_names;
+DROP TABLE IF EXISTS owner_contexts;
 DROP TABLE IF EXISTS heap_term_vocab;
 DROP TABLE IF EXISTS heap_node_terms;
 DROP VIEW IF EXISTS heap_active_members;

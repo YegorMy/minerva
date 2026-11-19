@@ -31,7 +31,7 @@ claude mcp add --transport stdio --scope project minerva -- /absolute/path/to/mi
 
 The client starts the MCP process. Each tool call connects to the running
 `minerva owner` for that store using its private Unix socket. The server exposes
-the owner's readable spaces to the client. The owner's embedding and reranker
+the local owner's memory tools to the client, including context catalog edits. The owner's embedding and reranker
 configuration applies to semantic searches.
 
 Use `search` for ranked evidence with quotes. Pass a hit's source coordinates to
@@ -39,6 +39,12 @@ Use `search` for ranked evidence with quotes. Pass a hit's source coordinates to
 words and tier filters. `memory_status` locates the last observed compact marker
 for a conversation. `source_timeline` with `order=session_back` and
 `scope.conversation_id` reads its latest messages first.
+
+Use `context_find` with a space and a name or ID to find a work or life context.
+A partial name returns possible matches. Use `context_edit` to create a context,
+rename it, add an alias, or explicitly merge two entries. Renaming preserves the
+old spelling as an alias. Old IDs and names resolve directly to the surviving entry
+after a merge. Catalog edits apply only to the requested space.
 
 ### Restore the memory pointer after Claude Code compacts
 

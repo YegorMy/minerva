@@ -38,6 +38,8 @@ func newMCPServer(owner mcpOwner) *mcp.Server {
 				SpaceID: in.SpaceID, Query: in.Query, Scope: in.Scope, MaxItems: in.MaxItems, MaxTokens: in.MaxTokens, Strategy: model.StrategyRerankV1,
 			}, Quotes: true})
 		})
+	addMemoryTool(s, "context_find", "Find the owner’s named work or life contexts in one space. Look up an ID or name, including aliases. A partial name returns candidates.", ownerRead[model.ContextLookup](owner, "context.find"))
+	addAgentWriteTool[model.ContextWrite](s, owner, "context_edit", "Create or reuse a named context, rename it, add an alias, or explicitly merge it into target_id. Run context_find before creating a context.", "context.edit")
 	return s
 }
 
@@ -62,6 +64,10 @@ func ownerRead[T any](o mcpOwner, method string) func(context.Context, T) (any, 
 }
 
 func (o mcpOwner) call(ctx context.Context, method string, args any) (any, error) {
+	return o.rpc(ctx, "/read", method, args)
+}
+
+func (o mcpOwner) rpc(ctx context.Context, path, method string, args any) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
 	c, err := connectOwner(ctx, o.data, commandOptions{timeout: o.timeout})
@@ -73,7 +79,7 @@ func (o mcpOwner) call(ctx context.Context, method string, args any) (any, error
 	if err != nil {
 		return nil, model.ErrInvalid
 	}
-	res := c.read(ctx, readRequest{ID: 1, Method: method, Params: raw})
+	res := c.call(ctx, path, readRequest{ID: 1, Method: method, Params: raw})
 	if res.Error != "" {
 		return nil, errors.New(res.Error)
 	}

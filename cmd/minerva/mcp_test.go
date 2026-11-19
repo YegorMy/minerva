@@ -36,13 +36,13 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 	}
 	var tools []string
 	for _, tool := range list.Tools {
-		if !tool.Annotations.ReadOnlyHint {
+		if tool.Annotations.ReadOnlyHint != (tool.Name != "context_edit") {
 			t.Fatal(tool.Name)
 		}
 		tools = append(tools, tool.Name)
 	}
 	slices.Sort(tools)
-	if !slices.Equal(tools, []string{"memory_status", "search", "source_around", "source_search", "source_timeline"}) {
+	if !slices.Equal(tools, []string{"context_edit", "context_find", "memory_status", "search", "source_around", "source_search", "source_timeline"}) {
 		t.Fatal(tools)
 	}
 	call := func(name string, args any, out any) {
@@ -77,6 +77,17 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	startTestOwner(t, e, nil, nil, opts...)
+	var label model.OwnerContext
+	call("context_edit", model.ContextWrite{SpaceID: "personal", Action: "create", Name: "Лето"}, &label)
+	var found model.ContextMatches
+	call("context_find", model.ContextLookup{SpaceID: "personal", Name: "ЛЕТО"}, &found)
+	if label.ID == "" || found.Exact == nil || found.Exact.ID != label.ID {
+		t.Fatal(label, found)
+	}
+	readOnly := mcpOwner{e.data, 5 * time.Second}
+	if _, err := readOnly.call(ctx, "context.edit", model.ContextWrite{SpaceID: "personal", Action: "create", Name: "Другое"}); err == nil || err.Error() != "invalid" {
+		t.Fatalf("mutation on read transport: %v", err)
+	}
 	var search searchOutput
 	call("search", args, &search)
 	if search.Status != "matches" || search.Coverage.Strategy != model.StrategyRerankV1 || len(search.Hits) == 0 || len(search.Hits[0].Spans) == 0 || search.Hits[0].Spans[0].Text == "" {
