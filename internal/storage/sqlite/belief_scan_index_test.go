@@ -21,13 +21,14 @@ func TestBeliefScanIndexUpgradePreservesRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.s = nil
-	// 013 changes only this index and user_version, so this is an exact v12 schema.
+	// Compare the current schema before the downgrade and after the upgrade,
+	// including derived tables introduced after 013.
+	before := strings.SplitN(dumpAll(t, f.root), "\n", 2)[1]
 	db := openRaw(t, f.root)
 	if _, err := db.Exec(withoutEvidenceReuse(t) + "DROP INDEX beliefs_space; CREATE INDEX beliefs_space ON beliefs(space_id); PRAGMA user_version=12"); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
-	before := strings.SplitN(dumpAll(t, f.root), "\n", 2)[1]
 	f.open()
 	// This is the unchanged head query in ScanBeliefs, including the look-ahead row.
 	rows, err := f.s.db.Query(`EXPLAIN QUERY PLAN SELECT b.id,b.current_revision,b.quarantined,r.status,length(CAST(r.body AS BLOB))
