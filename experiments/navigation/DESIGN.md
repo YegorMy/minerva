@@ -13,6 +13,13 @@ with grouped search and in 5 of 80 with static L3/L4 cards. The search design ke
 distinctive terms and links to matching messages. The experiment covered agent retrieval.
 Whether descriptions help a person browse the graph remains an open question.
 
+**Search, 2026-11-19.** These results come from the same 40 questions (29 from the owner, 11 rare topics), on the live store. Stand: `.hive-workspace/navigation/cards-vs-search/`, runs 02–04.
+- **The heap does not help search.** A flat list of the same hybrid ranking opened a marked source in 50 of 80 attempts. The grouped descent opened one in 42 of 80. The heap stays for sleep, gestalts and insights.
+- **All semantic search goes through the local reranker** (bge-reranker-v2-m3). The pool is 20 dense plus 20 lexical candidates. Gold reached the top 6 in 23 of 40 questions with the reranker and in 19 without it. A pool of 50+50 added nothing and doubled latency (2.1 s against 4.2 s median). FTS5 and source search stay without the reranker. Trunk 9bfa222.
+- **Showing the conversation around the top hits does not help.** At equal characters, ±1 to ±5 neighbours found gold in 26 of 40 questions. Simply showing more results found it in 27 to 29. Neighbours alone never found a gold message that the control missed.
+- **Splitting the question into 3 sub-queries (Haiku) is at noise level.** It found gold in 29 of 40 questions, against 27 for the original search showing the same number of messages (sign test p = 0.69). Owner questions lean its way: 19 against 16, and the gold entered the candidate pool for 3 more questions. At an equal 6 messages there is no gain (22 against 23). Confirming this needs more composite questions under the same rule.
+- In 9 of 40 questions the gold is in no pool at all.
+
 Corpus: the owner's big-memory clone `store-big-v13.noindex` holds ChatGPT, Claude Code, Codex
 and `.hive-workspace` documents up to 12–13.11. Message points: 176,489 (hivedocs 85.8k,
 codex 58.3k, claude 29.6k, chatgpt 2.8k). Vectors are local bge-m3 (1024 dims).
