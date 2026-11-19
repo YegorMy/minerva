@@ -210,6 +210,7 @@ type GenerationManifest struct {
 	EmbeddingInputPolicy string `json:"embedding_input_policy,omitempty"`
 	// Per-build receipt. Unchanged references the existing active generation;
 	// ReusedVectors counts vectors copied into a newly published generation.
+	Incremental         bool           `json:"incremental,omitempty"`
 	Unchanged           bool           `json:"unchanged,omitempty"`
 	ReusedVectors       int64          `json:"reused_vectors,omitempty"`
 	ID                  string         `json:"id"`
@@ -230,6 +231,7 @@ type GenerationManifest struct {
 
 // Seal is the builder's claim of completeness, verified by storage at publish.
 type Seal struct {
+	RetainSpare          bool   `json:"retain_spare,omitempty"`
 	ManifestSHA256       string `json:"manifest_sha256,omitempty"`
 	EmbeddingInputPolicy string `json:"embedding_input_policy,omitempty"`
 	ScanComplete         bool   `json:"scan_complete"`
@@ -429,6 +431,7 @@ type SearchEvidenceResult struct {
 // BuildRequest asks to build a generation. ExpectedActive is the active generation ID
 // the publish must replace ("" when none).
 type BuildRequest struct {
+	Incremental    bool              `json:"incremental,omitempty"`
 	SpaceID        string            `json:"space_id"`
 	Kind           GenerationKind    `json:"kind"`
 	Projection     ProjectionProfile `json:"projection"`

@@ -20,6 +20,7 @@ type vectorRAM struct {
 
 type ramGeneration struct {
 	space, generation, profile string
+	sourceOrdered              bool // ids are in canonical span order for a republished evidence copy
 	ids                        []int64
 	vectors                    []float32
 	norms                      []float64
@@ -89,7 +90,11 @@ func nearestRAM(ctx context.Context, g *ramGeneration, ep model.EmbeddingProfile
 		if math.IsNaN(float64(distance)) {
 			return nil, fmt.Errorf("undefined cosine distance: %w", model.ErrInvalid)
 		}
-		candidate := vectorNeighbor{id, float64(distance)}
+		tieID := id
+		if g.sourceOrdered {
+			tieID = int64(i)
+		}
+		candidate := vectorNeighbor{tieID, float64(distance)}
 		if len(h) < k {
 			heap.Push(&h, candidate)
 		} else if nearerVector(candidate, h[0]) {
@@ -101,6 +106,9 @@ func nearestRAM(ctx context.Context, g *ramGeneration, ep model.EmbeddingProfile
 	ids := make([]int64, len(h))
 	for i, v := range h {
 		ids[i] = v.id
+		if g.sourceOrdered {
+			ids[i] = g.ids[v.id]
+		}
 	}
 	return ids, nil
 }
@@ -115,7 +123,16 @@ func loadRAMGeneration(ctx context.Context, tx querier, space, gen string, ep mo
 		return nil, model.ErrInvalid
 	}
 	g := &ramGeneration{space: space, generation: gen, profile: ep.ID, ids: make([]int64, n), vectors: make([]float32, n*ep.Dimensions), norms: make([]float64, n)}
-	rows, err := tx.QueryContext(ctx, "SELECT doc_rowid,embedding FROM "+vecTable(gen))
+	query := "SELECT -1,doc_rowid,embedding FROM " + vecTable(gen)
+	var args []any
+	if evidenceSlot(gen) != gen {
+		// Sort only row IDs before fetching blobs. Sorting entire vectors would
+		// write an extra copy of the embedding matrix to temporary storage.
+		g.sourceOrdered = true
+		query = "WITH ordered AS MATERIALIZED (SELECT p.doc_rowid,row_number() OVER (ORDER BY " + spanOrder + ")-1 AS pos FROM index_documents d JOIN index_document_spans p ON p.doc_rowid=d.rowid WHERE d.generation_id=?) SELECT ordered.pos,v.doc_rowid,v.embedding FROM ordered CROSS JOIN " + vecTable(gen) + " v ON v.doc_rowid=ordered.doc_rowid"
+		args = []any{evidenceSlot(gen)}
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -129,20 +146,29 @@ func loadRAMGeneration(ctx context.Context, tx querier, space, gen string, ep mo
 		if i >= n {
 			return nil, model.ErrConflict
 		}
-		if err := rows.Scan(&g.ids[i], &raw); err != nil {
+		var pos int
+		var id int64
+		if err := rows.Scan(&pos, &id, &raw); err != nil {
 			return nil, err
 		}
 		if len(raw) != ep.Dimensions*4 {
 			return nil, model.ErrInvalid
 		}
-		v := g.vectors[i*ep.Dimensions : (i+1)*ep.Dimensions]
+		if !g.sourceOrdered {
+			pos = i
+		}
+		if pos < 0 || pos >= n {
+			return nil, model.ErrConflict
+		}
+		g.ids[pos] = id
+		v := g.vectors[pos*ep.Dimensions : (pos+1)*ep.Dimensions]
 		for j := range v {
 			v[j] = math.Float32frombits(binary.LittleEndian.Uint32(raw[j*4:]))
 		}
 		if err := checkVector(ep, v); err != nil {
 			return nil, err
 		}
-		g.norms[i] = cosineNorm(v)
+		g.norms[pos] = cosineNorm(v)
 		i++
 	}
 	if err := rows.Err(); err != nil {

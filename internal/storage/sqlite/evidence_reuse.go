@@ -39,7 +39,12 @@ func (s *Store) ActiveEvidenceBase(ctx context.Context, auth model.Auth, space s
 		return empty, false, err
 	}
 	corpus, control, err := readWatermarks(ctx, tx)
-	return m, m.CorpusWatermark == corpus && m.ControlWatermark == control, err
+	if err != nil {
+		return empty, false, err
+	}
+	var covered bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM evidence_copies WHERE generation_id=? AND applied=(SELECT coalesce(max(seq),0) FROM evidence_changes WHERE space_id=?))`, m.ID, space).Scan(&covered)
+	return m, covered && m.CorpusWatermark == corpus && m.ControlWatermark == control, err
 }
 
 // Read active donor vectors under the same snapshot as the generation check.
@@ -80,7 +85,7 @@ func (s *Store) EvidenceVectorsByInput(ctx context.Context, auth model.Auth, don
 			continue
 		}
 		var raw []byte
-		err := stmt.QueryRowContext(ctx, donor.ID, h).Scan(&raw)
+		err := stmt.QueryRowContext(ctx, evidenceSlot(donor.ID), h).Scan(&raw)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}

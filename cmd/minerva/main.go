@@ -35,6 +35,7 @@ func main() {
 }
 
 type commandOptions struct {
+	incremental                                                 bool
 	importRun, completedRun                                     string
 	provider, path, origin, space, query, role, tier            string
 	event, memory, file, destination, backup, journal, artifact string
@@ -109,6 +110,7 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 		f.StringVar(&o.embeddingConfig, "embedding-config", "", "embedding profile JSON, at most 64 KiB; build: also builds the vector index; search: embeds the query (must equal the build config)")
 		f.BoolVar(&o.allowHosted, "allow-hosted", false, "permit a non-loopback endpoint or the voyage provider; sends archive text (build) or the query (search) to a remote service")
 		if name == "evidence build" {
+			f.BoolVar(&o.incremental, "incremental", false, "rotate a third index copy and reproject changed events after warm-up")
 			f.StringVar(&o.progress, "progress", "auto", "stderr progress: auto, always (same plain phase lines), never")
 		} else {
 			f.StringVar(&o.query, "query", "", "semantic query text, at most 4096 bytes (required)")

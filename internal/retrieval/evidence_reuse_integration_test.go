@@ -46,7 +46,11 @@ func persistedVectors(t *testing.T, h *harness, gen string) map[string]string {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	rows, err := db.Query("SELECT d.id, v.embedding FROM vec_g_"+gen+" v JOIN index_documents d ON d.rowid=v.doc_rowid WHERE d.generation_id=?", gen)
+	var slot string
+	if err := db.QueryRow("SELECT slot FROM evidence_copies WHERE generation_id=?", gen).Scan(&slot); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.Query("SELECT d.id, v.embedding FROM vec_g_"+slot+" v JOIN index_documents d ON d.rowid=v.doc_rowid WHERE d.generation_id=?", slot)
 	if err != nil {
 		t.Fatal(err)
 	}
