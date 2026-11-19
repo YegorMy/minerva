@@ -89,14 +89,14 @@ var commandHelp = map[string]helpPage{
 		notes:    "Runs in the foreground until SIGINT or SIGTERM. Opens the writable store, including normal migrations and recovery. One owner per store. Local clients get the same minerva-read/1 JSONL interface through serve --stdio. Socket mode 0600 under a private directory in /tmp. The owner uses its project map and optional loopback embedding and rerank configurations. Semantic search defaults to rerank-v1. Missing or failed reranking is reported in coverage. Explicit client configuration files must match the owner's files. Without source roots polling is off. Supplying either root polls main sessions at startup and every minute. Use the same space, origin and paths as the original import, and supply a loopback embedding config. Polling sends archive chunks to that local endpoint, then serves published evidence indexes. A slow poll queues one follow-up. The owner retries from durable cursors and checks the socket each minute. Changes and errors go to stderr. --progress never suppresses successful poll receipts. The default request timeout is 5m. Stop the owner before running a standalone write command.",
 	},
 	"compact-hook": {
-		syntax:   "compact-hook --space NAME --origin NAME",
-		summary:  "Print a one-line memory pointer for a Claude Code SessionStart compact hook.",
+		syntax:   "[--data PATH] compact-hook --space NAME --origin NAME",
+		summary:  "Read a cited context overview at Claude startup or compact. Compact also emits a memory_status pointer.",
 		examples: "minerva compact-hook --space owner --origin mac",
-		notes:    "Use the same namespace and origin as the Claude importer. Reads hook JSON from stdin and emits additionalContext only after compact. The command needs no running owner or transcript access.",
+		notes:    "Use the same namespace and origin as the Claude importer. Reads SessionStart JSON from stdin. For startup and compact, looks up context pointers on the running owner for --data. After compact, emits source recovery instructions even when the owner is offline.",
 	},
 	"mcp": {
 		syntax:   "[--data PATH] mcp --stdio [--timeout DUR]",
-		summary:  "Expose memory search, source navigation and named contexts with cited conversation or message marks over MCP.",
+		summary:  "Expose memory search, source navigation and named contexts, cited tasks and decisions over MCP.",
 		examples: "minerva --data ./data mcp --stdio",
 		notes:    "search returns flat reranked evidence with exact quotes. source_search matches literal words. Use source_around for the full message, source_timeline for a conversation, and memory_status for its last observed compact boundary. Only protocol frames go to stdout. Start the owner for the same data directory before calling a tool.",
 	},

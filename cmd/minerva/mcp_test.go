@@ -36,13 +36,13 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 	}
 	var tools []string
 	for _, tool := range list.Tools {
-		if tool.Annotations.ReadOnlyHint != (tool.Name != "context_edit" && tool.Name != "context_mark") {
+		if tool.Annotations.ReadOnlyHint != (tool.Name != "context_edit" && tool.Name != "context_mark" && tool.Name != "memory_note") {
 			t.Fatal(tool.Name)
 		}
 		tools = append(tools, tool.Name)
 	}
 	slices.Sort(tools)
-	if !slices.Equal(tools, []string{"context_edit", "context_find", "context_mark", "context_marks", "memory_status", "search", "source_around", "source_search", "source_timeline"}) {
+	if !slices.Equal(tools, []string{"context_edit", "context_find", "context_mark", "context_marks", "context_overview", "memory_note", "memory_status", "search", "source_around", "source_search", "source_timeline"}) {
 		t.Fatal(tools)
 	}
 	call := func(name string, args any, out any) {

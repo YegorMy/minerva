@@ -64,21 +64,32 @@ space and origin of the Claude Code import.
 {
   "hooks": {
     "SessionStart": [{
-      "matcher": "compact",
+      "matcher": "startup|compact",
       "hooks": [{
         "type": "command",
-        "command": "'/absolute/path/to/minerva' compact-hook --space owner --origin mac"
+        "command": "'/absolute/path/to/minerva' --data '/absolute/path/to/store' compact-hook --space owner --origin mac"
       }]
     }]
   }
 }
 ```
 
-After `/compact` or automatic compaction, Claude Code receives one line with
-the `memory_status` arguments for the current main session. The hook derives
-the conversation ID locally from the session ID in the hook event. The owner
-can serve that session once the importer has seen it. To remove the pointer,
-remove this entry from the array.
+At startup and after compaction the hook asks the running owner for this session's
+named contexts, open and overdue tasks, and recent decisions. An unknown working
+directory never selects a context. Directory hints contain names only. After
+compaction the recovery pointer also works while the owner is offline.
+To remove the hook, remove its SessionStart entry.
+
+`memory_note` writes an exact quote and span from a user or assistant message.
+Choose a named context and a unique request ID. New tasks use record kind
+`plan` or `commitment` with assignee `owner`, `agent` (explicit self-assignment)
+or `other:NAME`. An optional `due` is a local calendar date. Updates and closure
+require the note ID and expected revision. Completing or cancelling a task also
+requires a reason. `context_overview` returns current tasks and decisions with
+their source spans. Set `time_zone` to the owner's IANA time zone when it differs
+from the store host. Codex can supply provider `codex`, the configured import
+origin and the value of `CODEX_THREAD_ID` from its shell. Claude and ChatGPT
+accept their native session IDs with the appropriate provider and origin.
 
 For histories previously imported one file at a time, run the first `sync once`
 on each original file with its original provider, origin and space. Subsequent

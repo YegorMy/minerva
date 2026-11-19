@@ -222,7 +222,7 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 		return err
 	}
 	if name == "compact-hook" {
-		return runCompactHook(os.Stdin, out, o.space, o.origin)
+		return runCompactHook(os.Stdin, out, o.space, o.origin, *data)
 	}
 	if name == "runner run" || name == "runner smoke" {
 		// No data directory is opened or created: the runner is stateless.

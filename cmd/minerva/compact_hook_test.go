@@ -16,7 +16,7 @@ func TestCompactPointerMatchesImportedSession(t *testing.T) {
 	}
 	var out bytes.Buffer
 	payload := `{"hook_event_name":"SessionStart","source":"compact","session_id":"demo-session","transcript_path":"/unread/private"}`
-	if err := runCompactHook(strings.NewReader(payload), &out, "test", "fixture"); err != nil {
+	if err := runCompactHook(strings.NewReader(payload), &out, "test", "fixture", e.data); err != nil {
 		t.Fatal(err)
 	}
 	var result struct {
@@ -46,12 +46,12 @@ func TestCompactPointerMatchesImportedSession(t *testing.T) {
 	}
 	for _, input := range []string{strings.Replace(payload, "compact", "startup", 1), strings.Replace(payload, "compact", "resume", 1), strings.Replace(payload, "SessionStart", "PostCompact", 1)} {
 		out.Reset()
-		if err := runCompactHook(strings.NewReader(input), &out, "test", "fixture"); err != nil || out.Len() != 0 {
+		if err := runCompactHook(strings.NewReader(input), &out, "test", "fixture", e.data); err != nil || out.Len() != 0 {
 			t.Fatal(out.String(), err)
 		}
 	}
 	out.Reset()
-	if err := runCompactHook(strings.NewReader(strings.Replace(payload, "demo-session", "", 1)), &out, "test", "fixture"); err == nil || out.Len() != 0 {
+	if err := runCompactHook(strings.NewReader(strings.Replace(payload, "demo-session", "", 1)), &out, "test", "fixture", e.data); err == nil || out.Len() != 0 {
 		t.Fatal("missing session accepted")
 	}
 }
