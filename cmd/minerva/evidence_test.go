@@ -361,7 +361,7 @@ func TestEvidenceRebuildAfterReimportAndFailedVector(t *testing.T) {
 	if _, _, err := e.run("evidence", "build", "--space", "personal", "--embedding-config", badCfg, "--progress", "never"); err == nil {
 		t.Fatal("expected vector build failure")
 	}
-	out, _, err = e.run("evidence", "search", "--space", "personal", "--query", "выхухоль", "--embedding-config", cfg)
+	out, _, err = e.run("evidence", "search", "--space", "personal", "--query", "выхухоль", "--embedding-config", cfg, "--strategy", "dense-only-v1")
 	if err != nil {
 		t.Fatal(err)
 	}
