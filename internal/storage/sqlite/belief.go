@@ -210,6 +210,18 @@ func (c *wctx) checkAcks(ctx context.Context, refs []model.MemoryRef) (map[strin
 func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit string) (storedWrite, error) {
 	var out storedWrite
 	w = w.Normalize()
+	var noteContext string
+	if w.Note != nil {
+		var err error
+		noteContext, err = canonicalOwnerContext(ctx, c.tx, c.space, w.HomeContexts[0])
+		if err != nil {
+			return out, err
+		}
+		if err = c.s.authorize(ctx, c.auth, c.space, policy.MemoryWrite, noteContext); err != nil {
+			return out, err
+		}
+		w.HomeContexts = []string{noteContext}
+	}
 	id, rev := w.ID, int64(1)
 	if id == "" {
 		id = app.NewID("bel")
@@ -223,6 +235,14 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 		}
 		if cur != w.ExpectedRevision {
 			return out, &model.ConflictError{Current: model.MemoryRef{Kind: model.RefBelief, ID: id, Revision: cur}}
+		}
+		var oldContext string
+		err = c.tx.QueryRowContext(ctx, `SELECT coalesce(o.merged_into,o.id) FROM context_notes n JOIN owner_contexts o ON o.id=n.context_id WHERE n.belief_id=?`, id).Scan(&oldContext)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return out, err
+		}
+		if oldContext != noteContext {
+			return out, model.ErrConflict
 		}
 		rev = cur + 1
 	}
@@ -294,7 +314,7 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 	b := model.Belief{
 		ID: id, SpaceID: c.space, Revision: rev, Statement: w.Statement, StatementLang: w.StatementLang,
 		RecordKind: w.RecordKind, Attribution: w.Attribution, Basis: w.Basis, Status: status, Scope: w.Scope,
-		HomeContexts: w.HomeContexts, Evidence: w.Evidence, Premises: w.Premises, Supersedes: w.Supersedes,
+		Note: w.Note, HomeContexts: w.HomeContexts, Evidence: w.Evidence, Premises: w.Premises, Supersedes: w.Supersedes,
 		ValidFrom: w.ValidFrom, ValidUntil: w.ValidUntil, OccurredAt: w.OccurredAt, RecordedAt: c.now,
 		ValidFromPrecision: w.ValidFromPrecision, ValidUntilPrecision: w.ValidUntilPrecision, OccurredAtPrecision: w.OccurredAtPrecision,
 		Author: c.auth.Principal, Confidence: w.Confidence, Reason: w.Reason,
@@ -308,6 +328,11 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 	if _, err := c.tx.ExecContext(ctx, `INSERT INTO beliefs(id,space_id,current_revision,legacy) VALUES(?,?,?,0)
  ON CONFLICT(id) DO UPDATE SET current_revision=excluded.current_revision, legacy=0`, id, c.space, rev); err != nil {
 		return out, err
+	}
+	if rev == 1 && w.Note != nil {
+		if _, err := c.tx.ExecContext(ctx, "INSERT INTO context_notes(belief_id,space_id,context_id) VALUES(?,?,?)", id, c.space, noteContext); err != nil {
+			return out, err
+		}
 	}
 	if _, err := c.tx.ExecContext(ctx, `INSERT INTO belief_revisions(belief_id,revision,body,status,basis,record_kind,attribution,author,recorded_at)
  VALUES(?,?,?,?,?,?,?,?,?)`, id, rev, string(body), status, string(w.Basis), w.RecordKind, string(w.Attribution), b.Author, c.now.Format(time.RFC3339Nano)); err != nil {

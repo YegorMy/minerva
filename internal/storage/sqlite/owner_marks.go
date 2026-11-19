@@ -63,8 +63,19 @@ func (s *Store) WriteOwnerMark(ctx context.Context, auth model.Auth, r model.Mar
 		}
 		m.Evidence = *r.Evidence
 		// Existing marks retain their IDs when a context is merged.
-		query := "SELECT " + markColumns + markFrom + ` WHERE m.space_id=? AND coalesce(c.merged_into,c.id)=? AND m.scope=? AND m.event_id=? AND m.event_revision=? AND ` + markIsHead + ` ORDER BY m.active DESC,m.id LIMIT 1`
-		prior, e := scanMark(tx.QueryRowContext(ctx, query, r.SpaceID, m.ContextID, m.Scope, m.Evidence.EventID, m.Evidence.Revision))
+		query := "SELECT " + markColumns + markFrom + " WHERE m.space_id=? AND coalesce(c.merged_into,c.id)=? AND m.scope=? AND m.conversation_id=?"
+		args := []any{r.SpaceID, m.ContextID, m.Scope, m.ConversationID}
+		if m.Scope == "point" {
+			query += " AND m.event_id=? AND m.event_revision=?"
+			args = append(args, m.Evidence.EventID, m.Evidence.Revision)
+		} else {
+			// A removed source no longer supports a conversation mark.
+			query += ` AND EXISTS (SELECT 1 FROM events e JOIN event_revisions r ON r.event_id=e.id
+			 WHERE e.id=m.event_id AND e.deleted=0 AND r.revision=m.event_revision
+			 AND NOT EXISTS(SELECT 1 FROM tombstones t WHERE t.kind='event' AND t.id=e.id))`
+		}
+		query += " AND " + markIsHead + " ORDER BY m.active DESC,m.id LIMIT 1"
+		prior, e := scanMark(tx.QueryRowContext(ctx, query, args...))
 		switch {
 		case e == nil:
 			m = prior
@@ -108,6 +119,17 @@ func (s *Store) WriteOwnerMark(ctx context.Context, auth model.Auth, r model.Mar
 }
 
 func (s *Store) FindOwnerMarks(ctx context.Context, auth model.Auth, r model.MarkLookup) (model.MarkPage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.readTx(ctx)
+	if err != nil {
+		return model.MarkPage{}, err
+	}
+	defer tx.Rollback()
+	return s.findMarks(ctx, tx, auth, r)
+}
+
+func (s *Store) findMarks(ctx context.Context, tx *sql.Tx, auth model.Auth, r model.MarkLookup) (model.MarkPage, error) {
 	out := model.MarkPage{Status: "ok", Marks: []model.OwnerMark{}}
 	if err := r.Validate(); err != nil {
 		return out, err
@@ -115,13 +137,7 @@ func (s *Store) FindOwnerMarks(ctx context.Context, auth model.Auth, r model.Mar
 	if err := s.authorize(ctx, auth, r.SpaceID, policy.MemoryHistory, ""); err != nil {
 		return out, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := s.readTx(ctx)
-	if err != nil {
-		return out, err
-	}
-	defer tx.Rollback()
+	var err error
 	where := "m.space_id=?"
 	args := []any{r.SpaceID}
 	if r.MarkID != "" {

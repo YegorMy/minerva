@@ -1,3 +1,4 @@
+DROP TABLE IF EXISTS context_notes;
 DROP TABLE IF EXISTS owner_context_marks;
 DROP TABLE IF EXISTS owner_context_names;
 DROP TABLE IF EXISTS owner_contexts;
