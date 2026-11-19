@@ -248,14 +248,14 @@ def pipeline(run):
             if not backup.exists():
                 if current["schema"] != start["schema"]:
                     raise RuntimeError("original backup is missing after migration")
+                for partial in run.glob(".alune-backup-*"):
+                    shutil.rmtree(partial)
                 floor = int(os.environ.get("GUARD_DISK_GB", "25")) * GIB
                 need = start["backup_bytes"] + floor + 12 * GIB
                 if shutil.disk_usage(run).free < need:
                     raise RuntimeError(
                         f"backup and build need {need} free bytes including the guard floor; choose --no-backup only for a new run"
                     )
-                for partial in run.glob(".alune-backup-*"):
-                    shutil.rmtree(partial)
                 step("backup", [run / "backup-minerva", "--data", data, "backup", "--to", backup])
             if not (backup / "manifest.json").is_file() or snapshot(backup)["schema"] != start["schema"]:
                 raise RuntimeError("incomplete pre-migration backup")
@@ -475,7 +475,8 @@ def main():
             parser.error("expected an unfinished run of the selected mode (live requires --live)")
     else:
         run = Path(tempfile.mkdtemp(prefix="evidence-bootstrap.", dir=bm))
-        revision = capture(["git", "rev-parse", "HEAD"], cwd=module)
+        # Keep the morning operation on schema 020 even after heap migration 021 lands.
+        revision = "b674604ac5f3e3baf31c58ddf8699759c56f121d"
         write(
             run / "job.json",
             {
