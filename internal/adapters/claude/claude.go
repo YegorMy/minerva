@@ -26,7 +26,7 @@ func (*Adapter) ID() string { return "claude" }
 func relevant(p string) bool {
 	return strings.HasSuffix(strings.ToLower(p), ".jsonl")
 }
-func (*Adapter) Version() string { return "2" }
+func (*Adapter) Version() string { return "3" }
 
 func (a *Adapter) Inspect(ctx context.Context, s source.Snapshot) (source.Manifest, error) {
 	m := source.Manifest{Adapter: "claude", Version: a.Version(), TextCoverage: &model.TextCoverage{}, Warnings: []source.Diagnostic{}}
@@ -386,6 +386,6 @@ func messageParts(x map[string]json.RawMessage, file string, raw []byte) (string
 	} else if compact {
 		reason = "compact_summary"
 	}
-	parts, coverage := agenttext.Normalize(parts, role, reason, meta)
+	parts, coverage := agenttext.Normalize("claude", parts, role, reason, meta)
 	return role, kind, parts, coverage
 }

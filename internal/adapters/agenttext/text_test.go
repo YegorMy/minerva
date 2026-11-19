@@ -32,7 +32,7 @@ func TestNormalizeMessageText(t *testing.T) {
 		{name: "assistant quote", role: "assistant", text: "<system-reminder>synthetic quoted example</system-reminder>", visible: "<system-reminder>synthetic quoted example</system-reminder>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			parts, c := Normalize([]model.Part{{Kind: "text", Text: tc.text}}, tc.role, tc.reason, tc.meta)
+			parts, c := Normalize("claude", []model.Part{{Kind: "text", Text: tc.text}}, tc.role, tc.reason, tc.meta)
 			var all, visible strings.Builder
 			for _, p := range parts {
 				all.WriteString(p.Text)
@@ -58,8 +58,55 @@ func TestNormalizeMessageText(t *testing.T) {
 			}
 		})
 	}
-	parts, c := Normalize([]model.Part{{Kind: "text", Text: "<INSTRUCTIONS>runtime</INSTRUCTIONS>"}, {Kind: "text", Text: "synthetic sibling"}, {Kind: "tool_result", Text: "synthetic tool"}}, "user", "", false)
+	parts, c := Normalize("claude", []model.Part{{Kind: "text", Text: "<INSTRUCTIONS>runtime</INSTRUCTIONS>"}, {Kind: "text", Text: "synthetic sibling"}, {Kind: "tool_result", Text: "synthetic tool"}}, "user", "", false)
 	if len(parts) != 3 || parts[1].Kind != "text" || parts[1].Text != "synthetic sibling" || parts[2].Kind != "tool_result" || c.Visible.Bytes != int64(len("synthetic sibling")) {
 		t.Fatalf("sibling block lost: %+v %+v", parts, c)
+	}
+}
+
+func TestClaudeNotificationBoundaries(t *testing.T) {
+	const board = "agent-board: T0042.M007 for you (synthetic subject)"
+	const peer = "<teammate-message teammate_id=\"agent\" color=\"blue\">\nsynthetic body\n</teammate-message>"
+	for _, tc := range []struct {
+		name, input, want string
+		pieces            int
+	}{
+		{"whole peer", peer, "", 1},
+		{"nested peer", "<teammate-message teammate_id=\"outer\">\n" + peer + "\n</teammate-message>", "", 1},
+		{"neighboring messages", "before\n" + peer + "\nafter", "before\nafter", 1},
+		{"board in middle", "before\r\n" + board + "\r\nafter", "before\r\nafter", 1},
+		{"two board lines", board + "\n" + board, "", 2},
+		{"inline peer", "the agent sent " + peer, "the agent sent " + peer, 0},
+		{"board suffix", board + " and I agree", board + " and I agree", 0},
+		{"markdown quote", "> " + board, "> " + board, 0},
+		{"code fence", "````text\n" + peer + "\n```\n" + board + "\n````", "````text\n" + peer + "\n```\n" + board + "\n````", 0},
+		{"indented code", "    " + board, "    " + board, 0},
+		{"tilde fence", "~~~\n" + board + "\n~~~", "~~~\n" + board + "\n~~~", 0},
+		{"incomplete peer", "<teammate-message teammate_id=\"agent\">\nkeep", "<teammate-message teammate_id=\"agent\">\nkeep", 0},
+		{"peer followed on same line", peer + " as above", peer + " as above", 0},
+		{"quoted peer on one line", "<teammate-message>hi</teammate-message>", "<teammate-message>hi</teammate-message>", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, who := range []struct {
+				provider, role string
+				apply          bool
+			}{{"claude", "user", true}, {"claude", "assistant", false}, {"codex", "user", false}} {
+				parts, c := Normalize(who.provider, []model.Part{{Kind: "text", Text: tc.input}}, who.role, "", false)
+				var all, visible strings.Builder
+				for _, p := range parts {
+					all.WriteString(p.Text)
+					if p.Kind == "text" {
+						visible.WriteString(p.Text)
+					}
+				}
+				want, pieces := tc.input, 0
+				if who.apply {
+					want, pieces = tc.want, tc.pieces
+				}
+				if all.String() != tc.input || visible.String() != want || c.Excluded["injected"].Parts != int64(pieces) || c.Visible.Bytes != int64(len(want)) {
+					t.Fatalf("%s %s: parts=%+v coverage=%+v", who.provider, who.role, parts, c)
+				}
+			}
+		})
 	}
 }

@@ -12,7 +12,7 @@ import (
 
 // Normalize excludes runtime messages and known leading runtime wrappers. It
 // preserves the remainder of a mixed block and independent sibling text blocks.
-func Normalize(parts []model.Part, role, reason string, meta bool) ([]model.Part, model.TextCoverage) {
+func Normalize(provider string, parts []model.Part, role, reason string, meta bool) ([]model.Part, model.TextCoverage) {
 	var out []model.Part
 	c := model.TextCoverage{}
 	if reason == "" && role != "user" && role != "assistant" {
@@ -51,7 +51,7 @@ func Normalize(parts []model.Part, role, reason string, meta bool) ([]model.Part
 		}
 		text := p.Text
 		if role == "user" {
-			for _, sg := range split(text) {
+			for _, sg := range split(text, provider) {
 				if sg.injected {
 					add(sg.text, "injected")
 				} else {
@@ -74,19 +74,33 @@ type segment struct {
 // recognized anywhere when closed; at the start of the block (only whitespace
 // before) an unclosed wrapper and the marker lines also count. Whitespace
 // before a leading excluded segment is excluded with it.
-func split(text string) []segment {
+func split(text, provider string) []segment {
+	var notices []noticeRange
+	if provider == "claude" {
+		notices = claudeNotices(text)
+	}
 	var out []segment
 	cursor, i := 0, 0
 	real := false
 	for i < len(text) {
-		c := text[i]
-		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
-			i++
-			continue
+		// An older runtime wrapper can contain a whole notification.
+		for len(notices) > 0 && notices[0].start < i {
+			notices = notices[1:]
 		}
+		notice := len(notices) > 0 && notices[0].start == i
 		n := 0
-		if c == '<' || !real {
-			n = injectedAt(text[i:], !real)
+		if notice {
+			n = notices[0].end - i
+			notices = notices[1:]
+		} else {
+			c := text[i]
+			if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+				i++
+				continue
+			}
+			if c == '<' || !real {
+				n = injectedAt(text[i:], !real)
+			}
 		}
 		if n == 0 {
 			real = true
@@ -94,7 +108,7 @@ func split(text string) []segment {
 			continue
 		}
 		start := i
-		if !real {
+		if !real && !notice {
 			start = cursor
 		}
 		if start > cursor {

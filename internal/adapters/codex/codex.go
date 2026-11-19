@@ -394,7 +394,7 @@ func messageParts(typ string, payload map[string]json.RawMessage, subagent bool,
 	} else if !model.VisibleEvent(role, kind) {
 		reason = "event_kind"
 	}
-	parts, coverage := agenttext.Normalize(parts, role, reason, false)
+	parts, coverage := agenttext.Normalize("codex", parts, role, reason, false)
 	return role, kind, parts, coverage
 }
 
