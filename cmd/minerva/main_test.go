@@ -148,8 +148,12 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 						}
 					}
 				}
-				if name == "mcp" && !strings.Contains(out.String(), "--space") {
-					t.Fatal("missing default space help")
+				if name == "mcp" {
+					for _, word := range []string{"--space", "context_mark", "evidence.event_id", "evidence.revision"} {
+						if !strings.Contains(out.String(), word) {
+							t.Errorf("mcp help lacks %q", word)
+						}
+					}
 				}
 				if name == "source search" && (!strings.Contains(out.String(), "oldest") || !strings.Contains(out.String(), "newest")) {
 					t.Fatal("missing chronological search help")

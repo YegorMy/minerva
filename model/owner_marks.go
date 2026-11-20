@@ -1,5 +1,7 @@
 package model
 
+import "fmt"
+
 // An owner mark associates a context with a whole conversation or one exact message.
 // Sleep consumers receive source coordinates, without agent-authored descriptions.
 type OwnerMark struct {
@@ -27,21 +29,35 @@ type MarkWrite struct {
 }
 
 func (r MarkWrite) Validate() error {
-	if r.SpaceID == "" || r.SessionID == "" || !validContextText(r.SessionID, 256) || r.ExpectedRevision < 0 {
-		return ErrInvalid
+	switch {
+	case r.SpaceID == "":
+		return fmt.Errorf("%w: space_id is required", ErrInvalid)
+	case r.SessionID == "" || !validContextText(r.SessionID, 256):
+		return fmt.Errorf("%w: session_id must be 1 to 256 UTF-8 bytes without control characters", ErrInvalid)
+	case r.ExpectedRevision < 0:
+		return fmt.Errorf("%w: expected_revision must be nonnegative", ErrInvalid)
 	}
 	switch r.Action {
 	case "attach":
-		if r.ContextID != "" && r.MarkID == "" && r.Evidence != nil && r.Evidence.EventID != "" && r.Evidence.Revision > 0 &&
-			(r.Scope == "" || r.Scope == "point" || r.Scope == "conversation") {
-			return nil
+		switch {
+		case r.Evidence == nil || r.Evidence.EventID == "" || r.Evidence.Revision <= 0:
+			return fmt.Errorf("%w: attach requires evidence.event_id and a positive evidence.revision", ErrInvalid)
+		case r.ContextID == "" || r.MarkID != "":
+			return fmt.Errorf("%w: attach requires context_id and an empty mark_id", ErrInvalid)
+		case r.Scope != "" && r.Scope != "point" && r.Scope != "conversation":
+			return fmt.Errorf("%w: scope must be point, conversation or omitted", ErrInvalid)
 		}
 	case "remove":
-		if r.MarkID != "" && r.ExpectedRevision > 0 && r.ContextID == "" && r.Evidence == nil && r.Scope == "" && r.OwnConversationID == "" {
-			return nil
+		if r.MarkID == "" || r.ExpectedRevision <= 0 {
+			return fmt.Errorf("%w: remove requires mark_id and a positive expected_revision", ErrInvalid)
 		}
+		if r.ContextID != "" || r.Evidence != nil || r.Scope != "" || r.OwnConversationID != "" {
+			return fmt.Errorf("%w: omit context_id, evidence, scope and own_conversation_id on remove", ErrInvalid)
+		}
+	default:
+		return fmt.Errorf("%w: action must be attach or remove", ErrInvalid)
 	}
-	return ErrInvalid
+	return nil
 }
 
 // Exactly one selector is required. A mark ID requests its visible revision history.

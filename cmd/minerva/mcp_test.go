@@ -12,6 +12,40 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+func TestMCPContextMarkValidation(t *testing.T) {
+	client := noteClient(t, newEvEnv(t))
+	for _, tc := range []struct {
+		action   string
+		evidence any
+		want     []string
+	}{
+		{"add", nil, []string{"action", "attach", "remove"}},
+		{"private-action", nil, []string{"action", "attach", "remove"}},
+		{"attach", nil, []string{"evidence.event_id", "evidence.revision"}},
+		{"attach", map[string]any{"event_id": "private-event", "revision": 0}, []string{"evidence.revision", "positive"}},
+		{"attach", map[string]any{"event_id": "private-event", "revision": "private-text"}, []string{"evidence.revision"}},
+		{"remove", nil, []string{"mark_id", "expected_revision"}},
+	} {
+		args := map[string]any{"space_id": "personal", "session_id": "private-session", "context_id": "private-context", "own_conversation_id": "private-conversation", "action": tc.action}
+		if tc.evidence != nil {
+			args["evidence"] = tc.evidence
+		}
+		result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "context_mark", Arguments: args})
+		if err != nil || !result.IsError || len(result.Content) != 1 {
+			t.Fatal(tc.action, result, err)
+		}
+		message := result.Content[0].(*mcp.TextContent).Text
+		for _, field := range tc.want {
+			if !strings.Contains(message, field) {
+				t.Errorf("%s: expected %q in %q", tc.action, field, message)
+			}
+		}
+		if strings.Contains(message, "private-") {
+			t.Errorf("%s: error exposed an argument value: %s", tc.action, message)
+		}
+	}
+}
+
 func TestMCPReadToolsThroughOwner(t *testing.T) {
 	e := newEvEnv(t)
 	ctx := t.Context()
@@ -42,6 +76,12 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 		}
 		schema := tool.InputSchema.(map[string]any)
 		props := schema["properties"].(map[string]any)
+		if tool.Name == "context_mark" {
+			actions, _ := props["action"].(map[string]any)["enum"].([]any)
+			if !slices.Equal(actions, []any{"attach", "remove"}) {
+				t.Fatalf("context_mark action enum: %v", actions)
+			}
+		}
 		field, hasSpace := props["space_id"].(map[string]any)
 		if hasSpace != (tool.Name != "source_around") || hasSpace && field["default"] != "personal" {
 			t.Fatalf("bad space default on %s", tool.Name)
@@ -135,7 +175,7 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 		t.Fatal(around)
 	}
 	var mark model.OwnerMark
-	call("context_mark", model.MarkWrite{Action: "attach", SpaceID: "personal", SessionID: "test", ContextID: label.ID, Evidence: &model.SourceRef{EventID: span.EventID, Revision: span.Revision}}, &mark)
+	call("context_mark", map[string]any{"action": "attach", "session_id": "test", "context_id": label.ID, "evidence": model.SourceRef{EventID: span.EventID, Revision: span.Revision}}, &mark)
 	var marks model.MarkPage
 	call("context_marks", model.MarkLookup{SpaceID: "personal", Evidence: &mark.Evidence}, &marks)
 	if len(marks.Marks) != 1 || marks.Marks[0].Scope != "point" || marks.Marks[0].Author != "agent/test" {

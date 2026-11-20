@@ -48,7 +48,7 @@ func newMCPServer(owner mcpOwner, space string) *mcp.Server {
 			}, Quotes: true})
 		})
 	addAgentWriteTool[model.AgentNoteWrite](s, space, owner, "memory_note", "Create, update, complete, cancel or retire a cited context note. Tasks are commitment or plan with an explicit assignee: owner, agent (your own task), or other:NAME. Due is an optional local YYYY-MM-DD date. Closing requires a reason. Each write needs a request ID and exact source quotations.", "memory.note")
-	addAgentWriteTool[model.MarkWrite](s, space, owner, "context_mark", "Attach or remove a cited context mark. Supply session_id for attribution. For your own chat pass own_conversation_id to mark the conversation by default; a foreign source defaults to its exact message. Remove by mark_id and expected_revision.", "context.mark")
+	addContextMarkTool(s, space, owner)
 	addMemoryTool(s, space, "context_overview", "Read cited open or overdue tasks and recent decisions in a named context or a session. Give context_id, name, an exact source, or provider + origin + native session_id. In Codex take CODEX_THREAD_ID from your shell. Supply time_zone for the owner’s calendar; defaults to the owner’s configured zone. Directory hints only list possible names.", ownerRead[model.ContextOverviewRequest](owner, "context.overview"))
 	addMemoryTool(s, space, "context_marks", "Read active context marks for a conversation or exact source; use mark_id for revision history.", ownerRead[model.MarkLookup](owner, "context.marks"))
 	addMemoryTool(s, space, "context_find", "Find the owner’s named work or life contexts in one space. Look up an ID or name, including aliases. A partial name returns candidates.", ownerRead[model.ContextLookup](owner, "context.find"))
@@ -65,15 +65,12 @@ type mcpSemanticQuery struct {
 }
 
 // The SDK applies a schema default before decoding tool arguments.
-func spaceInputSchema[T any](space string) any {
-	if space == "" {
-		return nil
-	}
+func spaceInputSchema[T any](space string) *jsonschema.Schema {
 	schema, err := jsonschema.For[T](nil)
 	if err != nil {
 		panic(err)
 	}
-	if field := schema.Properties["space_id"]; field != nil {
+	if field := schema.Properties["space_id"]; field != nil && space != "" {
 		field.Default, _ = json.Marshal(space)
 		schema.Required = slices.DeleteFunc(schema.Required, func(k string) bool { return k == "space_id" })
 	}

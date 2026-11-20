@@ -98,7 +98,7 @@ var commandHelp = map[string]helpPage{
 		syntax:   "[--data PATH] mcp --stdio [--space NAME] [--timeout DUR]",
 		summary:  "Expose memory search, source navigation and named contexts, cited tasks and decisions over MCP.",
 		examples: "minerva --data ./data mcp --stdio",
-		notes:    "When --space is set, tools default to that space_id. An explicit space_id overrides it. search returns reranker scores, exact quotes and available source times. source_search matches literal words. Use source_around for the full message, source_timeline for a conversation, and memory_status for its last observed compact boundary. Only protocol frames go to stdout. Start the owner for the same data directory before calling a tool.",
+		notes:    "When --space is set, tools default to that space_id. An explicit space_id overrides it. search returns reranker scores, exact quotes and available source times. source_search matches literal words. Use source_around for the full message, source_timeline for a conversation, and memory_status for its last observed compact boundary. To attach a context_mark, pass evidence.event_id and evidence.revision from the cited message, including when marking your whole conversation. Only protocol frames go to stdout. Start the owner for the same data directory before calling a tool.",
 	},
 	"serve": {
 		syntax:   "[--data PATH] serve --stdio [--time-zone ZONE] [--project-map FILE] [--embedding-config FILE] [--rerank-config FILE] [--allow-hosted] [--timeout DUR]",
