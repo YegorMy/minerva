@@ -18,6 +18,8 @@ import (
 type strategyStore struct {
 	storage.IndexStore
 	lexicalResolves, lexicalQueries, vectorResolves, vectorQueries int
+	lexicalErr                                                     error
+	lexicalQuery                                                   string
 }
 
 func (s *strategyStore) ActiveGeneration(ctx context.Context, auth model.Auth, space string, kind model.GenerationKind) (model.GenerationManifest, error) {
@@ -31,6 +33,10 @@ func (s *strategyStore) ActiveGeneration(ctx context.Context, auth model.Auth, s
 
 func (s *strategyStore) QueryLexical(ctx context.Context, auth model.Auth, space, gen, query string, k int) (model.QueryPage, error) {
 	s.lexicalQueries++
+	s.lexicalQuery = query
+	if s.lexicalErr != nil {
+		return model.QueryPage{}, s.lexicalErr
+	}
 	return s.IndexStore.QueryLexical(ctx, auth, space, gen, query, k)
 }
 

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"aluna/minerva/model"
+	"aluna/minerva/storage"
 	"github.com/kljensen/snowball/english"
 	"github.com/kljensen/snowball/russian"
 )
@@ -117,6 +118,32 @@ func (p *Projector) Normalize(text string) (string, error) {
 		}
 	}
 	return strings.Join(out, " "), nil
+}
+
+// evidenceLexicalQuery preserves term frequency for queries that fit the index.
+func (p *Projector) evidenceLexicalQuery(text string) (string, error) {
+	normalized, err := p.Normalize(text)
+	if err != nil {
+		return "", err
+	}
+	if len(normalized) <= storage.MaxLexicalQueryBytes && strings.Count(normalized, " ") < storage.MaxLexicalQueryTerms {
+		return normalized, nil
+	}
+	seen := make(map[string]bool)
+	kept := make([]string, 0, storage.MaxLexicalQueryTerms)
+	remaining := storage.MaxLexicalQueryBytes
+	for term := range strings.FieldsSeq(normalized) {
+		if seen[term] || len(term) > remaining {
+			continue
+		}
+		seen[term] = true
+		kept = append(kept, term)
+		remaining -= len(term) + 1 // Reserve the space before the next term.
+		if len(kept) == storage.MaxLexicalQueryTerms {
+			break
+		}
+	}
+	return strings.Join(kept, " "), nil
 }
 
 // Chunk carries the original bytes only while a build is in progress. Only

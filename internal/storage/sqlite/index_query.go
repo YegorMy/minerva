@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"aluna/minerva/model"
+	"aluna/minerva/storage"
 )
 
 const maxQueryK = 10000
@@ -74,7 +75,7 @@ func (s *Store) queryLexical(ctx context.Context, auth model.Auth, space, gen, q
 		return page, fmt.Errorf("k out of range: %w", model.ErrInvalid)
 	}
 	words := strings.Fields(query)
-	if len(words) == 0 || len(query) > 4096 || len(words) > 64 {
+	if len(words) == 0 || len(query) > storage.MaxLexicalQueryBytes || len(words) > storage.MaxLexicalQueryTerms {
 		return page, fmt.Errorf("empty or oversized query: %w", model.ErrInvalid)
 	}
 	for i, w := range words {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"reflect"
 	"strings"
@@ -123,6 +124,69 @@ func TestRerankCanonicalPoolOrderingAndBudget(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRerankLexicalQueryLimits(t *testing.T) {
+	h := newHarness(t)
+	h.build(t, model.GenerationVector)
+	h.build(t, model.GenerationLexical)
+	store := &strategyStore{IndexStore: h.store}
+	emb := &reuseFake{Embedder: fake.New()}
+	rr := &memoryReranker{Reranker: rrfake.New()}
+	engine, err := retrieval.NewWithReranker(store, h.service, emb, rr, rerankProfile(rr, model.StrategyRerankV1), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projector, err := retrieval.NewProjector(retrieval.DefaultProjection())
+	if err != nil {
+		t.Fatal(err)
+	}
+	terms := make([]string, 65)
+	for i := range terms {
+		terms[i] = fmt.Sprintf("term%d", i)
+	}
+	first64 := strings.Join(terms[:64], " ")
+	hexID := strings.Repeat("x", 2043) + "1" // normalizes to 4093 bytes plus a separator and "go"
+	oversizedID := hexID + "xx"
+	for _, tc := range []struct{ name, query, wantLexical string }{
+		{"short repeated terms", "Machines machine Machines", "Machines machine Machines"},
+		{"64 distinct", first64, first64},
+		{"65 distinct", strings.Join(terms, " "), first64},
+		{"early duplicate", "term0 " + first64, first64},
+		{"65 repeats", strings.TrimSpace(strings.Repeat("memory ", 65)), "memory"},
+		{"exactly 4096 normalized bytes", hexID + " go", hexID + " go"},
+		{"over byte budget", hexID + " go a", hexID + " go"},
+		{"skip oversized hex term", oversizedID + " memory", "memory"},
+		{"only oversized hex term", oversizedID, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want, err := projector.Normalize(tc.wantLexical)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store.lexicalQuery = ""
+			emb.seen = nil
+			rr.queries = nil
+			req := model.SearchEvidenceRequest{SpaceID: "personal", Query: tc.query, Strategy: model.StrategyRerankV1}
+			out, err := engine.Search(t.Context(), owner, req)
+			if err != nil || out.Status != "matches" || len(out.Hits) == 0 || out.Coverage.Rerank.Status != model.RerankOK {
+				t.Fatalf("status=%s, want matches, err=%v", out.Status, err)
+			}
+			if store.lexicalQuery != want {
+				t.Fatalf("lexical query = %q, want %q", store.lexicalQuery, want)
+			}
+			if !reflect.DeepEqual(emb.seen, []string{tc.query}) || !reflect.DeepEqual(rr.queries, []string{tc.query}) {
+				t.Fatal("embedder or reranker received a different query")
+			}
+		})
+	}
+
+	store.lexicalErr = errors.New("lexical index unavailable")
+	rr.queries = nil
+	out, err := engine.Search(t.Context(), owner, model.SearchEvidenceRequest{SpaceID: "personal", Query: strings.Join(terms, " "), Strategy: model.StrategyRerankV1})
+	if err != nil || out.Status != "route_failed" || out.Coverage.Rerank.Detail != "candidate_route_failed" || len(out.Hits) != 0 || len(rr.queries) != 0 {
+		t.Fatalf("lexical failure: status=%s hits=%d calls=%d err=%v", out.Status, len(out.Hits), len(rr.queries), err)
 	}
 }
 

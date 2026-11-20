@@ -97,6 +97,12 @@ type DeleteReceipt struct {
 	ExternalCopies string `json:"external_copies"`
 }
 
+// Limits on the normalized query passed to QueryLexical and QueryScopedLexical.
+const (
+	MaxLexicalQueryTerms = 64
+	MaxLexicalQueryBytes = 4096
+)
+
 // IndexStore is the storage seam for building and querying evidence-index generations.
 // Every method takes the caller's auth and, where relevant, the space; a generation is
 // always addressed by its exact ID and a missing or deleted one yields ErrNotFound, never

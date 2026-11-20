@@ -133,6 +133,9 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 						}
 					}
 				}
+				if name == "evidence search" && !strings.Contains(out.String(), "64 distinct whole terms") {
+					t.Fatal("missing lexical query limit")
+				}
 				if name == "search" || name == "source search" {
 					if !strings.Contains(out.String(), "eligible for the heap") {
 						t.Fatal("missing heap eligibility in tier help")

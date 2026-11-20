@@ -231,7 +231,7 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 		} else {
 			k = p.LexicalTopK
 			var q string
-			q, queryErr = r.projector.Normalize(req.Query)
+			q, queryErr = r.projector.evidenceLexicalQuery(req.Query)
 			if queryErr == nil && q != "" {
 				if req.Scope != nil {
 					page, queryErr = e.store.QueryScopedLexical(ctx, auth, req.SpaceID, r.gen.ID, q, k, *req.Scope)

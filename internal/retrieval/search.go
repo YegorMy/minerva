@@ -333,7 +333,7 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 			if strategy == model.StrategyDenseIdentifierPriorityV1 {
 				normalized, limit = strings.Join(identifiers, " "), identifierCandidateLimit
 			} else {
-				normalized, queryErr = r.projector.Normalize(req.Query)
+				normalized, queryErr = r.projector.evidenceLexicalQuery(req.Query)
 			}
 			if queryErr == nil && normalized != "" {
 				page, queryErr = e.store.QueryLexical(ctx, auth, req.SpaceID, r.gen.ID, normalized, limit)
