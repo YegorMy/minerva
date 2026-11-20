@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 
 	"aluna/minerva"
+	"aluna/minerva/internal/adapters/aluna"
 	"aluna/minerva/model"
 )
 
@@ -32,18 +34,42 @@ func pollInputLogger(logger *log.Logger) func(string, string, string) {
 	}
 }
 
-func pollOwner(ctx context.Context, svc *minerva.Service, o commandOptions, logger *log.Logger, report func(string, string, string)) {
+// One logger serves the serial poll worker for the lifetime of the owner.
+type ownerPollLog struct {
+	*log.Logger
+	reportInput   func(string, string, string)
+	journalFailed bool
+}
+
+func (l *ownerPollLog) outcome(provider string, r model.ImportReceipt, err error, verbose bool) {
+	if err != nil {
+		var row *aluna.RecordError
+		if errors.As(err, &row) {
+			if !l.journalFailed {
+				l.Printf("%s poll: failed code=%s line=%d", provider, row.Code, row.Line)
+			}
+			l.journalFailed = true
+			return
+		}
+		l.Printf("%s poll: %s", provider, readErrorCode(err))
+		return
+	}
+	if provider == "aluna" && l.journalFailed {
+		l.journalFailed = false
+		l.Printf("aluna poll: recovered, created=%d revised=%d warnings=%d", r.Created, r.Revised, r.Warnings)
+	} else if verbose && (r.Created+r.Revised+r.Warnings > 0 || r.Status == "deferred") {
+		l.Printf("%s poll: %s, created=%d revised=%d warnings=%d", provider, r.Status, r.Created, r.Revised, r.Warnings)
+	}
+}
+
+func pollOwner(ctx context.Context, svc *minerva.Service, o commandOptions, logger *ownerPollLog) {
 	auth := model.Auth{Principal: "local-owner", Owner: true, Writable: true}
 	for _, source := range []struct{ provider, root string }{{"claude", o.claudeRoot}, {"codex", o.codexRoot}, {"aluna", o.alunaRoot}} {
 		if source.root == "" || ctx.Err() != nil {
 			continue
 		}
-		rec, err := svc.SyncOnceWithOptions(ctx, auth, source.provider, o.origin, o.space, source.root, model.SyncOptions{Mode: model.SyncPoll, MainSessionsOnly: source.provider != "aluna", OnInput: report})
-		if err != nil {
-			logger.Printf("%s poll: %s", source.provider, readErrorCode(err))
-		} else if o.progress != "never" && (rec.Created+rec.Revised+rec.Warnings > 0 || rec.Status == "deferred") {
-			logger.Printf("%s poll: %s, created=%d revised=%d warnings=%d", source.provider, rec.Status, rec.Created, rec.Revised, rec.Warnings)
-		}
+		rec, err := svc.SyncOnceWithOptions(ctx, auth, source.provider, o.origin, o.space, source.root, model.SyncOptions{Mode: model.SyncPoll, MainSessionsOnly: source.provider != "aluna", OnInput: logger.reportInput})
+		logger.outcome(source.provider, rec, err, o.progress != "never")
 	}
 	if ctx.Err() != nil {
 		return

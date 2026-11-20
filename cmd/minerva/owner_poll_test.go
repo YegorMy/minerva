@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -18,6 +19,7 @@ import (
 
 	"aluna/minerva"
 	"aluna/minerva/embed/fake"
+	"aluna/minerva/internal/adapters/aluna"
 	"aluna/minerva/model"
 )
 
@@ -91,7 +93,8 @@ func TestOwnerPollIndexesAppendAfterRestart(t *testing.T) {
 		return nil
 	}
 	var logs bytes.Buffer
-	poll := func() { pollOwner(ctx, svc, o, log.New(&logs, "", 0), nil) }
+	pollLog := &ownerPollLog{Logger: log.New(&logs, "", 0)}
+	poll := func() { pollOwner(ctx, svc, o, pollLog) }
 	poll()
 	for _, word := range []string{"juniper", "hazel", "heron"} {
 		found := routes(word)
@@ -231,5 +234,87 @@ func TestOwnerPollLogsOnlyTransitions(t *testing.T) {
 	want := "input=input1 state=deferred reason=unclassified_header\ninput=input1 state=catching_up reason=chunk_limit\ninput=input1 state=completed reason=caught_up\n"
 	if output.String() != want {
 		t.Fatal(output.String())
+	}
+}
+
+func TestOwnerPollAlunaOutOfTurnCatchup(t *testing.T) {
+	ctx := t.Context()
+	svc, err := minerva.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	o := commandOptions{space: "owner", origin: "mac", alunaRoot: t.TempDir(), progress: "never"}
+	var logs bytes.Buffer
+	logger := &ownerPollLog{Logger: log.New(&logs, "", 0)}
+	poll := func() { pollOwner(ctx, svc, o, logger) }
+
+	const stamp = "2026-11-20T08:18:31.914Z"
+	const id = "private-fixture"
+	row := func(n int, role, kind, turn string) string {
+		return fmt.Sprintf(`{"conversation_id":"%s","event_id":"e%06d","time":"%s","role":"%s","kind":"%s","turn_id":"%s","text":"fixture %d"}`+"\n", id, n, stamp, role, kind, turn, n)
+	}
+	file := filepath.Join(o.alunaRoot, id+".jsonl")
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var journal strings.Builder
+	for n := 1; n <= 209; n++ {
+		journal.WriteString(row(n, "system", "notice", ""))
+	}
+	write(journal.String())
+	poll()
+	logs.Reset()
+
+	// An owner message starts a turn. Reject the entire append and report
+	// the same bad row only once, even with progress output disabled.
+	write(journal.String() + row(210, "tool", "result", "") + row(211, "owner", "message", ""))
+	poll()
+	poll()
+	if got := logs.String(); got != "aluna poll: failed code=missing_turn line=211\n" {
+		t.Fatal(got)
+	}
+
+	// Replace only the rejected fixture suffix. The saved cursor is still
+	// at 209, just as before the original out-of-turn messages.
+	for n := 210; n <= 473; n++ {
+		switch n {
+		case 220, 407:
+			journal.WriteString(row(n, "aluna", "message", ""))
+		case 473:
+			journal.WriteString(row(n, "owner", "message", "t0002"))
+		default:
+			journal.WriteString(row(n, "system", "notice", ""))
+		}
+	}
+	write(journal.String())
+	logs.Reset()
+	poll()
+	if got := logs.String(); got != "aluna poll: recovered, created=264 revised=0 warnings=0\n" {
+		t.Fatal(got)
+	}
+	auth := model.Auth{Principal: "local-owner", Owner: true}
+	for _, n := range []int{220, 407, 473} {
+		key := model.LookupKey{Space: o.space, Provider: "aluna", Origin: o.origin, ConversationExternalID: aluna.SessionKey(id), EventExternalID: fmt.Sprintf("e%06d", n)}
+		ref, err := svc.LookupCurrent(ctx, auth, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, err := svc.OpenSource(ctx, auth, model.SourceRef{EventID: ref.EventID, Revision: ref.Revision})
+		wantRole := "assistant"
+		if n == 473 {
+			wantRole = "user"
+		}
+		if err != nil || e.ExternalID != key.EventExternalID || e.Role != wantRole || e.OccurredAt == nil || e.OccurredAt.Format(time.RFC3339Nano) != stamp || len(e.Parts) != 1 || e.Parts[0].Text != fmt.Sprintf("fixture %d", n) {
+			t.Fatalf("unexpected imported event %d: %+v, %v", n, e, err)
+		}
+	}
+	logs.Reset()
+	poll()
+	if logs.Len() != 0 {
+		t.Fatal("repeated recovery", logs.String())
 	}
 }

@@ -23,6 +23,14 @@ func (Adapter) ID() string        { return "aluna" }
 func (Adapter) Version() string   { return "aluna-journal/1" }
 func SessionKey(id string) string { return "aluna:session:" + id }
 
+// RecordError identifies a rejected journal row without exposing its contents.
+type RecordError struct {
+	Code string
+	Line int
+}
+
+func (e *RecordError) Error() string { return fmt.Sprintf("%s at line %d", e.Code, e.Line) }
+
 type journalRecord struct {
 	ConversationID string          `json:"conversation_id"`
 	EventID        string          `json:"event_id"`
@@ -168,19 +176,19 @@ func (st *stream) Next(ctx context.Context) (source.Record, error) {
 			return source.Record{File: file, Locator: loc, Warning: &source.Diagnostic{Code: "torn_line", File: file, Line: n, Message: "Skipped invalid journal line."}}, nil
 		}
 		if decodeErr != nil || row.ConversationID != strings.TrimSuffix(filepath.Base(file), filepath.Ext(file)) || row.EventID != fmt.Sprintf("e%06d", n) || row.Kind == "" {
-			return source.Record{}, fmt.Errorf("invalid Aluna record at %s line %d", file, n)
+			return source.Record{}, &RecordError{Code: "invalid_record", Line: n}
 		}
 		at, err := time.Parse(time.RFC3339Nano, row.Time)
 		if err != nil {
-			return source.Record{}, fmt.Errorf("invalid Aluna timestamp at %s line %d", file, n)
+			return source.Record{}, &RecordError{Code: "invalid_timestamp", Line: n}
 		}
 		role, kind := row.Role, row.Kind
 		var parts []model.Part
 		switch row.Role {
 		case "owner", "aluna":
 			if row.Kind == "message" {
-				if row.TurnID == "" {
-					return source.Record{}, fmt.Errorf("missing turn at %s line %d", file, n)
+				if row.Role == "owner" && row.TurnID == "" {
+					return source.Record{}, &RecordError{Code: "missing_turn", Line: n}
 				}
 				role = "user"
 				if row.Role == "aluna" {
@@ -193,12 +201,12 @@ func (st *stream) Next(ctx context.Context) (source.Record, error) {
 			}
 		case "tool", "memory", "system":
 		default:
-			return source.Record{}, fmt.Errorf("invalid Aluna role at %s line %d", file, n)
+			return source.Record{}, &RecordError{Code: "invalid_role", Line: n}
 		}
 		if role == "system" && row.Kind == "conversation_start" {
 			var meta struct{ Format, CWD string }
 			if json.Unmarshal(row.Data, &meta) != nil || meta.Format != (Adapter{}).Version() {
-				return source.Record{}, fmt.Errorf("unsupported Aluna journal format at %s line %d", file, n)
+				return source.Record{}, &RecordError{Code: "unsupported_format", Line: n}
 			}
 			st.state.Workspace = source.WorkspaceOf(meta.CWD)
 		}
