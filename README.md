@@ -528,11 +528,13 @@ minerva --data ./data owner --space owner --origin mac \
   --rerank-config ./testdata/rerank/bge-reranker-omlx.example.json
 ```
 
-Polling starts immediately and repeats every minute. Each pass imports complete
-JSONL records and updates the lexical and vector evidence indexes in order.
-New chunks go to the configured loopback embedding service. If vector indexing
-fails, lexical results remain available and the next pass retries, including
-after a restart. Unchanged inputs reuse the published indexes. A slow pass
+Polling starts immediately and repeats every minute. Each pass commits complete
+JSONL records for canonical reads and literal source search. At startup and on
+the first poll due after each five-minute interval, the owner checks the durable
+index state and publishes pending lexical and vector updates in order. Unchanged
+indexes keep their generations. New chunks go to the configured loopback embedding
+service. If vector indexing fails, lexical results remain available. The next
+scheduled check or owner restart retries from the committed store. A slow pass
 queues one follow-up. The log records entry into and exit from catch-up by opaque input ID. The owner also restores a missing socket on its next tick.
 
 Use `minerva --data ./data memory status --request status.json` to inspect the

@@ -217,6 +217,12 @@ func runEvidenceBuild(ctx context.Context, svc *minerva.Service, auth model.Auth
 			expected = active.ID
 		case !errors.Is(aerr, model.ErrNotFound):
 			return rec, aerr
+		case o.pollEnabled() && kind == model.GenerationLexical:
+			// A new polling space has nothing to publish until it has a source.
+			has, err := svc.HasEvidenceSources(ctx, auth, o.space)
+			if err != nil || !has {
+				return rec, err
+			}
 		}
 		gen, err := svc.BuildEvidenceIndex(ctx, auth, model.BuildRequest{SpaceID: o.space, Kind: kind, ExpectedActive: expected, Incremental: o.incremental, ExpectedManifestSHA256: rec.Manifest.SHA256})
 		if err != nil {

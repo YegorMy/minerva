@@ -139,7 +139,7 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 					}
 				}
 				if name == "owner" {
-					for _, word := range []string{"--claude-root", "--codex-root", "--space", "--origin", "--progress", "main sessions", "every minute", "loopback", "error code and line number"} {
+					for _, word := range []string{"--claude-root", "--codex-root", "--space", "--origin", "--progress", "main sessions", "every minute", "every five minutes", "loopback", "error code and line number"} {
 						if !strings.Contains(out.String(), word) {
 							t.Errorf("owner help lacks %q", word)
 						}

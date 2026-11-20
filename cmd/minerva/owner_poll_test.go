@@ -93,8 +93,9 @@ func TestOwnerPollIndexesAppendAfterRestart(t *testing.T) {
 		return nil
 	}
 	var logs bytes.Buffer
-	pollLog := &ownerPollLog{Logger: log.New(&logs, "", 0)}
-	poll := func() { pollOwner(ctx, svc, o, pollLog) }
+	now := time.Now()
+	worker := &ownerPoller{Logger: log.New(&logs, "", 0)}
+	poll := func() { worker.poll(ctx, svc, o, func() time.Time { return now }) }
 	poll()
 	for _, word := range []string{"juniper", "hazel", "heron"} {
 		found := routes(word)
@@ -107,7 +108,21 @@ func TestOwnerPollIndexesAppendAfterRestart(t *testing.T) {
 	}
 	lex, vec := active(model.GenerationLexical), active(model.GenerationVector)
 	put(o.codexRoot, "main.jsonl", `{"type":"response_item","payload":{"type":"message","role":"assistant","content":"quartz"}}`)
+	now = now.Add(time.Minute)
+	poll()
+	page, err := svc.SearchSources(ctx, auth, model.SearchQuery{SpaceID: o.space, Text: "quartz"})
+	if err != nil || len(page.Results) != 1 || active(model.GenerationVector) != vec || active(model.GenerationLexical) != lex {
+		t.Fatal("append should be in source FTS before either index publishes", err, logs.String())
+	}
+	for i := 2; i < 5; i++ {
+		now = now.Add(time.Minute)
+		poll()
+		if active(model.GenerationLexical) != lex || active(model.GenerationVector) != vec {
+			t.Fatalf("published early at minute %d", i)
+		}
+	}
 	emb.offline = true
+	now = now.Add(time.Minute)
 	poll()
 	newLex := active(model.GenerationLexical)
 	if lex == newLex || active(model.GenerationVector) != vec || !slices.Contains(routes("quartz"), "lexical") {
@@ -117,6 +132,7 @@ func TestOwnerPollIndexesAppendAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc = openStore()
+	worker = &ownerPoller{Logger: worker.Logger}
 	emb.offline = false
 	poll()
 	newVec := active(model.GenerationVector)
@@ -124,9 +140,57 @@ func TestOwnerPollIndexesAppendAfterRestart(t *testing.T) {
 		t.Fatal("failed to catch up", logs.String())
 	}
 	before := emb.calls
+	now = now.Add(5 * time.Minute)
 	poll()
 	if emb.calls != before || active(model.GenerationVector) != newVec || active(model.GenerationLexical) != newLex {
 		t.Fatal("idle pass rebuilt an index", logs.String())
+	}
+}
+
+func TestOwnerEmptyPollAndRestartBeforePublication(t *testing.T) {
+	ctx := t.Context()
+	data := t.TempDir()
+	o := commandOptions{space: "owner", origin: "mac", alunaRoot: t.TempDir()}
+	svc, err := minerva.Open(ctx, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { svc.Close() }()
+	auth := model.Auth{Principal: "local-owner", Owner: true}
+	active := func() error {
+		_, err := svc.ActiveEvidenceGeneration(ctx, auth, o.space, model.GenerationLexical)
+		return err
+	}
+	now := time.Now()
+	logger := log.New(io.Discard, "", 0)
+	worker := &ownerPoller{Logger: logger}
+	poll := func() { worker.poll(ctx, svc, o, func() time.Time { return now }) }
+	poll()
+	if err := active(); !errors.Is(err, model.ErrNotFound) {
+		t.Fatal("empty space published", err)
+	}
+	path := filepath.Join(o.alunaRoot, "harness.jsonl")
+	writeFile(t, path, `{"conversation_id":"harness","event_id":"e000001","turn_id":"t1","role":"owner","kind":"message","time":"2026-11-20T12:00:00Z","text":"willow"}`+"\n")
+	now = now.Add(time.Minute)
+	poll()
+	if err := active(); !errors.Is(err, model.ErrNotFound) {
+		t.Fatal("published before restart", err)
+	}
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := minerva.Open(ctx, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc = reopened
+	worker = &ownerPoller{Logger: logger}
+	poll()
+	if err := active(); err != nil {
+		t.Fatal("lost committed source after restart", err)
 	}
 }
 
@@ -246,8 +310,8 @@ func TestOwnerPollAlunaOutOfTurnCatchup(t *testing.T) {
 	defer svc.Close()
 	o := commandOptions{space: "owner", origin: "mac", alunaRoot: t.TempDir(), progress: "never"}
 	var logs bytes.Buffer
-	logger := &ownerPollLog{Logger: log.New(&logs, "", 0)}
-	poll := func() { pollOwner(ctx, svc, o, logger) }
+	worker := &ownerPoller{Logger: log.New(&logs, "", 0)}
+	poll := func() { worker.poll(ctx, svc, o, time.Now) }
 
 	const stamp = "2026-11-20T08:18:31.914Z"
 	const id = "private-fixture"

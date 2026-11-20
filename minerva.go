@@ -219,6 +219,16 @@ func (s *Service) ActiveEvidenceGeneration(ctx context.Context, auth model.Auth,
 	return s.engine.ActiveGeneration(ctx, auth, space, kind)
 }
 
+// HasEvidenceSources checks for a current source event without reading its text.
+func (s *Service) HasEvidenceSources(ctx context.Context, auth model.Auth, space string) (bool, error) {
+	store, ok := s.core.Repo.(storage.IndexStore)
+	if !ok {
+		return false, model.ErrInvalid
+	}
+	batch, err := store.ScanSources(ctx, auth, space, model.SourceCursor{}, model.ScanLimits{MaxItems: 1, MaxBytes: 1})
+	return len(batch.Items) != 0, err
+}
+
 // PlanEvidenceIndex returns the v2 chunk stream SHA-256 and count a build of space
 // under projection would produce, without embedding, registering profiles or
 // writing an index. An empty projection selects the pinned default, as in Build.

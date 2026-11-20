@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"time"
 
 	"aluna/minerva"
 	"aluna/minerva/internal/adapters/aluna"
@@ -34,14 +35,15 @@ func pollInputLogger(logger *log.Logger) func(string, string, string) {
 	}
 }
 
-// One logger serves the serial poll worker for the lifetime of the owner.
-type ownerPollLog struct {
+// One serial worker owns the journal diagnostics and the index publication deadline.
+type ownerPoller struct {
 	*log.Logger
-	reportInput   func(string, string, string)
-	journalFailed bool
+	reportInput    func(string, string, string)
+	journalFailed  bool
+	nextIndexCheck time.Time
 }
 
-func (l *ownerPollLog) outcome(provider string, r model.ImportReceipt, err error, verbose bool) {
+func (l *ownerPoller) outcome(provider string, r model.ImportReceipt, err error, verbose bool) {
 	if err != nil {
 		var row *aluna.RecordError
 		if errors.As(err, &row) {
@@ -62,27 +64,29 @@ func (l *ownerPollLog) outcome(provider string, r model.ImportReceipt, err error
 	}
 }
 
-func pollOwner(ctx context.Context, svc *minerva.Service, o commandOptions, logger *ownerPollLog) {
+func (p *ownerPoller) poll(ctx context.Context, svc *minerva.Service, o commandOptions, now func() time.Time) {
 	auth := model.Auth{Principal: "local-owner", Owner: true, Writable: true}
 	for _, source := range []struct{ provider, root string }{{"claude", o.claudeRoot}, {"codex", o.codexRoot}, {"aluna", o.alunaRoot}} {
 		if source.root == "" || ctx.Err() != nil {
 			continue
 		}
-		rec, err := svc.SyncOnceWithOptions(ctx, auth, source.provider, o.origin, o.space, source.root, model.SyncOptions{Mode: model.SyncPoll, MainSessionsOnly: source.provider != "aluna", OnInput: logger.reportInput})
-		logger.outcome(source.provider, rec, err, o.progress != "never")
+		rec, err := svc.SyncOnceWithOptions(ctx, auth, source.provider, o.origin, o.space, source.root, model.SyncOptions{Mode: model.SyncPoll, MainSessionsOnly: source.provider != "aluna", OnInput: p.reportInput})
+		p.outcome(source.provider, rec, err, o.progress != "never")
 	}
-	if ctx.Err() != nil {
+	at := now()
+	if ctx.Err() != nil || at.Before(p.nextIndexCheck) {
 		return
 	}
+	p.nextIndexCheck = at.Add(5 * time.Minute)
 	// An earlier pass may have committed its file cursors before publishing both indexes.
 	o.incremental = true
 	rec, err := runEvidenceBuild(ctx, svc, auth, o, nil, nil)
 	for _, gen := range rec.Generations {
 		if !gen.Unchanged && o.progress != "never" {
-			logger.Printf("%s index ready, elapsed_ms=%d", gen.Kind, gen.ElapsedMS)
+			p.Printf("%s index ready, elapsed_ms=%d", gen.Kind, gen.ElapsedMS)
 		}
 	}
 	if err != nil {
-		logger.Printf("evidence build: %s", readErrorCode(err))
+		p.Printf("evidence build: %s", readErrorCode(err))
 	}
 }
