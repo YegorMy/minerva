@@ -149,7 +149,7 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 					}
 				}
 				if name == "mcp" {
-					for _, word := range []string{"--space", "context_mark", "evidence.event_id", "evidence.revision", "task_tag_edit", "urgent", "tag_ids", "task_list", "tag_name"} {
+					for _, word := range []string{"--space", "context_mark", "evidence.event_id", "evidence.revision", "task_tag_edit", "urgent", "tag_ids", "task_list", "tag_name", "related_add", "related_remove"} {
 						if !strings.Contains(out.String(), word) {
 							t.Errorf("mcp help lacks %q", word)
 						}

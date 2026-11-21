@@ -1,3 +1,4 @@
+DROP TABLE IF EXISTS task_links;
 DROP TABLE IF EXISTS task_tags;
 DROP TABLE IF EXISTS context_notes;
 DROP TABLE IF EXISTS owner_context_marks;

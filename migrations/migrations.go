@@ -3,7 +3,7 @@ package migrations
 
 import _ "embed"
 
-const Version = 27
+const Version = 28
 
 //go:embed 001_initial.sql
 var Initial string
@@ -93,4 +93,7 @@ var contextNotes string
 //go:embed 027_task_tags.sql
 var taskTags string
 
-var Ordered = []string{Initial, occurrenceOrder, contexts, index, beliefs, extractionJobs, extractionStage, extractionOutcomes, extractionApply, jobPlan, workspace, captureSets, beliefScanIndex, syncInputs, sourceHistory, sessionArrival, syncFileChecks, syncCursor, evidenceReuse, evidenceChanges, heap, heapTerms, heapSizes, ownerContexts, ownerMarks, contextNotes, taskTags}
+//go:embed 028_task_links.sql
+var taskLinks string
+
+var Ordered = []string{Initial, occurrenceOrder, contexts, index, beliefs, extractionJobs, extractionStage, extractionOutcomes, extractionApply, jobPlan, workspace, captureSets, beliefScanIndex, syncInputs, sourceHistory, sessionArrival, syncFileChecks, syncCursor, evidenceReuse, evidenceChanges, heap, heapTerms, heapSizes, ownerContexts, ownerMarks, contextNotes, taskTags, taskLinks}

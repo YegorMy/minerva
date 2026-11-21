@@ -329,7 +329,7 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 	b := model.Belief{
 		ID: id, SpaceID: c.space, Revision: rev, Statement: w.Statement, StatementLang: w.StatementLang,
 		RecordKind: w.RecordKind, Attribution: w.Attribution, Basis: w.Basis, Status: status, Scope: w.Scope,
-		Note: w.Note, HomeContexts: w.HomeContexts, Evidence: w.Evidence, Premises: w.Premises, Supersedes: w.Supersedes,
+		Note: w.Note, TaskLinks: w.TaskLinks, HomeContexts: w.HomeContexts, Evidence: w.Evidence, Premises: w.Premises, Supersedes: w.Supersedes,
 		ValidFrom: w.ValidFrom, ValidUntil: w.ValidUntil, OccurredAt: w.OccurredAt, RecordedAt: c.now,
 		ValidFromPrecision: w.ValidFromPrecision, ValidUntilPrecision: w.ValidUntilPrecision, OccurredAtPrecision: w.OccurredAtPrecision,
 		Author: c.auth.Principal, Confidence: w.Confidence, Reason: w.Reason,
@@ -376,6 +376,19 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 		if _, err := c.tx.ExecContext(ctx, `INSERT INTO belief_supersedes(belief_id,revision,target_id,target_revision) VALUES(?,?,?,?)`,
 			id, rev, sp.ID, sp.Revision); err != nil {
 			return out, err
+		}
+	}
+	if w.TaskLinks != nil {
+		if err = c.applyTaskLinks(ctx, id, *w.TaskLinks); err != nil {
+			return out, err
+		}
+	} else if rev > 1 && w.Note != nil && !model.TaskKind(w.RecordKind) {
+		var linked bool
+		if err = c.tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM task_links WHERE space_id=? AND (left_id=? OR right_id=?))", c.space, id, id).Scan(&linked); err != nil {
+			return out, err
+		}
+		if linked {
+			return out, model.ErrLinkedTaskKind
 		}
 	}
 	return storedWrite{Ref: model.MemoryRef{Kind: model.RefBelief, ID: id, Revision: rev}, Status: status, Forced: forced, Scope: w.Scope, Supersedes: w.Supersedes}, nil

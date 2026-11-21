@@ -58,6 +58,8 @@ type NoteCitation struct {
 }
 
 type AgentNoteWrite struct {
+	RelatedAdd       []string       `json:"related_add,omitempty"`
+	RelatedRemove    []string       `json:"related_remove,omitempty"`
 	Urgent           *bool          `json:"urgent,omitempty"`
 	TagIDs           *[]string      `json:"tag_ids,omitempty"`
 	Action           string         `json:"action"`

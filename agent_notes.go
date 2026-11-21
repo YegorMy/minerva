@@ -66,6 +66,12 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 	default:
 		return zero, model.ErrInvalid
 	}
+	if len(r.RelatedAdd) > 0 || len(r.RelatedRemove) > 0 {
+		if r.Action != "update" || !model.TaskKind(w.RecordKind) {
+			return zero, model.ErrTaskLinkUpdate
+		}
+		w.TaskLinks = &model.TaskLinkChanges{Add: r.RelatedAdd, Remove: r.RelatedRemove}
+	}
 	if r.Urgent != nil || r.TagIDs != nil {
 		if !model.TaskKind(w.RecordKind) {
 			return zero, model.ErrTaskFields

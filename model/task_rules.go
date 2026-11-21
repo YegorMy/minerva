@@ -20,6 +20,10 @@ func TaskFieldRule(err error) string {
 }
 
 var (
+	ErrTaskLinkUpdate      = &taskRule{ErrInvalid, "related_add and related_remove require an update to an active commitment or plan"}
+	ErrTaskLinkIDs         = &taskRule{ErrInvalid, "related_add and related_remove must contain nonempty IDs of other tasks and must not overlap"}
+	ErrTaskLinkTarget      = &taskRule{ErrInvalid, "related IDs must name visible tasks in the same space"}
+	ErrLinkedTaskKind      = &taskRule{ErrConflict, "remove task links before changing the task into another kind of note"}
 	ErrTaskFields          = &taskRule{ErrInvalid, "urgent and tag_ids are only available on commitment or plan tasks"}
 	ErrTaskUpdate          = &taskRule{ErrInvalid, "set urgent and tag_ids only on create or update"}
 	ErrTaskTagContext      = &taskRule{ErrInvalid, "tag_ids must name tags of the task's home context"}

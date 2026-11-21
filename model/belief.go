@@ -3,7 +3,7 @@ package model
 import (
 	"fmt"
 	"math"
-	"slices"
+
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -220,25 +220,26 @@ func validTimePrecisions(vf, vu, oc *time.Time, pvf, pvu, poc TimePrecision) err
 
 // Belief is one revision of an agent-held statement with its support.
 type Belief struct {
-	ID            string        `json:"id"`
-	SpaceID       string        `json:"space_id"`
-	Revision      int64         `json:"revision"`
-	Statement     string        `json:"statement"`
-	StatementLang string        `json:"statement_lang,omitempty"` // BCP 47 or "" = unknown
-	RecordKind    string        `json:"record_kind"`
-	Attribution   Attribution   `json:"attribution"`
-	Basis         Basis         `json:"basis"`
-	Status        string        `json:"status"`
-	Scope         Scope         `json:"scope"`
-	Note          *NoteDetails  `json:"note,omitempty"`
-	HomeContexts  []string      `json:"home_context_ids,omitempty"`
-	Evidence      []EvidenceRef `json:"evidence,omitempty"`
-	Premises      []MemoryRef   `json:"premises,omitempty"`   // beliefs only in M1a
-	Supersedes    []MemoryRef   `json:"supersedes,omitempty"` // beliefs only
-	ValidFrom     *time.Time    `json:"valid_from,omitempty"`
-	ValidUntil    *time.Time    `json:"valid_until,omitempty"`
-	OccurredAt    *time.Time    `json:"occurred_at,omitempty"`
-	RecordedAt    time.Time     `json:"recorded_at"`
+	ID            string           `json:"id"`
+	SpaceID       string           `json:"space_id"`
+	Revision      int64            `json:"revision"`
+	Statement     string           `json:"statement"`
+	StatementLang string           `json:"statement_lang,omitempty"` // BCP 47 or "" = unknown
+	RecordKind    string           `json:"record_kind"`
+	Attribution   Attribution      `json:"attribution"`
+	Basis         Basis            `json:"basis"`
+	Status        string           `json:"status"`
+	Scope         Scope            `json:"scope"`
+	Note          *NoteDetails     `json:"note,omitempty"`
+	TaskLinks     *TaskLinkChanges `json:"task_links,omitempty"`
+	HomeContexts  []string         `json:"home_context_ids,omitempty"`
+	Evidence      []EvidenceRef    `json:"evidence,omitempty"`
+	Premises      []MemoryRef      `json:"premises,omitempty"`   // beliefs only in M1a
+	Supersedes    []MemoryRef      `json:"supersedes,omitempty"` // beliefs only
+	ValidFrom     *time.Time       `json:"valid_from,omitempty"`
+	ValidUntil    *time.Time       `json:"valid_until,omitempty"`
+	OccurredAt    *time.Time       `json:"occurred_at,omitempty"`
+	RecordedAt    time.Time        `json:"recorded_at"`
 	// Time precisions are omitted when empty, so revisions without them keep their bytes.
 	ValidFromPrecision  TimePrecision `json:"valid_from_precision,omitempty"`
 	ValidUntilPrecision TimePrecision `json:"valid_until_precision,omitempty"`
@@ -258,23 +259,24 @@ type BeliefWrite struct {
 	RequestID        string      `json:"request_id,omitempty"`        // idempotency within a principal
 	Acknowledges     []MemoryRef `json:"acknowledges,omitempty"`      // corrections the writer has seen (guard)
 
-	Statement     string        `json:"statement"`
-	StatementLang string        `json:"statement_lang,omitempty"`
-	RecordKind    string        `json:"record_kind"`
-	Attribution   Attribution   `json:"attribution,omitempty"`
-	Basis         Basis         `json:"basis"`
-	Status        string        `json:"status"`
-	Scope         Scope         `json:"scope"`
-	Note          *NoteDetails  `json:"note,omitempty"`
-	HomeContexts  []string      `json:"home_context_ids,omitempty"`
-	Evidence      []EvidenceRef `json:"evidence,omitempty"`
-	Premises      []MemoryRef   `json:"premises,omitempty"`
-	Supersedes    []MemoryRef   `json:"supersedes,omitempty"`
-	ValidFrom     *time.Time    `json:"valid_from,omitempty"`
-	ValidUntil    *time.Time    `json:"valid_until,omitempty"`
-	OccurredAt    *time.Time    `json:"occurred_at,omitempty"`
-	Confidence    *float64      `json:"confidence,omitempty"`
-	Reason        string        `json:"reason,omitempty"`
+	Statement     string           `json:"statement"`
+	StatementLang string           `json:"statement_lang,omitempty"`
+	RecordKind    string           `json:"record_kind"`
+	Attribution   Attribution      `json:"attribution,omitempty"`
+	Basis         Basis            `json:"basis"`
+	Status        string           `json:"status"`
+	Scope         Scope            `json:"scope"`
+	Note          *NoteDetails     `json:"note,omitempty"`
+	TaskLinks     *TaskLinkChanges `json:"task_links,omitempty"`
+	HomeContexts  []string         `json:"home_context_ids,omitempty"`
+	Evidence      []EvidenceRef    `json:"evidence,omitempty"`
+	Premises      []MemoryRef      `json:"premises,omitempty"`
+	Supersedes    []MemoryRef      `json:"supersedes,omitempty"`
+	ValidFrom     *time.Time       `json:"valid_from,omitempty"`
+	ValidUntil    *time.Time       `json:"valid_until,omitempty"`
+	OccurredAt    *time.Time       `json:"occurred_at,omitempty"`
+	Confidence    *float64         `json:"confidence,omitempty"`
+	Reason        string           `json:"reason,omitempty"`
 	// Time precisions are omitted when empty: the canonical bytes (and belief_v1 digest) of a
 	// write without them are unchanged. A write that sets one has another digest.
 	ValidFromPrecision  TimePrecision `json:"valid_from_precision,omitempty"`
@@ -287,10 +289,15 @@ type BeliefWrite struct {
 func (w BeliefWrite) Normalize() BeliefWrite {
 	if w.Note != nil && len(w.Note.TagIDs) > 0 {
 		note := *w.Note
-		note.TagIDs = slices.Clone(note.TagIDs)
-		slices.Sort(note.TagIDs)
-		note.TagIDs = slices.Compact(note.TagIDs)
+		note.TagIDs = sortedIDs(note.TagIDs)
 		w.Note = &note
+	}
+	if d := w.TaskLinks; d != nil {
+		if len(d.Add)+len(d.Remove) == 0 {
+			w.TaskLinks = nil
+		} else {
+			w.TaskLinks = &TaskLinkChanges{Add: sortedIDs(d.Add), Remove: sortedIDs(d.Remove)}
+		}
 	}
 	if w.Attribution == "" {
 		w.Attribution = AttributionUnknown
@@ -399,6 +406,11 @@ func (w BeliefWrite) Validate() error {
 	}
 	if err := w.Scope.Validate(); err != nil {
 		return err
+	}
+	if w.TaskLinks != nil {
+		if err := w.TaskLinks.validate(w); err != nil {
+			return err
+		}
 	}
 	if w.Note != nil {
 		if err := w.Note.validate(w); err != nil {

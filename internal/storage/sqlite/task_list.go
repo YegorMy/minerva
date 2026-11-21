@@ -42,22 +42,30 @@ func activeNoteHeads(ctx context.Context, tx *sql.Tx, space, where string, args 
 	return heads, rows.Err()
 }
 
-func (s *Store) visibleNote(ctx context.Context, tx *sql.Tx, auth model.Auth, space string, h noteHead) (*model.Belief, error) {
+func (s *Store) visibleNoteHead(ctx context.Context, q querier, auth model.Auth, space string, h noteHead) (bool, error) {
 	if err := s.authorize(ctx, auth, space, policy.MemoryHistory, h.project); err != nil {
 		if errors.Is(err, model.ErrDenied) {
-			return nil, nil
+			return false, nil
 		}
-		return nil, err
+		return false, err
 	}
-	a, err := s.assess(ctx, tx, auth, h.ref, space)
+	a, err := s.assess(ctx, q, auth, h.ref, space)
 	if errors.Is(err, model.ErrDenied) || errors.Is(err, model.ErrDeleted) || errors.Is(err, model.ErrNotFound) {
-		return nil, nil
+		return false, nil
 	}
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 	if a.fresh != model.FreshnessCurrent {
-		return nil, nil
+		return false, nil
+	}
+	return true, nil
+}
+
+func (s *Store) visibleNote(ctx context.Context, tx *sql.Tx, auth model.Auth, space string, h noteHead) (*model.Belief, error) {
+	show, err := s.visibleNoteHead(ctx, tx, auth, space, h)
+	if err != nil || !show {
+		return nil, err
 	}
 	var raw []byte
 	if err = tx.QueryRowContext(ctx, "SELECT body FROM belief_revisions WHERE belief_id=? AND revision=?", h.ref.ID, h.ref.Revision).Scan(&raw); err != nil {
@@ -73,11 +81,18 @@ func (s *Store) visibleNote(ctx context.Context, tx *sql.Tx, auth model.Auth, sp
 	return &b, nil
 }
 
-func (s *Store) notePointer(ctx context.Context, tx *sql.Tx, space string, h noteHead, b *model.Belief) (model.ContextNotePointer, error) {
+func (s *Store) notePointer(ctx context.Context, tx *sql.Tx, auth model.Auth, space string, h noteHead, b *model.Belief) (model.ContextNotePointer, error) {
 	n := model.ContextNotePointer{Ref: h.ref, Kind: b.RecordKind, Statement: b.Statement, Assignee: b.Note.Assignee, Due: b.Note.Due, Urgent: b.Note.Urgent, Source: *b.Evidence[0].Span}
 	if len(b.Note.TagIDs) > 0 {
 		var err error
 		n.Tags, err = readTaskTags(ctx, tx, space, h.project, b.Note.TagIDs)
+		if err != nil {
+			return n, err
+		}
+	}
+	if model.TaskKind(b.RecordKind) {
+		var err error
+		n.Related, err = s.relatedTasks(ctx, tx, auth, space, h.ref.ID)
 		if err != nil {
 			return n, err
 		}
@@ -135,7 +150,7 @@ func (s *Store) ListTasks(ctx context.Context, auth model.Auth, r model.TaskList
 			out.Truncated = true
 			continue
 		}
-		pointer, err := s.notePointer(ctx, tx, r.SpaceID, h, note)
+		pointer, err := s.notePointer(ctx, tx, auth, r.SpaceID, h, note)
 		if err != nil {
 			return out, err
 		}

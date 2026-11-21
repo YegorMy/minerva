@@ -151,7 +151,7 @@ func (s *Store) fillContextNotes(ctx context.Context, tx *sql.Tx, auth model.Aut
 			section.HasMore = true
 			continue
 		}
-		pointer, err := s.notePointer(ctx, tx, r.SpaceID, h, note)
+		pointer, err := s.notePointer(ctx, tx, auth, r.SpaceID, h, note)
 		if err != nil {
 			return err
 		}

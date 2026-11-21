@@ -24,16 +24,25 @@ type taskFixture struct {
 
 func newTaskFixture(t *testing.T) *taskFixture {
 	t.Helper()
-	e := newEvEnv(t)
-	svc, _ := startTestOwner(t, e, nil, nil)
+	return startTaskFixture(t, newEvEnv(t))
+}
+
+func startTaskFixture(t *testing.T, e *evEnv, opts ...minerva.Option) *taskFixture {
+	t.Helper()
+	svc, _ := startTestOwner(t, e, nil, nil, opts...)
 	f := &taskFixture{t: t, env: e, svc: svc, client: noteClient(t, e)}
+	f.citation = f.source("personal")
+	return f
+}
+
+func (f *taskFixture) source(space string) model.NoteCitation {
+	f.t.Helper()
 	var matches model.SearchPage
-	f.call("source_search", map[string]string{"space_id": "personal", "text": "зимородок"}, &matches)
+	f.call("source_search", map[string]string{"space_id": space, "text": "зимородок"}, &matches)
 	var page model.SourcePage
 	f.call("source_around", model.SourceAroundRequest{Ref: matches.Results[0].Ref}, &page)
 	part := page.Items[0].Parts[0]
-	f.citation = model.NoteCitation{Span: part.Ref, Quote: part.Text}
-	return f
+	return model.NoteCitation{Span: part.Ref, Quote: part.Text}
 }
 
 func (f *taskFixture) call(name string, in, out any) string {
