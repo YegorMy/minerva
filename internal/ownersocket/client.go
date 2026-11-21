@@ -52,6 +52,7 @@ type Response struct {
 	ID        int64  `json:"id"`
 	Result    any    `json:"result,omitempty"`
 	Error     string `json:"error,omitempty"`
+	Detail    string `json:"detail,omitempty"`
 	ElapsedMS int64  `json:"elapsed_ms"`
 }
 

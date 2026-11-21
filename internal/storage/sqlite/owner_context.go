@@ -125,7 +125,7 @@ func (s *Store) WriteOwnerContext(ctx context.Context, auth model.Auth, r model.
 				return zero, err
 			}
 			if clash {
-				return zero, model.ErrConflict
+				return zero, model.ErrTaskTagNameConflict
 			}
 			if _, err = tx.ExecContext(ctx, "UPDATE task_tags SET context_id=? WHERE space_id=? AND context_id=?", target, r.SpaceID, id); err != nil {
 				return zero, err

@@ -67,8 +67,11 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 		return zero, model.ErrInvalid
 	}
 	if r.Urgent != nil || r.TagIDs != nil {
-		if !model.TaskKind(w.RecordKind) || (r.Action != "create" && r.Action != "update") {
-			return zero, model.ErrInvalid
+		if !model.TaskKind(w.RecordKind) {
+			return zero, model.ErrTaskFields
+		}
+		if r.Action != "create" && r.Action != "update" {
+			return zero, model.ErrTaskUpdate
 		}
 		if r.Urgent != nil {
 			w.Note.Urgent = *r.Urgent

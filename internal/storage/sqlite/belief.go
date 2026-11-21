@@ -232,7 +232,7 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 				return out, err
 			}
 			if found != len(w.Note.TagIDs) {
-				return out, model.ErrInvalid
+				return out, model.ErrTaskTagContext
 			}
 		}
 		w.HomeContexts = []string{noteContext}

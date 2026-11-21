@@ -46,7 +46,7 @@ func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readReque
 		err = model.ErrInvalid
 	}
 	if err != nil {
-		return readResponse{ID: req.ID, Error: readErrorCode(err)}
+		return readResponse{ID: req.ID, Error: readErrorCode(err), Detail: model.TaskFieldRule(err)}
 	}
 	return readResponse{ID: req.ID, Result: result}
 }

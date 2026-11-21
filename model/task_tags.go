@@ -27,14 +27,21 @@ type TaskTagWrite struct {
 }
 
 func (r TaskTagWrite) Validate() error {
-	if r.SpaceID == "" || r.ContextID == "" || r.SessionID == "" || !validContextText(r.SessionID, 256) || NormalizeContextName(r.Name) == "" || !validContextText(r.Name, 256) {
-		return ErrInvalid
+	switch {
+	case r.SpaceID == "" || r.ContextID == "":
+		return &taskRule{ErrInvalid, "space_id and context_id are required"}
+	case r.SessionID == "" || !validContextText(r.SessionID, 256):
+		return &taskRule{ErrInvalid, "session_id must be 1 to 256 UTF-8 bytes without control characters"}
+	case NormalizeContextName(r.Name) == "" || !validContextText(r.Name, 256):
+		return &taskRule{ErrInvalid, "name is required and must be at most 256 UTF-8 bytes without control characters"}
+	case r.Description != nil && !validContextText(*r.Description, 2048):
+		return &taskRule{ErrInvalid, "description must be at most 2048 UTF-8 bytes without control characters"}
+	case r.Action != "create" && r.Action != "rename":
+		return &taskRule{ErrInvalid, "action must be create or rename"}
+	case r.Action == "create" && r.ID != "":
+		return &taskRule{ErrInvalid, "omit id when creating a tag"}
+	case r.Action == "rename" && r.ID == "":
+		return &taskRule{ErrInvalid, "rename requires id"}
 	}
-	if r.Description != nil && !validContextText(*r.Description, 2048) {
-		return ErrInvalid
-	}
-	if (r.Action == "create" && r.ID == "") || (r.Action == "rename" && r.ID != "") {
-		return nil
-	}
-	return ErrInvalid
+	return nil
 }

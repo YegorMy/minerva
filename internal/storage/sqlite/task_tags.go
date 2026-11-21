@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -46,7 +47,7 @@ func (s *Store) WriteTaskTag(ctx context.Context, auth model.Auth, r model.TaskT
 		_, err = tx.ExecContext(ctx, "INSERT INTO task_tags(id,space_id,context_id,name,normalized,description) VALUES(?,?,?,?,?,?)", tag.ID, r.SpaceID, project, name, key, tag.Description)
 	} else {
 		if tag.ID != "" && tag.ID != r.ID {
-			return model.TaskTag{}, model.ErrConflict
+			return model.TaskTag{}, model.ErrTaskTagNameConflict
 		}
 		err = tx.QueryRowContext(ctx, `UPDATE task_tags SET name=?,normalized=?,description=coalesce(?,description)
 			WHERE id=? AND space_id=? AND context_id=? RETURNING id,context_id,name,description`, name, key, r.Description, r.ID, r.SpaceID, project).Scan(&tag.ID, &tag.ContextID, &tag.Name, &tag.Description)
@@ -55,6 +56,13 @@ func (s *Store) WriteTaskTag(ctx context.Context, auth model.Auth, r model.TaskT
 		}
 	}
 	if err != nil {
+		return model.TaskTag{}, err
+	}
+	target, err := json.Marshal([2]string{r.SessionID, tag.ID})
+	if err != nil {
+		return model.TaskTag{}, err
+	}
+	if err = audit(ctx, tx, auth.Principal, "task_tag."+r.Action, string(target)); err != nil {
 		return model.TaskTag{}, err
 	}
 	return tag, tx.Commit()

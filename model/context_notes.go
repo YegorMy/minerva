@@ -25,7 +25,10 @@ func (n NoteDetails) validate(w BeliefWrite) error {
 		}
 	}
 	if !TaskKind(w.RecordKind) {
-		if n.Assignee != "" || n.Due != "" || n.Urgent || len(n.TagIDs) != 0 || w.Status == StatusCompleted {
+		if n.Urgent || len(n.TagIDs) != 0 {
+			return ErrTaskFields
+		}
+		if n.Assignee != "" || n.Due != "" || w.Status == StatusCompleted {
 			return ErrInvalid
 		}
 	} else {

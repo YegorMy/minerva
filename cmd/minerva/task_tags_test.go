@@ -1,8 +1,11 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"aluna/minerva"
@@ -32,17 +35,19 @@ func newTaskFixture(t *testing.T) *taskFixture {
 	return f
 }
 
-func (f *taskFixture) call(name string, in, out any) {
+func (f *taskFixture) call(name string, in, out any) string {
 	f.t.Helper()
 	result, err := f.client.CallTool(f.t.Context(), &mcp.CallToolParams{Name: name, Arguments: in})
 	if err != nil || result.IsError != (out == nil) {
 		f.t.Fatalf("%s: %v, %+v", name, err, result)
 	}
-	if out != nil {
-		if err = json.Unmarshal([]byte(result.Content[0].(*mcp.TextContent).Text), out); err != nil {
-			f.t.Fatal(err)
-		}
+	if out == nil {
+		return result.Content[0].(*mcp.TextContent).Text
 	}
+	if err = json.Unmarshal([]byte(result.Content[0].(*mcp.TextContent).Text), out); err != nil {
+		f.t.Fatal(err)
+	}
+	return ""
 }
 
 func (f *taskFixture) project(name string) string {
@@ -91,10 +96,14 @@ func TestTaskTagCatalogAndRevisions(t *testing.T) {
 		t.Fatal(h, err)
 	}
 	task.RequestID, task.ExpectedRevision, task.TagIDs = "foreign", 3, &[]string{foreign.ID}
-	f.call("memory_note", task, nil)
+	if got := f.call("memory_note", task, nil); !strings.Contains(got, "tag_ids must name tags") || strings.Contains(got, foreign.ID) {
+		t.Fatal(got)
+	}
 	note := f.task(a, "not-task")
 	note.RecordKind, note.Assignee, note.Urgent = "decision", "", new(false)
-	f.call("memory_note", note, nil)
+	if got := f.call("memory_note", note, nil); !strings.Contains(got, "commitment or plan") {
+		t.Fatal(got)
+	}
 	note.Urgent, note.TagIDs = nil, &[]string{tag.ID}
 	f.call("memory_note", note, nil)
 	merge := model.ContextWrite{SpaceID: "personal", Action: "merge", ID: a, TargetID: b}
@@ -103,6 +112,12 @@ func TestTaskTagCatalogAndRevisions(t *testing.T) {
 	f.call("task_tag_list", model.TaskTagLookup{SpaceID: "personal", ContextID: a}, &tags)
 	if len(tags.Tags) != 2 || tags.Tags[1].ID != tag.ID {
 		t.Fatal("merge changed catalog", tags)
+	}
+	if got := f.call("task_tag_edit", model.TaskTagWrite{SessionID: "fixture", SpaceID: "personal", ContextID: a, Action: "rename", Name: "private-text"}, nil); !strings.Contains(got, "rename requires id") || strings.Contains(got, "private-text") {
+		t.Fatal(got)
+	}
+	if got := f.call("task_tag_edit", model.TaskTagWrite{SessionID: "fixture", SpaceID: "personal", ContextID: a, Action: "rename", ID: tag.ID, Name: "Infra"}, nil); !strings.Contains(got, "conflict: tag name already exists") {
+		t.Fatal(got)
 	}
 	var renamed model.TaskTag
 	f.call("task_tag_edit", model.TaskTagWrite{SessionID: "fixture", SpaceID: "personal", ContextID: a, Action: "rename", ID: tag.ID, Name: "Shipping"}, &renamed)
@@ -117,6 +132,18 @@ func TestTaskTagCatalogAndRevisions(t *testing.T) {
 	}
 	task.ContextID, task.RequestID, task.TagIDs = b, "after-merge", &[]string{tag.ID, foreign.ID}
 	f.call("memory_note", task, &receipt)
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(f.env.data, "minerva.db")+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, op := range []string{"task_tag.create", "task_tag.rename"} {
+		var count int
+		err = db.QueryRow("SELECT count(*) FROM audit_events WHERE operation=? AND principal=? AND json_extract(target_id,'$[0]')=? AND json_extract(target_id,'$[1]')=?", op, "agent/fixture", "fixture", tag.ID).Scan(&count)
+		if err != nil || count != 1 {
+			t.Fatal(op, count, err)
+		}
+	}
 	if receipt.Ref.Revision != 4 {
 		t.Fatal(receipt)
 	}

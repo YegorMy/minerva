@@ -109,6 +109,9 @@ func (o mcpOwner) rpc(ctx context.Context, path, method string, args any) (any, 
 	}
 	res := c.Call(ctx, path, readRequest{ID: 1, Method: method, Params: raw}, nil)
 	if res.Error != "" {
+		if res.Detail != "" {
+			return nil, fmt.Errorf("%s: %s", res.Error, res.Detail)
+		}
 		return nil, errors.New(res.Error)
 	}
 	return res.Result, nil
