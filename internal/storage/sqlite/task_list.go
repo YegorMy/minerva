@@ -1,0 +1,131 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"aluna/minerva/model"
+	"aluna/minerva/policy"
+)
+
+type noteHead struct {
+	ref         model.MemoryRef
+	project     string
+	projectName string
+}
+
+const urgencySQL = "coalesce(br.body->>'$.note.urgent',0)"
+
+// Load only head coordinates before checking visibility on the same read transaction.
+func activeNoteHeads(ctx context.Context, tx *sql.Tx, space, where string, args ...any) ([]noteHead, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT b.id,b.current_revision,project.id,project.name
+		FROM context_notes n JOIN owner_contexts c ON c.id=n.context_id
+		JOIN owner_contexts project ON project.id=coalesce(c.merged_into,c.id)
+		JOIN beliefs b ON b.id=n.belief_id
+		JOIN belief_revisions br ON br.belief_id=b.id AND br.revision=b.current_revision
+		WHERE n.space_id=? AND b.quarantined=0 AND br.status='active'`+where+
+		" ORDER BY "+urgencySQL+" DESC,br.recorded_at DESC,b.id", append([]any{space}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var heads []noteHead
+	for rows.Next() {
+		h := noteHead{ref: model.MemoryRef{Kind: model.RefBelief}}
+		if err = rows.Scan(&h.ref.ID, &h.ref.Revision, &h.project, &h.projectName); err != nil {
+			return nil, err
+		}
+		heads = append(heads, h)
+	}
+	return heads, rows.Err()
+}
+
+func (s *Store) visibleNote(ctx context.Context, tx *sql.Tx, auth model.Auth, space string, h noteHead) (*model.ContextNotePointer, error) {
+	if err := s.authorize(ctx, auth, space, policy.MemoryHistory, h.project); err != nil {
+		if errors.Is(err, model.ErrDenied) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	a, err := s.assess(ctx, tx, auth, h.ref, space)
+	if errors.Is(err, model.ErrDenied) || errors.Is(err, model.ErrDeleted) || errors.Is(err, model.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if a.fresh != model.FreshnessCurrent {
+		return nil, nil
+	}
+	var raw []byte
+	if err = tx.QueryRowContext(ctx, "SELECT body FROM belief_revisions WHERE belief_id=? AND revision=?", h.ref.ID, h.ref.Revision).Scan(&raw); err != nil {
+		return nil, err
+	}
+	var b model.Belief
+	if err = json.Unmarshal(raw, &b); err != nil {
+		return nil, err
+	}
+	if b.Note == nil || len(b.Evidence) == 0 || b.Evidence[0].Span == nil {
+		return nil, nil
+	}
+	n := model.ContextNotePointer{Ref: h.ref, Kind: b.RecordKind, Statement: b.Statement, Assignee: b.Note.Assignee, Due: b.Note.Due, Urgent: b.Note.Urgent, Source: *b.Evidence[0].Span}
+	if len(b.Note.TagIDs) > 0 {
+		n.Tags, err = readTaskTags(ctx, tx, space, h.project, b.Note.TagIDs)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &n, nil
+}
+
+func (s *Store) ListTasks(ctx context.Context, auth model.Auth, r model.TaskListRequest) (model.TaskList, error) {
+	out := model.TaskList{Tasks: []model.ListedTask{}}
+	if err := r.Validate(); err != nil {
+		return out, err
+	}
+	if err := s.authorize(ctx, auth, r.SpaceID, policy.MemoryHistory, ""); err != nil {
+		return out, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.readTx(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	where := " AND br.record_kind IN ('commitment','plan')"
+	var args []any
+	if r.Urgent != nil {
+		where += " AND " + urgencySQL + "=?"
+		args = append(args, *r.Urgent)
+	}
+	if r.Assignee != "" {
+		where += " AND br.body->>'$.note.assignee'=?"
+		args = append(args, r.Assignee)
+	}
+	if r.TagName != "" {
+		where += ` AND EXISTS(SELECT 1 FROM task_tags tag JOIN json_each(br.body,'$.note.tag_ids') member
+			ON member.value=tag.id WHERE tag.space_id=n.space_id AND tag.context_id=project.id AND tag.normalized=?)`
+		args = append(args, model.NormalizeContextName(r.TagName))
+	}
+	heads, err := activeNoteHeads(ctx, tx, r.SpaceID, where, args...)
+	if err != nil {
+		return out, err
+	}
+	for _, h := range heads {
+		note, err := s.visibleNote(ctx, tx, auth, r.SpaceID, h)
+		if err != nil {
+			return out, err
+		}
+		if note != nil {
+			out.Tasks = append(out.Tasks, model.ListedTask{ContextNotePointer: *note, ContextID: h.project, ContextName: h.projectName})
+		}
+	}
+	return out, nil
+}
+
+func (s *ReadStore) ListTasks(ctx context.Context, auth model.Auth, r model.TaskListRequest) (model.TaskList, error) {
+	return s.st.ListTasks(ctx, auth, r)
+}

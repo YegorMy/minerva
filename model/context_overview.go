@@ -1,6 +1,7 @@
 package model
 
 type ContextOverviewRequest struct {
+	TagID          string     `json:"tag_id,omitempty"`
 	SpaceID        string     `json:"space_id"`
 	ContextID      string     `json:"context_id,omitempty"`
 	Name           string     `json:"name,omitempty"`
@@ -30,6 +31,8 @@ type ContextSection struct {
 	HasMore      bool                 `json:"has_more,omitempty"`
 }
 type ContextNotePointer struct {
+	Urgent    bool      `json:"urgent,omitempty"`
+	Tags      []TaskTag `json:"tags,omitempty"`
 	Ref       MemoryRef `json:"ref"`
 	Kind      string    `json:"record_kind"`
 	Statement string    `json:"statement"`

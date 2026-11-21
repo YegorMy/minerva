@@ -3,8 +3,6 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"errors"
 	"slices"
 	"time"
 
@@ -21,6 +19,9 @@ func (s *Store) ContextOverview(ctx context.Context, auth model.Auth, r model.Co
 		if err != nil {
 			return out, model.ErrInvalid
 		}
+	}
+	if r.TagID != "" && (r.ContextID == "" && r.Name == "" || r.ConversationID != "" || r.Evidence != nil || r.Provider != "" || r.Origin != "" || r.SessionID != "" || r.Directory != "") {
+		return out, model.ErrInvalid
 	}
 	if r.Limit < 0 || r.Limit > 50 || r.SpaceID == "" {
 		return out, model.ErrInvalid
@@ -118,64 +119,39 @@ func (s *Store) directoryContextNames(ctx context.Context, tx *sql.Tx, auth mode
 }
 
 func (s *Store) fillContextNotes(ctx context.Context, tx *sql.Tx, auth model.Auth, r model.ContextOverviewRequest, id, today string, section *model.ContextSection) error {
-	rows, err := tx.QueryContext(ctx, `SELECT b.id,b.current_revision FROM context_notes n
-	JOIN owner_contexts c ON c.id=n.context_id JOIN beliefs b ON b.id=n.belief_id
-	JOIN belief_revisions br ON br.belief_id=b.id AND br.revision=b.current_revision
-	WHERE n.space_id=? AND coalesce(c.merged_into,c.id)=? AND b.quarantined=0 AND br.status='active'
-	ORDER BY br.recorded_at DESC,b.id`, r.SpaceID, id)
+	where := " AND project.id=?"
+	args := []any{id}
+	if r.TagID != "" {
+		where += " AND EXISTS(SELECT 1 FROM json_each(br.body,'$.note.tag_ids') WHERE value=?)"
+		args = append(args, r.TagID)
+	}
+	heads, err := activeNoteHeads(ctx, tx, r.SpaceID, where, args...)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	var refs []model.MemoryRef
-	for rows.Next() {
-		ref := model.MemoryRef{Kind: model.RefBelief}
-		if err = rows.Scan(&ref.ID, &ref.Revision); err != nil {
-			return err
-		}
-		refs = append(refs, ref)
-	}
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	rows.Close()
-	for _, ref := range refs {
-		a, err := s.assess(ctx, tx, auth, ref, r.SpaceID)
-		if errors.Is(err, model.ErrDenied) || errors.Is(err, model.ErrDeleted) || errors.Is(err, model.ErrNotFound) {
-			continue
-		}
+	for _, h := range heads {
+		note, err := s.visibleNote(ctx, tx, auth, r.SpaceID, h)
 		if err != nil {
 			return err
 		}
-		if a.fresh != model.FreshnessCurrent {
-			continue
-		}
-		var raw []byte
-		if err = tx.QueryRowContext(ctx, "SELECT body FROM belief_revisions WHERE belief_id=? AND revision=?", ref.ID, ref.Revision).Scan(&raw); err != nil {
-			return err
-		}
-		var b model.Belief
-		if err = json.Unmarshal(raw, &b); err != nil {
-			return err
-		}
-		if b.Note == nil || len(b.Evidence) == 0 || b.Evidence[0].Span == nil {
+		if note == nil {
 			continue
 		}
 		bucket := &section.Notes
 		switch {
-		case model.TaskKind(b.RecordKind):
+		case model.TaskKind(note.Kind):
 			bucket = &section.OpenTasks
-			if b.Note.Due != "" && b.Note.Due < today {
+			if note.Due != "" && note.Due < today {
 				bucket = &section.OverdueTasks
 			}
-		case b.RecordKind == model.RecordDecision:
+		case note.Kind == model.RecordDecision:
 			bucket = &section.Decisions
 		}
 		if len(*bucket) >= r.Limit {
 			section.HasMore = true
 			continue
 		}
-		*bucket = append(*bucket, model.ContextNotePointer{Ref: ref, Kind: b.RecordKind, Statement: b.Statement, Assignee: b.Note.Assignee, Due: b.Note.Due, Source: *b.Evidence[0].Span})
+		*bucket = append(*bucket, *note)
 	}
 	return nil
 }

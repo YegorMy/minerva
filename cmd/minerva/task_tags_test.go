@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -44,6 +45,7 @@ func (f *taskFixture) call(name string, in, out any) string {
 	if out == nil {
 		return result.Content[0].(*mcp.TextContent).Text
 	}
+	reflect.ValueOf(out).Elem().SetZero() // A new wire response may omit fields from the preceding result.
 	if err = json.Unmarshal([]byte(result.Content[0].(*mcp.TextContent).Text), out); err != nil {
 		f.t.Fatal(err)
 	}

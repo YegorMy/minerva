@@ -33,3 +33,8 @@ func (c *Client) WriteOwnerMark(ctx context.Context, req model.MarkWrite) (model
 func (c *Client) LookupJournalEvent(ctx context.Context, space, origin, sessionID, eventID string) (model.SourceRef, error) {
 	return call[model.SourceRef](ctx, c, "/read", "aluna.event", model.JournalEventLookup{SpaceID: space, Origin: origin, SessionID: sessionID, EventID: eventID})
 }
+
+// ListTasks returns all visible open tasks matching the filters across a space.
+func (c *Client) ListTasks(ctx context.Context, r model.TaskListRequest) (model.TaskList, error) {
+	return call[model.TaskList](ctx, c, "/read", "task.list", r)
+}

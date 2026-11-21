@@ -95,19 +95,35 @@ func (s *Store) ListTaskTags(ctx context.Context, auth model.Auth, r model.TaskT
 	if err != nil {
 		return out, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT id,context_id,name,description FROM task_tags WHERE space_id=? AND context_id=? ORDER BY normalized,id", r.SpaceID, project)
+	out.Tags, err = readTaskTags(ctx, tx, r.SpaceID, project, nil)
+	return out, err
+}
+
+func readTaskTags(ctx context.Context, q querier, space, project string, ids []string) ([]model.TaskTag, error) {
+	query := "SELECT id,context_id,name,description FROM task_tags WHERE space_id=? AND context_id=?"
+	args := []any{space, project}
+	if ids != nil {
+		raw, err := json.Marshal(ids)
+		if err != nil {
+			return nil, err
+		}
+		query += " AND id IN (SELECT value FROM json_each(?))"
+		args = append(args, string(raw))
+	}
+	rows, err := q.QueryContext(ctx, query+" ORDER BY normalized,id", args...)
 	if err != nil {
-		return out, err
+		return nil, err
 	}
 	defer rows.Close()
+	tags := []model.TaskTag{}
 	for rows.Next() {
-		var t model.TaskTag
-		if err = rows.Scan(&t.ID, &t.ContextID, &t.Name, &t.Description); err != nil {
-			return out, err
+		var tag model.TaskTag
+		if err = rows.Scan(&tag.ID, &tag.ContextID, &tag.Name, &tag.Description); err != nil {
+			return nil, err
 		}
-		out.Tags = append(out.Tags, t)
+		tags = append(tags, tag)
 	}
-	return out, rows.Err()
+	return tags, rows.Err()
 }
 
 func (s *ReadStore) ListTaskTags(ctx context.Context, auth model.Auth, r model.TaskTagLookup) (model.TaskTagPage, error) {

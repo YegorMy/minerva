@@ -32,8 +32,7 @@ func (n NoteDetails) validate(w BeliefWrite) error {
 			return ErrInvalid
 		}
 	} else {
-		other, ok := strings.CutPrefix(n.Assignee, "other:")
-		if n.Assignee != "owner" && n.Assignee != "agent" && !(ok && strings.TrimSpace(other) != "" && validContextText(other, 256)) {
+		if !validTaskAssignee(n.Assignee) {
 			return ErrInvalid
 		}
 		if n.Due != "" {
@@ -46,6 +45,11 @@ func (n NoteDetails) validate(w BeliefWrite) error {
 		return ErrInvalid
 	}
 	return nil
+}
+
+func validTaskAssignee(assignee string) bool {
+	other, ok := strings.CutPrefix(assignee, "other:")
+	return assignee == "owner" || assignee == "agent" || (ok && strings.TrimSpace(other) != "" && validContextText(other, 256))
 }
 
 type NoteCitation struct {

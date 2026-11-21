@@ -157,6 +157,12 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest, 
 			return nil, model.ErrInvalid
 		}
 		return svc.LookupCurrent(ctx, auth, model.LookupKey{Space: p.SpaceID, Provider: "aluna", Origin: p.Origin, ConversationExternalID: aluna.SessionKey(p.SessionID), EventExternalID: p.EventID})
+	case "task.list":
+		var p model.TaskListRequest
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return svc.ListTasks(ctx, auth, p)
 	case "task_tag.list":
 		var p model.TaskTagLookup
 		if err := decode(&p); err != nil {
