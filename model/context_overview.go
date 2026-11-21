@@ -31,15 +31,16 @@ type ContextSection struct {
 	HasMore      bool                 `json:"has_more,omitempty"`
 }
 type ContextNotePointer struct {
-	Related   []RelatedTask `json:"related,omitempty"`
-	Urgent    bool          `json:"urgent,omitempty"`
-	Tags      []TaskTag     `json:"tags,omitempty"`
-	Ref       MemoryRef     `json:"ref"`
-	Kind      string        `json:"record_kind"`
-	Statement string        `json:"statement"`
-	Assignee  string        `json:"assignee,omitempty"`
-	Due       string        `json:"due,omitempty"`
-	Source    SpanRef       `json:"source"`
+	SelfAssigned bool          `json:"self_assigned,omitempty"`
+	Related      []RelatedTask `json:"related,omitempty"`
+	Urgent       bool          `json:"urgent,omitempty"`
+	Tags         []TaskTag     `json:"tags,omitempty"`
+	Ref          MemoryRef     `json:"ref"`
+	Kind         string        `json:"record_kind"`
+	Statement    string        `json:"statement"`
+	Assignee     string        `json:"assignee,omitempty"`
+	Due          string        `json:"due,omitempty"`
+	Source       SpanRef       `json:"source,omitzero"`
 }
 
 // JournalEventLookup names a record with the identifiers written by the Aluna harness.

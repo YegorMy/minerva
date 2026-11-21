@@ -75,14 +75,17 @@ func (s *Store) visibleNote(ctx context.Context, tx *sql.Tx, auth model.Auth, sp
 	if err = json.Unmarshal(raw, &b); err != nil {
 		return nil, err
 	}
-	if b.Note == nil || len(b.Evidence) == 0 || b.Evidence[0].Span == nil {
+	if b.Note == nil || (len(b.Evidence) == 0 && !b.Note.SelfAssigned) || (len(b.Evidence) > 0 && b.Evidence[0].Span == nil) {
 		return nil, nil
 	}
 	return &b, nil
 }
 
 func (s *Store) notePointer(ctx context.Context, tx *sql.Tx, auth model.Auth, space string, h noteHead, b *model.Belief) (model.ContextNotePointer, error) {
-	n := model.ContextNotePointer{Ref: h.ref, Kind: b.RecordKind, Statement: b.Statement, Assignee: b.Note.Assignee, Due: b.Note.Due, Urgent: b.Note.Urgent, Source: *b.Evidence[0].Span}
+	n := model.ContextNotePointer{Ref: h.ref, Kind: b.RecordKind, Statement: b.Statement, Assignee: b.Note.Assignee, Due: b.Note.Due, Urgent: b.Note.Urgent, SelfAssigned: b.Note.SelfAssigned}
+	if len(b.Evidence) > 0 {
+		n.Source = *b.Evidence[0].Span
+	}
 	if len(b.Note.TagIDs) > 0 {
 		var err error
 		n.Tags, err = readTaskTags(ctx, tx, space, h.project, b.Note.TagIDs)
@@ -123,6 +126,9 @@ func (s *Store) ListTasks(ctx context.Context, auth model.Auth, r model.TaskList
 	if r.Urgent != nil {
 		where += " AND " + urgencySQL + "=?"
 		args = append(args, *r.Urgent)
+	}
+	if r.SelfAssigned {
+		where += " AND br.body->>'$.note.self_assigned'=1"
 	}
 	if r.Assignee != "" {
 		where += " AND br.body->>'$.note.assignee'=?"

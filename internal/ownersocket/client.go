@@ -43,6 +43,7 @@ func CheckDirectory(dir string) error {
 }
 
 type Request struct {
+	Agent  string          `json:"agent,omitempty"` // set by the local MCP host, outside tool arguments
 	ID     int64           `json:"id"`
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params"`

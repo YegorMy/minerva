@@ -212,6 +212,9 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 	w = w.Normalize()
 	var noteContext string
 	if w.Note != nil {
+		if w.Note.SelfAssigned && w.Note.Assignee != c.auth.Principal {
+			return out, model.ErrDenied
+		}
 		var err error
 		noteContext, err = canonicalOwnerContext(ctx, c.tx, c.space, w.HomeContexts[0])
 		if err != nil {

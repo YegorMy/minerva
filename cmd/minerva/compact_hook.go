@@ -39,7 +39,7 @@ func runCompactHook(in io.Reader, out io.Writer, space, origin, store string) er
 		}
 		lines = append(lines, "To recover earlier messages, call mcp__minerva__memory_status with "+string(req)+".")
 	}
-	owner := mcpOwner{store, time.Second}
+	owner := mcpOwner{data: store, timeout: time.Second}
 	request := model.ContextOverviewRequest{SpaceID: space, ConversationID: conversation, Directory: event.CWD, Limit: 2}
 	raw, err := owner.call(context.Background(), "context.overview", request)
 	if err == nil {

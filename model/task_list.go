@@ -1,11 +1,12 @@
 package model
 
 type TaskListRequest struct {
-	Limit    int    `json:"limit,omitempty"`
-	SpaceID  string `json:"space_id"`
-	Urgent   *bool  `json:"urgent,omitempty"`
-	Assignee string `json:"assignee,omitempty"`
-	TagName  string `json:"tag_name,omitempty"`
+	SelfAssigned bool   `json:"self_assigned,omitempty"`
+	Limit        int    `json:"limit,omitempty"`
+	SpaceID      string `json:"space_id"`
+	Urgent       *bool  `json:"urgent,omitempty"`
+	Assignee     string `json:"assignee,omitempty"`
+	TagName      string `json:"tag_name,omitempty"`
 }
 
 func (r TaskListRequest) Validate() error {
@@ -16,7 +17,7 @@ func (r TaskListRequest) Validate() error {
 		return &taskRule{ErrInvalid, "limit must be between 1 and 200, or omitted for 50"}
 	}
 	if r.Assignee != "" && !validTaskAssignee(r.Assignee) {
-		return &taskRule{ErrInvalid, "assignee must be owner, agent, or other:NAME"}
+		return &taskRule{ErrInvalid, "assignee must be owner, agent, agent:NAME, or other:NAME"}
 	}
 	if r.TagName != "" && (NormalizeContextName(r.TagName) == "" || !validContextText(r.TagName, 256)) {
 		return &taskRule{ErrInvalid, "tag_name must have a nonempty name within 256 UTF-8 bytes, without control characters"}

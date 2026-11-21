@@ -11,13 +11,25 @@ import (
 // the expected revision, context membership and request receipt in one transaction.
 func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.AgentNoteWrite) (model.BeliefReceipt, error) {
 	var zero model.BeliefReceipt
-	if strings.TrimSpace(r.SessionID) == "" || len(r.SessionID) > 256 || r.ContextID == "" || len(r.Citations) == 0 || len(r.Citations) > model.MaxEvidenceRefs {
+	if strings.TrimSpace(r.SessionID) == "" || len(r.SessionID) > 256 || r.ContextID == "" || len(r.Citations) > model.MaxEvidenceRefs {
 		return zero, model.ErrInvalid
 	}
 	w := model.BeliefWrite{ID: r.ID, SpaceID: r.SpaceID, RequestID: r.RequestID, ExpectedRevision: r.ExpectedRevision, Statement: r.Statement,
 		RecordKind: r.RecordKind, Reason: r.Reason, Basis: model.BasisReported, Status: model.StatusActive, HomeContexts: []string{r.ContextID}, Note: &model.NoteDetails{Assignee: r.Assignee}}
+	name, named := strings.CutPrefix(auth.Principal, "agent:")
+	named = named && model.ValidAgentName(name)
+	if !named && (r.Assignee == "self" || strings.HasPrefix(r.Assignee, "agent:")) {
+		return zero, model.ErrNamedAgent
+	}
+	if named {
+		w.Note.SessionID, w.Note.RequestID = r.SessionID, r.RequestID
+	}
+	if r.Assignee == "self" {
+		w.Note.Assignee = auth.Principal
+	}
 	switch r.Action {
 	case "create":
+		w.Note.SelfAssigned = r.Assignee == "self"
 		if r.ID != "" || r.ExpectedRevision != 0 {
 			return zero, model.ErrInvalid
 		}
@@ -37,6 +49,23 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 			return zero, model.ErrDenied
 		}
 		if w.RecordKind != "" && w.RecordKind != b.RecordKind {
+			return zero, model.ErrInvalid
+		}
+		if b.Note.SelfAssigned {
+			if auth.Principal != b.Note.Assignee {
+				return zero, model.ErrDenied
+			}
+			if w.Note.Assignee != "" && w.Note.Assignee != b.Note.Assignee {
+				return zero, model.ErrInvalid
+			}
+			w.Note.SelfAssigned = true
+			if len(r.Citations) == 0 {
+				if len(b.Evidence) > 0 && w.Statement != "" && w.Statement != b.Statement {
+					return zero, model.ErrNoteCitation
+				}
+				w.Evidence, w.Attribution = b.Evidence, b.Attribution
+			}
+		} else if r.Assignee == "self" {
 			return zero, model.ErrInvalid
 		}
 		w.RecordKind = b.RecordKind
@@ -116,6 +145,12 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 		}
 		span := c.Span
 		w.Evidence = append(w.Evidence, model.EvidenceRef{Span: &span})
+	}
+	if len(w.Evidence) == 0 {
+		if !w.Note.SelfAssigned || !model.TaskKind(w.RecordKind) {
+			return zero, model.ErrNoteCitation
+		}
+		w.Basis, w.Attribution = model.BasisUnsupported, model.AttributionAssistant
 	}
 	return s.Remember(ctx, auth, w)
 }

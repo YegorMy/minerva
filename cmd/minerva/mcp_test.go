@@ -49,7 +49,7 @@ func TestMCPContextMarkValidation(t *testing.T) {
 func TestMCPReadToolsThroughOwner(t *testing.T) {
 	e := newEvEnv(t)
 	ctx := t.Context()
-	srv := newMCPServer(mcpOwner{e.data, 5 * time.Second}, "personal")
+	srv := newMCPServer(mcpOwner{data: e.data, timeout: 5 * time.Second}, "personal")
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	session, err := srv.Connect(ctx, serverTransport, nil)
 	if err != nil {
@@ -131,7 +131,7 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 	if label.ID == "" || found.Exact == nil || found.Exact.ID != label.ID {
 		t.Fatal(label, found)
 	}
-	readOnly := mcpOwner{e.data, 5 * time.Second}
+	readOnly := mcpOwner{data: e.data, timeout: 5 * time.Second}
 	if _, err := readOnly.call(ctx, "context.edit", model.ContextWrite{SpaceID: "personal", Action: "create", Name: "Другое"}); err == nil || err.Error() != "invalid" {
 		t.Fatalf("mutation on read transport: %v", err)
 	}

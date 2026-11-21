@@ -39,7 +39,7 @@ type commandOptions struct {
 	claudeRoot, codexRoot, alunaRoot                            string
 	incremental                                                 bool
 	importRun, completedRun                                     string
-	provider, path, origin, space, query, role, tier            string
+	provider, path, origin, space, query, role, tier, agent     string
 	event, memory, file, destination, backup, journal, artifact string
 	limit                                                       int
 	revision                                                    int64
@@ -79,6 +79,7 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 		f.StringVar(&o.space, "space", "", "namespace used by the Claude importer (required)")
 		f.StringVar(&o.origin, "origin", "", "origin used by the Claude importer (required)")
 	case "mcp":
+		f.StringVar(&o.agent, "agent", "", "stable local agent name for self-assigned tasks (1–64 lowercase ASCII letters, digits, underscores or hyphens, starting with a letter)")
 		f.StringVar(&o.space, "space", "", "optional default space_id for MCP tools")
 		f.BoolVar(&o.stdio, "stdio", false, "serve MCP over standard input and output (required)")
 		f.DurationVar(&o.timeout, "timeout", 5*time.Minute, "timeout per owner tool call")
@@ -461,6 +462,9 @@ func validate(name string, o commandOptions) error {
 	case "compact-hook":
 		pairs = append(pairs, [2]string{o.space, "space"}, [2]string{o.origin, "origin"})
 	case "serve", "mcp":
+		if o.agent != "" && !model.ValidAgentName(o.agent) {
+			return errors.New("invalid --agent name: use a lowercase letter followed by up to 63 lowercase letters, digits, underscores or hyphens")
+		}
 		if !o.stdio || o.timeout <= 0 {
 			return errors.New(name + " requires --stdio and a positive --timeout")
 		}

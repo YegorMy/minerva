@@ -1,12 +1,17 @@
 package model
 
 import (
+	"regexp"
 	"strings"
 	"time"
 )
 
 // An agent-authored note belongs to a single named owner context via HomeContexts.
 type NoteDetails struct {
+	SelfAssigned bool   `json:"self_assigned,omitempty"`
+	SessionID    string `json:"session_id,omitempty"` // named writer's session for this revision
+	RequestID    string `json:"request_id,omitempty"`
+
 	Urgent   bool     `json:"urgent,omitempty"`
 	TagIDs   []string `json:"tag_ids,omitempty"`
 	Assignee string   `json:"assignee,omitempty"`
@@ -16,7 +21,10 @@ type NoteDetails struct {
 func TaskKind(kind string) bool { return kind == RecordCommitment || kind == RecordPlan }
 
 func (n NoteDetails) validate(w BeliefWrite) error {
-	if len(w.HomeContexts) != 1 || len(w.Evidence) == 0 {
+	if n.SelfAssigned && (!TaskKind(w.RecordKind) || !namedAssignee(n.Assignee) || n.SessionID == "" || n.RequestID == "") {
+		return ErrInvalid
+	}
+	if len(w.HomeContexts) != 1 || (len(w.Evidence) == 0 && (!n.SelfAssigned || w.Basis != BasisUnsupported || w.Attribution != AttributionAssistant)) {
 		return ErrInvalid
 	}
 	for _, e := range w.Evidence {
@@ -47,9 +55,19 @@ func (n NoteDetails) validate(w BeliefWrite) error {
 	return nil
 }
 
+var agentName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
+
+// ValidAgentName checks the stable local name supplied by the MCP host.
+func ValidAgentName(name string) bool { return agentName.MatchString(name) }
+
+func namedAssignee(assignee string) bool {
+	name, ok := strings.CutPrefix(assignee, "agent:")
+	return ok && ValidAgentName(name)
+}
+
 func validTaskAssignee(assignee string) bool {
 	other, ok := strings.CutPrefix(assignee, "other:")
-	return assignee == "owner" || assignee == "agent" || (ok && strings.TrimSpace(other) != "" && validContextText(other, 256))
+	return assignee == "owner" || assignee == "agent" || namedAssignee(assignee) || (ok && strings.TrimSpace(other) != "" && validContextText(other, 256))
 }
 
 type NoteCitation struct {
@@ -74,5 +92,5 @@ type AgentNoteWrite struct {
 	Assignee         string         `json:"assignee,omitempty"`
 	Due              *string        `json:"due,omitempty"` // omitted on update preserves the date; empty clears it
 	Reason           string         `json:"reason,omitempty"`
-	Citations        []NoteCitation `json:"citations"`
+	Citations        []NoteCitation `json:"citations,omitempty"`
 }

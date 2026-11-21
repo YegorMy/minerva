@@ -14,12 +14,13 @@ import (
 )
 
 type mcpOwner struct {
+	agent   string
 	data    string
 	timeout time.Duration
 }
 
 func runMCP(ctx context.Context, data string, o commandOptions) error {
-	server := newMCPServer(mcpOwner{data, o.timeout}, o.space)
+	server := newMCPServer(mcpOwner{data: data, timeout: o.timeout, agent: o.agent}, o.space)
 	return server.Run(ctx, &mcp.StdioTransport{MaxLineLength: maxMemoryFile})
 }
 
@@ -33,6 +34,9 @@ const sourceDateHelp = " From and until accept RFC3339 instants (until exclusive
 
 func newMCPServer(owner mcpOwner, space string) *mcp.Server {
 	instructions := memoryInstructions
+	if owner.agent != "" {
+		instructions += fmt.Sprintf("\nYour configured agent name is %q. Use assignee=self to take a task or list tasks you have explicitly taken.", owner.agent)
+	}
 	if space != "" {
 		instructions += fmt.Sprintf("\nTools with space_id default to %q. Supply space_id explicitly to select another space.", space)
 	}
@@ -47,10 +51,18 @@ func newMCPServer(owner mcpOwner, space string) *mcp.Server {
 				SpaceID: in.SpaceID, Query: in.Query, Scope: in.Scope, MaxItems: in.MaxItems, MaxTokens: in.MaxTokens, Strategy: model.StrategyRerankV1,
 			}, Quotes: true})
 		})
-	addAgentWriteTool[model.AgentNoteWrite](s, space, owner, "memory_note", "Create, update, complete, cancel or retire a cited context note. Tasks are commitment or plan with an explicit assignee: owner, agent (your own task), or other:NAME. Due is an optional local YYYY-MM-DD date. Set urgent only when the owner explicitly calls the task urgent or critical. On create or update, tag_ids lists task tags from the home context. Omit urgent or tag_ids on update to keep it, or send false or [] to clear it. On update, related_add and related_remove link tasks by ID across projects in the same space. Each link is visible from both tasks. Closing requires a reason. Each write needs a request ID and exact source quotations.", "memory.note")
+	addAgentWriteTool[model.AgentNoteWrite](s, space, owner, "memory_note", "Create, update, complete, cancel or retire a cited context note. Tasks are commitment or plan with an explicit assignee: self (explicitly take this task under your configured name), owner, agent:NAME (a cited assignment), other:NAME, or agent (historical unnamed assignee). Due is an optional local YYYY-MM-DD date. Set urgent only when the owner explicitly calls the task urgent or critical. On create or update, tag_ids lists task tags from the home context. Omit urgent or tag_ids on update to keep it, or send false or [] to clear it. On update, related_add and related_remove link tasks by ID across projects in the same space. Each link is visible from both tasks. Closing requires a reason. Each write needs a session ID and request ID. Give exact quotations for sourced records. Only your explicit self-task may start without a quote. You can attach a quotation on update.", "memory.note")
 	addAgentWriteTool[model.TaskTagWrite](s, space, owner, "task_tag_edit", "Create or rename a project task tag. Create one when the owner asks or when a category clearly recurs in the project. Pass context_id, session_id and name. For rename, also pass the tag id. An optional description explains the category.", "task_tag.edit")
 	addMemoryTool(s, space, "task_tag_list", "List names, descriptions and stable IDs of task tags in one context.", ownerRead[model.TaskTagLookup](owner, "task_tag.list"))
-	addMemoryTool(s, space, "task_list", "List open tasks across all contexts in this space. For the owner’s urgent tasks use urgent=true and assignee=owner. Filter by tag_name to find tasks with that project tag name across contexts. Related tasks include their project and whether they are closed. Filters combine. Read up to 50 tasks by default or set limit up to 200. The total counts all visible matches and truncated shows when more matched.", ownerRead[model.TaskListRequest](owner, "task.list"))
+	addMemoryTool(s, space, "task_list", "List open tasks across all contexts in this space. For the owner’s urgent tasks use urgent=true and assignee=owner. Filter by tag_name to find tasks with that project tag name across contexts. Related tasks include their project and whether they are closed. Set assignee=self for tasks you explicitly took, or agent:NAME for all tasks assigned to that name. Filters combine. Read up to 50 tasks by default or set limit up to 200. The total counts all visible matches and truncated shows when more matched.", func(ctx context.Context, q model.TaskListRequest) (any, error) {
+		if q.Assignee == "self" {
+			if owner.agent == "" {
+				return nil, model.ErrNamedAgent
+			}
+			q.Assignee, q.SelfAssigned = "agent:"+owner.agent, true
+		}
+		return owner.call(ctx, "task.list", q)
+	})
 	addContextMarkTool(s, space, owner)
 	addMemoryTool(s, space, "context_overview", "Read cited open or overdue tasks and recent decisions in a named context or a session. Urgent tasks appear first in each task list. With context_id or name, pass tag_id for tasks carrying that project tag. Give context_id, name, an exact source, or provider + origin + native session_id. In Codex take CODEX_THREAD_ID from your shell. Supply time_zone for the owner’s calendar; defaults to the owner’s configured zone. Directory hints only list possible names.", ownerRead[model.ContextOverviewRequest](owner, "context.overview"))
 	addMemoryTool(s, space, "context_marks", "Read active context marks for a conversation or exact source; use mark_id for revision history.", ownerRead[model.MarkLookup](owner, "context.marks"))
@@ -108,7 +120,11 @@ func (o mcpOwner) rpc(ctx context.Context, path, method string, args any) (any, 
 	if err != nil {
 		return nil, model.ErrInvalid
 	}
-	res := c.Call(ctx, path, readRequest{ID: 1, Method: method, Params: raw}, nil)
+	req := readRequest{ID: 1, Method: method, Params: raw}
+	if path == "/write" {
+		req.Agent = o.agent
+	}
+	res := c.Call(ctx, path, req, nil)
 	if res.Error != "" {
 		if res.Detail != "" {
 			return nil, fmt.Errorf("%s: %s", res.Error, res.Detail)

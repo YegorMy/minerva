@@ -34,6 +34,14 @@ The client starts the MCP process. Each tool call connects to the running
 the local owner's memory tools to the client, including context catalog edits. The owner's embedding and reranker
 configuration applies to semantic searches.
 
+Add `--agent aluna` (or another stable local name) to the MCP launch command.
+With `memory_note`, create a commitment or plan using `assignee=self` to take
+a task on your own initiative. Supply the current session and a unique request ID.
+A self-task can start without a quotation. Attach a verified quote in a later
+revision. Use `task_list` with `assignee=self` after reconnecting to find your
+open self-tasks. The exact filter `agent:aluna` also includes cited assignments
+to that agent. The legacy value `agent` lists tasks whose assignee was unnamed.
+
 Use `search` for ranked evidence with quotes. Pass a hit's source coordinates to
 `source_around` to open the containing message. Use `source_search` for literal
 words and tier filters. `memory_status` locates the last observed compact marker

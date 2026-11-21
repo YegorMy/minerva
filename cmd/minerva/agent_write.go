@@ -12,34 +12,44 @@ import (
 // Only the owner's write socket path dispatches mutations. The read-only
 // JSON-lines transport and /read do not accept these methods.
 func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readRequest) readResponse {
+	if req.Agent != "" && !model.ValidAgentName(req.Agent) {
+		return readResponse{ID: req.ID, Error: readErrorCode(model.ErrInvalid)}
+	}
+	writer := func(session, space string) model.Auth {
+		principal := "agent/" + session
+		if req.Agent != "" {
+			principal = "agent:" + req.Agent
+		}
+		return model.Auth{Principal: principal, Spaces: []string{space}, Writable: true}
+	}
 	var result any
 	var err error
 	switch req.Method {
 	case "task_tag.edit":
 		var p model.TaskTagWrite
 		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {
-			auth := model.Auth{Principal: "agent/" + p.SessionID, Spaces: []string{p.SpaceID}, Writable: true}
+			auth := writer(p.SessionID, p.SpaceID)
 			result, err = svc.WriteTaskTag(ctx, auth, p)
 		}
 	case "context.edit":
 		var p model.ContextWrite
 		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {
 			auth := model.Auth{Principal: "local-owner", Owner: true}
-			if p.SessionID != "" {
-				auth = model.Auth{Principal: "agent/" + p.SessionID, Spaces: []string{p.SpaceID}, Writable: true}
+			if p.SessionID != "" || req.Agent != "" {
+				auth = writer(p.SessionID, p.SpaceID)
 			}
 			result, err = svc.WriteOwnerContext(ctx, auth, p)
 		}
 	case "memory.note":
 		var p model.AgentNoteWrite
 		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {
-			auth := model.Auth{Principal: "agent/" + p.SessionID, Spaces: []string{p.SpaceID}, Writable: true}
+			auth := writer(p.SessionID, p.SpaceID)
 			result, err = svc.WriteAgentNote(ctx, auth, p)
 		}
 	case "context.mark":
 		var p model.MarkWrite
 		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {
-			auth := model.Auth{Principal: "agent/" + p.SessionID, Spaces: []string{p.SpaceID}, Writable: true}
+			auth := writer(p.SessionID, p.SpaceID)
 			result, err = svc.WriteOwnerMark(ctx, auth, p)
 		}
 	default:
