@@ -157,6 +157,19 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest, 
 			return nil, model.ErrInvalid
 		}
 		return svc.LookupCurrent(ctx, auth, model.LookupKey{Space: p.SpaceID, Provider: "aluna", Origin: p.Origin, ConversationExternalID: aluna.SessionKey(p.SessionID), EventExternalID: p.EventID})
+	case "project_note.read":
+		var p model.ProjectNoteLookup
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		reader := model.Auth{Principal: "local-reader", Spaces: []string{p.SpaceID}}
+		if req.Agent != "" {
+			if !model.ValidAgentName(req.Agent) {
+				return nil, model.ErrInvalid
+			}
+			reader.Principal = "agent:" + req.Agent
+		}
+		return svc.ReadProjectNotes(ctx, reader, p)
 	case "task.list":
 		var p model.TaskListRequest
 		if err := decode(&p); err != nil {

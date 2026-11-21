@@ -42,6 +42,14 @@ revision. Use `task_list` with `assignee=self` after reconnecting to find your
 open self-tasks. The exact filter `agent:aluna` also includes cited assignments
 to that agent. The legacy value `agent` lists tasks whose assignee was unnamed.
 
+Use `project_note_write` to save a private draft under a topic in a context.
+An explicit `publish` with exact imported quotations makes the card visible in
+the context's catalog. Its author is the named agent. Each quotation opens its
+original revision and shows the speaker's role. Use `project_note_read` with
+the context ID to browse topics and titles, or add a card ID to read its text.
+Choose `drafts=true` to see your own drafts. A revision replaces the full card
+and checks `expected_revision`. Retiring a card removes it from the catalog.
+
 Use `search` for ranked evidence with quotes. Pass a hit's source coordinates to
 `source_around` to open the containing message. Use `source_search` for literal
 words and tier filters. `memory_status` locates the last observed compact marker

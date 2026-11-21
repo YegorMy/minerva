@@ -130,6 +130,9 @@ func (s *Store) WriteOwnerContext(ctx context.Context, auth model.Auth, r model.
 			if _, err = tx.ExecContext(ctx, "UPDATE task_tags SET context_id=? WHERE space_id=? AND context_id=?", target, r.SpaceID, id); err != nil {
 				return zero, err
 			}
+			if _, err = tx.ExecContext(ctx, "UPDATE project_notes SET context_id=? WHERE space_id=? AND context_id=?", target, r.SpaceID, id); err != nil {
+				return zero, err
+			}
 			if err = audit(ctx, tx, auth.Principal, "context.merge", id+"->"+target); err != nil {
 				return zero, err
 			}

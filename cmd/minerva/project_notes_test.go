@@ -1,0 +1,194 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"aluna/minerva"
+	"aluna/minerva/model"
+	"aluna/minerva/policy"
+)
+
+func TestProjectNotesFromDraftToCatalog(t *testing.T) {
+	f := newTaskFixture(t)
+	a, b := f.project("Fasterus"), f.project("Personal")
+	w := model.ProjectNoteWrite{SpaceID: "personal", ContextID: a, SessionID: "one", RequestID: "draft", Action: "draft", Topic: "Research", Title: "Source note", Body: "an independent inference"}
+	var receipt model.ProjectNoteReceipt
+	var page model.ProjectNotePage
+	q := model.ProjectNoteLookup{SpaceID: "personal", ContextID: a}
+	f.call("project_note_write", w, nil)
+	f.client = namedNoteClient(t, f.env, "aluna")
+	f.call("project_note_write", w, &receipt)
+	id := receipt.ID
+	f.call("project_note_write", w, &receipt)
+	if !receipt.Replayed || receipt.ID != id {
+		t.Fatal(receipt)
+	}
+	f.client = namedNoteClient(t, f.env, "aluna")
+	q.Drafts = true
+	f.call("project_note_read", q, &page)
+	if len(page.Entries) != 1 || page.Entries[0].ID != id {
+		t.Fatal(page)
+	}
+	q.Drafts = false
+	f.call("project_note_read", q, &page)
+	if len(page.Entries) != 0 || len(page.Sections) != 0 {
+		t.Fatal(page)
+	}
+	f.client = namedNoteClient(t, f.env, "codex")
+	q.Drafts = true
+	f.call("project_note_read", q, &page)
+	if len(page.Entries) != 0 {
+		t.Fatal(page)
+	}
+	q.Drafts, q.ID = false, id
+	f.call("project_note_read", q, nil)
+	w.ID, w.ExpectedRevision, w.RequestID, w.Action = id, 1, "publish", "publish"
+	w.Citations = []model.NoteCitation{f.citation}
+	f.call("project_note_write", w, nil)
+	f.client = namedNoteClient(t, f.env, "aluna")
+	wrong := w
+	wrong.Citations = []model.NoteCitation{{Span: f.citation.Span, Quote: strings.Repeat("x", len(f.citation.Quote))}}
+	f.call("project_note_write", wrong, nil)
+	f.call("project_note_write", w, &receipt)
+	f.call("project_note_write", w, &receipt)
+	if !receipt.Replayed || receipt.Revision != 2 {
+		t.Fatal(receipt)
+	}
+	w.RequestID = "competing"
+	f.call("project_note_write", w, nil)
+	f.client = noteClient(t, f.env)
+	q.Revision = 1
+	f.call("project_note_read", q, nil) // publishing cannot expose the earlier private draft
+	q.Revision = 0
+	f.call("project_note_read", q, &page)
+	q.ContextID = ""
+	f.call("project_note_read", q, &page)
+	n := page.Note
+	if n == nil || n.Author != "agent:aluna" || len(n.Sources) != 1 || n.Sources[0].Quote != f.citation.Quote || n.Sources[0].Role != "user" || n.State != "published" {
+		t.Fatal(n)
+	}
+	q.ContextID = b
+	f.call("project_note_read", q, nil)
+	q.ID = ""
+	f.call("project_note_read", q, &page)
+	if len(page.Entries) != 0 {
+		t.Fatal(page)
+	}
+	f.client = namedNoteClient(t, f.env, "aluna")
+	w.ExpectedRevision, w.Topic, w.RequestID = 2, "Deployment", "move"
+	f.call("project_note_write", w, &receipt)
+	w.ID, w.ExpectedRevision, w.RequestID = " ", 0, "bad"
+	f.call("project_note_write", w, nil)
+	w.ID, w.RequestID, w.ContextID = "", "second", b
+	f.call("project_note_write", w, &receipt)
+	f.call("context_edit", model.ContextWrite{SpaceID: "personal", Action: "merge", ID: a, TargetID: b}, new(model.OwnerContext))
+	q.ContextID, q.Author, q.Topic, q.Limit = a, "aluna", "Deployment", 1
+	f.call("project_note_read", q, &page)
+	if len(page.Sections) != 1 || page.Sections[0].Count != 2 || page.Entries[0].ContextID != b || page.Next == "" {
+		t.Fatal(page)
+	}
+	first := page.Entries[0].ID
+	q.AfterID = page.Next
+	f.call("project_note_read", q, &page)
+	if page.Next != "" || len(page.Entries) != 1 || page.Entries[0].ID == first {
+		t.Fatal(page)
+	}
+	q = model.ProjectNoteLookup{SpaceID: "personal", ContextID: b, ID: id}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(f.env.data, "minerva.db")+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var artifact string
+	if err = db.QueryRow("SELECT artifact_id FROM event_revisions WHERE event_id=? AND revision=?", f.citation.Span.EventID, f.citation.Span.Revision).Scan(&artifact); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.svc.DeleteArtifact(t.Context(), model.Auth{Principal: "owner", Owner: true}, artifact); err != nil {
+		t.Fatal(err)
+	}
+	f.call("project_note_read", q, &page)
+	if page.Note.Body != w.Body || len(page.Note.Sources) != 1 || !page.Note.Sources[0].Unavailable || page.Note.Sources[0].Quote != "" || page.Note.Sources[0].Span != nil {
+		t.Fatal(page)
+	}
+	retire := model.ProjectNoteWrite{Action: "retire", SpaceID: "personal", ContextID: b, SessionID: "two", ID: id, ExpectedRevision: 3, RequestID: "retire"}
+	f.call("project_note_write", retire, &receipt)
+	f.client = namedNoteClient(t, f.env, "codex")
+	f.call("project_note_read", q, nil)
+	q.ID = ""
+	f.call("project_note_read", q, &page)
+	if len(page.Entries) != 1 || page.Entries[0].ID == id {
+		t.Fatal(page)
+	}
+}
+
+func TestProjectNoteWriterRaceAndQuoteAccess(t *testing.T) {
+	gate := policy.GateFunc(func(_ context.Context, r policy.Request) error {
+		if r.Auth.Principal == "agent:codex" && r.Operation == policy.SourceRead {
+			return model.ErrDenied
+		}
+		return nil
+	})
+	f := startTaskFixture(t, newEvEnv(t), minerva.WithPolicyGate(gate))
+	project := f.project("Work")
+	var matches model.SearchPage
+	f.call("source_search", map[string]string{"space_id": "personal", "text": "погоду"}, &matches)
+	var around model.SourcePage
+	f.call("source_around", model.SourceAroundRequest{Ref: matches.Results[0].Ref}, &around)
+	var p model.SourceText
+	for _, msg := range around.Items {
+		if msg.Ref == matches.Results[0].Ref {
+			p = msg.Parts[0]
+			break
+		}
+	}
+	if p.Ref.EventID == "" {
+		t.Fatal("assistant anchor missing")
+	}
+
+	w := model.ProjectNoteWrite{SpaceID: "personal", ContextID: project, RequestID: "publish", Action: "publish", SessionID: "s", Topic: "Research", Title: "Answer", Body: "Author's conclusion", Citations: []model.NoteCitation{{Span: p.Ref, Quote: p.Text}}}
+	f.client = namedNoteClient(t, f.env, "aluna")
+	var receipt model.ProjectNoteReceipt
+	f.call("project_note_write", w, &receipt)
+	q := model.ProjectNoteLookup{SpaceID: w.SpaceID, ContextID: project, ID: receipt.ID}
+	var page model.ProjectNotePage
+	f.call("project_note_read", q, &page)
+	if page.Note.Author != "agent:aluna" || page.Note.Sources[0].Role != "assistant" {
+		t.Fatal(page)
+	}
+	f.client = namedNoteClient(t, f.env, "codex")
+	f.call("project_note_read", q, &page)
+	if len(page.Note.Sources) != 1 || !page.Note.Sources[0].Unavailable || page.Note.Sources[0].Quote != "" {
+		t.Fatal(page)
+	}
+	w.RequestID = "forbidden"
+	f.call("project_note_write", w, nil)
+	w.ID, w.ExpectedRevision = q.ID, 1
+	results := make(chan error, 2)
+	for _, id := range []string{"edit-from-a", "edit-from-b"} {
+		edit := w
+		edit.RequestID, edit.SessionID = id, id
+		go func() {
+			_, err := f.svc.WriteProjectNote(t.Context(), model.Auth{Principal: "agent:aluna", Spaces: []string{"personal"}, Writable: true}, edit)
+			results <- err
+		}()
+	}
+	var success, conflict int
+	for range 2 {
+		err := <-results
+		if err == nil {
+			success++
+		} else if errors.Is(err, model.ErrConflict) {
+			conflict++
+		} else {
+			t.Fatal(err)
+		}
+	}
+	if success != 1 || conflict != 1 {
+		t.Fatal(success, conflict)
+	}
+}

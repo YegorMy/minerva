@@ -27,7 +27,7 @@ func (s *Store) WriteTaskTag(ctx context.Context, auth model.Auth, r model.TaskT
 		return tag, err
 	}
 	defer tx.Rollback()
-	project, err := s.taskTagContext(ctx, tx, auth, r.SpaceID, r.ContextID, policy.MemoryWrite)
+	project, err := s.authorizedOwnerContext(ctx, tx, auth, r.SpaceID, r.ContextID, policy.MemoryWrite)
 	if err != nil {
 		return tag, err
 	}
@@ -68,7 +68,7 @@ func (s *Store) WriteTaskTag(ctx context.Context, auth model.Auth, r model.TaskT
 	return tag, tx.Commit()
 }
 
-func (s *Store) taskTagContext(ctx context.Context, q querier, auth model.Auth, space, id string, op policy.Operation) (string, error) {
+func (s *Store) authorizedOwnerContext(ctx context.Context, q querier, auth model.Auth, space, id string, op policy.Operation) (string, error) {
 	if err := s.authorize(ctx, auth, space, op, id); err != nil {
 		return "", err
 	}
@@ -91,7 +91,7 @@ func (s *Store) ListTaskTags(ctx context.Context, auth model.Auth, r model.TaskT
 		return out, err
 	}
 	defer tx.Rollback()
-	project, err := s.taskTagContext(ctx, tx, auth, r.SpaceID, r.ContextID, policy.MemoryHistory)
+	project, err := s.authorizedOwnerContext(ctx, tx, auth, r.SpaceID, r.ContextID, policy.MemoryHistory)
 	if err != nil {
 		return out, err
 	}

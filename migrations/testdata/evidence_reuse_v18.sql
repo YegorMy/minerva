@@ -1,3 +1,5 @@
+DROP TABLE IF EXISTS project_note_revisions;
+DROP TABLE IF EXISTS project_notes;
 DROP TABLE IF EXISTS task_links;
 DROP TABLE IF EXISTS task_tags;
 DROP TABLE IF EXISTS context_notes;

@@ -99,3 +99,25 @@ func TestUpgradeVersionTwoAddsContextsAndKeepsData(t *testing.T) {
 		}
 	}
 }
+
+func TestUpgrade28ProjectNotes(t *testing.T) {
+	f := newFx(t)
+	ctx := t.Context()
+	if _, err := f.s.db.ExecContext(ctx, `INSERT INTO owner_contexts(id,space_id,name,description) VALUES('p','s','Project','');
+        DROP TABLE project_note_revisions;
+        DROP TABLE project_notes;
+        PRAGMA user_version=28;`); err != nil {
+		t.Fatal(err)
+	}
+	f.reopen()
+	var version, count int
+	if err := f.s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != migrations.Version {
+		t.Fatal(version, err)
+	}
+	if err := f.s.db.QueryRowContext(ctx, "SELECT count(*) FROM owner_contexts WHERE id='p' AND name='Project'").Scan(&count); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+	if err := f.s.db.QueryRowContext(ctx, "SELECT count(*) FROM project_note_revisions").Scan(&count); err != nil || count != 0 {
+		t.Fatal(count, err)
+	}
+}

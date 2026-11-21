@@ -63,6 +63,8 @@ func newMCPServer(owner mcpOwner, space string) *mcp.Server {
 		}
 		return owner.call(ctx, "task.list", q)
 	})
+	addAgentWriteTool[model.ProjectNoteWrite](s, space, owner, "project_note_write", "Save your working memory in a named context. With --agent configured, send action=draft for a private thought, or publish a card with exact user or assistant quotations from imported messages. For draft or publish supply the whole topic, title and body. To revise include id and expected_revision. Retire removes the card from the catalog. Every write needs session_id and request_id.", "project_note.write")
+	addMemoryTool(s, space, "project_note_read", "Browse a context's published cards grouped by topic, optionally filtered by author or topic. Use drafts=true for your own private drafts. Pass id to open the text and resolve its source quotations. Optional revision reads that version. Use next as after_id to page.", ownerRead[model.ProjectNoteLookup](owner, "project_note.read"))
 	addContextMarkTool(s, space, owner)
 	addMemoryTool(s, space, "context_overview", "Read cited open or overdue tasks and recent decisions in a named context or a session. Urgent tasks appear first in each task list. With context_id or name, pass tag_id for tasks carrying that project tag. Give context_id, name, an exact source, or provider + origin + native session_id. In Codex take CODEX_THREAD_ID from your shell. Supply time_zone for the owner’s calendar; defaults to the owner’s configured zone. Directory hints only list possible names.", ownerRead[model.ContextOverviewRequest](owner, "context.overview"))
 	addMemoryTool(s, space, "context_marks", "Read active context marks for a conversation or exact source; use mark_id for revision history.", ownerRead[model.MarkLookup](owner, "context.marks"))
@@ -121,7 +123,7 @@ func (o mcpOwner) rpc(ctx context.Context, path, method string, args any) (any, 
 		return nil, model.ErrInvalid
 	}
 	req := readRequest{ID: 1, Method: method, Params: raw}
-	if path == "/write" {
+	if path == "/write" || method == "project_note.read" {
 		req.Agent = o.agent
 	}
 	res := c.Call(ctx, path, req, nil)
