@@ -139,19 +139,23 @@ func (s *Store) fillContextNotes(ctx context.Context, tx *sql.Tx, auth model.Aut
 		}
 		bucket := &section.Notes
 		switch {
-		case model.TaskKind(note.Kind):
+		case model.TaskKind(note.RecordKind):
 			bucket = &section.OpenTasks
-			if note.Due != "" && note.Due < today {
+			if note.Note.Due != "" && note.Note.Due < today {
 				bucket = &section.OverdueTasks
 			}
-		case note.Kind == model.RecordDecision:
+		case note.RecordKind == model.RecordDecision:
 			bucket = &section.Decisions
 		}
 		if len(*bucket) >= r.Limit {
 			section.HasMore = true
 			continue
 		}
-		*bucket = append(*bucket, *note)
+		pointer, err := s.notePointer(ctx, tx, r.SpaceID, h, note)
+		if err != nil {
+			return err
+		}
+		*bucket = append(*bucket, pointer)
 	}
 	return nil
 }

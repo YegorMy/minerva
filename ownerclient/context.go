@@ -34,7 +34,7 @@ func (c *Client) LookupJournalEvent(ctx context.Context, space, origin, sessionI
 	return call[model.SourceRef](ctx, c, "/read", "aluna.event", model.JournalEventLookup{SpaceID: space, Origin: origin, SessionID: sessionID, EventID: eventID})
 }
 
-// ListTasks returns all visible open tasks matching the filters across a space.
+// ListTasks reads visible open tasks across a space, with a total count before the limit.
 func (c *Client) ListTasks(ctx context.Context, r model.TaskListRequest) (model.TaskList, error) {
 	return call[model.TaskList](ctx, c, "/read", "task.list", r)
 }

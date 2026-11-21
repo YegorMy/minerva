@@ -79,7 +79,7 @@ func serveOptions(o commandOptions, emb embed.Embedder) ([]minerva.Option, error
 func dispatchRead(ctx context.Context, svc *minerva.Service, req readRequest, zone string) readResponse {
 	result, err := callReadMethod(ctx, svc, req, zone)
 	if err != nil {
-		return readResponse{ID: req.ID, Error: readErrorCode(err)}
+		return readResponse{ID: req.ID, Error: readErrorCode(err), Detail: model.TaskFieldRule(err)}
 	}
 	return readResponse{ID: req.ID, Result: result}
 }

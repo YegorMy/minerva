@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"aluna/minerva/model"
@@ -64,8 +65,21 @@ func TestScopedAndGlobalTaskLists(t *testing.T) {
 		t.Fatal(tasks, err)
 	}
 	f.call("task_list", model.TaskListRequest{SpaceID: "personal"}, &tasks)
-	if len(tasks.Tasks) != 13 {
+	if len(tasks.Tasks) != 13 || tasks.Total != 13 || tasks.Truncated {
 		t.Fatal("unfiltered count", len(tasks.Tasks))
+	}
+	f.call("task_list", model.TaskListRequest{SpaceID: "personal", Limit: 1}, &tasks)
+	if tasks.Total != 13 || !tasks.Truncated || len(tasks.Tasks) != 1 {
+		t.Fatal(tasks)
+	}
+	if msg := f.call("task_list", model.TaskListRequest{SpaceID: "personal", Assignee: "private"}, nil); !strings.Contains(msg, "assignee must") || strings.Contains(msg, "private") {
+		t.Fatal(msg)
+	}
+	if msg := f.call("task_list", model.TaskListRequest{SpaceID: "personal", TagName: " "}, nil); !strings.Contains(msg, "tag_name must") {
+		t.Fatal(msg)
+	}
+	if msg := f.call("task_list", model.TaskListRequest{SpaceID: "personal", Limit: 201}, nil); !strings.Contains(msg, "200") {
+		t.Fatal(msg)
 	}
 	agent.Action, agent.ID, agent.RequestID, agent.Reason, agent.ExpectedRevision, agent.TagIDs = "complete", receipt.Ref.ID, "close", "finished", 1, nil
 	f.call("memory_note", agent, &receipt)

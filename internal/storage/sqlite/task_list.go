@@ -42,7 +42,7 @@ func activeNoteHeads(ctx context.Context, tx *sql.Tx, space, where string, args 
 	return heads, rows.Err()
 }
 
-func (s *Store) visibleNote(ctx context.Context, tx *sql.Tx, auth model.Auth, space string, h noteHead) (*model.ContextNotePointer, error) {
+func (s *Store) visibleNote(ctx context.Context, tx *sql.Tx, auth model.Auth, space string, h noteHead) (*model.Belief, error) {
 	if err := s.authorize(ctx, auth, space, policy.MemoryHistory, h.project); err != nil {
 		if errors.Is(err, model.ErrDenied) {
 			return nil, nil
@@ -70,20 +70,28 @@ func (s *Store) visibleNote(ctx context.Context, tx *sql.Tx, auth model.Auth, sp
 	if b.Note == nil || len(b.Evidence) == 0 || b.Evidence[0].Span == nil {
 		return nil, nil
 	}
+	return &b, nil
+}
+
+func (s *Store) notePointer(ctx context.Context, tx *sql.Tx, space string, h noteHead, b *model.Belief) (model.ContextNotePointer, error) {
 	n := model.ContextNotePointer{Ref: h.ref, Kind: b.RecordKind, Statement: b.Statement, Assignee: b.Note.Assignee, Due: b.Note.Due, Urgent: b.Note.Urgent, Source: *b.Evidence[0].Span}
 	if len(b.Note.TagIDs) > 0 {
+		var err error
 		n.Tags, err = readTaskTags(ctx, tx, space, h.project, b.Note.TagIDs)
 		if err != nil {
-			return nil, err
+			return n, err
 		}
 	}
-	return &n, nil
+	return n, nil
 }
 
 func (s *Store) ListTasks(ctx context.Context, auth model.Auth, r model.TaskListRequest) (model.TaskList, error) {
 	out := model.TaskList{Tasks: []model.ListedTask{}}
 	if err := r.Validate(); err != nil {
 		return out, err
+	}
+	if r.Limit == 0 {
+		r.Limit = 50
 	}
 	if err := s.authorize(ctx, auth, r.SpaceID, policy.MemoryHistory, ""); err != nil {
 		return out, err
@@ -119,9 +127,19 @@ func (s *Store) ListTasks(ctx context.Context, auth model.Auth, r model.TaskList
 		if err != nil {
 			return out, err
 		}
-		if note != nil {
-			out.Tasks = append(out.Tasks, model.ListedTask{ContextNotePointer: *note, ContextID: h.project, ContextName: h.projectName})
+		if note == nil {
+			continue
 		}
+		out.Total++
+		if len(out.Tasks) == r.Limit {
+			out.Truncated = true
+			continue
+		}
+		pointer, err := s.notePointer(ctx, tx, r.SpaceID, h, note)
+		if err != nil {
+			return out, err
+		}
+		out.Tasks = append(out.Tasks, model.ListedTask{ContextNotePointer: pointer, ContextID: h.project, ContextName: h.projectName})
 	}
 	return out, nil
 }
