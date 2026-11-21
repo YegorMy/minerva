@@ -220,6 +220,21 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 		if err = c.s.authorize(ctx, c.auth, c.space, policy.MemoryWrite, noteContext); err != nil {
 			return out, err
 		}
+		if len(w.Note.TagIDs) > 0 {
+			ids, err := json.Marshal(w.Note.TagIDs)
+			if err != nil {
+				return out, err
+			}
+			var found int
+			err = c.tx.QueryRowContext(ctx, `SELECT count(*) FROM task_tags WHERE space_id=? AND context_id=?
+				AND id IN (SELECT value FROM json_each(?))`, c.space, noteContext, string(ids)).Scan(&found)
+			if err != nil {
+				return out, err
+			}
+			if found != len(w.Note.TagIDs) {
+				return out, model.ErrInvalid
+			}
+		}
 		w.HomeContexts = []string{noteContext}
 	}
 	id, rev := w.ID, int64(1)

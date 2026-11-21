@@ -3,6 +3,7 @@ package model
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -284,6 +285,13 @@ type BeliefWrite struct {
 // Normalize returns w with an empty Attribution replaced by "unknown" (never "user").
 // Validate does not mutate; callers normalise before computing the canonical digest.
 func (w BeliefWrite) Normalize() BeliefWrite {
+	if w.Note != nil && len(w.Note.TagIDs) > 0 {
+		note := *w.Note
+		note.TagIDs = slices.Clone(note.TagIDs)
+		slices.Sort(note.TagIDs)
+		note.TagIDs = slices.Compact(note.TagIDs)
+		w.Note = &note
+	}
 	if w.Attribution == "" {
 		w.Attribution = AttributionUnknown
 	}

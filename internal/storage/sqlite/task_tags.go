@@ -1,0 +1,107 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+
+	"aluna/minerva/internal/app"
+	"aluna/minerva/model"
+	"aluna/minerva/policy"
+)
+
+func (s *Store) WriteTaskTag(ctx context.Context, auth model.Auth, r model.TaskTagWrite) (model.TaskTag, error) {
+	var tag model.TaskTag
+	if err := r.Validate(); err != nil {
+		return tag, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ready(); err != nil {
+		return tag, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return tag, err
+	}
+	defer tx.Rollback()
+	project, err := s.taskTagContext(ctx, tx, auth, r.SpaceID, r.ContextID, policy.MemoryWrite)
+	if err != nil {
+		return tag, err
+	}
+	name, key := strings.TrimSpace(r.Name), model.NormalizeContextName(r.Name)
+	err = tx.QueryRowContext(ctx, "SELECT id,context_id,name,description FROM task_tags WHERE space_id=? AND context_id=? AND normalized=?", r.SpaceID, project, key).Scan(&tag.ID, &tag.ContextID, &tag.Name, &tag.Description)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return tag, err
+	}
+	if r.Action == "create" {
+		if tag.ID != "" {
+			return tag, nil
+		}
+		tag = model.TaskTag{ID: app.NewID("tag"), ContextID: project, Name: name}
+		if r.Description != nil {
+			tag.Description = *r.Description
+		}
+		_, err = tx.ExecContext(ctx, "INSERT INTO task_tags(id,space_id,context_id,name,normalized,description) VALUES(?,?,?,?,?,?)", tag.ID, r.SpaceID, project, name, key, tag.Description)
+	} else {
+		if tag.ID != "" && tag.ID != r.ID {
+			return model.TaskTag{}, model.ErrConflict
+		}
+		err = tx.QueryRowContext(ctx, `UPDATE task_tags SET name=?,normalized=?,description=coalesce(?,description)
+			WHERE id=? AND space_id=? AND context_id=? RETURNING id,context_id,name,description`, name, key, r.Description, r.ID, r.SpaceID, project).Scan(&tag.ID, &tag.ContextID, &tag.Name, &tag.Description)
+		if errors.Is(err, sql.ErrNoRows) {
+			return model.TaskTag{}, model.ErrNotFound
+		}
+	}
+	if err != nil {
+		return model.TaskTag{}, err
+	}
+	return tag, tx.Commit()
+}
+
+func (s *Store) taskTagContext(ctx context.Context, q querier, auth model.Auth, space, id string, op policy.Operation) (string, error) {
+	if err := s.authorize(ctx, auth, space, op, id); err != nil {
+		return "", err
+	}
+	project, err := canonicalOwnerContext(ctx, q, space, id)
+	if err != nil {
+		return "", err
+	}
+	return project, s.authorize(ctx, auth, space, op, project)
+}
+
+func (s *Store) ListTaskTags(ctx context.Context, auth model.Auth, r model.TaskTagLookup) (model.TaskTagPage, error) {
+	out := model.TaskTagPage{Tags: []model.TaskTag{}}
+	if r.SpaceID == "" || r.ContextID == "" {
+		return out, model.ErrInvalid
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.readTx(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	project, err := s.taskTagContext(ctx, tx, auth, r.SpaceID, r.ContextID, policy.MemoryHistory)
+	if err != nil {
+		return out, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT id,context_id,name,description FROM task_tags WHERE space_id=? AND context_id=? ORDER BY normalized,id", r.SpaceID, project)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t model.TaskTag
+		if err = rows.Scan(&t.ID, &t.ContextID, &t.Name, &t.Description); err != nil {
+			return out, err
+		}
+		out.Tags = append(out.Tags, t)
+	}
+	return out, rows.Err()
+}
+
+func (s *ReadStore) ListTaskTags(ctx context.Context, auth model.Auth, r model.TaskTagLookup) (model.TaskTagPage, error) {
+	return s.st.ListTaskTags(ctx, auth, r)
+}

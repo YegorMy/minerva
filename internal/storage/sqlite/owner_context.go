@@ -117,6 +117,19 @@ func (s *Store) WriteOwnerContext(ctx context.Context, auth model.Auth, r model.
 			return zero, err
 		}
 		if target != id {
+			var clash bool
+			err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_tags a JOIN task_tags b
+				ON b.space_id=a.space_id AND b.normalized=a.normalized
+				WHERE a.space_id=? AND a.context_id=? AND b.context_id=?)`, r.SpaceID, id, target).Scan(&clash)
+			if err != nil {
+				return zero, err
+			}
+			if clash {
+				return zero, model.ErrConflict
+			}
+			if _, err = tx.ExecContext(ctx, "UPDATE task_tags SET context_id=? WHERE space_id=? AND context_id=?", target, r.SpaceID, id); err != nil {
+				return zero, err
+			}
 			if err = audit(ctx, tx, auth.Principal, "context.merge", id+"->"+target); err != nil {
 				return zero, err
 			}

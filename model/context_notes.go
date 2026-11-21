@@ -7,8 +7,10 @@ import (
 
 // An agent-authored note belongs to a single named owner context via HomeContexts.
 type NoteDetails struct {
-	Assignee string `json:"assignee,omitempty"`
-	Due      string `json:"due,omitempty"` // calendar date in the owner's time zone
+	Urgent   bool     `json:"urgent,omitempty"`
+	TagIDs   []string `json:"tag_ids,omitempty"`
+	Assignee string   `json:"assignee,omitempty"`
+	Due      string   `json:"due,omitempty"` // calendar date in the owner's time zone
 }
 
 func TaskKind(kind string) bool { return kind == RecordCommitment || kind == RecordPlan }
@@ -23,7 +25,7 @@ func (n NoteDetails) validate(w BeliefWrite) error {
 		}
 	}
 	if !TaskKind(w.RecordKind) {
-		if n.Assignee != "" || n.Due != "" || w.Status == StatusCompleted {
+		if n.Assignee != "" || n.Due != "" || n.Urgent || len(n.TagIDs) != 0 || w.Status == StatusCompleted {
 			return ErrInvalid
 		}
 	} else {
@@ -49,6 +51,8 @@ type NoteCitation struct {
 }
 
 type AgentNoteWrite struct {
+	Urgent           *bool          `json:"urgent,omitempty"`
+	TagIDs           *[]string      `json:"tag_ids,omitempty"`
 	Action           string         `json:"action"`
 	SpaceID          string         `json:"space_id"`
 	ContextID        string         `json:"context_id"`

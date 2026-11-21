@@ -47,6 +47,7 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 			w.Note.Assignee = b.Note.Assignee
 		}
 		w.Note.Due = b.Note.Due
+		w.Note.Urgent, w.Note.TagIDs = b.Note.Urgent, b.Note.TagIDs
 		if b.Status != model.StatusActive {
 			return zero, model.ErrConflict
 		}
@@ -64,6 +65,17 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 		}
 	default:
 		return zero, model.ErrInvalid
+	}
+	if r.Urgent != nil || r.TagIDs != nil {
+		if !model.TaskKind(w.RecordKind) || (r.Action != "create" && r.Action != "update") {
+			return zero, model.ErrInvalid
+		}
+		if r.Urgent != nil {
+			w.Note.Urgent = *r.Urgent
+		}
+		if r.TagIDs != nil {
+			w.Note.TagIDs = *r.TagIDs
+		}
 	}
 	if r.Due != nil {
 		w.Note.Due = *r.Due

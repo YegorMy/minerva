@@ -15,6 +15,12 @@ func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readReque
 	var result any
 	var err error
 	switch req.Method {
+	case "task_tag.edit":
+		var p model.TaskTagWrite
+		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {
+			auth := model.Auth{Principal: "agent/" + p.SessionID, Spaces: []string{p.SpaceID}, Writable: true}
+			result, err = svc.WriteTaskTag(ctx, auth, p)
+		}
 	case "context.edit":
 		var p model.ContextWrite
 		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {
