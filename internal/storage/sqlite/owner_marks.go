@@ -15,6 +15,11 @@ const markColumns = `m.id,m.revision,coalesce(c.merged_into,c.id),m.conversation
  m.event_id,m.event_revision,m.active,m.author,m.recorded_at`
 const markFrom = ` FROM owner_context_marks m JOIN owner_contexts c ON c.space_id=m.space_id AND c.id=m.context_id `
 const markIsHead = ` NOT EXISTS (SELECT 1 FROM owner_context_marks newer WHERE newer.id=m.id AND newer.revision>m.revision)`
+const markHasLiveEvidence = ` EXISTS (SELECT 1 FROM events e
+ JOIN conversations v ON v.id=m.conversation_id AND v.deleted=0
+ JOIN event_revisions r ON r.event_id=e.id AND r.revision=m.event_revision
+ WHERE e.id=m.event_id AND e.conversation_id=v.id AND e.deleted=0
+ AND NOT EXISTS(SELECT 1 FROM tombstones t WHERE t.kind='event' AND t.id=e.id))`
 
 func scanMark(row interface{ Scan(...any) error }) (model.OwnerMark, error) {
 	var m model.OwnerMark
@@ -70,9 +75,7 @@ func (s *Store) WriteOwnerMark(ctx context.Context, auth model.Auth, r model.Mar
 			args = append(args, m.Evidence.EventID, m.Evidence.Revision)
 		} else {
 			// A removed source no longer supports a conversation mark.
-			query += ` AND EXISTS (SELECT 1 FROM events e JOIN event_revisions r ON r.event_id=e.id
-			 WHERE e.id=m.event_id AND e.deleted=0 AND r.revision=m.event_revision
-			 AND NOT EXISTS(SELECT 1 FROM tombstones t WHERE t.kind='event' AND t.id=e.id))`
+			query += " AND " + markHasLiveEvidence
 		}
 		query += " AND " + markIsHead + " ORDER BY m.active DESC,m.id LIMIT 1"
 		prior, e := scanMark(tx.QueryRowContext(ctx, query, args...))
@@ -114,6 +117,11 @@ func (s *Store) WriteOwnerMark(ctx context.Context, auth model.Auth, r model.Mar
 	 VALUES(?,?,?,?,?,?,?,?,?,?,?)`, m.ID, m.Revision, r.SpaceID, m.ContextID, m.ConversationID, m.Scope, m.Evidence.EventID, m.Evidence.Revision, m.Active, m.Author, m.RecordedAt)
 	if err != nil {
 		return model.OwnerMark{}, err
+	}
+	if !active && m.Scope == "conversation" {
+		if err := pruneConversationTags(ctx, tx, r.SpaceID, m.ConversationID); err != nil {
+			return model.OwnerMark{}, err
+		}
 	}
 	return m, tx.Commit()
 }
@@ -176,11 +184,7 @@ func (s *Store) findMarks(ctx context.Context, tx *sql.Tx, auth model.Auth, r mo
 		}
 	}
 	// Removal and deletion must affect both the agent's directory and sleep readers.
-	rows, err := tx.QueryContext(ctx, "SELECT "+markColumns+markFrom+`
-	JOIN events e ON e.id=m.event_id AND e.deleted=0
-	JOIN conversations v ON v.id=e.conversation_id AND v.deleted=0
-	JOIN event_revisions r ON r.event_id=m.event_id AND r.revision=m.event_revision
-	WHERE NOT EXISTS(SELECT 1 FROM tombstones t WHERE t.kind='event' AND t.id=e.id) AND `+where+" ORDER BY m.id,m.revision", args...)
+	rows, err := tx.QueryContext(ctx, "SELECT "+markColumns+markFrom+" WHERE "+markHasLiveEvidence+" AND "+where+" ORDER BY m.id,m.revision", args...)
 	if err != nil {
 		return out, err
 	}
@@ -192,6 +196,14 @@ func (s *Store) findMarks(ctx context.Context, tx *sql.Tx, auth model.Auth, r mo
 		}
 		if s.authorize(ctx, auth, r.SpaceID, policy.SourceRead, m.Evidence.EventID) == nil && s.authorize(ctx, auth, r.SpaceID, policy.MemoryHistory, m.ContextID) == nil {
 			out.Marks = append(out.Marks, m)
+			if r.MarkID == "" {
+				switch m.Scope {
+				case "conversation":
+					out.ConversationContexts = append(out.ConversationContexts, m)
+				case "point":
+					out.MessageMarks = append(out.MessageMarks, m)
+				}
+			}
 		}
 	}
 	return out, rows.Err()

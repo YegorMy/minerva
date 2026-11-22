@@ -172,6 +172,7 @@ func (s *Store) applyDeletion(ctx context.Context, e deletionEntry) error {
 	}
 	// Other archived occurrences also contain the same denied event. Deny their
 	// raw artifacts conservatively rather than leave a recoverable secret copy.
+	taggedConversations := make(map[string]struct{})
 	for _, id := range e.Events {
 		res, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO tombstones(kind,id,space_id) VALUES('event',?,?)", id, e.SpaceID)
 		if err != nil {
@@ -201,6 +202,19 @@ func (s *Store) applyDeletion(ctx context.Context, e deletionEntry) error {
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE task_source_corrections SET previous_source=json_remove(previous_source,'$.quote','$.author')
 			WHERE previous_source_event_id=? AND previous_source_event_id<>''`, id); err != nil {
+			return err
+		}
+		var conversation string
+		err = tx.QueryRowContext(ctx, `SELECT e.conversation_id FROM events e WHERE e.id=? AND EXISTS (
+			SELECT 1 FROM conversation_tags tag WHERE tag.space_id=? AND tag.conversation_id=e.conversation_id)`, id, e.SpaceID).Scan(&conversation)
+		if err == nil {
+			taggedConversations[conversation] = struct{}{}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	for conversation := range taggedConversations {
+		if err := pruneConversationTags(ctx, tx, e.SpaceID, conversation); err != nil {
 			return err
 		}
 	}

@@ -69,9 +69,11 @@ type MarkLookup struct {
 }
 
 type MarkPage struct {
-	Status         string      `json:"status"`
-	ConversationID string      `json:"conversation_id,omitempty"`
-	Marks          []OwnerMark `json:"marks"`
+	Status               string      `json:"status"`
+	ConversationID       string      `json:"conversation_id,omitempty"`
+	Marks                []OwnerMark `json:"marks"`
+	ConversationContexts []OwnerMark `json:"conversation_contexts,omitempty"`
+	MessageMarks         []OwnerMark `json:"message_marks,omitempty"`
 }
 
 func (r MarkLookup) Validate() error {
