@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"aluna/minerva/internal/ownersocket"
 	"aluna/minerva/model"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -26,6 +29,71 @@ func writeTurnFixture(t *testing.T, path, body string) {
 	}
 	if err := os.Rename(path+".new", path); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMCPTaskTurnCapturedBeforeReplay(t *testing.T) {
+	data := t.TempDir()
+	path := filepath.Join(data, turnConversation+".turn.json")
+	writeTurnFixture(t, path, ownerTurnFixture)
+	nextPath := path + ".next"
+	writeTurnFixture(t, nextPath, wakeTurnFixture)
+
+	socket, err := ownersocket.Path(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := listenOwner(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ready" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		var req readRequest
+		if r.URL.Path != "/write" || decodeReadRequest(r.Body, &req) != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		res := readResponse{ID: req.ID}
+		switch req.Method {
+		case "memory.note.replay":
+			// Replace the active turn while the request is waiting for a replay miss.
+			if err := os.Rename(nextPath, path); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+		case "memory.note":
+			res.Result = req.Params
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if err := json.NewEncoder(w).Encode(res); err != nil {
+			t.Error(err)
+		}
+	})}
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(l) }()
+	t.Cleanup(func() {
+		srv.Close()
+		if err := <-done; !errors.Is(err, http.ErrServerClosed) {
+			t.Error(err)
+		}
+		os.Remove(socket)
+	})
+
+	owner := mcpOwner{data: data, timeout: 3 * time.Second, agent: "aluna", turnFile: path}
+	f := taskFixture{t: t, client: testNoteClient(t, owner, "personal")}
+	var sent memoryNoteParams
+	f.call("memory_note", model.AgentNoteWrite{
+		SpaceID: "personal", TransitionSource: &model.TaskSourceChoice{Kind: model.TaskSourceOwnerTurn},
+	}, &sent)
+	if sent.Decision == nil || sent.Decision.TurnID != "t0007" || sent.OwnerEventID != "e000131" {
+		t.Fatalf("write used a different turn: %+v, owner event %q", sent.Decision, sent.OwnerEventID)
 	}
 }
 
@@ -84,6 +152,11 @@ func TestMCPTaskTurnSnapshotAndReplay(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
+	f.call("memory_note", closeTask, &replay)
+	if !replay.Replayed || replay.Ref != closed.Ref || !reflect.DeepEqual(replay.Transition, closed.Transition) {
+		t.Fatal(replay)
+	}
+	writeTurnFixture(t, path, `{"format":`)
 	f.call("memory_note", closeTask, &replay)
 	if !replay.Replayed || replay.Ref != closed.Ref || !reflect.DeepEqual(replay.Transition, closed.Transition) {
 		t.Fatal(replay)
@@ -151,8 +224,15 @@ func TestMCPTaskTurnRejectsUnavailableOrMismatchedFile(t *testing.T) {
 		}
 		input := task
 		input.TransitionSource = &model.TaskSourceChoice{Kind: model.TaskSourceOwnerTurn}
-		if got := f.call("memory_note", input, nil); !strings.Contains(got, tc.error) || strings.Contains(got, "other-private-space") {
+		got := f.call("memory_note", input, nil)
+		if !strings.Contains(got, tc.error) || strings.Contains(got, "other-private-space") {
 			t.Fatalf("%s: %s", tc.name, got)
+		}
+		if tc.error == "turn_unavailable" {
+			reason, hint, _ := strings.Cut(got, "\n")
+			if reason != model.ErrTaskTurnUnavailable.Error() || hint != "Tell the owner the active turn is unavailable. Keep the selected source." {
+				t.Fatalf("%s: %s", tc.name, got)
+			}
 		}
 	}
 	writeTurnFixture(t, path, `{"format":`)

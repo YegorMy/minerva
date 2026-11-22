@@ -26,13 +26,17 @@ func (o mcpOwner) writeNote(ctx context.Context, in model.AgentNoteWrite) (any, 
 	defer cancel()
 	p := memoryNoteParams{AgentNoteWrite: in}
 	if o.turnFile != "" && in.TransitionSource != nil {
+		// The active turn can change while the owner looks up a replay.
+		turn, turnErr := readAlunaTurn(o.turnFile, in.SpaceID)
 		prior, err := o.rpc(ctx, "/write", "memory.note.replay", in)
 		if err != nil || prior != nil {
 			return prior, err
 		}
-		turn, err := readAlunaTurn(o.turnFile, in.SpaceID)
-		if err != nil {
-			return nil, err
+		if turnErr == model.ErrTaskTurnUnavailable {
+			return nil, fmt.Errorf("%w\nTell the owner the active turn is unavailable. Keep the selected source.", turnErr)
+		}
+		if turnErr != nil {
+			return nil, turnErr
 		}
 		p.Decision = &model.TaskDecisionLocation{Conversation: model.TaskConversationKey{
 			SpaceID: turn.SpaceID, Provider: "aluna", Origin: turn.Origin, ExternalID: aluna.SessionKey(turn.ConversationID),
