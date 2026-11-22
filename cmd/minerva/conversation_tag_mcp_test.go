@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,87 @@ import (
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
 )
+
+func TestMCPConversationTagEditCurrentConversation(t *testing.T) {
+	f := newTaskFixture(t)
+	project := f.project("Research")
+	tag := f.tag(project, "Shipping")
+	args := map[string]any{"space_id": "personal", "context_id": project, "tag_id": tag.ID, "session_id": "fixture", "action": "assign", "current_conversation": true}
+	wantError := func(want string) {
+		t.Helper()
+		if got := f.call("conversation_tag_edit", args, nil); got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+	turnFile := filepath.Join(t.TempDir(), turnConversation+".turn.json")
+	f.client = testNoteClient(t, mcpOwner{agent: "aluna", data: f.env.data, timeout: 3 * time.Second, turnFile: turnFile}, "personal")
+	wantError("invalid input: turn_unavailable\nThe current conversation requires an available host turn file.")
+	turn := strings.Replace(ownerTurnFixture, "e000131", "e000002", 1)
+	writeTurnFixture(t, turnFile, strings.Replace(turn, "personal", "other-private-space", 1))
+	wantError("invalid input: turn_mismatch")
+	writeTurnFixture(t, turnFile, turn)
+	wantError("denied") // A named agent receives the existing owner endpoint's denial before import.
+
+	journal := filepath.Join(t.TempDir(), turnConversation+".jsonl")
+	rows := fmt.Sprintf(`{"conversation_id":"%[1]s","event_id":"e000001","role":"system","kind":"conversation_start","time":"2026-11-22T10:15:00Z","data":{"format":"aluna-journal/1"}}
+{"conversation_id":"%[1]s","event_id":"e000002","turn_id":"t0007","role":"owner","kind":"message","time":"2026-11-22T10:15:01Z","text":"Track kingfisher sightings"}
+`, turnConversation)
+	if err := os.WriteFile(journal, []byte(rows), 0600); err != nil {
+		t.Fatal(err)
+	}
+	owner := model.Auth{Principal: "local-owner", Owner: true, Writable: true}
+	if _, err := f.svc.SyncOnce(t.Context(), owner, "aluna", "mac", "personal", journal); err != nil {
+		t.Fatal(err)
+	}
+	var sources model.SearchPage
+	f.call("source_search", map[string]string{"text": "kingfisher"}, &sources)
+	if len(sources.Results) != 1 {
+		t.Fatal(sources)
+	}
+	source := sources.Results[0]
+	args["conversation_id"] = source.ConversationID
+	wantError("invalid input: choose either conversation_id or current_conversation=true")
+	delete(args, "conversation_id")
+	delete(args, "context_id")
+	if got := f.call("conversation_tag_edit", args, nil); !strings.Contains(got, "context_id") {
+		t.Fatal(got)
+	}
+	args["context_id"] = project
+
+	mark := model.MarkWrite{SpaceID: "personal", Action: "attach", ContextID: project, Evidence: &source.Ref, Scope: "point", SessionID: "fixture"}
+	var marked model.OwnerMark
+	f.call("context_mark", mark, &marked)
+	wantError("conflict: " + model.TaskFieldRule(model.ErrConversationTagNeedsBinding))
+	var marks model.MarkPage
+	f.call("context_marks", model.MarkLookup{SpaceID: "personal", Evidence: &source.Ref}, &marks)
+	if len(marks.ConversationContexts) != 0 || !slices.Equal(marks.MessageMarks, []model.OwnerMark{marked}) {
+		t.Fatal(marks)
+	}
+	mark.Scope = "conversation"
+	f.call("context_mark", mark, &marked)
+	args["tag_id"] = "missing-tag"
+	wantError("denied")
+	args["tag_id"] = tag.ID
+	for _, action := range []string{"assign", "remove"} {
+		args["action"] = action
+		var receipt model.ConversationTagAssignment
+		f.call("conversation_tag_edit", args, &receipt)
+		if receipt.ConversationID != source.ConversationID || receipt.Tag.ID != tag.ID || receipt.Assigned != (action == "assign") {
+			t.Fatal(receipt)
+		}
+		var tagged model.TaggedConversationPage
+		f.call("conversation_tag_list", map[string]string{"context_id": project, "tag_id": tag.ID}, &tagged)
+		if receipt.Assigned && (len(tagged.Conversations) != 1 || tagged.Conversations[0].ConversationID != source.ConversationID) ||
+			!receipt.Assigned && len(tagged.Conversations) != 0 {
+			t.Fatal(tagged)
+		}
+	}
+	var catalog model.TaskTagPage
+	f.call("task_tag_list", map[string]string{"context_id": project}, &catalog)
+	if !slices.Equal(catalog.Tags, []model.TaskTag{tag}) {
+		t.Fatal(catalog)
+	}
+}
 
 func TestMCPConversationTagsAndMarkScopes(t *testing.T) {
 	var hidden atomic.Pointer[string]

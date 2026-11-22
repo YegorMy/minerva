@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"aluna/minerva/internal/adapters/aluna"
+	"aluna/minerva/internal/app"
 	"aluna/minerva/model"
 )
 
@@ -22,6 +23,24 @@ type alunaTurn struct {
 
 func (t alunaTurn) conversationKey() model.TaskConversationKey {
 	return model.TaskConversationKey{SpaceID: t.SpaceID, Provider: "aluna", Origin: t.Origin, ExternalID: aluna.SessionKey(t.ConversationID)}
+}
+
+func (o mcpOwner) resolveConversationID(space string, explicit *string, current bool) (string, error) {
+	if (explicit != nil) == current {
+		return "", fmt.Errorf("%w: choose either conversation_id or current_conversation=true", model.ErrInvalid)
+	}
+	if explicit != nil {
+		return *explicit, nil
+	}
+	turn, err := readAlunaTurn(o.turnFile, space)
+	if err == model.ErrTaskTurnUnavailable {
+		return "", fmt.Errorf("%w\nThe current conversation requires an available host turn file.", err)
+	}
+	if err != nil {
+		return "", err
+	}
+	key := turn.conversationKey()
+	return app.ConversationID(key.SpaceID, key.Provider, key.Origin, key.ExternalID), nil
 }
 
 func (o mcpOwner) writeNote(ctx context.Context, in model.AgentNoteWrite) (any, error) {
