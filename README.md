@@ -50,6 +50,16 @@ the context ID to browse topics and titles, or add a card ID to read its text.
 Choose `drafts=true` to see your own drafts. A revision replaces the full card
 and checks `expected_revision`. Retiring a card removes it from the catalog.
 
+Use `card_write` with a stable agent name to draft or publish a person or event.
+Cite the identity in `sources` and give each state line and link its own sources.
+With a configured turn file, `owner_turn` takes an exact quote from the current
+owner message. Use `ref` for an imported message revision. A first publication
+with a matching name returns `conflict` and candidate IDs, titles and revisions.
+Use `card_read` to inspect a candidate before updating its full contents with
+`id` and `expected_revision`. For a different person or event with the same
+name, pass the candidate IDs in `distinct_from`. Retrying the same write with
+the same `request_id` returns the original revision with outcome `replayed`.
+
 Use `search` for ranked evidence with quotes. Pass a hit's source coordinates to
 `source_around` to open the exact saved revision. Use `source_search` for literal
 words and tier filters. `memory_status` locates the last observed compact marker

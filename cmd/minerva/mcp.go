@@ -74,6 +74,7 @@ func newMCPServer(owner mcpOwner, space string) *mcp.Server {
 	addAgentWriteTool(s, space, "project_note_write", "Save your working memory in a named context. With --agent configured, send action=draft for a private thought, or publish a card with exact user or assistant quotations from imported messages. For draft or publish supply the whole topic, title and body. To revise include id and expected_revision. Retire removes the card from the catalog. Every write needs session_id and request_id.", ownerWrite[model.ProjectNoteWrite](owner, "project_note.write"))
 	addMemoryTool(s, space, "project_note_read", "Browse a context's published cards grouped by topic, optionally filtered by author or topic. Use drafts=true for your own private drafts. Pass id to open the text and resolve its source quotations. Optional revision reads that version. Use next as after_id to page.", ownerRead[model.ProjectNoteLookup](owner, "project_note.read"))
 	addContextMarkTool(s, space, owner)
+	addCardTools(s, space, owner)
 	addMemoryTool(s, space, "context_overview", "Read cited open or overdue tasks and recent decisions in a named context or a session. Urgent tasks appear first in each task list. With context_id or name, pass tag_id for tasks carrying that project tag. Give context_id, name, an exact source, or provider + origin + native session_id. In Codex take CODEX_THREAD_ID from your shell. Supply time_zone for the owner’s calendar; defaults to the owner’s configured zone. Directory hints only list possible names.", ownerRead[model.ContextOverviewRequest](owner, "context.overview"))
 	addMemoryTool(s, space, "context_marks", "Read conversation_contexts for a conversation or an exact source. For an exact source, message_marks lists the point marks on that revision. The marks array contains all returned marks. Use mark_id to read one mark's revision history.", ownerRead[model.MarkLookup](owner, "context.marks"))
 	addMemoryTool(s, space, "context_find", "Find the owner’s named work or life contexts in one space. Look up an ID or name, including aliases. A partial name returns candidates.", ownerRead[model.ContextLookup](owner, "context.find"))
@@ -133,6 +134,9 @@ func (o mcpOwner) rpc(ctx context.Context, path, method string, args any) (any, 
 	req := readRequest{ID: 1, Method: method, Params: raw, Agent: o.agent}
 	res := c.Call(ctx, path, req, nil)
 	if res.Error != "" {
+		if method == "card.write" && res.Error == "conflict" && res.Result != nil {
+			return res.Result, model.ErrConflict
+		}
 		if res.Detail != "" {
 			return nil, fmt.Errorf("%s: %s", res.Error, res.Detail)
 		}

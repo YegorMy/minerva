@@ -170,7 +170,7 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest, 
 		if err := p.Validate(); err != nil {
 			return nil, err
 		}
-		// The card catalog is empty until the schema-031 storage slice lands.
+		// Ranking and mention lookup are implemented in the next surface slice.
 		return model.SurfaceCardsResult{Cards: []model.SurfaceCard{}}, nil
 	case "aluna.event":
 		var p model.JournalEventLookup
@@ -181,6 +181,16 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest, 
 			return nil, model.ErrInvalid
 		}
 		return svc.LookupCurrent(ctx, auth, model.LookupKey{Space: p.SpaceID, Provider: "aluna", Origin: p.Origin, ConversationExternalID: aluna.SessionKey(p.SessionID), EventExternalID: p.EventID})
+	case "card.read":
+		var p model.CardLookup
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		who, err := reader(p.SpaceID)
+		if err != nil {
+			return nil, err
+		}
+		return svc.ReadCard(ctx, who, p)
 	case "project_note.read":
 		var p model.ProjectNoteLookup
 		if err := decode(&p); err != nil {

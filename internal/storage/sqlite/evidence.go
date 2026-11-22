@@ -274,6 +274,9 @@ func (w importWriter) CommitBatch(ctx context.Context, auth model.Auth, run, spa
 	if err := reconcileTaskSources(ctx, tx, alunaConversations); err != nil {
 		return r, err
 	}
+	if err := reconcileCardSources(ctx, tx, alunaConversations); err != nil {
+		return r, err
+	}
 	if r.Created+r.Revised > 0 {
 		if err := bumpWatermark(ctx, tx, "corpus"); err != nil {
 			return r, err

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 
 	"aluna/minerva"
 	"aluna/minerva/model"
@@ -32,6 +33,20 @@ func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readReque
 	var result any
 	var err error
 	switch req.Method {
+	case "card.write", "card.replay":
+		var p model.CardMutation
+		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {
+			p.ReplayOnly = req.Method == "card.replay"
+			var receipt model.CardReceipt
+			receipt, err = svc.WriteCard(ctx, writer(p.SessionID, p.SpaceID), p)
+			if receipt.Operation != "" {
+				result = receipt
+			}
+			var dup *model.CardDuplicates
+			if errors.As(err, &dup) {
+				return readResponse{ID: req.ID, Error: "conflict", Result: map[string]any{"error": "conflict", "candidates": dup.Candidates}}
+			}
+		}
 	case "project_note.write":
 		var p model.ProjectNoteWrite
 		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {

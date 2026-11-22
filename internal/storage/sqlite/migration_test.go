@@ -100,10 +100,12 @@ func TestUpgradeVersionTwoAddsContextsAndKeepsData(t *testing.T) {
 	}
 }
 
+const dropCardSchema = `DROP TABLE card_alias_keys; DROP TABLE card_evidence; DROP TABLE card_revisions; DROP TABLE memory_cards;`
+
 func TestUpgrade28ProjectNotes(t *testing.T) {
 	f := newFx(t)
 	ctx := t.Context()
-	if _, err := f.s.db.ExecContext(ctx, `INSERT INTO owner_contexts(id,space_id,name,description) VALUES('p','s','Project','');
+	if _, err := f.s.db.ExecContext(ctx, dropCardSchema+`INSERT INTO owner_contexts(id,space_id,name,description) VALUES('p','s','Project','');
         DROP TABLE project_note_revisions;
         DROP TABLE project_notes;
         DROP TABLE task_source_corrections;
@@ -122,5 +124,22 @@ func TestUpgrade28ProjectNotes(t *testing.T) {
 	}
 	if err := f.s.db.QueryRowContext(ctx, "SELECT count(*) FROM project_note_revisions").Scan(&count); err != nil || count != 0 {
 		t.Fatal(count, err)
+	}
+}
+
+func TestUpgrade30AddsEmptyCardCatalog(t *testing.T) {
+	f := newFx(t)
+	if _, err := f.s.db.Exec(dropCardSchema + `INSERT INTO owner_contexts(id,space_id,name,description) VALUES('c','s','Work','');
+		INSERT INTO project_notes(id,space_id,context_id,author,head) VALUES('note','s','c','owner',1);
+		PRAGMA user_version=30;`); err != nil {
+		t.Fatal(err)
+	}
+	f.reopen()
+	var version, cards, old, broken int
+	err := f.s.db.QueryRow(`SELECT (SELECT user_version FROM pragma_user_version),
+		(SELECT count(*) FROM memory_cards),(SELECT count(*) FROM project_notes WHERE id='note'),
+		(SELECT count(*) FROM pragma_foreign_key_check)`).Scan(&version, &cards, &old, &broken)
+	if err != nil || version != migrations.Version || cards != 0 || old != 1 || broken != 0 {
+		t.Fatal(version, cards, old, broken, err)
 	}
 }
