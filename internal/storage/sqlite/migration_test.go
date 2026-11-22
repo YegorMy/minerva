@@ -18,7 +18,7 @@ func withoutEvidenceReuse(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return "DROP TABLE task_transitions; DROP TABLE conversation_tags;" + string(b)
+	return string(b)
 }
 
 func TestUpgradeVersionOnePreservesCanonicalRows(t *testing.T) {

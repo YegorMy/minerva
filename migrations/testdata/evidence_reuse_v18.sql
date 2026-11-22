@@ -19,3 +19,7 @@ DROP INDEX index_documents_embedding_input;
 ALTER TABLE index_documents DROP COLUMN embedding_input_sha256;
 ALTER TABLE generations DROP COLUMN embedding_input_policy;
 ALTER TABLE generations DROP COLUMN manifest_sha256;
+
+-- Tables introduced after v18 that older test snapshots also omit.
+DROP TABLE task_transitions;
+DROP TABLE conversation_tags;

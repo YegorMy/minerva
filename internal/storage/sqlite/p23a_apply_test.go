@@ -1228,7 +1228,7 @@ func TestA09_Migration009(t *testing.T) {
 	f.exec("DROP TABLE extraction_window_install")
 	f.exec("DROP TABLE extraction_lineage")
 	f.exec("DROP TABLE extraction_job_plan") // 010
-	f.exec("DROP TABLE task_transitions; DROP TABLE conversation_tags; PRAGMA user_version = 8")
+	f.exec("PRAGMA user_version = 8")
 	f.reopen()
 	if v := f.count("PRAGMA user_version"); v != migrations.Version || f.count("SELECT count(*) FROM extraction_lineage") != 0 {
 		t.Fatalf("upgrade from 8: version %d", v)
