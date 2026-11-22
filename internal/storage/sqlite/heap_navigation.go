@@ -15,7 +15,7 @@ func (s *Store) activeHeap(ctx context.Context, auth model.Auth, space string) (
 	var gen string
 	err := s.db.QueryRowContext(ctx, "SELECT generation FROM heap_active WHERE space_id=?", space).Scan(&gen)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", model.ErrNotFound
+		return "", model.ErrHeapUnpublished
 	}
 	return gen, err
 }

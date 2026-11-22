@@ -61,9 +61,11 @@ Use `heap_node_list` at level 4 to browse broad topics, then `heap_node_open`
 to see child topics and message examples. Pass an example's `ref` to
 `source_around` and read its `conversation_id` there. Pass that exact message
 ref as `source` to `heap_path` to find its topic in the current generation.
-Newly imported messages can open before they join the heap. Their path reports
-`outside_snapshot`. An old revision returns `conflict` from `heap_path` and
-remains readable at its exact reference through `source_around` while retained.
+Before the first publication, heap tools report `not_found` and explain that the
+space has no published generation. Once a snapshot exists, newly imported
+messages can open before they join it. Their path reports `outside_snapshot`.
+An old revision returns `conflict` from `heap_path` and remains readable at its
+exact reference through `source_around` while retained.
 
 Use `context_find` with a space and a name or ID to find a work or life context.
 A partial name returns possible matches. Use `context_edit` to create a context,

@@ -17,6 +17,34 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+func TestMCPHeapBeforeFirstPublication(t *testing.T) {
+	e := newEvEnv(t)
+	svc, _ := startTestOwner(t, e, nil, nil)
+	ctx := t.Context()
+	page, err := svc.SearchSources(ctx, model.Auth{Principal: "local-owner", Owner: true}, model.SearchQuery{SpaceID: "personal", Text: "зимородок"})
+	if err != nil || len(page.Results) != 1 {
+		t.Fatal(page, err)
+	}
+	cs := testNoteClient(t, mcpOwner{data: e.data, timeout: 3 * time.Second}, "personal")
+	for _, tc := range []struct {
+		name string
+		args any
+	}{
+		{"heap_node_list", map[string]int{"level": 4}},
+		{"heap_node_open", map[string]int{"level": 4, "node": 0}},
+		{"heap_path", map[string]any{"source": page.Results[0].Ref}},
+	} {
+		r, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tc.name, Arguments: tc.args})
+		if err != nil || !r.IsError || len(r.Content) != 1 {
+			t.Fatal(tc.name, r, err)
+		}
+		got := r.Content[0].(*mcp.TextContent).Text
+		if got != "not_found: no heap generation has been published for this space" {
+			t.Fatal(tc.name, got)
+		}
+	}
+}
+
 func TestMCPHeapRoundTripAcrossGenerations(t *testing.T) {
 	e := newEvEnv(t)
 	ctx := t.Context()
@@ -73,6 +101,9 @@ func TestMCPHeapRoundTripAcrossGenerations(t *testing.T) {
 	call("heap_node_list", map[string]int{"level": 1, "limit": 1}, &listing)
 	if listing.Generation != "heap-first" || len(listing.Nodes) != 1 || listing.Next == nil {
 		t.Fatal(listing)
+	}
+	if got := call("heap_node_open", map[string]int{"level": 1, "node": 999}, nil); got != "not_found" {
+		t.Fatal(got)
 	}
 	openSource := func(ref model.SourceRef) model.SourceMessage {
 		t.Helper()

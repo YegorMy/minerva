@@ -1,5 +1,9 @@
 package model
 
+import "fmt"
+
+var ErrHeapUnpublished = fmt.Errorf("no heap generation has been published for this space: %w", ErrNotFound)
+
 // HeapStatus describes the active snapshot, including stored assignments that
 // may since have been superseded. Member reads always check current revisions.
 type HeapStatus struct {
