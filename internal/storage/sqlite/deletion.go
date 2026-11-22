@@ -195,6 +195,14 @@ func (s *Store) applyDeletion(ctx context.Context, e deletionEntry) error {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM event_revisions WHERE event_id=?", id); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `UPDATE task_transitions SET source=json_remove(source,'$.quote','$.author')
+			WHERE source_event_id=? AND source_event_id<>''`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE task_source_corrections SET previous_source=json_remove(previous_source,'$.quote','$.author')
+			WHERE previous_source_event_id=? AND previous_source_event_id<>''`, id); err != nil {
+			return err
+		}
 	}
 	// Derived extraction bodies that depend on a deleted event are tombstoned in the same transaction.
 	if err := tombstoneDerived(ctx, tx, e.Events); err != nil {
@@ -214,6 +222,12 @@ func (s *Store) applyDeletion(ctx context.Context, e deletionEntry) error {
 			beliefsChanged = true
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE belief_revisions SET body='{}' WHERE belief_id=? AND body<>'{}'", id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE task_transitions SET reason='',source=json_remove(source,'$.quote') WHERE task_id=?", id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE task_source_corrections SET previous_source=json_remove(previous_source,'$.quote') WHERE task_id=?", id); err != nil {
 			return err
 		}
 	}
