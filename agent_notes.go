@@ -7,12 +7,33 @@ import (
 	"aluna/minerva/model"
 )
 
+type agentNoteStore interface {
+	ReplayAgentNote(context.Context, model.Auth, model.AgentNoteWrite) (*model.BeliefReceipt, error)
+	RememberAgentNote(context.Context, model.Auth, model.AgentNoteWrite, model.BeliefWrite) (model.BeliefReceipt, error)
+}
+
+// ReplayAgentNote lets a host look up an accepted request before reading its current turn.
+func (s *Service) ReplayAgentNote(ctx context.Context, auth model.Auth, r model.AgentNoteWrite) (*model.BeliefReceipt, error) {
+	if r.TransitionSource == nil {
+		return nil, nil
+	}
+	if store, ok := s.beliefs.(agentNoteStore); ok {
+		return store.ReplayAgentNote(ctx, auth, r)
+	}
+	return nil, nil
+}
+
 // WriteAgentNote checks literal quotations. Remember rechecks their visibility,
 // the expected revision, context membership and request receipt in one transaction.
 func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.AgentNoteWrite) (model.BeliefReceipt, error) {
 	var zero model.BeliefReceipt
 	if strings.TrimSpace(r.SessionID) == "" || len(r.SessionID) > 256 || r.ContextID == "" || len(r.Citations) > model.MaxEvidenceRefs {
 		return zero, model.ErrInvalid
+	}
+	if replay, err := s.ReplayAgentNote(ctx, auth, r); err != nil {
+		return zero, err
+	} else if replay != nil {
+		return *replay, nil
 	}
 	w := model.BeliefWrite{ID: r.ID, SpaceID: r.SpaceID, RequestID: r.RequestID, ExpectedRevision: r.ExpectedRevision, Statement: r.Statement,
 		RecordKind: r.RecordKind, Reason: r.Reason, Basis: model.BasisReported, Status: model.StatusActive, HomeContexts: []string{r.ContextID}, Note: &model.NoteDetails{Assignee: r.Assignee}}
@@ -27,6 +48,7 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 	if r.Assignee == "self" {
 		w.Note.Assignee = auth.Principal
 	}
+	var taskStatus model.TaskStatus
 	switch r.Action {
 	case "create":
 		w.Note.SelfAssigned = r.Assignee == "self"
@@ -36,7 +58,10 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 		if w.RecordKind == "" {
 			w.RecordKind = model.RecordNote
 		}
-	case "update", "complete", "cancel", "retire":
+		if model.TaskKind(w.RecordKind) {
+			taskStatus = model.TaskCreated
+		}
+	case "update", "complete", "cancel", "retire", "reopen":
 		if r.ID == "" || r.ExpectedRevision < 1 {
 			return zero, model.ErrInvalid
 		}
@@ -59,14 +84,15 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 				return zero, model.ErrInvalid
 			}
 			w.Note.SelfAssigned = true
-			if len(r.Citations) == 0 {
-				if len(b.Evidence) > 0 && w.Statement != "" && w.Statement != b.Statement {
-					return zero, model.ErrNoteCitation
-				}
-				w.Evidence, w.Attribution = b.Evidence, b.Attribution
-			}
 		} else if r.Assignee == "self" {
 			return zero, model.ErrInvalid
+		}
+		isTask := model.TaskKind(b.RecordKind)
+		if isTask && len(r.Citations) == 0 {
+			if len(b.Evidence) > 0 && w.Statement != "" && w.Statement != b.Statement {
+				return zero, model.ErrNoteCitation
+			}
+			w.Evidence, w.Attribution = b.Evidence, b.Attribution
 		}
 		w.RecordKind = b.RecordKind
 		if w.Statement == "" {
@@ -78,22 +104,51 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 		w.Note.Due = b.Note.Due
 		w.Note.Urgent, w.Note.TagIDs = b.Note.Urgent, b.Note.TagIDs
 		if b.Status != model.StatusActive {
-			return zero, model.ErrConflict
+			switch {
+			case r.Action == "reopen" && isTask && (b.Status == model.StatusCompleted || b.Status == model.StatusArchived):
+			case r.Action == "update" && isTask:
+				w.Status = b.Status
+				if w.Reason == "" {
+					w.Reason = b.Reason
+				}
+			default:
+				return zero, model.ErrConflict
+			}
 		}
 		switch r.Action {
-		case "complete", "cancel":
-			if !model.TaskKind(b.RecordKind) {
+		case "complete", "cancel", "reopen":
+			if !isTask {
 				return zero, model.ErrInvalid
 			}
-			w.Status = model.StatusCompleted
-			if r.Action == "cancel" {
-				w.Status = model.StatusArchived
+			switch r.Action {
+			case "complete":
+				taskStatus = model.TaskCompleted
+			case "cancel":
+				taskStatus = model.TaskCancelled
+			case "reopen":
+				taskStatus = model.TaskReopened
 			}
 		case "retire":
 			w.Status = model.StatusArchived
+			if isTask {
+				taskStatus = model.TaskRetired
+			}
 		}
 	default:
 		return zero, model.ErrInvalid
+	}
+	if taskStatus != "" {
+		w.Status = taskStatus.BeliefStatus()
+	}
+	if r.TransitionSource != nil {
+		if taskStatus == "" {
+			return zero, model.ErrInvalid
+		}
+		transition, err := agentTaskTransition(r, taskStatus)
+		if err != nil {
+			return zero, err
+		}
+		w.Transition = transition
 	}
 	if len(r.RelatedAdd) > 0 || len(r.RelatedRemove) > 0 {
 		if r.Action != "update" || !model.TaskKind(w.RecordKind) {
@@ -147,10 +202,38 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 		w.Evidence = append(w.Evidence, model.EvidenceRef{Span: &span})
 	}
 	if len(w.Evidence) == 0 {
-		if !w.Note.SelfAssigned || !model.TaskKind(w.RecordKind) {
+		if !model.TaskKind(w.RecordKind) {
 			return zero, model.ErrNoteCitation
+		}
+		if taskStatus == model.TaskCreated && r.TransitionSource == nil && !w.Note.SelfAssigned {
+			return zero, model.ErrTaskSourceRequired
 		}
 		w.Basis, w.Attribution = model.BasisUnsupported, model.AttributionAssistant
 	}
+	if store, ok := s.beliefs.(agentNoteStore); ok && w.Transition != nil {
+		return store.RememberAgentNote(ctx, auth, r, w)
+	}
 	return s.Remember(ctx, auth, w)
+}
+
+func agentTaskTransition(r model.AgentNoteWrite, status model.TaskStatus) (*model.TaskTransitionWrite, error) {
+	choice := *r.TransitionSource
+	if err := choice.Validate(); err != nil {
+		return nil, err
+	}
+	t := &model.TaskTransitionWrite{TaskStatus: status, Source: choice, Decision: r.Decision}
+	if choice.Kind == model.TaskSourceRef {
+		return t, nil
+	}
+	if r.Decision == nil {
+		return nil, model.ErrTaskTurnUnavailable
+	}
+	t.Journal = &model.TaskJournalSource{Conversation: r.Decision.Conversation, TurnID: r.Decision.TurnID}
+	if choice.Kind == model.TaskSourceOwnerTurn {
+		if r.OwnerEventID == "" {
+			return nil, model.ErrTaskOwnerMessageAbsent
+		}
+		t.Journal.EventExternalID = r.OwnerEventID
+	}
+	return t, nil
 }

@@ -148,6 +148,7 @@ const (
 const (
 	DigestLegacyMemoryV1 = "legacy_memory_v1"
 	DigestBeliefV1       = "belief_v1"
+	DigestAgentNoteV1    = "agent_note_v1"
 	DigestReviseV1       = "revise_v1"
 )
 
@@ -253,11 +254,12 @@ type Belief struct {
 // BeliefWrite is what a writer states about a belief. Revision, RecordedAt, Author and
 // Legacy are set by storage.
 type BeliefWrite struct {
-	ID               string      `json:"id,omitempty"` // "" = a new belief
-	SpaceID          string      `json:"space_id"`
-	ExpectedRevision int64       `json:"expected_revision,omitempty"` // 0 for a new belief, else the current head (CAS)
-	RequestID        string      `json:"request_id,omitempty"`        // idempotency within a principal
-	Acknowledges     []MemoryRef `json:"acknowledges,omitempty"`      // corrections the writer has seen (guard)
+	Transition       *TaskTransitionWrite `json:"transition,omitempty"`
+	ID               string               `json:"id,omitempty"` // "" = a new belief
+	SpaceID          string               `json:"space_id"`
+	ExpectedRevision int64                `json:"expected_revision,omitempty"` // 0 for a new belief, else the current head (CAS)
+	RequestID        string               `json:"request_id,omitempty"`        // idempotency within a principal
+	Acknowledges     []MemoryRef          `json:"acknowledges,omitempty"`      // corrections the writer has seen (guard)
 
 	Statement     string           `json:"statement"`
 	StatementLang string           `json:"statement_lang,omitempty"`
@@ -407,6 +409,11 @@ func (w BeliefWrite) Validate() error {
 	if err := w.Scope.Validate(); err != nil {
 		return err
 	}
+	if w.Transition != nil {
+		if err := w.Transition.validate(w); err != nil {
+			return err
+		}
+	}
 	if w.TaskLinks != nil {
 		if err := w.TaskLinks.validate(w); err != nil {
 			return err
@@ -503,10 +510,11 @@ func (e *ConflictError) Unwrap() error { return ErrConflict }
 
 // BeliefReceipt is the result of Remember.
 type BeliefReceipt struct {
-	Ref             MemoryRef   `json:"ref"`
-	Status          string      `json:"status"`                     // actual status after the guard
-	ForcedCandidate []MemoryRef `json:"forced_candidate,omitempty"` // corrections that made the status candidate
-	Replayed        bool        `json:"replayed,omitempty"`
+	Transition      *TaskTransitionReceipt `json:"transition,omitempty"`
+	Ref             MemoryRef              `json:"ref"`
+	Status          string                 `json:"status"`                     // actual status after the guard
+	ForcedCandidate []MemoryRef            `json:"forced_candidate,omitempty"` // corrections that made the status candidate
+	Replayed        bool                   `json:"replayed,omitempty"`
 }
 
 // CorrectionOutcome is what a correction does to its targets.

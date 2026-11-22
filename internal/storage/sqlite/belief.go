@@ -68,6 +68,7 @@ func (c *wctx) missing() error {
 }
 
 type storedWrite struct {
+	Transition *model.TaskTransitionReceipt
 	Ref        model.MemoryRef
 	Status     string
 	Forced     []model.MemoryRef
@@ -254,13 +255,28 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 		if cur != w.ExpectedRevision {
 			return out, &model.ConflictError{Current: model.MemoryRef{Kind: model.RefBelief, ID: id, Revision: cur}}
 		}
-		var oldContext string
-		err = c.tx.QueryRowContext(ctx, `SELECT coalesce(o.merged_into,o.id) FROM context_notes n JOIN owner_contexts o ON o.id=n.context_id WHERE n.belief_id=?`, id).Scan(&oldContext)
+		var oldContext, oldKind, selfAssignee string
+		err = c.tx.QueryRowContext(ctx, `SELECT coalesce(o.merged_into,o.id),r.record_kind,
+			CASE WHEN r.body->>'$.note.self_assigned'=1 THEN coalesce(r.body->>'$.note.assignee','') ELSE '' END
+			FROM context_notes n JOIN owner_contexts o ON o.id=n.context_id
+			JOIN belief_revisions r ON r.belief_id=n.belief_id AND r.revision=?
+			WHERE n.belief_id=?`, cur, id).Scan(&oldContext, &oldKind, &selfAssignee)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return out, err
 		}
 		if oldContext != noteContext {
 			return out, model.ErrConflict
+		}
+		if model.TaskKind(oldKind) {
+			if selfAssignee != "" && c.auth.Principal != selfAssignee {
+				return out, model.ErrDenied
+			}
+			if err := c.s.authorize(ctx, c.auth, c.space, policy.MemoryHistory, id); err != nil {
+				return out, err
+			}
+			if err := c.s.authorizeBeliefRoots(ctx, c.tx, c.auth, id); err != nil {
+				return out, err
+			}
 		}
 		rev = cur + 1
 	}
@@ -394,7 +410,14 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 			return out, model.ErrLinkedTaskKind
 		}
 	}
-	return storedWrite{Ref: model.MemoryRef{Kind: model.RefBelief, ID: id, Revision: rev}, Status: status, Forced: forced, Scope: w.Scope, Supersedes: w.Supersedes}, nil
+	var transition *model.TaskTransitionReceipt
+	if w.Note != nil {
+		transition, err = c.taskTransition(ctx, b, w.Transition)
+		if err != nil {
+			return out, err
+		}
+	}
+	return storedWrite{Ref: model.MemoryRef{Kind: model.RefBelief, ID: id, Revision: rev}, Status: status, Forced: forced, Scope: w.Scope, Supersedes: w.Supersedes, Transition: transition}, nil
 }
 
 // replayLookup returns the stored receipt of (principal, request) or sql.ErrNoRows.
@@ -415,6 +438,7 @@ func putReceipt(ctx context.Context, tx querier, principal, request, digest, sch
 // rememberOpts selects the side effects of rememberTx. Remember sets both flags; an apply
 // leaves them off and bumps the memory watermark once per transaction itself.
 type rememberOpts struct {
+	AgentNote           *model.AgentNoteWrite
 	Now                 time.Time
 	BumpMemoryWatermark bool
 	Audit               bool
@@ -432,34 +456,21 @@ func (s *Store) rememberTx(ctx context.Context, c querier, auth model.Auth, w mo
 	if err := w.ValidateForRemember(); err != nil {
 		return zero, err
 	}
-	digest, err := schemeDigest(model.DigestBeliefV1, canonicalWrite(w))
+	scheme := model.DigestBeliefV1
+	var request any = canonicalWrite(w)
+	if o.AgentNote != nil {
+		scheme, request = model.DigestAgentNoteV1, o.AgentNote.Normalize()
+	}
+	digest, err := schemeDigest(scheme, request)
 	if err != nil {
 		return zero, err
 	}
-	prior, scheme, kind, receipt, err := replayLookup(ctx, c, auth.Principal, w.RequestID)
+	prior, oldScheme, kind, receipt, err := replayLookup(ctx, c, auth.Principal, w.RequestID)
 	if err == nil {
-		if scheme != model.DigestBeliefV1 || kind != "belief" || prior != digest {
+		if oldScheme != scheme || kind != "belief" || prior != digest {
 			return zero, model.ErrConflict
 		}
-		var r model.BeliefReceipt
-		if err := json.Unmarshal([]byte(receipt), &r); err != nil {
-			return zero, err
-		}
-		// Replay returns the stored receipt only under current authorization and deletion state.
-		wc := &wctx{s: s, tx: c, auth: auth, space: w.SpaceID}
-		if _, quarantined, _, err := wc.loadHead(ctx, r.Ref.ID); err != nil {
-			return zero, err
-		} else if quarantined {
-			return zero, model.ErrDeleted
-		}
-		if err := s.authorize(ctx, auth, w.SpaceID, policy.MemoryHistory, r.Ref.ID); err != nil {
-			return zero, err
-		}
-		if err := s.authorizeBeliefRoots(ctx, c, auth, r.Ref.ID); err != nil {
-			return zero, err
-		}
-		r.Replayed = true
-		return r, nil
+		return s.replayBeliefReceipt(ctx, c, auth, w.SpaceID, receipt)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return zero, err
@@ -473,8 +484,8 @@ func (s *Store) rememberTx(ctx context.Context, c querier, auth model.Auth, w mo
 	if err != nil {
 		return zero, err
 	}
-	r := model.BeliefReceipt{Ref: res.Ref, Status: res.Status, ForcedCandidate: res.Forced}
-	if err := putReceipt(ctx, c, auth.Principal, w.RequestID, digest, model.DigestBeliefV1, "belief", r); err != nil {
+	r := model.BeliefReceipt{Ref: res.Ref, Status: res.Status, ForcedCandidate: res.Forced, Transition: res.Transition}
+	if err := putReceipt(ctx, c, auth.Principal, w.RequestID, digest, scheme, "belief", r); err != nil {
 		return zero, err
 	}
 	if o.BumpMemoryWatermark {
@@ -492,6 +503,17 @@ func (s *Store) rememberTx(ctx context.Context, c querier, auth model.Auth, w mo
 
 // Remember writes one belief revision.
 func (s *Store) Remember(ctx context.Context, auth model.Auth, w model.BeliefWrite) (model.BeliefReceipt, error) {
+	return s.remember(ctx, auth, w, nil)
+}
+
+func (s *Store) RememberAgentNote(ctx context.Context, auth model.Auth, r model.AgentNoteWrite, w model.BeliefWrite) (model.BeliefReceipt, error) {
+	if r.SpaceID != w.SpaceID || r.RequestID != w.RequestID || r.ID != w.ID {
+		return model.BeliefReceipt{}, model.ErrInvalid
+	}
+	return s.remember(ctx, auth, w, &r)
+}
+
+func (s *Store) remember(ctx context.Context, auth model.Auth, w model.BeliefWrite, note *model.AgentNoteWrite) (model.BeliefReceipt, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var zero model.BeliefReceipt
@@ -503,13 +525,89 @@ func (s *Store) Remember(ctx context.Context, auth model.Auth, w model.BeliefWri
 		return zero, err
 	}
 	defer tx.Rollback()
-	r, err := s.rememberTx(ctx, tx, auth, w, rememberOpts{Now: time.Now(), BumpMemoryWatermark: true, Audit: true})
+	r, err := s.rememberTx(ctx, tx, auth, w, rememberOpts{AgentNote: note, Now: time.Now(), BumpMemoryWatermark: true, Audit: true})
 	if err != nil {
 		return zero, err
 	}
 	if err := tx.Commit(); err != nil {
 		return zero, err
 	}
+	return r, nil
+}
+
+func (s *Store) ReplayAgentNote(ctx context.Context, auth model.Auth, r model.AgentNoteWrite) (*model.BeliefReceipt, error) {
+	if err := s.authorize(ctx, auth, r.SpaceID, policy.MemoryWrite, r.ID); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.readTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	prior, scheme, kind, receipt, err := replayLookup(ctx, tx, auth.Principal, r.RequestID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	digest, err := schemeDigest(model.DigestAgentNoteV1, r.Normalize())
+	if err != nil {
+		return nil, err
+	}
+	if scheme != model.DigestAgentNoteV1 || kind != "belief" || prior != digest {
+		return nil, model.ErrConflict
+	}
+	got, err := s.replayBeliefReceipt(ctx, tx, auth, r.SpaceID, receipt)
+	if err != nil {
+		return nil, err
+	}
+	return &got, nil
+}
+
+func (s *Store) replayBeliefReceipt(ctx context.Context, q querier, auth model.Auth, space, receipt string) (model.BeliefReceipt, error) {
+	var r model.BeliefReceipt
+	if err := json.Unmarshal([]byte(receipt), &r); err != nil {
+		return r, err
+	}
+	wc := &wctx{s: s, tx: q, auth: auth, space: space}
+	if _, quarantined, _, err := wc.loadHead(ctx, r.Ref.ID); err != nil {
+		return model.BeliefReceipt{}, err
+	} else if quarantined {
+		return model.BeliefReceipt{}, model.ErrDeleted
+	}
+	if err := s.authorize(ctx, auth, space, policy.MemoryHistory, r.Ref.ID); err != nil {
+		return model.BeliefReceipt{}, err
+	}
+	if err := s.authorizeBeliefRoots(ctx, q, auth, r.Ref.ID); err != nil {
+		return model.BeliefReceipt{}, err
+	}
+	var project string
+	err := q.QueryRowContext(ctx, `SELECT coalesce(o.merged_into,o.id) FROM context_notes n
+		JOIN owner_contexts o ON o.id=n.context_id WHERE n.belief_id=?`, r.Ref.ID).Scan(&project)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return model.BeliefReceipt{}, err
+	}
+	if project != "" {
+		if err := s.authorize(ctx, auth, space, policy.MemoryWrite, project); err != nil {
+			return model.BeliefReceipt{}, err
+		}
+	}
+	if r.Transition != nil {
+		t, err := scanTaskTransition(q.QueryRowContext(ctx, "SELECT "+taskTransitionColumns+" FROM task_transitions WHERE task_id=? AND number=?", r.Ref.ID, r.Transition.Number))
+		if err != nil {
+			return model.BeliefReceipt{}, err
+		}
+		if err := s.redactTaskTransition(ctx, q, auth, space, &t); err != nil {
+			return model.BeliefReceipt{}, err
+		}
+		if t.SourceState == "" {
+			return model.BeliefReceipt{}, model.ErrDenied
+		}
+	}
+	r.Replayed = true
 	return r, nil
 }
 

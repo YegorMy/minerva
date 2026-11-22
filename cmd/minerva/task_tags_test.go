@@ -73,8 +73,12 @@ func (f *taskFixture) tag(project, name string) model.TaskTag {
 	f.call("task_tag_edit", model.TaskTagWrite{Action: "create", SessionID: "fixture", SpaceID: "personal", ContextID: project, Name: name, Description: new("fixture description")}, &tag)
 	return tag
 }
+func exactTaskSource(c model.NoteCitation) *model.TaskSourceChoice {
+	return &model.TaskSourceChoice{Kind: model.TaskSourceRef, Ref: &model.SourceRef{EventID: c.Span.EventID, Revision: c.Span.Revision}}
+}
+
 func (f *taskFixture) task(project, request string) model.AgentNoteWrite {
-	return model.AgentNoteWrite{SpaceID: "personal", ContextID: project, Action: "create", SessionID: "fixture", RequestID: request, RecordKind: "commitment", Statement: request, Assignee: "owner", Citations: []model.NoteCitation{f.citation}}
+	return model.AgentNoteWrite{SpaceID: "personal", ContextID: project, Action: "create", SessionID: "fixture", RequestID: request, RecordKind: "commitment", Statement: request, Assignee: "owner", Citations: []model.NoteCitation{f.citation}, TransitionSource: exactTaskSource(f.citation)}
 }
 
 func TestTaskTagCatalogAndRevisions(t *testing.T) {
@@ -96,7 +100,7 @@ func TestTaskTagCatalogAndRevisions(t *testing.T) {
 		t.Fatal(replay)
 	}
 	task.Action, task.ID, task.ExpectedRevision, task.RequestID = "update", receipt.Ref.ID, 1, "preserve"
-	task.Urgent, task.TagIDs = nil, nil
+	task.Urgent, task.TagIDs, task.TransitionSource = nil, nil, nil
 	f.call("memory_note", task, &receipt)
 	task.Urgent, task.TagIDs, task.RequestID = new(false), &[]string{}, "clear"
 	f.call("memory_note", task, nil) // stale CAS
@@ -111,7 +115,7 @@ func TestTaskTagCatalogAndRevisions(t *testing.T) {
 		t.Fatal(got)
 	}
 	note := f.task(a, "not-task")
-	note.RecordKind, note.Assignee, note.Urgent = "decision", "", new(false)
+	note.RecordKind, note.Assignee, note.Urgent, note.TransitionSource = "decision", "", new(false), nil
 	if got := f.call("memory_note", note, nil); !strings.Contains(got, "commitment or plan") {
 		t.Fatal(got)
 	}

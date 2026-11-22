@@ -36,6 +36,7 @@ func TestNamedAgentSelfTasks(t *testing.T) {
 	}
 
 	update := self
+	update.TransitionSource = nil
 	update.Action, update.ID, update.ExpectedRevision, update.SessionID, update.RequestID = "update", own["aluna"].ID, 1, "new-session", "edit"
 	f.call("memory_note", update, nil) // Codex cannot amend Aluna's self-task
 	for name, ref := range own {
@@ -79,7 +80,7 @@ func TestNamedAgentSelfTasks(t *testing.T) {
 	}
 	for _, who := range []string{"owner", "agent", "other:Sam", "agent:aluna", "agent:codex"} {
 		missing := self
-		missing.Assignee = who
+		missing.Assignee, missing.TransitionSource = who, nil
 		f.call("memory_note", missing, nil)
 	}
 	decision := self
@@ -115,7 +116,7 @@ func TestNamedAgentSelfTasks(t *testing.T) {
 	f.call("memory_note", update, nil)
 	update.ExpectedRevision, update.Citations, update.Statement = 2, nil, "different"
 	f.call("memory_note", update, nil)
-	update.Action, update.Statement, update.Reason = "complete", "", "verified"
+	update.Action, update.Statement, update.Reason, update.TransitionSource = "complete", "", "verified", exactTaskSource(f.citation)
 	f.call("memory_note", update, &receipt)
 	f.call("task_list", q, &list)
 	if list.Total != 0 {

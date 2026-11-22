@@ -32,7 +32,7 @@ func TestSymmetricTaskLinks(t *testing.T) {
 	f.call("memory_note", first, &one)
 	f.call("memory_note", second, &two)
 	first.Action, first.ID, first.ExpectedRevision, first.RequestID = "update", one.Ref.ID, 1, "link"
-	first.RelatedAdd = []string{two.Ref.ID, two.Ref.ID}
+	first.RelatedAdd, first.TransitionSource = []string{two.Ref.ID, two.Ref.ID}, nil
 	f.call("memory_note", first, &result)
 	if result.Ref.Revision != 2 {
 		t.Fatal(result)
@@ -69,7 +69,7 @@ func TestSymmetricTaskLinks(t *testing.T) {
 		t.Fatal(history, err)
 	}
 	second.Action, second.ID, second.ExpectedRevision, second.RequestID = "update", two.Ref.ID, 1, "unlink"
-	second.RelatedRemove = []string{one.Ref.ID}
+	second.RelatedRemove, second.TransitionSource = []string{one.Ref.ID}, nil
 	f.call("memory_note", second, &result)
 	first.RelatedAdd, first.RelatedRemove, first.RequestID = nil, []string{two.Ref.ID}, "stale"
 	if msg := f.call("memory_note", first, nil); !strings.Contains(msg, "conflict") {
@@ -88,7 +88,8 @@ func TestSymmetricTaskLinks(t *testing.T) {
 	var other model.OwnerContext
 	f.call("context_edit", model.ContextWrite{SpaceID: "other", Action: "create", Name: "outside"}, &other)
 	abroad := f.task(other.ID, "foreign")
-	abroad.SpaceID, abroad.Citations = "other", []model.NoteCitation{f.source("other")}
+	foreignCitation := f.source("other")
+	abroad.SpaceID, abroad.Citations, abroad.TransitionSource = "other", []model.NoteCitation{foreignCitation}, exactTaskSource(foreignCitation)
 	f.call("memory_note", abroad, &result)
 	first.RelatedAdd, first.RelatedRemove, first.RequestID = []string{two.Ref.ID, result.Ref.ID}, nil, "wrong-space"
 	if msg := f.call("memory_note", first, nil); !strings.Contains(msg, "same space") {
@@ -102,6 +103,7 @@ func TestSymmetricTaskLinks(t *testing.T) {
 	first.RelatedAdd, first.RequestID = []string{two.Ref.ID}, "relink"
 	f.call("memory_note", first, &result)
 	second.Action, second.RelatedRemove, second.ExpectedRevision, second.RequestID, second.Reason = "complete", nil, 2, "done", "finished"
+	second.TransitionSource = exactTaskSource(f.citation)
 	f.call("memory_note", second, &result)
 	f.call("context_overview", model.ContextOverviewRequest{SpaceID: "personal", ContextID: a}, &ov)
 	related := ov.Contexts[0].OpenTasks[0].Related

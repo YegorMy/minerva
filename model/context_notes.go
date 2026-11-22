@@ -24,7 +24,12 @@ func (n NoteDetails) validate(w BeliefWrite) error {
 	if n.SelfAssigned && (!TaskKind(w.RecordKind) || !namedAssignee(n.Assignee) || n.SessionID == "" || n.RequestID == "") {
 		return ErrInvalid
 	}
-	if len(w.HomeContexts) != 1 || (len(w.Evidence) == 0 && (!n.SelfAssigned || w.Basis != BasisUnsupported || w.Attribution != AttributionAssistant)) {
+	if len(w.HomeContexts) != 1 {
+		return ErrInvalid
+	}
+	unsupportedTask := TaskKind(w.RecordKind) && w.Basis == BasisUnsupported &&
+		w.Attribution == AttributionAssistant
+	if len(w.Evidence) == 0 && !unsupportedTask {
 		return ErrInvalid
 	}
 	for _, e := range w.Evidence {
@@ -76,21 +81,35 @@ type NoteCitation struct {
 }
 
 type AgentNoteWrite struct {
-	RelatedAdd       []string       `json:"related_add,omitempty"`
-	RelatedRemove    []string       `json:"related_remove,omitempty"`
-	Urgent           *bool          `json:"urgent,omitempty"`
-	TagIDs           *[]string      `json:"tag_ids,omitempty"`
-	Action           string         `json:"action"`
-	SpaceID          string         `json:"space_id"`
-	ContextID        string         `json:"context_id"`
-	SessionID        string         `json:"session_id"`
-	RequestID        string         `json:"request_id"`
-	ID               string         `json:"id,omitempty"`
-	ExpectedRevision int64          `json:"expected_revision,omitempty"`
-	Statement        string         `json:"statement,omitempty"`
-	RecordKind       string         `json:"record_kind,omitempty"`
-	Assignee         string         `json:"assignee,omitempty"`
-	Due              *string        `json:"due,omitempty"` // omitted on update preserves the date; empty clears it
-	Reason           string         `json:"reason,omitempty"`
-	Citations        []NoteCitation `json:"citations,omitempty"`
+	TransitionSource *TaskSourceChoice     `json:"transition_source,omitempty"`
+	Decision         *TaskDecisionLocation `json:"-"` // trusted host input
+	OwnerEventID     string                `json:"-"` // trusted host input
+	RelatedAdd       []string              `json:"related_add,omitempty"`
+	RelatedRemove    []string              `json:"related_remove,omitempty"`
+	Urgent           *bool                 `json:"urgent,omitempty"`
+	TagIDs           *[]string             `json:"tag_ids,omitempty"`
+	Action           string                `json:"action"`
+	SpaceID          string                `json:"space_id"`
+	ContextID        string                `json:"context_id"`
+	SessionID        string                `json:"session_id"`
+	RequestID        string                `json:"request_id"`
+	ID               string                `json:"id,omitempty"`
+	ExpectedRevision int64                 `json:"expected_revision,omitempty"`
+	Statement        string                `json:"statement,omitempty"`
+	RecordKind       string                `json:"record_kind,omitempty"`
+	Assignee         string                `json:"assignee,omitempty"`
+	Due              *string               `json:"due,omitempty"` // omitted on update preserves the date; empty clears it
+	Reason           string                `json:"reason,omitempty"`
+	Citations        []NoteCitation        `json:"citations,omitempty"`
+}
+
+// Normalize keeps set-valued fields stable across accepted request retries.
+func (r AgentNoteWrite) Normalize() AgentNoteWrite {
+	if r.TagIDs != nil {
+		ids := sortedIDs(*r.TagIDs)
+		r.TagIDs = &ids
+	}
+	r.RelatedAdd = sortedIDs(r.RelatedAdd)
+	r.RelatedRemove = sortedIDs(r.RelatedRemove)
+	return r
 }

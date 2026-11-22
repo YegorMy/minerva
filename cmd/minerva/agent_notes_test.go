@@ -103,7 +103,7 @@ func TestAgentContextOverviewAcrossSessions(t *testing.T) {
 		call("context_mark", model.MarkWrite{SpaceID: "personal", ContextID: label.ID, Action: "attach", Evidence: &h.Ref, OwnConversationID: h.ConversationID, SessionID: "one"}, &mark)
 	}
 	day := "2000-02-29"
-	task := model.AgentNoteWrite{SpaceID: "personal", ContextID: label.ID, Action: "create", SessionID: "one", RequestID: "task", RecordKind: "commitment", Statement: "Book a visit", Assignee: "owner", Due: &day, Citations: []model.NoteCitation{citation}}
+	task := model.AgentNoteWrite{SpaceID: "personal", ContextID: label.ID, Action: "create", SessionID: "one", RequestID: "task", RecordKind: "commitment", Statement: "Book a visit", Assignee: "owner", Due: &day, Citations: []model.NoteCitation{citation}, TransitionSource: exactTaskSource(citation)}
 	var receipt, replay, decision model.BeliefReceipt
 	call("memory_note", task, &receipt)
 	call("memory_note", task, &replay)
@@ -111,6 +111,7 @@ func TestAgentContextOverviewAcrossSessions(t *testing.T) {
 		t.Fatal(replay)
 	}
 	record := task
+	record.TransitionSource = nil
 	record.RecordKind, record.Assignee, record.Due, record.RequestID, record.Statement = "decision", "", nil, "decision", "Take the train"
 	call("memory_note", record, &decision)
 	client = noteClient(t, e)
@@ -169,6 +170,7 @@ func TestAgentContextOverviewAcrossSessions(t *testing.T) {
 	}
 	// Quoting a user does not make the user responsible for a self-assigned plan.
 	self := record
+	self.TransitionSource = exactTaskSource(citation)
 	self.RequestID, self.RecordKind, self.Assignee = "self", "plan", "agent"
 	var own model.BeliefReceipt
 	call("memory_note", self, &own)

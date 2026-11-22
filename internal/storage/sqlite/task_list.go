@@ -75,7 +75,7 @@ func (s *Store) visibleNote(ctx context.Context, tx *sql.Tx, auth model.Auth, sp
 	if err = json.Unmarshal(raw, &b); err != nil {
 		return nil, err
 	}
-	if b.Note == nil || (len(b.Evidence) == 0 && !b.Note.SelfAssigned) || (len(b.Evidence) > 0 && b.Evidence[0].Span == nil) {
+	if b.Note == nil || (len(b.Evidence) == 0 && !model.TaskKind(b.RecordKind)) || (len(b.Evidence) > 0 && b.Evidence[0].Span == nil) {
 		return nil, nil
 	}
 	return &b, nil
@@ -95,6 +95,10 @@ func (s *Store) notePointer(ctx context.Context, tx *sql.Tx, auth model.Auth, sp
 	}
 	if model.TaskKind(b.RecordKind) {
 		var err error
+		n.TaskStatus, n.TransitionCount, err = taskHistorySummary(ctx, tx, h.ref.ID)
+		if err != nil {
+			return n, err
+		}
 		n.Related, err = s.relatedTasks(ctx, tx, auth, space, h.ref.ID)
 		if err != nil {
 			return n, err

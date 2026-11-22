@@ -18,7 +18,7 @@ func withoutEvidenceReuse(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(b)
+	return "DROP TABLE task_transitions; DROP TABLE conversation_tags;" + string(b)
 }
 
 func TestUpgradeVersionOnePreservesCanonicalRows(t *testing.T) {
@@ -106,6 +106,8 @@ func TestUpgrade28ProjectNotes(t *testing.T) {
 	if _, err := f.s.db.ExecContext(ctx, `INSERT INTO owner_contexts(id,space_id,name,description) VALUES('p','s','Project','');
         DROP TABLE project_note_revisions;
         DROP TABLE project_notes;
+        DROP TABLE task_transitions;
+        DROP TABLE conversation_tags;
         PRAGMA user_version=28;`); err != nil {
 		t.Fatal(err)
 	}
