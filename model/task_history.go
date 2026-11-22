@@ -45,7 +45,7 @@ const (
 )
 
 var (
-	ErrTaskSourceRequired     = &taskRule{ErrInvalid, "task status changes require transition_source: choose owner_turn, assistant_turn, or an exact source ref"}
+	ErrTaskSourceRequired     = &taskRule{ErrInvalid, "creating a task or changing its status requires transition_source: choose owner_turn, assistant_turn, or an exact source ref"}
 	ErrTaskTurnUnavailable    = &taskRule{ErrInvalid, "turn_unavailable"}
 	ErrTaskOwnerMessageAbsent = &taskRule{ErrInvalid, "owner_message_absent"}
 )
@@ -173,6 +173,7 @@ type TaskTransition struct {
 	DecisionConversationID string                `json:"decision_conversation_id,omitempty"`
 	Source                 *TaskTransitionSource `json:"source,omitempty"`
 	SourceConversationID   string                `json:"source_conversation_id,omitempty"`
+	SourceVersion          int64                 `json:"source_version,omitempty"`
 	SourceUnavailable      bool                  `json:"source_unavailable,omitempty"`
 }
 

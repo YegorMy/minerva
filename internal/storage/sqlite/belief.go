@@ -606,6 +606,7 @@ func (s *Store) replayBeliefReceipt(ctx context.Context, q querier, auth model.A
 		if t.SourceState == "" {
 			return model.BeliefReceipt{}, model.ErrDenied
 		}
+		r.Transition.SourceState = t.SourceState
 	}
 	r.Replayed = true
 	return r, nil

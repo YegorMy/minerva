@@ -7,7 +7,7 @@ CREATE TABLE task_transitions (
  decision_conversation_id TEXT NOT NULL DEFAULT '', decision_turn_id TEXT NOT NULL DEFAULT '',
  decision TEXT NOT NULL DEFAULT '{}',
  source_conversation_id TEXT NOT NULL DEFAULT '', source_state TEXT NOT NULL DEFAULT '',
- source TEXT NOT NULL DEFAULT '{}',
+ source TEXT NOT NULL DEFAULT '{}', source_version INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(task_id,number),
  FOREIGN KEY(task_id,belief_revision) REFERENCES belief_revisions(belief_id,revision)
 );
@@ -20,7 +20,7 @@ CREATE INDEX task_transitions_source ON task_transitions(source_conversation_id,
 INSERT INTO task_transitions(task_id,number,belief_revision,task_status,recorded_at,baseline)
  SELECT b.id,1,b.current_revision,
   CASE r.status WHEN 'active' THEN 'created' WHEN 'archived' THEN 'archived_unknown' ELSE r.status END,
-  strftime('%Y-%m-%dT%H:%M:%fZ','now'),1
+  strftime('%Y-%m-%dT%H:%M:%f','now') || '000000Z',1
  FROM context_notes n JOIN beliefs b ON b.id=n.belief_id
  JOIN belief_revisions r ON r.belief_id=b.id AND r.revision=b.current_revision
  WHERE b.quarantined=0 AND r.record_kind IN ('commitment','plan');

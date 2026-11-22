@@ -192,7 +192,14 @@ func (w importWriter) CommitBatch(ctx context.Context, auth model.Auth, run, spa
 			}
 		}
 	}
+	var alunaConversations map[string]struct{}
+	if r.Provider == "aluna" && len(batch.Events) > 0 {
+		alunaConversations = make(map[string]struct{})
+	}
 	for _, e := range batch.Events {
+		if alunaConversations != nil {
+			alunaConversations[e.ConversationID] = struct{}{}
+		}
 		var eventSpace string
 		if err := tx.QueryRowContext(ctx, "SELECT space_id FROM conversations WHERE id=? AND deleted=0", e.ConversationID).Scan(&eventSpace); err != nil {
 			return r, err
@@ -263,6 +270,9 @@ func (w importWriter) CommitBatch(ctx context.Context, auth model.Auth, run, spa
 		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO occurrences(event_id,revision,artifact_id,locator,ordinal) VALUES(?,?,?,?,?)", e.ID, current, e.ArtifactID, e.Locator, e.Ordinal); err != nil {
 			return r, err
 		}
+	}
+	if err := reconcileTaskSources(ctx, tx, alunaConversations); err != nil {
+		return r, err
 	}
 	if r.Created+r.Revised > 0 {
 		if err := bumpWatermark(ctx, tx, "corpus"); err != nil {

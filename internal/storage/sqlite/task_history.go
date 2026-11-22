@@ -12,6 +12,8 @@ import (
 	"aluna/minerva/policy"
 )
 
+const taskRecordedAtLayout = "2006-01-02T15:04:05.000000000Z"
+
 func taskConversationID(key model.TaskConversationKey) string {
 	return app.ConversationID(key.SpaceID, key.Provider, key.Origin, key.ExternalID)
 }
@@ -75,7 +77,7 @@ func (c *wctx) taskTransition(ctx context.Context, b model.Belief, t *model.Task
 		}
 		decisionBody = string(body)
 	}
-	source, sourceID, state, err := c.prepareTaskSource(ctx, t)
+	source, sourceID, state, err := c.prepareTaskSource(ctx, t, b.Author)
 	if err != nil {
 		return nil, err
 	}
@@ -85,8 +87,8 @@ func (c *wctx) taskTransition(ctx context.Context, b model.Belief, t *model.Task
 	}
 	number++
 	_, err = c.tx.ExecContext(ctx, `INSERT INTO task_transitions(task_id,number,belief_revision,previous_status,task_status,
-		author,recorded_at,reason,decision_conversation_id,decision_turn_id,decision,source_conversation_id,source_state,source)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, b.ID, number, b.Revision, previous, t.TaskStatus, b.Author, b.RecordedAt.Format(time.RFC3339Nano),
+		author,recorded_at,reason,decision_conversation_id,decision_turn_id,decision,source_conversation_id,source_state,source,source_version)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`, b.ID, number, b.Revision, previous, t.TaskStatus, b.Author, b.RecordedAt.Format(taskRecordedAtLayout),
 		b.Reason, decisionID, decisionTurn, decisionBody, sourceID, state, string(sourceBody))
 	if err != nil {
 		return nil, err
@@ -94,17 +96,26 @@ func (c *wctx) taskTransition(ctx context.Context, b model.Belief, t *model.Task
 	return &model.TaskTransitionReceipt{Number: number, TaskStatus: t.TaskStatus, SourceState: state}, nil
 }
 
-func (c *wctx) prepareTaskSource(ctx context.Context, t *model.TaskTransitionWrite) (model.TaskTransitionSource, string, model.TaskSourceState, error) {
+func (c *wctx) prepareTaskSource(ctx context.Context, t *model.TaskTransitionWrite, writer string) (model.TaskTransitionSource, string, model.TaskSourceState, error) {
 	source := model.TaskTransitionSource{TaskSourceChoice: t.Source, Journal: t.Journal}
 	if t.Journal != nil {
 		key := t.Journal.Conversation
 		if t.Journal.EventExternalID != "" {
-			id := app.EventID(key.SpaceID, key.Provider, key.Origin, key.ExternalID, t.Journal.EventExternalID)
+			id := taskJournalEventID(t.Journal)
 			if err := c.s.authorize(ctx, c.auth, c.space, policy.SourceRead, id); err != nil {
 				return source, "", "", err
 			}
 		}
-		return source, taskConversationID(key), model.TaskSourcePending, nil
+		state, err := resolveTaskJournalSource(ctx, c.tx, &source, writer)
+		if err != nil {
+			return source, "", "", err
+		}
+		if source.Ref != nil && t.Journal.EventExternalID == "" {
+			if err := c.s.authorize(ctx, c.auth, c.space, policy.SourceRead, source.Ref.EventID); err != nil {
+				return source, "", "", err
+			}
+		}
+		return source, taskConversationID(key), state, nil
 	}
 
 	ref := *t.Source.Ref
@@ -124,10 +135,11 @@ func (c *wctx) prepareTaskSource(ctx context.Context, t *model.TaskTransitionWri
 	if info.deleted {
 		return source, "", "", model.ErrDeleted
 	}
-	var conversationID string
-	var body []byte
-	err = c.tx.QueryRowContext(ctx, `SELECT e.conversation_id,r.body FROM events e
-		JOIN event_revisions r ON r.event_id=e.id WHERE e.id=? AND r.revision=?`, ref.EventID, ref.Revision).Scan(&conversationID, &body)
+	var conversationID, provider string
+	var body, raw []byte
+	err = c.tx.QueryRowContext(ctx, `SELECT e.conversation_id,c.provider,r.body,r.raw FROM events e
+		JOIN conversations c ON c.id=e.conversation_id
+		JOIN event_revisions r ON r.event_id=e.id WHERE e.id=? AND r.revision=?`, ref.EventID, ref.Revision).Scan(&conversationID, &provider, &body, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = c.missing()
 	}
@@ -150,6 +162,17 @@ func (c *wctx) prepareTaskSource(ctx context.Context, t *model.TaskTransitionWri
 			return source, "", "", model.ErrInvalid
 		}
 	}
+	if ev.Role == "user" {
+		source.Role = "person"
+	} else {
+		source.Role = "agent"
+	}
+	if provider == "aluna" {
+		var row taskJournalRecord
+		if json.Unmarshal(raw, &row) == nil && row.Kind == "message" {
+			row.identify(&source, writer)
+		}
+	}
 	return source, conversationID, model.TaskSourceVerified, nil
 }
 
@@ -165,13 +188,13 @@ func taskHistorySummary(ctx context.Context, q querier, id string) (model.TaskSt
 }
 
 const taskTransitionColumns = `task_id,belief_revision,number,previous_status,task_status,author,
-	recorded_at,reason,baseline,decision_conversation_id,decision,source_conversation_id,source_state,source`
+	recorded_at,reason,baseline,decision_conversation_id,decision,source_conversation_id,source_state,source,source_version`
 
 func scanTaskTransition(row interface{ Scan(...any) error }) (model.TaskTransition, error) {
 	t := model.TaskTransition{Ref: model.MemoryRef{Kind: model.RefBelief}}
 	var recordedAt, decision, source string
 	err := row.Scan(&t.Ref.ID, &t.Ref.Revision, &t.Number, &t.PreviousStatus, &t.TaskStatus, &t.Author,
-		&recordedAt, &t.Reason, &t.Baseline, &t.DecisionConversationID, &decision, &t.SourceConversationID, &t.SourceState, &source)
+		&recordedAt, &t.Reason, &t.Baseline, &t.DecisionConversationID, &decision, &t.SourceConversationID, &t.SourceState, &source, &t.SourceVersion)
 	if err != nil {
 		return t, err
 	}
@@ -214,8 +237,7 @@ func (s *Store) redactTaskTransition(ctx context.Context, q querier, auth model.
 	if t.Source.Ref != nil {
 		eventID = t.Source.Ref.EventID
 	} else if j := t.Source.Journal; j != nil && j.EventExternalID != "" {
-		c := j.Conversation
-		eventID = app.EventID(c.SpaceID, c.Provider, c.Origin, c.ExternalID, j.EventExternalID)
+		eventID = taskJournalEventID(j)
 	}
 	for _, id := range []string{t.SourceConversationID, eventID} {
 		if id == "" {
@@ -225,7 +247,7 @@ func (s *Store) redactTaskTransition(ctx context.Context, q querier, auth model.
 			if !errors.Is(err, model.ErrDenied) {
 				return err
 			}
-			t.Source, t.SourceConversationID, t.SourceState = nil, "", ""
+			t.Source, t.SourceConversationID, t.SourceState, t.SourceVersion = nil, "", "", 0
 			return nil
 		}
 	}
