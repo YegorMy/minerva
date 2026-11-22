@@ -99,7 +99,10 @@ func (c *wctx) taskTransition(ctx context.Context, b model.Belief, t *model.Task
 func (c *wctx) prepareTaskSource(ctx context.Context, t *model.TaskTransitionWrite, writer string) (model.TaskTransitionSource, string, model.TaskSourceState, error) {
 	source := model.TaskTransitionSource{TaskSourceChoice: t.Source, Journal: t.Journal}
 	if t.Journal != nil {
-		key := t.Journal.Conversation
+		conversationID := taskConversationID(t.Journal.Conversation)
+		if err := c.s.authorize(ctx, c.auth, c.space, policy.SourceRead, conversationID); err != nil {
+			return source, "", "", err
+		}
 		if t.Journal.EventExternalID != "" {
 			id := taskJournalEventID(t.Journal)
 			if err := c.s.authorize(ctx, c.auth, c.space, policy.SourceRead, id); err != nil {
@@ -115,7 +118,7 @@ func (c *wctx) prepareTaskSource(ctx context.Context, t *model.TaskTransitionWri
 				return source, "", "", err
 			}
 		}
-		return source, taskConversationID(key), state, nil
+		return source, conversationID, state, nil
 	}
 
 	ref := *t.Source.Ref
