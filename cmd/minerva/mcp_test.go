@@ -76,6 +76,11 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 		}
 		schema := tool.InputSchema.(map[string]any)
 		props := schema["properties"].(map[string]any)
+		if tool.Name == "memory_note" {
+			if props["transition_source"] == nil || props["decision"] != nil || props["owner_event_id"] != nil {
+				t.Fatalf("memory_note schema exposed the decision address: %v", props)
+			}
+		}
 		if tool.Name == "context_mark" {
 			actions, _ := props["action"].(map[string]any)["enum"].([]any)
 			if !slices.Equal(actions, []any{"attach", "remove"}) {
@@ -89,7 +94,7 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 		tools = append(tools, tool.Name)
 	}
 	slices.Sort(tools)
-	if !slices.Equal(tools, []string{"context_edit", "context_find", "context_mark", "context_marks", "context_overview", "memory_note", "memory_status", "project_note_read", "project_note_write", "search", "source_around", "source_search", "source_timeline", "task_list", "task_tag_edit", "task_tag_list"}) {
+	if !slices.Equal(tools, []string{"context_edit", "context_find", "context_mark", "context_marks", "context_overview", "memory_note", "memory_status", "project_note_read", "project_note_write", "search", "source_around", "source_search", "source_timeline", "task_history", "task_list", "task_tag_edit", "task_tag_list"}) {
 		t.Fatal(tools)
 	}
 	call := func(name string, args any, out any) {

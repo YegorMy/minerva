@@ -50,6 +50,7 @@ type commandOptions struct {
 	allowHosted, quotes                                         bool
 	stdio                                                       bool
 	configPath, requestPath, captureDir, projectMapPath         string
+	turnFile                                                    string
 	timeout, callTimeout                                        time.Duration
 	// extract run|status|resume
 	jobID, scopeFile, ledger, priceTable, maxCalls, maxUSD, reportPath string
@@ -81,6 +82,13 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 	case "mcp":
 		f.StringVar(&o.agent, "agent", "", "stable local agent name for self-assigned tasks (1–64 lowercase ASCII letters, digits, underscores or hyphens, starting with a letter)")
 		f.StringVar(&o.space, "space", "", "optional default space_id for MCP tools")
+		f.Func("turn-file", "optional harness file <conversation_id>.turn.json for the current turn", func(path string) error {
+			if strings.TrimSpace(path) == "" {
+				return model.ErrInvalid
+			}
+			o.turnFile = path
+			return nil
+		})
 		f.BoolVar(&o.stdio, "stdio", false, "serve MCP over standard input and output (required)")
 		f.DurationVar(&o.timeout, "timeout", 5*time.Minute, "timeout per owner tool call")
 	case "owner", "serve":

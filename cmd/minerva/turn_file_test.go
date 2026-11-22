@@ -1,0 +1,173 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"aluna/minerva/model"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const (
+	turnConversation = "20261122-101500-a1b2"
+	ownerTurnFixture = `{"format":"aluna-turn/1","space_id":"personal","origin":"mac","conversation_id":"20261122-101500-a1b2","turn_id":"t0007","started_by":"owner","owner_event_id":"e000131"}`
+	wakeTurnFixture  = `{"format":"aluna-turn/1","space_id":"personal","origin":"mac","conversation_id":"20261122-101500-a1b2","turn_id":"t0008","started_by":"harness"}`
+)
+
+func writeTurnFixture(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path+".new", []byte(body+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".new", path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMCPTaskTurnSnapshotAndReplay(t *testing.T) {
+	f := newTaskFixture(t)
+	var created model.BeliefReceipt
+	first := f.task(f.project("Turn contract"), "create")
+	f.call("memory_note", first, &created) // Standalone MCP clients can use an exact ref.
+	closeTask := model.AgentNoteWrite{SpaceID: "personal", ContextID: first.ContextID, Action: "complete", ID: created.Ref.ID,
+		SessionID: "from-model", RequestID: "close", ExpectedRevision: created.Ref.Revision, Reason: "The owner asked to close it",
+		TransitionSource: &model.TaskSourceChoice{Kind: model.TaskSourceOwnerTurn, Quote: "Close it"}}
+	if got := f.call("memory_note", closeTask, nil); !strings.Contains(got, "turn_unavailable") {
+		t.Fatal(got)
+	}
+
+	path := filepath.Join(t.TempDir(), turnConversation+".turn.json")
+	var options commandOptions
+	if err := commandFlags("mcp", &options).Parse([]string{"--stdio", "--agent", "aluna", "--space", "personal", "--turn-file", path}); err != nil || options.turnFile != path {
+		t.Fatal(err, options.turnFile)
+	}
+	owner := mcpOwner{data: f.env.data, timeout: options.timeout, agent: options.agent, turnFile: options.turnFile}
+	window := testNoteClient(t, owner, options.space)
+	f.client = window
+	writeTurnFixture(t, path, ownerTurnFixture)
+	res, err := f.client.CallTool(t.Context(), &mcp.CallToolParams{Name: "memory_note", Arguments: closeTask})
+	if err != nil || res.IsError || len(res.Content) != 1 {
+		t.Fatal(res, err)
+	}
+	var closed, fallback model.BeliefReceipt
+	structured, err := json.Marshal(res.StructuredContent)
+	if err != nil || json.Unmarshal(structured, &closed) != nil || json.Unmarshal([]byte(res.Content[0].(*mcp.TextContent).Text), &fallback) != nil || !reflect.DeepEqual(closed, fallback) {
+		t.Fatal(res, err)
+	}
+	if closed.Ref.ID != created.Ref.ID || closed.Ref.Revision != 2 || closed.Transition == nil ||
+		*closed.Transition != (model.TaskTransitionReceipt{Number: 2, TaskStatus: model.TaskCompleted, SourceState: model.TaskSourcePending}) {
+		t.Fatal(closed)
+	}
+
+	writeTurnFixture(t, path, wakeTurnFixture)
+	var replay model.BeliefReceipt
+	f.call("memory_note", closeTask, &replay)
+	if !replay.Replayed || replay.Ref != closed.Ref || !reflect.DeepEqual(replay.Transition, closed.Transition) {
+		t.Fatal(replay)
+	}
+	reopen := closeTask
+	reopen.Action, reopen.RequestID, reopen.ExpectedRevision = "reopen", "reopen", 2
+	reopen.Reason = "I found a remaining defect"
+	reopen.TransitionSource = &model.TaskSourceChoice{Kind: model.TaskSourceAssistantTurn, Quote: "No final message yet"}
+	f.call("memory_note", reopen, nil)
+	reopen.TransitionSource.Quote = ""
+	var opened model.BeliefReceipt
+	f.call("memory_note", reopen, &opened)
+	if opened.Transition == nil || *opened.Transition != (model.TaskTransitionReceipt{Number: 3, TaskStatus: model.TaskReopened, SourceState: model.TaskSourcePending}) {
+		t.Fatal(opened)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	f.call("memory_note", closeTask, &replay)
+	if !replay.Replayed || replay.Ref != closed.Ref || !reflect.DeepEqual(replay.Transition, closed.Transition) {
+		t.Fatal(replay)
+	}
+	owner.agent = "codex"
+	f.client = testNoteClient(t, owner, options.space)
+	if got := f.call("memory_note", closeTask, nil); !strings.Contains(got, "turn_unavailable") {
+		t.Fatal(got) // A distinct principal owns a distinct request ID namespace.
+	}
+	f.client = window
+	changed := closeTask
+	changed.TransitionSource = exactTaskSource(f.citation)
+	if got := f.call("memory_note", changed, nil); !strings.Contains(got, "conflict") {
+		t.Fatal(got)
+	}
+	edit := model.AgentNoteWrite{SpaceID: "personal", ContextID: first.ContextID, Action: "update", ID: created.Ref.ID,
+		SessionID: "another-model-session", RequestID: "edit", ExpectedRevision: 3, Due: new("2026-12-01")}
+	var edited model.BeliefReceipt
+	f.call("memory_note", edit, &edited)
+	if edited.Ref.Revision != 4 || edited.Transition != nil {
+		t.Fatal(edited)
+	}
+
+	var history model.TaskHistoryPage
+	f.call("task_history", map[string]any{"task_id": closed.Ref.ID, "limit": 2}, &history)
+	if history.Task != edited.Ref || history.TaskStatus != model.TaskReopened || history.TransitionCount != 3 || history.NextBefore != 2 || len(history.Transitions) != 2 {
+		t.Fatal(history)
+	}
+	for i, step := range history.Transitions {
+		if step.Author != "agent:aluna" || step.Decision == nil || step.Source == nil || step.Source.Journal == nil {
+			t.Fatal(step)
+		}
+		wantTurn, wantEvent := "t0008", ""
+		if i == 1 {
+			wantTurn, wantEvent = "t0007", "e000131"
+		}
+		key := model.TaskConversationKey{SpaceID: "personal", Provider: "aluna", Origin: "mac", ExternalID: "aluna:session:" + turnConversation}
+		if *step.Decision != (model.TaskDecisionLocation{Conversation: key, TurnID: wantTurn}) ||
+			*step.Source.Journal != (model.TaskJournalSource{Conversation: key, TurnID: wantTurn, EventExternalID: wantEvent}) {
+			t.Fatal(step)
+		}
+	}
+	f.call("task_history", map[string]any{"task_id": closed.Ref.ID, "before": history.NextBefore}, &history)
+	if len(history.Transitions) != 1 || history.Transitions[0].Decision != nil || history.Transitions[0].SourceState != model.TaskSourceVerified {
+		t.Fatal(history)
+	}
+}
+
+func TestMCPTaskTurnRejectsUnavailableOrMismatchedFile(t *testing.T) {
+	f := newTaskFixture(t)
+	task := f.task(f.project("Validation"), "create")
+	path := filepath.Join(t.TempDir(), turnConversation+".turn.json")
+	f.client = testNoteClient(t, mcpOwner{data: f.env.data, timeout: 3 * time.Second, agent: "aluna", turnFile: path}, "personal")
+	for _, tc := range []struct{ name, body, error string }{
+		{"missing", "", "turn_unavailable"},
+		{"invalid", `{"format":`, "turn_unavailable"},
+		{"wrong version", strings.Replace(ownerTurnFixture, "aluna-turn/1", "aluna-turn/2", 1), "turn_unavailable"},
+		{"wrong conversation", strings.Replace(ownerTurnFixture, turnConversation, "another-window", 1), "turn_mismatch"},
+		{"wrong space", strings.Replace(ownerTurnFixture, "personal", "other-private-space", 1), "turn_mismatch"},
+		{"missing origin", strings.Replace(ownerTurnFixture, `"mac"`, `""`, 1), "turn_origin_missing"},
+		{"wakeup", wakeTurnFixture, "owner_message_absent"},
+	} {
+		if tc.body != "" {
+			writeTurnFixture(t, path, tc.body)
+		}
+		input := task
+		input.TransitionSource = &model.TaskSourceChoice{Kind: model.TaskSourceOwnerTurn}
+		if got := f.call("memory_note", input, nil); !strings.Contains(got, tc.error) || strings.Contains(got, "other-private-space") {
+			t.Fatalf("%s: %s", tc.name, got)
+		}
+	}
+	writeTurnFixture(t, path, `{"format":`)
+	if got := f.call("memory_note", task, nil); !strings.Contains(got, "turn_unavailable") {
+		t.Fatal(got) // A ref also requires a valid decision snapshot when configured.
+	}
+	writeTurnFixture(t, path, ownerTurnFixture)
+	var receipt model.BeliefReceipt
+	f.call("memory_note", task, &receipt)
+	if receipt.Transition == nil || receipt.Transition.Number != 1 || receipt.Transition.SourceState != model.TaskSourceVerified {
+		t.Fatal(receipt)
+	}
+	var history model.TaskHistoryPage
+	f.call("task_history", map[string]string{"task_id": receipt.Ref.ID}, &history)
+	if len(history.Transitions) != 1 || history.Transitions[0].Decision == nil || history.Transitions[0].Decision.TurnID != "t0007" {
+		t.Fatal(history)
+	}
+}

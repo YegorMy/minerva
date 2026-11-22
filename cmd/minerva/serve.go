@@ -147,6 +147,16 @@ func overviewDefault(req readRequest, zone string) readRequest {
 func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest, zone string) (any, error) {
 	auth := model.Auth{Principal: "local-owner", Owner: true}
 	decode := func(dst any) error { return decodeReadRequest(bytes.NewReader(req.Params), dst) }
+	reader := func(space string) (model.Auth, error) {
+		who := model.Auth{Principal: "local-reader", Spaces: []string{space}}
+		if req.Agent != "" {
+			if !model.ValidAgentName(req.Agent) {
+				return model.Auth{}, model.ErrInvalid
+			}
+			who.Principal = "agent:" + req.Agent
+		}
+		return who, nil
+	}
 	switch req.Method {
 	case "aluna.event":
 		var p model.JournalEventLookup
@@ -162,20 +172,27 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest, 
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
-		reader := model.Auth{Principal: "local-reader", Spaces: []string{p.SpaceID}}
-		if req.Agent != "" {
-			if !model.ValidAgentName(req.Agent) {
-				return nil, model.ErrInvalid
-			}
-			reader.Principal = "agent:" + req.Agent
+		who, err := reader(p.SpaceID)
+		if err != nil {
+			return nil, err
 		}
-		return svc.ReadProjectNotes(ctx, reader, p)
+		return svc.ReadProjectNotes(ctx, who, p)
 	case "task.list":
 		var p model.TaskListRequest
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
 		return svc.ListTasks(ctx, auth, p)
+	case "task.history":
+		var p model.TaskHistoryRequest
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		who, err := reader(p.SpaceID)
+		if err != nil {
+			return nil, err
+		}
+		return svc.TaskHistory(ctx, who, p)
 	case "task_tag.list":
 		var p model.TaskTagLookup
 		if err := decode(&p); err != nil {

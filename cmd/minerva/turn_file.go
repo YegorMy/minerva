@@ -1,0 +1,71 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"aluna/minerva/internal/adapters/aluna"
+	"aluna/minerva/model"
+)
+
+type alunaTurn struct {
+	Format         string `json:"format"`
+	SpaceID        string `json:"space_id"`
+	Origin         string `json:"origin"`
+	ConversationID string `json:"conversation_id"`
+	TurnID         string `json:"turn_id"`
+	StartedBy      string `json:"started_by"`
+	OwnerEventID   string `json:"owner_event_id"`
+}
+
+func (o mcpOwner) writeNote(ctx context.Context, in model.AgentNoteWrite) (any, error) {
+	// One tool timeout covers both the replay lookup and the subsequent write.
+	ctx, cancel := context.WithTimeout(ctx, o.timeout)
+	defer cancel()
+	p := memoryNoteParams{AgentNoteWrite: in}
+	if o.turnFile != "" && in.TransitionSource != nil {
+		prior, err := o.rpc(ctx, "/write", "memory.note.replay", in)
+		if err != nil || prior != nil {
+			return prior, err
+		}
+		turn, err := readAlunaTurn(o.turnFile, in.SpaceID)
+		if err != nil {
+			return nil, err
+		}
+		p.Decision = &model.TaskDecisionLocation{Conversation: model.TaskConversationKey{
+			SpaceID: turn.SpaceID, Provider: "aluna", Origin: turn.Origin, ExternalID: aluna.SessionKey(turn.ConversationID),
+		}, TurnID: turn.TurnID}
+		p.OwnerEventID = turn.OwnerEventID
+	}
+	return o.rpc(ctx, "/write", "memory.note", p)
+}
+
+func readAlunaTurn(path, space string) (alunaTurn, error) {
+	var turn alunaTurn
+	conversation, ok := strings.CutSuffix(filepath.Base(path), ".turn.json")
+	if !ok || strings.TrimSpace(conversation) == "" || readToolRequest(path, &turn) != nil ||
+		turn.Format != "aluna-turn/1" || strings.TrimSpace(turn.TurnID) == "" {
+		return alunaTurn{}, model.ErrTaskTurnUnavailable
+	}
+	if turn.ConversationID != conversation || turn.SpaceID != space {
+		return alunaTurn{}, fmt.Errorf("%w: turn_mismatch", model.ErrInvalid)
+	}
+	if strings.TrimSpace(turn.Origin) == "" {
+		return alunaTurn{}, fmt.Errorf("%w: turn_origin_missing", model.ErrInvalid)
+	}
+	switch turn.StartedBy {
+	case "owner":
+		if strings.TrimSpace(turn.OwnerEventID) == "" {
+			return alunaTurn{}, model.ErrTaskTurnUnavailable
+		}
+	case "harness":
+		if turn.OwnerEventID != "" {
+			return alunaTurn{}, model.ErrTaskTurnUnavailable
+		}
+	default:
+		return alunaTurn{}, model.ErrTaskTurnUnavailable
+	}
+	return turn, nil
+}

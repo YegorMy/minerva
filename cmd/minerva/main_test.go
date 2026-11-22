@@ -149,7 +149,7 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 					}
 				}
 				if name == "mcp" {
-					for _, word := range []string{"--agent", "assignee=self", "project_note_write", "project_note_read", "--space", "context_mark", "evidence.event_id", "evidence.revision", "task_tag_edit", "urgent", "tag_ids", "task_list", "tag_name", "related_add", "related_remove"} {
+					for _, word := range []string{"--agent", "assignee=self", "project_note_write", "project_note_read", "--space", "--turn-file", "transition_source", "task_history", "context_mark", "evidence.event_id", "evidence.revision", "task_tag_edit", "urgent", "tag_ids", "task_list", "tag_name", "related_add", "related_remove"} {
 						if !strings.Contains(out.String(), word) {
 							t.Errorf("mcp help lacks %q", word)
 						}
@@ -271,7 +271,7 @@ func TestCLIRealSQLiteRoundTripAndRawOutput(t *testing.T) {
 }
 
 func TestMalformedArgsDoNotCreateDataDirectory(t *testing.T) {
-	for _, args := range [][]string{{"search", "--space", "x", "--query", "secret", "--limit", "-1"}, {"import", "--provider", "claude"}, {"delete", "--artifact", "x"}, {"memory", "write"}, {"index", "bad"}, {"mcp", "--stdio", "--agent", "agent/aluna"}} {
+	for _, args := range [][]string{{"search", "--space", "x", "--query", "secret", "--limit", "-1"}, {"import", "--provider", "claude"}, {"delete", "--artifact", "x"}, {"memory", "write"}, {"index", "bad"}, {"mcp", "--stdio", "--agent", "agent/aluna"}, {"mcp", "--stdio", "--turn-file="}, {"mcp", "--stdio", "--turn-file"}} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
 			data := filepath.Join(t.TempDir(), "missing")
 			all := append([]string{"--data", data}, args...)

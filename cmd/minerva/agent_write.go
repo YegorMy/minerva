@@ -9,6 +9,13 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// The local MCP process adds the decision address after decoding tool arguments.
+type memoryNoteParams struct {
+	model.AgentNoteWrite
+	Decision     *model.TaskDecisionLocation `json:"decision,omitempty"`
+	OwnerEventID string                      `json:"owner_event_id,omitempty"`
+}
+
 // Only the owner's write socket path dispatches mutations. The read-only
 // JSON-lines transport and /read do not accept these methods.
 func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readRequest) readResponse {
@@ -45,11 +52,16 @@ func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readReque
 			}
 			result, err = svc.WriteOwnerContext(ctx, auth, p)
 		}
-	case "memory.note":
-		var p model.AgentNoteWrite
+	case "memory.note", "memory.note.replay":
+		var p memoryNoteParams
 		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {
 			auth := writer(p.SessionID, p.SpaceID)
-			result, err = svc.WriteAgentNote(ctx, auth, p)
+			if req.Method == "memory.note.replay" {
+				result, err = svc.ReplayAgentNote(ctx, auth, p.AgentNoteWrite)
+			} else {
+				p.AgentNoteWrite.Decision, p.AgentNoteWrite.OwnerEventID = p.Decision, p.OwnerEventID
+				result, err = svc.WriteAgentNote(ctx, auth, p.AgentNoteWrite)
+			}
 		}
 	case "context.mark":
 		var p model.MarkWrite
@@ -66,10 +78,14 @@ func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readReque
 	return readResponse{ID: req.ID, Result: result}
 }
 
-func addAgentWriteTool[T any](s *mcp.Server, space string, owner mcpOwner, name, description, method string) {
+func addAgentWriteTool[T any](s *mcp.Server, space, name, description string, call func(context.Context, T) (any, error)) {
 	tool := &mcp.Tool{Name: name, InputSchema: spaceInputSchema[T](space), Description: description, Annotations: &mcp.ToolAnnotations{OpenWorldHint: new(false)}}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in T) (*mcp.CallToolResult, any, error) {
-		out, err := owner.rpc(ctx, "/write", method, in)
+		out, err := call(ctx, in)
 		return nil, out, err
 	})
+}
+
+func ownerWrite[T any](o mcpOwner, method string) func(context.Context, T) (any, error) {
+	return func(ctx context.Context, in T) (any, error) { return o.rpc(ctx, "/write", method, in) }
 }

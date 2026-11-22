@@ -21,7 +21,12 @@ func noteClient(t *testing.T, e *evEnv) *mcp.ClientSession {
 
 func namedNoteClient(t *testing.T, e *evEnv, name string) *mcp.ClientSession {
 	t.Helper()
-	srv := newMCPServer(mcpOwner{data: e.data, timeout: 3 * time.Second, agent: name}, "")
+	return testNoteClient(t, mcpOwner{data: e.data, timeout: 3 * time.Second, agent: name}, "")
+}
+
+func testNoteClient(t *testing.T, owner mcpOwner, space string) *mcp.ClientSession {
+	t.Helper()
+	srv := newMCPServer(owner, space)
 	st, ct := mcp.NewInMemoryTransports()
 	ss, err := srv.Connect(t.Context(), st, nil)
 	if err != nil {
