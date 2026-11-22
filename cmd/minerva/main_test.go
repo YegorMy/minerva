@@ -161,8 +161,15 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 				if (name == "source search" || name == "source timeline") && (!strings.Contains(out.String(), "YYYY-MM-DD") || !strings.Contains(out.String(), "--time-zone")) {
 					t.Fatal("missing source calendar help")
 				}
+				if name == "source timeline" || name == "source around" {
+					for _, word := range []string{"branch_back", "before_boundary"} {
+						if !strings.Contains(out.String(), word) {
+							t.Errorf("%s help lacks %q", name, word)
+						}
+					}
+				}
 				if name == "source timeline" && (!strings.Contains(out.String(), "session_back") || !strings.Contains(out.String(), "next_before")) {
-					t.Fatal("missing session paging help")
+					t.Fatal("missing arrival paging help")
 				}
 				if (name == "search" || name == "source search") && (!strings.Contains(out.String(), "long") || !strings.Contains(out.String(), "short")) {
 					t.Fatal("missing tier help")

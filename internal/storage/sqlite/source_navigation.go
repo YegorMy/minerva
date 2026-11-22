@@ -2,8 +2,10 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
 	"sync"
@@ -280,8 +282,16 @@ func (s *Store) navigationEvent(ctx context.Context, auth model.Auth, ref model.
 	if head != ref.Revision {
 		return model.Event{}, model.ErrConflict
 	}
+	return s.navigationRevision(ctx, ref)
+}
+
+// The caller has checked current access to the event.
+func (s *Store) navigationRevision(ctx context.Context, ref model.SourceRef) (model.Event, error) {
 	var body []byte
 	if err := s.db.QueryRowContext(ctx, "SELECT body FROM event_revisions WHERE event_id=? AND revision=?", ref.EventID, ref.Revision).Scan(&body); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			err = model.ErrNotFound
+		}
 		return model.Event{}, err
 	}
 	var e model.Event

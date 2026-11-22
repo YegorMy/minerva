@@ -5,12 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"aluna/minerva"
 	"aluna/minerva/model"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestSourceToolsCLIAndRPCParity(t *testing.T) {
@@ -45,6 +49,7 @@ func TestSourceToolsCLIAndRPCParity(t *testing.T) {
 		{"source", "search", "source.search", model.SearchQuery{SpaceID: "personal", Text: "зимородок", Scope: model.SourceScope{Memory: &b.Ref}}},
 		{"source", "timeline", "source.timeline", model.SourceTimelineRequest{SpaceID: "personal", Scope: model.SourceScope{Source: &p.Results[0].Ref}}},
 		{"source", "timeline", "source.timeline", model.SourceTimelineRequest{SpaceID: "personal", Scope: model.SourceScope{ConversationID: event.ConversationID}, Order: "session_back", Limit: 1}},
+		{"source", "timeline", "source.timeline", model.SourceTimelineRequest{SpaceID: "personal", Scope: model.SourceScope{ConversationID: event.ConversationID}, Order: "branch_back", Limit: 1}},
 		{"source", "search", "source.search", model.SearchQuery{SpaceID: "personal", Text: "зимородок", Tier: "short"}},
 		{"source", "around", "source.around", model.SourceAroundRequest{Span: &span, Before: 1, After: 1}},
 	}
@@ -102,5 +107,45 @@ func TestSourceToolsCLIAndRPCParity(t *testing.T) {
 	}
 	if !reflect.DeepEqual(before, storeBytes(t, e.data)) {
 		t.Fatal("source navigation changed store files")
+	}
+}
+
+func TestHistoricalSourceAroundThroughCLIAndMCP(t *testing.T) {
+	e := newEvEnv(t)
+	raw, _, err := e.run("search", "--space", "personal", "--query", "зимородок")
+	var hits model.SearchPage
+	if err != nil || json.Unmarshal([]byte(raw), &hits) != nil || len(hits.Results) != 1 {
+		t.Fatal(raw, err)
+	}
+	export := filepath.Join(e.dir, "export")
+	updated := strings.NewReplacer("вопрос про", "уточнение про", `"current_node":"n2"`, `"current_node":"n1"`).Replace(evConv)
+	if err = os.WriteFile(filepath.Join(export, "conversations.json"), []byte(updated), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = e.run("import", "--provider", "chatgpt", "--path", export, "--origin", "web", "--space", "personal", "--progress", "never"); err != nil {
+		t.Fatal(err)
+	}
+	ref := hits.Results[0].Ref
+	request := model.SourceAroundRequest{Ref: ref, After: 1}
+	raw, _, err = e.run("source", "around", "--request", toolRequest(t, e.dir, request))
+	var cli struct{ Result model.SourcePage }
+	if err != nil || json.Unmarshal([]byte(raw), &cli) != nil || len(cli.Result.Items) != 1 || cli.Result.Items[0].Ref != ref ||
+		cli.Result.Items[0].Parts[0].Text != "вопрос про зимородок на реке" || cli.Result.AfterBoundary != "unproven" {
+		t.Fatal(raw, err)
+	}
+	startTestOwner(t, e, nil, nil)
+	cs := noteClient(t, e)
+	request.Ref = model.SourceRef{}
+	request.Span = &model.SpanRef{EventID: ref.EventID, Revision: ref.Revision, End: len("вопрос")}
+	result, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "source_around", Arguments: request})
+	var viaMCP model.SourcePage
+	if err != nil || result.IsError || len(result.Content) != 1 || json.Unmarshal([]byte(result.Content[0].(*mcp.TextContent).Text), &viaMCP) != nil || !reflect.DeepEqual(viaMCP, cli.Result) {
+		t.Fatal(result, err)
+	}
+	branch := model.SourceTimelineRequest{SpaceID: "personal", Scope: model.SourceScope{ConversationID: cli.Result.Items[0].ConversationID}, Order: "branch_back"}
+	result, err = cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "source_timeline", Arguments: branch})
+	if err != nil || result.IsError || len(result.Content) != 1 || json.Unmarshal([]byte(result.Content[0].(*mcp.TextContent).Text), &viaMCP) != nil ||
+		viaMCP.PathStatus != "branch" || len(viaMCP.Items) != 1 || viaMCP.Items[0].Ref != (model.SourceRef{EventID: ref.EventID, Revision: 2}) {
+		t.Fatal(result, err)
 	}
 }

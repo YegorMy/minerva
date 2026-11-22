@@ -51,10 +51,11 @@ Choose `drafts=true` to see your own drafts. A revision replaces the full card
 and checks `expected_revision`. Retiring a card removes it from the catalog.
 
 Use `search` for ranked evidence with quotes. Pass a hit's source coordinates to
-`source_around` to open the containing message. Use `source_search` for literal
+`source_around` to open the exact saved revision. Use `source_search` for literal
 words and tier filters. `memory_status` locates the last observed compact marker
 for a conversation. `source_timeline` with `order=session_back` and
-`scope.conversation_id` reads its latest messages first.
+`scope.conversation_id` reads the general arrival feed. Use `order=branch_back`
+to follow the selected branch or continue from a saved message reference.
 
 Use `context_find` with a space and a name or ID to find a work or life context.
 A partial name returns possible matches. Use `context_edit` to create a context,
@@ -755,7 +756,7 @@ conversations; several form a union, reported as `scope_conversations`. Unusable
 anchors fail; they never become a global query. Optional `workspace_prefix` in
 scope matches the stored CWD itself or a descendant, case-sensitive on a `/`
 boundary. No project mapping, glob or path expansion. `provider`/`role` narrow
-search and timeline. Source refs must name current revisions.
+search and timeline. A `scope.source` ref names the current revision.
 
 For semantic search inside these conversations, `evidence.search` in
 `serve --stdio` accepts the same `scope` object (also available in the Go
@@ -776,15 +777,27 @@ For example, stdio params:
 {"span":{"event_id":"EVENT","revision":1,"part_index":0,"utf8_start":200,"utf8_end":400},"before":5,"after":5,"max_bytes":16384}
 ```
 
-Around opens the quote's whole message (all text parts), then neighbors in the
-same parent branch. It also accepts `ref:{event_id,revision}` instead of `span`.
+Around opens the message at the cited revision, then its confirmed neighbors
+in the same branch. It accepts `ref:{event_id,revision}` or an exact `span`.
 Small messages open completely; a large cited part gets a window centered on
 that span. Returned parts retain exact offsets and `total_bytes`; the message
 has `total_parts` and `truncated`. Ref-only large messages start at byte zero.
 The anchor gets the byte budget first, then closest neighbors alternately, with
-results in conversation order. If the selected leaf does not contain the anchor,
-only ancestry is returned (`path_status: ancestry_only`, `branch` truncation).
-Both neighbor counts0 default to10 each, maximum50 neighbors plus the anchor.
+results in conversation order. If the selected path lacks the exact anchor,
+the page shows the anchor and any confirmed ancestors. `before_boundary` and
+`after_boundary` show where the next link is unavailable or unproven, or where
+the selected path follows a different branch. When a parent has several saved
+revisions, its link is usable if the child's observations identify exactly one.
+Both neighbor counts zero default to 10 each, maximum 50 neighbors plus the anchor.
+
+```json
+{"space_id":"personal","scope":{"conversation_id":"CONVERSATION"},"order":"branch_back","before":{"event_id":"EVENT","revision":1},"limit":20}
+```
+
+Use `branch_back` to read older messages on a branch, newest first. Omit `before`
+to start at the selected leaf. To continue from an Around result, pass its oldest
+returned ref as `before`. On later pages, pass `next_before` as `before`. This
+continues from the exact reference even when the selected branch changes.
 
 ```json
 {"space_id":"personal","scope":{"conversation_id":"CONVERSATION"},"from":"2026-11-01T00:00:00+03:00","until":"2026-11-08T00:00:00+03:00","limit":20,"max_bytes":16384}

@@ -225,8 +225,97 @@ func TestSourceAroundSelectedBranchAndBudgets(t *testing.T) {
 		}
 		return nil
 	})
-	if p, err = f.s.SourceAround(f.ctx, owner, r); !errors.Is(err, model.ErrDenied) || len(p.Items) != 0 {
+	if p, err = f.s.SourceAround(f.ctx, owner, r); err != nil || p.BeforeBoundary != "unavailable" || !reflect.DeepEqual(messageIDs(p), []string{"chosen", "leaf"}) {
 		t.Fatalf("denied neighbor leaked %+v %v", p, err)
+	}
+}
+
+func TestSourceAroundHistoricalRevisionUsesObservedLinks(t *testing.T) {
+	f := navFixture(t)
+	old := model.SourceRef{EventID: "chosen", Revision: 1}
+	edit := func(id, parent, text string) model.Event {
+		e, err := f.s.OpenEvent(f.ctx, owner, model.SourceRef{EventID: id, Revision: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.ParentID, e.Parts[0].Text = parent, text
+		e.ArtifactID = "c1-edit"
+		return e
+	}
+	art := app.Artifact{ID: "c1-edit", SpaceID: "a", Digest: hexSHA("c1-edit"), Blob: hexSHA("a") + "/" + hexSHA("c1-edit")}
+	run, err := f.s.BeginImport(f.ctx, owner, "a", "fix", "o", "c1-edit", []app.Artifact{art})
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := app.Batch{Events: []model.Event{edit("root", "", "edited root"), edit("chosen", "sibling", "edited choice")}}
+	if result, err := f.s.CommitBatch(f.ctx, owner, run, "a", batch); err != nil || result.Revised != 2 {
+		t.Fatal(result, err)
+	}
+	if err := f.s.FinishImport(f.ctx, owner, run, "a", "completed", 0); err != nil {
+		t.Fatal(err)
+	}
+	r := model.SourceAroundRequest{Ref: old, Before: 1, After: 1}
+	p, err := f.s.SourceAround(f.ctx, owner, r)
+	if err != nil || p.PathStatus != "selected" || !reflect.DeepEqual(messageIDs(p), []string{"root", "chosen", "leaf"}) ||
+		p.Items[0].Ref.Revision != 1 || p.Items[0].Parts[0].Text != "needle root" || p.Items[1].Ref != old || p.Items[1].Parts[0].Text != "needle ёж selected" {
+		t.Fatalf("historical branch: %+v %v", p, err)
+	}
+	p, err = f.s.SourceTimeline(f.ctx, owner, model.SourceTimelineRequest{SpaceID: "a", Scope: model.SourceScope{ConversationID: "c1"}, Order: "branch_back", Before: &old})
+	if err != nil || !reflect.DeepEqual(messageIDs(p), []string{"root"}) || p.Items[0].Ref.Revision != 1 {
+		t.Fatalf("historical continuation: %+v %v", p, err)
+	}
+	r.Ref.Revision = 2
+	p, err = f.s.SourceAround(f.ctx, owner, r)
+	if err != nil || p.AfterBoundary != "unproven" || !reflect.DeepEqual(messageIDs(p), []string{"sibling", "chosen"}) || p.Items[1].Parts[0].Text != "edited choice" {
+		t.Fatalf("new revision inherited old descendants: %+v %v", p, err)
+	}
+	// This exact child was separately observed beside both versions of its parent.
+	if _, err := f.s.db.Exec("INSERT INTO occurrences (event_id,revision,artifact_id,locator,ordinal) VALUES ('chosen',1,'c1-edit','chosen-also-observed',1)"); err != nil {
+		t.Fatal(err)
+	}
+	r.Ref, r.After = old, 0
+	p, err = f.s.SourceAround(f.ctx, owner, r)
+	if err != nil || p.BeforeBoundary != "unproven" || !reflect.DeepEqual(messageIDs(p), []string{"chosen"}) || p.Items[0].Ref != old {
+		t.Fatalf("ambiguous historical parent: %+v %v", p, err)
+	}
+}
+
+func TestSourceBranchBackAfterSelectionChanges(t *testing.T) {
+	f := navFixture(t)
+	r := model.SourceTimelineRequest{SpaceID: "a", Scope: model.SourceScope{ConversationID: "c1"}, Order: "branch_back", Limit: 2}
+	assert := func(want []string) model.SourcePage {
+		t.Helper()
+		p, err := f.s.SourceTimeline(f.ctx, owner, r)
+		if err != nil || !reflect.DeepEqual(messageIDs(p), want) {
+			t.Fatalf("%+v: %+v %v", r, p, err)
+		}
+		return p
+	}
+	first := assert([]string{"unknown", "day"})
+	if first.NextBefore == nil || first.PathStatus != "branch" {
+		t.Fatal(first)
+	}
+	if _, err := f.s.db.Exec("UPDATE conversations SET active_leaf_event_id='sibling' WHERE id='c1'"); err != nil {
+		t.Fatal(err)
+	}
+	r.Before = first.NextBefore
+	second := assert([]string{"leaf", "chosen"})
+	if second.NextBefore == nil {
+		t.Fatal(second)
+	}
+	r.Before = second.NextBefore
+	assert([]string{"root"})
+	r.Before, r.Limit = nil, 0
+	assert([]string{"sibling", "root"})
+	r.Order = "session_back"
+	assert([]string{"unknown", "day", "leaf", "sibling", "chosen", "root"})
+	if _, err := f.s.db.Exec("UPDATE events SET deleted=1 WHERE id='root'"); err != nil {
+		t.Fatal(err)
+	}
+	r.Order = "branch_back"
+	p := assert([]string{"sibling"})
+	if p.BeforeBoundary != "unavailable" || p.NextBefore != nil || !p.Truncated {
+		t.Fatal(p)
 	}
 }
 

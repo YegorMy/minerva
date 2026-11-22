@@ -30,6 +30,9 @@ func (s *Store) SourceTimeline(ctx context.Context, auth model.Auth, r model.Sou
 	if r.Order == "session_back" {
 		return s.sessionPage(ctx, auth, r)
 	}
+	if r.Order == "branch_back" {
+		return s.sourceBranchBack(ctx, auth, r)
+	}
 	page.ScopeConversations = len(conversations)
 	where, args := sourceRestrictions(conversations, r.Scope, r.Provider, r.Role)
 	loc := sourceLocation(r.From, r.Until, r.Calendar)

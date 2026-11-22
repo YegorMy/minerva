@@ -97,7 +97,7 @@ func (r SourceTimelineRequest) Validate() error {
 		if r.Before != nil {
 			return ErrInvalid
 		}
-	case "session_back":
+	case "session_back", "branch_back":
 		if r.Scope.ConversationID == "" || r.Scope.WorkspacePrefix != "" || r.From != nil || r.Until != nil || r.Provider != "" || r.Role != "" {
 			return ErrInvalid
 		}
@@ -159,4 +159,6 @@ type SourcePage struct {
 	TimePolicy         string          `json:"time_policy,omitempty"`
 	ScopeConversations int             `json:"scope_conversations,omitempty"`
 	PathStatus         string          `json:"path_status,omitempty"`
+	BeforeBoundary     string          `json:"before_boundary,omitempty"`
+	AfterBoundary      string          `json:"after_boundary,omitempty"`
 }
