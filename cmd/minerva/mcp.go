@@ -45,6 +45,9 @@ func newMCPServer(owner mcpOwner, space string) *mcp.Server {
 	addMemoryTool(s, space, "memory_status", "Look up the last observed host compaction boundary for a conversation. Use its conversation_id with source_timeline.", ownerRead[model.MemoryStatusRequest](owner, "memory.status"))
 	addMemoryTool(s, space, "source_timeline", "Read messages in an anchored conversation or source scope. With scope.conversation_id, order=session_back reads the general arrival feed across forks. Use order=branch_back for the selected branch, or pass the exact before ref of a message to follow its ancestors. Pass next_before as before to continue."+sourceDateHelp, ownerRead[sourceTimelineParams](owner, "source.timeline"))
 	addMemoryTool(s, space, "source_around", "Open the exact saved message revision named by ref or span. Returns confirmed branch neighbors within max_bytes and reports before_boundary or after_boundary where the branch cannot be followed. To read older messages on that branch, use source_timeline with order=branch_back and the oldest returned ref as before.", ownerRead[model.SourceAroundRequest](owner, "source.around"))
+	addMemoryTool(s, space, "heap_node_list", "List topics at level 1–4 in the active heap generation. Start with level 4 for the broadest topics. Pass next as cursor to continue in the same generation.", ownerRead[model.HeapBrowseRequest](owner, "heap.node.list"))
+	addMemoryTool(s, space, "heap_node_open", "Open a topic by level and node from the active heap. Levels 2–4 list child topics and samples. Level 1 lists message examples. Use level 0 and node 0 for unassigned messages. Send an example's ref to source_around to open the original message and conversation. Pass next as cursor; restart after a generation change.", ownerRead[model.HeapBrowseRequest](owner, "heap.node.open"))
+	addMemoryTool(s, space, "heap_path", "Find the topic path for an exact current message ref in the active heap generation. Send it as source. The status is assigned (with nodes from leaf to root), unassigned, or outside_snapshot for a current revision absent from the snapshot. If the message was revised, this call returns conflict. Use source_around to read the saved version.", ownerRead[model.HeapPathRequest](owner, "heap.path"))
 	addMemoryTool(s, space, "source_search", "Find literal words in original messages. Order defaults to relevance. Set order to oldest or newest for event chronology, with undated matches last. Optional tier short or long limits results to eligible messages by sleep receipt, all includes other records."+sourceDateHelp, ownerRead[sourceSearchParams](owner, "source.search"))
 	addMemoryTool(s, space, "search", "Find relevant source evidence with lexical and dense retrieval followed by reranking. Returns reranker scores, ranked quotes and exact spans with available source times for source_around. Inspect coverage if a route is unavailable.",
 		func(ctx context.Context, in mcpSemanticQuery) (any, error) {
@@ -124,10 +127,7 @@ func (o mcpOwner) rpc(ctx context.Context, path, method string, args any) (any, 
 	if err != nil {
 		return nil, model.ErrInvalid
 	}
-	req := readRequest{ID: 1, Method: method, Params: raw}
-	if path == "/write" || method == "project_note.read" || method == "task.history" {
-		req.Agent = o.agent
-	}
+	req := readRequest{ID: 1, Method: method, Params: raw, Agent: o.agent}
 	res := c.Call(ctx, path, req, nil)
 	if res.Error != "" {
 		if res.Detail != "" {

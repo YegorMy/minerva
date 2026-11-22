@@ -229,6 +229,29 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest, 
 			return nil, err
 		}
 		return svc.OpenNode(ctx, auth, p)
+	case "heap.node.list", "heap.node.open":
+		var p model.HeapBrowseRequest
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		who, err := reader(p.SpaceID)
+		if err != nil {
+			return nil, err
+		}
+		if req.Method == "heap.node.list" {
+			return svc.ListHeapNodes(ctx, who, p)
+		}
+		return svc.OpenHeapNode(ctx, who, p)
+	case "heap.path":
+		var p model.HeapPathRequest
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		who, err := reader(p.SpaceID)
+		if err != nil {
+			return nil, err
+		}
+		return svc.HeapPath(ctx, who, p)
 	case "source.search":
 		var p sourceSearchParams
 		if err := decode(&p); err != nil {
