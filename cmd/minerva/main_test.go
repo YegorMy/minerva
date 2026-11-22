@@ -149,7 +149,7 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 					}
 				}
 				if name == "mcp" {
-					for _, word := range []string{"--agent", "assignee=self", "project_note_write", "project_note_read", "--space", "--turn-file", "transition_source", "task_history", "conversation_task_history", "task_transition_source_correct", "context_mark", "evidence.event_id", "evidence.revision", "task_tag_edit", "urgent", "tag_ids", "task_list", "tag_name", "related_add", "related_remove", "heap_node_list", "heap_node_open", "heap_path"} {
+					for _, word := range []string{"--agent", "assignee=self", "project_note_write", "project_note_read", "--space", "--turn-file", "transition_source", "task_history", "conversation_task_history", "task_transition_source_correct", "context_mark", "evidence.event_id", "evidence.revision", "task_tag_edit", "conversation_tag_edit", "conversation_tag_list", "conversation_contexts", "message_marks", "urgent", "tag_ids", "task_list", "tag_name", "related_add", "related_remove", "heap_node_list", "heap_node_open", "heap_path"} {
 						if !strings.Contains(out.String(), word) {
 							t.Errorf("mcp help lacks %q", word)
 						}
@@ -160,6 +160,9 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 				}
 				if name == "serve" && (!strings.Contains(out.String(), "heap.node.list") || !strings.Contains(out.String(), "heap.node.open") || !strings.Contains(out.String(), "heap.path")) {
 					t.Fatal("missing heap read methods")
+				}
+				if name == "serve" && !strings.Contains(out.String(), "conversation_tag.list") {
+					t.Fatal("missing conversation tag read method")
 				}
 				if name == "source search" && (!strings.Contains(out.String(), "oldest") || !strings.Contains(out.String(), "newest")) {
 					t.Fatal("missing chronological search help")

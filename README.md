@@ -74,9 +74,16 @@ after a merge. Catalog edits apply only to the requested space.
 Use `context_mark` to attach a context to an exact `event_id` and `revision`.
 Supply your session ID for attribution. A source in your own conversation
 (`own_conversation_id`) marks the conversation by default. A source found in
-another chat marks just its message. Use `context_marks` with an exact source to
-read both scopes, with a conversation ID for conversation-wide marks, or with a
-mark ID for history. Remove a mark with its ID and expected revision.
+another chat marks just its message. `context_marks` returns conversation-wide
+marks as `conversation_contexts` and marks on an exact source revision as
+`message_marks`. The `marks` array still contains every returned mark. Use a
+mark ID to read its revision history or remove it with its expected revision.
+
+Use `conversation_tag_edit` with `action=assign` or `remove` and a tag ID from
+the project's `task_tag_list`. Assignment requires a conversation-wide mark for
+that project. Removing the mark clears those conversation tags. If you restore
+the mark, assign the tags again. `conversation_tag_list` finds conversations by
+one tag ID or name within the selected project.
 
 ### Restore the memory pointer after Claude Code compacts
 
