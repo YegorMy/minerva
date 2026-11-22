@@ -163,18 +163,19 @@ type TaskTransitionSource struct {
 
 type TaskTransition struct {
 	TaskTransitionReceipt
-	Ref                    MemoryRef             `json:"ref"`
-	PreviousStatus         TaskStatus            `json:"previous_status,omitempty"`
-	Author                 string                `json:"author,omitempty"`
-	RecordedAt             time.Time             `json:"recorded_at"`
-	Reason                 string                `json:"reason,omitempty"`
-	Baseline               bool                  `json:"baseline,omitempty"`
-	Decision               *TaskDecisionLocation `json:"decision,omitempty"`
-	DecisionConversationID string                `json:"decision_conversation_id,omitempty"`
-	Source                 *TaskTransitionSource `json:"source,omitempty"`
-	SourceConversationID   string                `json:"source_conversation_id,omitempty"`
-	SourceVersion          int64                 `json:"source_version,omitempty"`
-	SourceUnavailable      bool                  `json:"source_unavailable,omitempty"`
+	Ref                    MemoryRef              `json:"ref"`
+	PreviousStatus         TaskStatus             `json:"previous_status,omitempty"`
+	Author                 string                 `json:"author,omitempty"`
+	RecordedAt             time.Time              `json:"recorded_at"`
+	Reason                 string                 `json:"reason,omitempty"`
+	Baseline               bool                   `json:"baseline,omitempty"`
+	Decision               *TaskDecisionLocation  `json:"decision,omitempty"`
+	DecisionConversationID string                 `json:"decision_conversation_id,omitempty"`
+	Source                 *TaskTransitionSource  `json:"source,omitempty"`
+	SourceConversationID   string                 `json:"source_conversation_id,omitempty"`
+	SourceCorrections      []TaskSourceCorrection `json:"source_corrections,omitempty"`
+	SourceVersion          int64                  `json:"source_version,omitempty"`
+	SourceUnavailable      bool                   `json:"source_unavailable,omitempty"`
 }
 
 type TaskHistoryRequest struct {
@@ -243,4 +244,34 @@ type ConversationTaskHistoryPage struct {
 	Transitions []ConversationTaskTransition `json:"transitions"`
 	Total       int64                        `json:"total"`
 	NextBefore  *TaskTransitionCursor        `json:"next_before,omitempty"`
+}
+
+// A correction replaces the primary source of an existing step with an exact ref.
+type TaskSourceCorrectionRequest struct {
+	SpaceID               string           `json:"space_id"`
+	TaskID                string           `json:"task_id"`
+	Number                int64            `json:"number"`
+	ExpectedSourceVersion int64            `json:"expected_source_version"`
+	Source                TaskSourceChoice `json:"source"`
+	RequestID             string           `json:"request_id"`
+	SessionID             string           `json:"session_id"`
+}
+
+func (r TaskSourceCorrectionRequest) Validate() error {
+	if r.SpaceID == "" || r.TaskID == "" || r.Number < 1 || r.ExpectedSourceVersion < 1 ||
+		r.RequestID == "" || len(r.RequestID) > MaxRequestIDBytes || strings.TrimSpace(r.SessionID) == "" || len(r.SessionID) > 256 ||
+		r.Source.Kind != TaskSourceRef {
+		return ErrInvalid
+	}
+	return r.Source.Validate()
+}
+
+type TaskSourceCorrection struct {
+	PreviousSourceVersion        int64                 `json:"previous_source_version"`
+	PreviousSourceState          TaskSourceState       `json:"previous_source_state"`
+	PreviousSource               *TaskTransitionSource `json:"previous_source,omitempty"`
+	PreviousSourceConversationID string                `json:"previous_source_conversation_id,omitempty"`
+	PreviousSourceUnavailable    bool                  `json:"previous_source_unavailable,omitempty"`
+	Author                       string                `json:"author"`
+	RecordedAt                   time.Time             `json:"recorded_at"`
 }

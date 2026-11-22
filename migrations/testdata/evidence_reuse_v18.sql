@@ -21,5 +21,6 @@ ALTER TABLE generations DROP COLUMN embedding_input_policy;
 ALTER TABLE generations DROP COLUMN manifest_sha256;
 
 -- Tables introduced after v18 that older test snapshots also omit.
+DROP TABLE task_source_corrections;
 DROP TABLE task_transitions;
 DROP TABLE conversation_tags;

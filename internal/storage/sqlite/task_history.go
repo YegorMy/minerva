@@ -87,9 +87,9 @@ func (c *wctx) taskTransition(ctx context.Context, b model.Belief, t *model.Task
 	}
 	number++
 	_, err = c.tx.ExecContext(ctx, `INSERT INTO task_transitions(task_id,number,belief_revision,previous_status,task_status,
-		author,recorded_at,reason,decision_conversation_id,decision_turn_id,decision,source_conversation_id,source_state,source,source_version)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`, b.ID, number, b.Revision, previous, t.TaskStatus, b.Author, b.RecordedAt.Format(taskRecordedAtLayout),
-		b.Reason, decisionID, decisionTurn, decisionBody, sourceID, state, string(sourceBody))
+		author,recorded_at,reason,decision_conversation_id,decision_turn_id,decision,source_conversation_id,source_state,source,source_event_id,source_version)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`, b.ID, number, b.Revision, previous, t.TaskStatus, b.Author, b.RecordedAt.Format(taskRecordedAtLayout),
+		b.Reason, decisionID, decisionTurn, decisionBody, sourceID, state, string(sourceBody), taskSourceEventID(&source))
 	if err != nil {
 		return nil, err
 	}
@@ -233,12 +233,7 @@ func (s *Store) redactTaskTransition(ctx context.Context, q querier, auth model.
 	if t.Source == nil {
 		return nil
 	}
-	eventID := ""
-	if t.Source.Ref != nil {
-		eventID = t.Source.Ref.EventID
-	} else if j := t.Source.Journal; j != nil && j.EventExternalID != "" {
-		eventID = taskJournalEventID(j)
-	}
+	eventID := taskSourceEventID(t.Source)
 	for _, id := range []string{t.SourceConversationID, eventID} {
 		if id == "" {
 			continue
@@ -277,6 +272,20 @@ func taskConversationDeleted(ctx context.Context, q querier, id string) (bool, e
 	return deleted, err
 }
 
+func taskNoteHead(ctx context.Context, q querier, auth model.Auth, space, id string) (noteHead, error) {
+	h := noteHead{ref: model.MemoryRef{Kind: model.RefBelief, ID: id}}
+	err := q.QueryRowContext(ctx, `SELECT b.current_revision,coalesce(o.merged_into,o.id) FROM context_notes n
+		JOIN beliefs b ON b.id=n.belief_id JOIN owner_contexts o ON o.id=n.context_id
+		WHERE n.space_id=? AND n.belief_id=?`, space, id).Scan(&h.ref.Revision, &h.project)
+	if errors.Is(err, sql.ErrNoRows) {
+		return h, missingFor(auth)
+	}
+	if err != nil {
+		return h, err
+	}
+	return h, nil
+}
+
 func (s *Store) TaskHistory(ctx context.Context, auth model.Auth, r model.TaskHistoryRequest) (model.TaskHistoryPage, error) {
 	var out model.TaskHistoryPage
 	if err := r.Validate(); err != nil {
@@ -296,13 +305,7 @@ func (s *Store) TaskHistory(ctx context.Context, auth model.Auth, r model.TaskHi
 	}
 	defer tx.Rollback()
 
-	h := noteHead{ref: model.MemoryRef{Kind: model.RefBelief, ID: r.TaskID}}
-	err = tx.QueryRowContext(ctx, `SELECT b.current_revision,coalesce(o.merged_into,o.id) FROM context_notes n
-		JOIN beliefs b ON b.id=n.belief_id JOIN owner_contexts o ON o.id=n.context_id
-		WHERE n.space_id=? AND n.belief_id=?`, r.SpaceID, r.TaskID).Scan(&h.ref.Revision, &h.project)
-	if errors.Is(err, sql.ErrNoRows) {
-		return out, missingFor(auth)
-	}
+	h, err := taskNoteHead(ctx, tx, auth, r.SpaceID, r.TaskID)
 	if err != nil {
 		return out, err
 	}
@@ -349,7 +352,12 @@ func (s *Store) TaskHistory(ctx context.Context, auth model.Auth, r model.TaskHi
 	}
 	rows.Close()
 	for i := range out.Transitions {
-		if err := s.redactTaskTransition(ctx, tx, auth, r.SpaceID, &out.Transitions[i]); err != nil {
+		step := &out.Transitions[i]
+		if err := s.redactTaskTransition(ctx, tx, auth, r.SpaceID, step); err != nil {
+			return model.TaskHistoryPage{}, err
+		}
+		step.SourceCorrections, err = s.taskSourceCorrections(ctx, tx, auth, r.SpaceID, *step)
+		if err != nil {
 			return model.TaskHistoryPage{}, err
 		}
 	}

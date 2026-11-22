@@ -106,6 +106,7 @@ func TestUpgrade28ProjectNotes(t *testing.T) {
 	if _, err := f.s.db.ExecContext(ctx, `INSERT INTO owner_contexts(id,space_id,name,description) VALUES('p','s','Project','');
         DROP TABLE project_note_revisions;
         DROP TABLE project_notes;
+        DROP TABLE task_source_corrections;
         DROP TABLE task_transitions;
         DROP TABLE conversation_tags;
         PRAGMA user_version=28;`); err != nil {

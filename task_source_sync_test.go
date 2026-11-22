@@ -42,6 +42,7 @@ func TestAgentTaskSourceReconcilesIncrementalAlunaImport(t *testing.T) {
 	_, mismatch := write("wrong-quote", "t0001", model.TaskSourceOwnerTurn, "e000002", "not in the message")
 	_, wrongTurn := write("wrong-turn", "t0002", model.TaskSourceOwnerTurn, "e000002", "")
 	_, agentTask := write("agent-task", "t0001", model.TaskSourceAssistantTurn, "", "")
+	_, manual := write("manual", "t0001", model.TaskSourceAssistantTurn, "", "")
 	_, cutOff := write("cut-off", "t0003", model.TaskSourceAssistantTurn, "", "")
 
 	path := filepath.Join(t.TempDir(), "demo.jsonl")
@@ -88,6 +89,13 @@ func TestAgentTaskSourceReconcilesIncrementalAlunaImport(t *testing.T) {
 		got.Source.Span == nil || got.Source.Span.Start != 6 || got.Source.Quote != "Invoice" {
 		t.Fatal(got.Source)
 	}
+	corrected, err := s.CorrectTaskTransitionSource(ctx, worker, model.TaskSourceCorrectionRequest{
+		SpaceID: "owner", TaskID: manual.Ref.ID, Number: 1, ExpectedSourceVersion: 1, SessionID: "fixture", RequestID: "manual-correction",
+		Source: model.TaskSourceChoice{Kind: model.TaskSourceRef, Ref: got.Source.Ref},
+	})
+	if err != nil || corrected.SourceVersion != 2 || corrected.SourceState != model.TaskSourceVerified || corrected.Source.Ref == nil {
+		t.Fatal(corrected, err)
+	}
 	if src := step(mismatch, model.TaskSourceUnconfirmed).Source; src.Ref != nil {
 		t.Fatal(src)
 	}
@@ -112,6 +120,12 @@ func TestAgentTaskSourceReconcilesIncrementalAlunaImport(t *testing.T) {
 	appendRecord("t0003", "system", "turn_failed", "", nil)
 	sync("mac")
 	sync("mac")
+	afterManual := step(manual, model.TaskSourceVerified)
+	if *afterManual.Source.Ref != *corrected.Source.Ref || afterManual.SourceVersion != corrected.SourceVersion ||
+		len(afterManual.SourceCorrections) != 1 || afterManual.SourceCorrections[0].PreviousSourceState != model.TaskSourcePending ||
+		afterManual.SourceCorrections[0].PreviousSource.Kind != model.TaskSourceAssistantTurn {
+		t.Fatal(afterManual)
+	}
 	agentSource := step(agentTask, model.TaskSourceVerified)
 	if agentSource.Source.Role != "self_agent" || agentSource.Source.Author != "agent:aluna" || agentSource.Source.Ref.Revision != 1 ||
 		agentSource.Source.Quote != "" || agentSource.SourceVersion != 2 {

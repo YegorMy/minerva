@@ -30,7 +30,7 @@ func conversationTaskSteps(ctx context.Context, q querier, r model.ConversationT
 	rows, err := q.QueryContext(ctx, `SELECT t.task_id,b.current_revision,coalesce(o.merged_into,o.id),t.number,t.recorded_at,
 		(t.decision_conversation_id=? AND t.decision_conversation_id<>''),
 		(t.source_conversation_id=? AND t.source_state='verified'),
-		coalesce(t.source->>'$.ref.event_id','')
+		t.source_event_id
 		FROM task_transitions t JOIN beliefs b ON b.id=t.task_id
 		JOIN context_notes n ON n.belief_id=b.id JOIN owner_contexts o ON o.id=n.context_id
 		WHERE b.space_id=? AND b.quarantined=0 AND (

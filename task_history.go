@@ -25,3 +25,13 @@ func (s *Service) ConversationTaskHistory(ctx context.Context, auth model.Auth, 
 	}
 	return store.ConversationTaskHistory(ctx, auth, r)
 }
+
+func (s *Service) CorrectTaskTransitionSource(ctx context.Context, auth model.Auth, r model.TaskSourceCorrectionRequest) (model.TaskTransition, error) {
+	store, ok := s.core.Repo.(interface {
+		CorrectTaskTransitionSource(context.Context, model.Auth, model.TaskSourceCorrectionRequest) (model.TaskTransition, error)
+	})
+	if !ok {
+		return model.TaskTransition{}, model.ErrDenied
+	}
+	return store.CorrectTaskTransitionSource(ctx, auth, r)
+}

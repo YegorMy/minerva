@@ -33,6 +33,16 @@ func taskJournalEventID(j *model.TaskJournalSource) string {
 	return app.EventID(key.SpaceID, key.Provider, key.Origin, key.ExternalID, j.EventExternalID)
 }
 
+func taskSourceEventID(source *model.TaskTransitionSource) string {
+	if source.Ref != nil {
+		return source.Ref.EventID
+	}
+	if j := source.Journal; j != nil && j.EventExternalID != "" {
+		return taskJournalEventID(j)
+	}
+	return ""
+}
+
 func (r taskJournalRecord) identify(source *model.TaskTransitionSource, writer string) {
 	switch r.Role {
 	case "owner":
@@ -164,8 +174,8 @@ func reconcileTaskSources(ctx context.Context, q querier, conversations map[stri
 			if err != nil {
 				return err
 			}
-			if _, err := q.ExecContext(ctx, `UPDATE task_transitions SET source=?,source_state=?,source_version=source_version+1
-				WHERE task_id=? AND number=? AND source_state='pending'`, string(body), state, p.task, p.number); err != nil {
+			if _, err := q.ExecContext(ctx, `UPDATE task_transitions SET source=?,source_event_id=?,source_state=?,source_version=source_version+1
+				WHERE task_id=? AND number=? AND source_state='pending'`, string(body), taskSourceEventID(&p.source), state, p.task, p.number); err != nil {
 				return err
 			}
 		}
