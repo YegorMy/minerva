@@ -147,6 +147,9 @@ func ownerHandler(svc *minerva.Service, config http.Header, o commandOptions) ht
 			if r.URL.Path == "/write" {
 				res = dispatchAgentWrite(ctx, svc, req)
 			} else {
+				if req.Method == ownersocket.CardSurfaceMethod {
+					w.Header().Set(ownersocket.CardSurfaceHeader, "1")
+				}
 				res = dispatchRead(ctx, svc, overviewDefault(req, o.timeZone), o.timeZone)
 			}
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Second))

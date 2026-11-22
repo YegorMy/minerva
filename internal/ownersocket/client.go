@@ -62,6 +62,9 @@ type Client struct {
 	config http.Header
 }
 
+const CardSurfaceMethod = "card.surface"
+const CardSurfaceHeader = "Minerva-Card-Surface"
+
 func Locate(data string) (string, error) {
 	path, err := Path(data)
 	if os.IsNotExist(err) {
@@ -118,12 +121,15 @@ func (c *Client) Call(ctx context.Context, path string, req Request, result any)
 		return fail
 	}
 	res, err := c.request(ctx, http.MethodPost, path, bytes.NewReader(raw))
+	surfaceRead := path == "/read" && req.Method == CardSurfaceMethod
 	if err != nil {
 		if ctx.Err() != nil {
 			fail.Error = "canceled"
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				fail.Error = "timeout"
 			}
+		} else if surfaceRead && (errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT)) {
+			fail.Error = "unavailable"
 		}
 		return fail
 	}
@@ -145,6 +151,11 @@ func (c *Client) Call(ctx context.Context, path string, req Request, result any)
 	dec.UseNumber()
 	if dec.Decode(&out) != nil || out.ID != req.ID {
 		return fail
+	}
+	// Schema-030 owners return bare "invalid" for unknown read methods. A
+	// surface-aware owner marks its response, including genuine input errors.
+	if surfaceRead && out.Error == "invalid" && out.Detail == "" && res.Header.Get(CardSurfaceHeader) == "" {
+		out.Error = "unknown_operation"
 	}
 	return out
 }

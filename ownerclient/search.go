@@ -12,7 +12,7 @@ import (
 )
 
 // ErrUnavailable means there is no running owner for the selected store.
-var ErrUnavailable = errors.New("Minerva owner unavailable")
+var ErrUnavailable = ownersocket.ErrUnavailable
 
 type Client struct{ socket *ownersocket.Client }
 

@@ -162,6 +162,16 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest, 
 		return who, nil
 	}
 	switch req.Method {
+	case ownersocket.CardSurfaceMethod:
+		var p model.SurfaceCardsRequest
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		if err := p.Validate(); err != nil {
+			return nil, err
+		}
+		// The card catalog is empty until the schema-031 storage slice lands.
+		return model.SurfaceCardsResult{Cards: []model.SurfaceCard{}}, nil
 	case "aluna.event":
 		var p model.JournalEventLookup
 		if err := decode(&p); err != nil {

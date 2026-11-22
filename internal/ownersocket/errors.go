@@ -8,10 +8,23 @@ import (
 	"aluna/minerva/model"
 )
 
+var ErrUnknownOperation = errors.New("Minerva owner: unknown operation")
+var ErrUnavailable = errors.New("Minerva owner unavailable")
+
 var wireErrors = []struct {
 	err  error
 	code string
-}{{model.ErrDenied, "denied"}, {model.ErrDeleted, "deleted"}, {model.ErrNotFound, "not_found"}, {model.ErrInvalid, "invalid"}, {model.ErrConflict, "conflict"}, {context.Canceled, "canceled"}, {context.DeadlineExceeded, "timeout"}}
+}{
+	{model.ErrDenied, "denied"},
+	{model.ErrDeleted, "deleted"},
+	{model.ErrNotFound, "not_found"},
+	{model.ErrInvalid, "invalid"},
+	{model.ErrConflict, "conflict"},
+	{ErrUnknownOperation, "unknown_operation"},
+	{ErrUnavailable, "unavailable"},
+	{context.Canceled, "canceled"},
+	{context.DeadlineExceeded, "timeout"},
+}
 
 func ErrorCode(err error) string {
 	for _, e := range wireErrors {
