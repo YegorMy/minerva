@@ -198,3 +198,49 @@ type TaskHistoryPage struct {
 	Transitions     []TaskTransition `json:"transitions"`
 	NextBefore      int64            `json:"next_before,omitempty"`
 }
+
+const (
+	TaskDecidedHere = "decided_here"
+	TaskBasedOn     = "based_on"
+)
+
+// Conversation history sorts by recorded time descending, task ID ascending,
+// then step number descending. Continue with the returned next_before cursor.
+type ConversationTaskHistoryRequest struct {
+	SpaceID        string                `json:"space_id"`
+	ConversationID string                `json:"conversation_id"`
+	Relation       string                `json:"relation,omitempty"`
+	CreatedOnly    bool                  `json:"created_only,omitempty"`
+	Limit          int                   `json:"limit,omitempty"`
+	Before         *TaskTransitionCursor `json:"before,omitempty"`
+}
+
+func (r ConversationTaskHistoryRequest) Validate() error {
+	if r.SpaceID == "" || r.ConversationID == "" || r.Limit < 0 || r.Limit > 100 {
+		return ErrInvalid
+	}
+	if r.Relation != "" && r.Relation != TaskDecidedHere && r.Relation != TaskBasedOn {
+		return ErrInvalid
+	}
+	if r.Before != nil && (r.Before.RecordedAt.IsZero() || r.Before.TaskID == "" || r.Before.Number < 1) {
+		return ErrInvalid
+	}
+	return nil
+}
+
+type TaskTransitionCursor struct {
+	RecordedAt time.Time `json:"recorded_at"`
+	TaskID     string    `json:"task_id"`
+	Number     int64     `json:"number"`
+}
+
+type ConversationTaskTransition struct {
+	TaskTransition
+	Relations []string `json:"relations"`
+}
+
+type ConversationTaskHistoryPage struct {
+	Transitions []ConversationTaskTransition `json:"transitions"`
+	Total       int64                        `json:"total"`
+	NextBefore  *TaskTransitionCursor        `json:"next_before,omitempty"`
+}

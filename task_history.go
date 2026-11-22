@@ -15,3 +15,13 @@ func (s *Service) TaskHistory(ctx context.Context, auth model.Auth, r model.Task
 	}
 	return store.TaskHistory(ctx, auth, r)
 }
+
+func (s *Service) ConversationTaskHistory(ctx context.Context, auth model.Auth, r model.ConversationTaskHistoryRequest) (model.ConversationTaskHistoryPage, error) {
+	store, ok := s.core.Repo.(interface {
+		ConversationTaskHistory(context.Context, model.Auth, model.ConversationTaskHistoryRequest) (model.ConversationTaskHistoryPage, error)
+	})
+	if !ok {
+		return model.ConversationTaskHistoryPage{}, model.ErrInvalid
+	}
+	return store.ConversationTaskHistory(ctx, auth, r)
+}
