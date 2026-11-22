@@ -20,6 +20,10 @@ type alunaTurn struct {
 	OwnerEventID   string `json:"owner_event_id"`
 }
 
+func (t alunaTurn) conversationKey() model.TaskConversationKey {
+	return model.TaskConversationKey{SpaceID: t.SpaceID, Provider: "aluna", Origin: t.Origin, ExternalID: aluna.SessionKey(t.ConversationID)}
+}
+
 func (o mcpOwner) writeNote(ctx context.Context, in model.AgentNoteWrite) (any, error) {
 	// One tool timeout covers both the replay lookup and the subsequent write.
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
@@ -38,9 +42,7 @@ func (o mcpOwner) writeNote(ctx context.Context, in model.AgentNoteWrite) (any, 
 		if turnErr != nil {
 			return nil, turnErr
 		}
-		p.Decision = &model.TaskDecisionLocation{Conversation: model.TaskConversationKey{
-			SpaceID: turn.SpaceID, Provider: "aluna", Origin: turn.Origin, ExternalID: aluna.SessionKey(turn.ConversationID),
-		}, TurnID: turn.TurnID}
+		p.Decision = &model.TaskDecisionLocation{Conversation: turn.conversationKey(), TurnID: turn.TurnID}
 		p.OwnerEventID = turn.OwnerEventID
 	}
 	return o.rpc(ctx, "/write", "memory.note", p)

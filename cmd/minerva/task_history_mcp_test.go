@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +14,51 @@ import (
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
 )
+
+func TestMCPCurrentConversationTaskHistoryBeforeImport(t *testing.T) {
+	f := newTaskFixture(t) // Only unrelated ChatGPT evidence is imported.
+	standalone := f.client
+	task := f.task(f.project("Current conversation"), "create")
+	task.TransitionSource = &model.TaskSourceChoice{Kind: model.TaskSourceOwnerTurn}
+	path := filepath.Join(t.TempDir(), turnConversation+".turn.json")
+	writeTurnFixture(t, path, ownerTurnFixture)
+	f.client = testNoteClient(t, mcpOwner{data: f.env.data, agent: "aluna", timeout: 3 * time.Second, turnFile: path}, "personal")
+	var created model.BeliefReceipt
+	f.call("memory_note", task, &created)
+	query := map[string]any{"current_conversation": true, "relation": model.TaskDecidedHere}
+	var page model.ConversationTaskHistoryPage
+	f.call("conversation_task_history", query, &page)
+	if page.Total != 1 || len(page.Transitions) != 1 || page.Transitions[0].Ref != created.Ref ||
+		page.Transitions[0].SourceState != model.TaskSourcePending ||
+		!slices.Equal(page.Transitions[0].Relations, []string{model.TaskDecidedHere}) {
+		t.Fatal(page)
+	}
+	conversationID := page.Transitions[0].DecisionConversationID
+	if got := f.call("conversation_task_history", map[string]any{"current_conversation": true, "conversation_id": conversationID}, nil); !strings.Contains(got, "choose either") {
+		t.Fatal(got)
+	}
+	writeTurnFixture(t, path, strings.Replace(ownerTurnFixture, "personal", "other-private-space", 1))
+	if got := f.call("conversation_task_history", query, nil); !strings.Contains(got, "turn_mismatch") || strings.Contains(got, "other-private-space") {
+		t.Fatal(got)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	const unavailable = "The current conversation requires an available host turn file."
+	if got := f.call("conversation_task_history", query, nil); !strings.Contains(got, "turn_unavailable") || !strings.Contains(got, unavailable) {
+		t.Fatal(got)
+	}
+	f.client = standalone
+	query["space_id"] = "personal"
+	if got := f.call("conversation_task_history", query, nil); !strings.Contains(got, "turn_unavailable") || !strings.Contains(got, unavailable) {
+		t.Fatal(got)
+	}
+	var explicit model.ConversationTaskHistoryPage
+	f.call("conversation_task_history", model.ConversationTaskHistoryRequest{SpaceID: "personal", ConversationID: conversationID, Relation: model.TaskDecidedHere}, &explicit)
+	if !reflect.DeepEqual(explicit, page) {
+		t.Fatal(explicit, page)
+	}
+}
 
 func TestMCPConversationTaskHistoryAndSourceCorrection(t *testing.T) {
 	gate := policy.GateFunc(func(_ context.Context, req policy.Request) error {
