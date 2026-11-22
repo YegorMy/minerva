@@ -43,6 +43,11 @@ func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readReque
 			auth := writer(p.SessionID, p.SpaceID)
 			result, err = svc.WriteTaskTag(ctx, auth, p)
 		}
+	case "task.source.correct":
+		var p model.TaskSourceCorrectionRequest
+		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {
+			result, err = svc.CorrectTaskTransitionSource(ctx, writer(p.SessionID, p.SpaceID), p)
+		}
 	case "context.edit":
 		var p model.ContextWrite
 		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {

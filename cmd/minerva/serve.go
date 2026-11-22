@@ -193,6 +193,16 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest, 
 			return nil, err
 		}
 		return svc.TaskHistory(ctx, who, p)
+	case "task.conversation_history":
+		var p model.ConversationTaskHistoryRequest
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		who, err := reader(p.SpaceID)
+		if err != nil {
+			return nil, err
+		}
+		return svc.ConversationTaskHistory(ctx, who, p)
 	case "task_tag.list":
 		var p model.TaskTagLookup
 		if err := decode(&p); err != nil {

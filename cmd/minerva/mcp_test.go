@@ -71,7 +71,7 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 	}
 	var tools []string
 	for _, tool := range list.Tools {
-		if tool.Annotations.ReadOnlyHint != (tool.Name != "context_edit" && tool.Name != "context_mark" && tool.Name != "memory_note" && tool.Name != "project_note_write" && tool.Name != "task_tag_edit") {
+		if tool.Annotations.ReadOnlyHint != (tool.Name != "context_edit" && tool.Name != "context_mark" && tool.Name != "memory_note" && tool.Name != "project_note_write" && tool.Name != "task_tag_edit" && tool.Name != "task_transition_source_correct") {
 			t.Fatal(tool.Name)
 		}
 		schema := tool.InputSchema.(map[string]any)
@@ -94,7 +94,7 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 		tools = append(tools, tool.Name)
 	}
 	slices.Sort(tools)
-	if !slices.Equal(tools, []string{"context_edit", "context_find", "context_mark", "context_marks", "context_overview", "heap_node_list", "heap_node_open", "heap_path", "memory_note", "memory_status", "project_note_read", "project_note_write", "search", "source_around", "source_search", "source_timeline", "task_history", "task_list", "task_tag_edit", "task_tag_list"}) {
+	if !slices.Equal(tools, []string{"context_edit", "context_find", "context_mark", "context_marks", "context_overview", "conversation_task_history", "heap_node_list", "heap_node_open", "heap_path", "memory_note", "memory_status", "project_note_read", "project_note_write", "search", "source_around", "source_search", "source_timeline", "task_history", "task_list", "task_tag_edit", "task_tag_list", "task_transition_source_correct"}) {
 		t.Fatal(tools)
 	}
 	call := func(name string, args any, out any) {
