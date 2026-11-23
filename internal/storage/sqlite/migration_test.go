@@ -12,13 +12,17 @@ import (
 )
 
 // Older-schema fixtures synthesized from a current store also remove 019.
-func withoutEvidenceReuse(t *testing.T) string {
+func migrationFixture(t *testing.T, name string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "..", "..", "migrations", "testdata", "evidence_reuse_v18.sql"))
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "migrations", "testdata", name))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func withoutEvidenceReuse(t *testing.T) string {
+	return migrationFixture(t, "cards_v30.sql") + migrationFixture(t, "evidence_reuse_v18.sql")
 }
 
 func TestUpgradeVersionOnePreservesCanonicalRows(t *testing.T) {
@@ -100,12 +104,10 @@ func TestUpgradeVersionTwoAddsContextsAndKeepsData(t *testing.T) {
 	}
 }
 
-const dropCardSchema = `DROP TABLE card_alias_keys; DROP TABLE card_evidence; DROP TABLE card_revisions; DROP TABLE memory_cards;`
-
 func TestUpgrade28ProjectNotes(t *testing.T) {
 	f := newFx(t)
 	ctx := t.Context()
-	if _, err := f.s.db.ExecContext(ctx, dropCardSchema+`INSERT INTO owner_contexts(id,space_id,name,description) VALUES('p','s','Project','');
+	if _, err := f.s.db.ExecContext(ctx, migrationFixture(t, "cards_v30.sql")+`INSERT INTO owner_contexts(id,space_id,name,description) VALUES('p','s','Project','');
         DROP TABLE project_note_revisions;
         DROP TABLE project_notes;
         DROP TABLE task_source_corrections;
@@ -129,7 +131,7 @@ func TestUpgrade28ProjectNotes(t *testing.T) {
 
 func TestUpgrade30AddsEmptyCardCatalog(t *testing.T) {
 	f := newFx(t)
-	if _, err := f.s.db.Exec(dropCardSchema + `INSERT INTO owner_contexts(id,space_id,name,description) VALUES('c','s','Work','');
+	if _, err := f.s.db.Exec(migrationFixture(t, "cards_v30.sql") + `INSERT INTO owner_contexts(id,space_id,name,description) VALUES('c','s','Work','');
 		INSERT INTO project_notes(id,space_id,context_id,author,head) VALUES('note','s','c','owner',1);
 		PRAGMA user_version=30;`); err != nil {
 		t.Fatal(err)

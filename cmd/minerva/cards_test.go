@@ -72,7 +72,7 @@ func TestCardMCPRevisionsDuplicatesAndMerge(t *testing.T) {
 	}
 	changed := w
 	changed.Title = "другой"
-	if f.call("card_write", changed, nil) != "conflict" {
+	if msg := f.call("card_write", changed, nil); !strings.HasPrefix(msg, "request_reused:") {
 		t.Fatal("changed retry")
 	}
 	edit.RequestID = "stale"
@@ -88,7 +88,7 @@ func TestCardMCPRevisionsDuplicatesAndMerge(t *testing.T) {
 	q := model.CardLookup{SpaceID: w.SpaceID, ID: b.Card.ID}
 	var read model.CardReadResult
 	cardMCP(t, f, "card_read", q, false, &read)
-	if m.Card.ID != a.Card.ID || read.Card != m.Card || read.Operation != "card_read" || read.Card.Revision != 3 || read.Detail.Sources[0].Quote != f.citation.Quote || len(read.Detail.Sources) != 1 {
+	if m.Outcome != "merged" || m.Card.ID != a.Card.ID || read.Card != m.Card || read.Operation != "card_read" || read.Card.Revision != 3 || read.Detail.Sources[0].Quote != f.citation.Quote || len(read.Detail.Sources) != 1 {
 		t.Fatal(m, read)
 	}
 	q.Revision = 1
@@ -96,6 +96,12 @@ func TestCardMCPRevisionsDuplicatesAndMerge(t *testing.T) {
 	if read.Card != b.Card {
 		t.Fatal(read)
 	}
+	var retired model.CardReceipt
+	f.call("card_write", model.CardWrite{SpaceID: w.SpaceID, SessionID: "s", RequestID: "retire", Action: "retire", ID: a.Card.ID, ExpectedRevision: 3}, &retired)
+	if retired.Outcome != "retired" || retired.Card.ID != a.Card.ID {
+		t.Fatal(retired)
+	}
+
 }
 
 func TestCardMCPTurnImportAndDeletion(t *testing.T) {

@@ -1,7 +1,3 @@
-DROP TABLE card_alias_keys;
-DROP TABLE card_evidence;
-DROP TABLE card_revisions;
-DROP TABLE memory_cards;
 DROP TABLE IF EXISTS project_note_revisions;
 DROP TABLE IF EXISTS project_notes;
 DROP TABLE IF EXISTS task_links;

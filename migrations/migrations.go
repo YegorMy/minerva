@@ -105,4 +105,7 @@ var taskTransitions string
 //go:embed 031_memory_cards.sql
 var memoryCards string
 
-var Ordered = []string{Initial, occurrenceOrder, contexts, index, beliefs, extractionJobs, extractionStage, extractionOutcomes, extractionApply, jobPlan, workspace, captureSets, beliefScanIndex, syncInputs, sourceHistory, sessionArrival, syncFileChecks, syncCursor, evidenceReuse, evidenceChanges, heap, heapTerms, heapSizes, ownerContexts, ownerMarks, contextNotes, taskTags, taskLinks, projectNotes, taskTransitions, memoryCards}
+//go:embed card_surface_index.sql
+var CardSurfaceIndex string
+
+var Ordered = []string{Initial, occurrenceOrder, contexts, index, beliefs, extractionJobs, extractionStage, extractionOutcomes, extractionApply, jobPlan, workspace, captureSets, beliefScanIndex, syncInputs, sourceHistory, sessionArrival, syncFileChecks, syncCursor, evidenceReuse, evidenceChanges, heap, heapTerms, heapSizes, ownerContexts, ownerMarks, contextNotes, taskTags, taskLinks, projectNotes, taskTransitions, memoryCards + CardSurfaceIndex}

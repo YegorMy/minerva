@@ -20,8 +20,9 @@ func TaskFieldRule(err error) string {
 }
 
 var (
-	ErrNamedAgent   = &taskRule{ErrInvalid, "a named agent requires mcp --agent NAME"}
-	ErrNoteCitation = &taskRule{ErrInvalid, "provide exact citations, or create a commitment or plan assigned to self with a named agent"}
+	ErrRequestReused = &taskRule{ErrConflict, "choose a new request_id for different arguments"}
+	ErrNamedAgent    = &taskRule{ErrInvalid, "a named agent requires mcp --agent NAME"}
+	ErrNoteCitation  = &taskRule{ErrInvalid, "provide exact citations, or create a commitment or plan assigned to self with a named agent"}
 
 	ErrTaskLinkUpdate      = &taskRule{ErrInvalid, "related_add and related_remove require an update to an active commitment or plan"}
 	ErrTaskLinkIDs         = &taskRule{ErrInvalid, "related_add and related_remove must contain nonempty IDs of other tasks and must not overlap"}

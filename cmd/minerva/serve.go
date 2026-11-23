@@ -167,11 +167,11 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest, 
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
-		if err := p.Validate(); err != nil {
+		who, err := reader(p.SpaceID)
+		if err != nil {
 			return nil, err
 		}
-		// Ranking and mention lookup are implemented in the next surface slice.
-		return model.SurfaceCardsResult{Cards: []model.SurfaceCard{}}, nil
+		return svc.SurfaceCards(ctx, who, p)
 	case "aluna.event":
 		var p model.JournalEventLookup
 		if err := decode(&p); err != nil {

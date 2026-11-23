@@ -196,6 +196,7 @@ func (w importWriter) CommitBatch(ctx context.Context, auth model.Auth, run, spa
 	if r.Provider == "aluna" && len(batch.Events) > 0 {
 		alunaConversations = make(map[string]struct{})
 	}
+	var vocab *cardLexicon
 	for _, e := range batch.Events {
 		if alunaConversations != nil {
 			alunaConversations[e.ConversationID] = struct{}{}
@@ -262,6 +263,24 @@ func (w importWriter) CommitBatch(ctx context.Context, auth model.Auth, run, spa
 			}
 			if _, err := tx.ExecContext(ctx, "INSERT INTO event_revisions(event_id,revision,artifact_id,digest,body,raw,part_raw) VALUES(?,?,?,?,?,?,?)", e.ID, current, e.ArtifactID, digest, string(body), raw, string(partRaw)); err != nil {
 				return r, err
+			}
+			if humanCardEvent(e) {
+				if vocab == nil {
+					vocab, err = cardVocabulary(ctx, tx, space)
+					if err != nil {
+						return r, err
+					}
+				}
+				if len(vocab.next) > 0 {
+					if err := storeCardWords(ctx, tx, space, e, vocab.words(e)); err != nil {
+						return r, err
+					}
+				}
+			}
+			if r.Provider == "aluna" {
+				if err := indexCardJournal(ctx, tx, space, e); err != nil {
+					return r, err
+				}
 			}
 			if err := indexEvent(ctx, tx, space, e, current > 1); err != nil {
 				return r, err

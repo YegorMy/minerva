@@ -183,6 +183,12 @@ func (c *wctx) saveCard(ctx context.Context, m model.CardMutation, digest string
 		}
 	}
 	out.Operation, out.Outcome = "card_write", "updated"
+	switch m.Action {
+	case "merge":
+		out.Outcome = "merged"
+	case "retire":
+		out.Outcome = "retired"
+	}
 	if h.ID == "" {
 		h.ID = app.NewID("card")
 		out.Outcome = "created"
@@ -211,10 +217,19 @@ func (c *wctx) saveCard(ctx context.Context, m model.CardMutation, digest string
 	}
 	if body.Publication == "published" {
 		for _, key := range cardAliasKeys(h.Title, body.Aliases) {
+			if _, err = c.tx.ExecContext(ctx, "INSERT OR IGNORE INTO card_term_work SELECT ?,?,0,coalesce(max(rowid),0) FROM events", c.space, key); err != nil {
+				return out, err
+			}
 			if _, err = c.tx.ExecContext(ctx, "INSERT INTO card_alias_keys(space_id,kind,name,card_id) VALUES(?,?,?,?)", c.space, h.Kind, key, h.ID); err != nil {
 				return out, err
 			}
 		}
+	}
+	// Drop removed spellings, including their watermark: if reintroduced later
+	// they must catch up on the period when imports did not index them.
+	if _, err = c.tx.ExecContext(ctx, `DELETE FROM card_term_work WHERE space=? AND NOT EXISTS
+ (SELECT 1 FROM card_alias_keys WHERE space_id=? AND name=term)`, c.space, c.space); err != nil {
+		return out, err
 	}
 	out.Card = h
 	return out, nil
@@ -274,7 +289,7 @@ func (s *Store) WriteCard(ctx context.Context, a model.Auth, m model.CardMutatio
 			WHERE v.author=? AND v.request_id=?`, a.Principal, m.RequestID).Scan(&previous, &out.Card.ID, &out.Card.Revision, &out.Card.Kind, &out.Card.Title)
 		if err == nil {
 			if previous != digest {
-				return model.ErrConflict
+				return model.ErrRequestReused
 			}
 			if err := s.authorize(ctx, a, m.SpaceID, policy.MemoryWrite, out.Card.ID); err != nil {
 				return err
@@ -297,6 +312,12 @@ func (s *Store) WriteCard(ctx context.Context, a model.Auth, m model.CardMutatio
 	})
 	if err != nil {
 		return model.CardReceipt{}, err
+	}
+	if out.Outcome == "created" || out.Outcome == "updated" || out.Outcome == "merged" {
+		select {
+		case s.cardWake <- struct{}{}:
+		default:
+		}
 	}
 	return out, nil
 }

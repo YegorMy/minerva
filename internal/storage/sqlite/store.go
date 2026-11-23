@@ -23,6 +23,11 @@ import (
 )
 
 type Store struct {
+	cardDB      *sql.DB
+	cardAccess  sync.RWMutex // excludes deletion/quarantine and Close, independently of import
+	cardCacheMu sync.Mutex
+	cardCache   map[string]*cardGraph
+	cardWake    chan struct{}
 	db          *sql.DB
 	mu          sync.Mutex
 	lock        *os.File
@@ -128,6 +133,34 @@ func Open(ctx context.Context, root string, blobs app.BlobStore, gates ...policy
 		}
 		version++
 	}
+	// Pre-release 031 stores may predate the derived surface tables.
+	var hasSurface bool
+	if err = s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='card_term_work')").Scan(&hasSurface); err != nil {
+		return nil, err
+	}
+	if !hasSurface {
+		tx, e := s.db.BeginTx(ctx, nil)
+		if e != nil {
+			return nil, e
+		}
+		defer tx.Rollback()
+		if _, e = tx.ExecContext(ctx, migrations.CardSurfaceIndex); e != nil {
+			return nil, e
+		}
+		if _, e = tx.ExecContext(ctx, `INSERT INTO card_graph_versions SELECT DISTINCT space_id,1 FROM memory_cards;
+		INSERT INTO card_term_work SELECT DISTINCT space_id,name,0,(SELECT coalesce(max(rowid),0) FROM events) FROM card_alias_keys`); e != nil {
+			return nil, e
+		}
+		if e = tx.Commit(); e != nil {
+			return nil, e
+		}
+	}
+	s.cardDB, err = sql.Open("sqlite", u.String()+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, err
+	}
+	s.cardDB.SetMaxOpenConns(4)
+	s.cardWake = make(chan struct{}, 1)
 	if err = s.ensureContexts(ctx); err != nil {
 		return nil, err
 	}
@@ -224,6 +257,13 @@ func (s *Store) ready() error {
 }
 
 func (s *Store) Close() error {
+	s.cardAccess.Lock()
+	defer s.cardAccess.Unlock()
+	if s.cardDB != nil {
+		s.cardDB.Close()
+		s.cardDB = nil
+	}
+	s.cardCache = nil
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.vectorRAM = nil

@@ -124,7 +124,7 @@ func (d CardDate) valid() bool {
 	}
 	switch d.Precision {
 	case "day":
-		return d.From == d.To
+		return true
 	case "month":
 		return from.Day() == 1 && to.Equal(from.AddDate(0, 1, -1))
 	case "approx":

@@ -57,7 +57,7 @@ owner message. Use `ref` for an imported message revision. A first publication
 with a matching name returns `conflict` and candidate IDs, titles and revisions.
 Use `card_read` to inspect a candidate before updating its full contents with
 `id` and `expected_revision`. For a different person or event with the same
-name, pass the candidate IDs in `distinct_from`. Retrying the same write with
+name, pass the candidate IDs in `distinct_from`. An alias added during an update can match another card. Both matches are marked ambiguous on a turn. Retrying the same write with
 the same `request_id` returns the original revision with outcome `replayed`.
 
 Use `search` for ranked evidence with quotes. Pass a hit's source coordinates to

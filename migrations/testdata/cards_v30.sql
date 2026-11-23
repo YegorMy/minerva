@@ -1,0 +1,19 @@
+-- Remove schema 031 when constructing a pre-card fixture.
+DROP TRIGGER card_change_insert;
+DROP TRIGGER card_change_update;
+DROP TRIGGER card_context_name_add;
+DROP TRIGGER card_context_name_remove;
+DROP TRIGGER card_context_edit;
+DROP TRIGGER card_context_mark_changed;
+DROP INDEX card_mark_anchor;
+DROP VIEW card_use_pairs;
+DROP TABLE card_use_first;
+DROP TABLE card_journal_signals;
+DROP TABLE card_mentions;
+DROP TABLE card_mention_mass;
+DROP TABLE card_term_work;
+DROP TABLE card_graph_versions;
+DROP TABLE card_alias_keys;
+DROP TABLE card_evidence;
+DROP TABLE card_revisions;
+DROP TABLE memory_cards;
