@@ -70,3 +70,11 @@ func TestCardFirstSurvivingRead(t *testing.T) {
 		t.Fatal(n, err)
 	}
 }
+
+func TestAliasPathOmitsName(t *testing.T) {
+	p := aliasCardPath("owner", "денис", "card1")
+	decoded, ok := unpackCardPath(p.id())
+	if !ok || decoded != p || decoded.From == "денис" || p == aliasCardPath("owner", "денисов", "card1") {
+		t.Fatal("alias path did not distinguish names privately")
+	}
+}

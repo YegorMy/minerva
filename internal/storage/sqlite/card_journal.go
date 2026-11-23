@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 
@@ -12,6 +13,10 @@ import (
 // lets an old receipt resolve through a later merge in either direction.
 type cardPath struct{ Space, Kind, From, To string }
 
+func aliasCardPath(space, name, card string) cardPath {
+	digest := sha256.Sum256([]byte(name))
+	return cardPath{space, "alias", base64.RawURLEncoding.EncodeToString(digest[:]), card}
+}
 func (p cardPath) id() string {
 	b, _ := json.Marshal([4]string{p.Space, p.Kind, p.From, p.To})
 	return "p1_" + base64.RawURLEncoding.EncodeToString(b)

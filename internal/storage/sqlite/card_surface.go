@@ -361,7 +361,7 @@ func (x *surfaceRun) candidates(r model.SurfaceCardsRequest) {
 	x.indexLinks()
 	for _, d := range direct {
 		a := d.a
-		p := x.p("alias", a.base, a.id)
+		p := aliasCardPath(x.g.space, a.base, a.id)
 		v := cardStrength{mentions: x.names[a.id], reads: x.uses(p)}
 		seen := map[string]bool{}
 		for _, b := range x.visible[a.id].body.Sources {

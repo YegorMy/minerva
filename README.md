@@ -59,6 +59,9 @@ Use `card_read` to inspect a candidate before updating its full contents with
 `id` and `expected_revision`. For a different person or event with the same
 name, pass the candidate IDs in `distinct_from`. An alias added during an update can match another card. Both matches are marked ambiguous on a turn. Retrying the same write with
 the same `request_id` returns the original revision with outcome `replayed`.
+Surface path IDs are opaque to clients. An alias path contains a digest of the
+normalized name. Paths also identify endpoints and can be correlated across
+turns, so keep them in the private journal.
 
 Use `search` for ranked evidence with quotes. Pass a hit's source coordinates to
 `source_around` to open the exact saved revision. Use `source_search` for literal
