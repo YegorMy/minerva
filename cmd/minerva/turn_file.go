@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -48,6 +49,21 @@ func (o mcpOwner) writeNote(ctx context.Context, in model.AgentNoteWrite) (any, 
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
 	p := memoryNoteParams{AgentNoteWrite: in, PinBudget: o.pinBudget}
+	if o.turnFile != "" {
+		session, err := turnFileSession(o.turnFile)
+		if err != nil {
+			return nil, err
+		}
+		if in.SessionID != session {
+			// A pre-binding client could have already committed this spelling.
+			// The replay operation checks its receipt without performing a write.
+			prior, err := o.rpc(ctx, "/write", "memory.note.replay", p)
+			if err == nil && prior != nil {
+				return prior, nil
+			}
+			return nil, errors.Join(errors.New("session_mismatch: omit session_id to use the conversation bound by --turn-file"), err)
+		}
+	}
 	if in.Source != nil || (o.turnFile != "" && in.TransitionSource != nil && in.Action != "update") {
 		// The active turn can change while the owner looks up a replay.
 		turn, turnErr := readAlunaTurn(o.turnFile, in.SpaceID)
@@ -70,10 +86,18 @@ func (o mcpOwner) writeNote(ctx context.Context, in model.AgentNoteWrite) (any, 
 	return o.rpc(ctx, "/write", "memory.note", p)
 }
 
+func turnFileSession(path string) (string, error) {
+	session, ok := strings.CutSuffix(filepath.Base(path), ".turn.json")
+	if !ok || strings.TrimSpace(session) == "" {
+		return "", model.ErrTaskTurnUnavailable
+	}
+	return session, nil
+}
+
 func readAlunaTurn(path, space string) (alunaTurn, error) {
 	var turn alunaTurn
-	conversation, ok := strings.CutSuffix(filepath.Base(path), ".turn.json")
-	if !ok || strings.TrimSpace(conversation) == "" || readToolRequest(path, &turn) != nil ||
+	conversation, err := turnFileSession(path)
+	if err != nil || readToolRequest(path, &turn) != nil ||
 		turn.Format != "aluna-turn/1" || strings.TrimSpace(turn.TurnID) == "" {
 		return alunaTurn{}, model.ErrTaskTurnUnavailable
 	}

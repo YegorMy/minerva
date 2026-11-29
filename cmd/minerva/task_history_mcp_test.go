@@ -19,6 +19,7 @@ func TestMCPCurrentConversationTaskHistoryBeforeImport(t *testing.T) {
 	f := newTaskFixture(t) // Only unrelated ChatGPT evidence is imported.
 	standalone := f.client
 	task := f.task(f.project("Current conversation"), "create")
+	task.SessionID = turnConversation
 	task.TransitionSource = &model.TaskSourceChoice{Kind: model.TaskSourceOwnerTurn}
 	path := filepath.Join(t.TempDir(), turnConversation+".turn.json")
 	writeTurnFixture(t, path, ownerTurnFixture)

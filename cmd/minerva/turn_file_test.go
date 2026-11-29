@@ -89,11 +89,65 @@ func TestMCPTaskTurnCapturedBeforeReplay(t *testing.T) {
 	owner := mcpOwner{data: data, timeout: 3 * time.Second, agent: "aluna", turnFile: path}
 	f := taskFixture{t: t, client: testNoteClient(t, owner, "personal")}
 	var sent memoryNoteParams
-	f.call("memory_note", model.AgentNoteWrite{
-		SpaceID: "personal", TransitionSource: &model.TaskSourceChoice{Kind: model.TaskSourceOwnerTurn},
+	f.call("memory_note", map[string]any{
+		"space_id": "personal", "action": "complete", "request_id": "before-replay", "transition_source": model.TaskSourceChoice{Kind: model.TaskSourceOwnerTurn},
 	}, &sent)
-	if sent.Decision == nil || sent.Decision.TurnID != "t0007" || sent.OwnerEventID != "e000131" {
+	if sent.SessionID != turnConversation || sent.Decision == nil || sent.Decision.TurnID != "t0007" || sent.OwnerEventID != "e000131" {
 		t.Fatalf("write used a different turn: %+v, owner event %q", sent.Decision, sent.OwnerEventID)
+	}
+}
+
+func TestMCPNoteBoundSessionBetweenTurns(t *testing.T) {
+	f := newTaskFixture(t)
+	f.client = namedNoteClient(t, f.env, "aluna")
+	project := f.project("Bound session")
+	legacy := "aluna-" + turnConversation
+	task := f.task(project, "old-task")
+	task.SessionID = legacy
+	var created, edited, pinned, receipt model.BeliefReceipt
+	f.call("memory_note", task, &created)
+	edit := model.AgentNoteWrite{Action: "update", SpaceID: "personal", ContextID: project, ID: created.Ref.ID,
+		ExpectedRevision: 1, RequestID: "old-edit", SessionID: legacy, Due: new("2026-12-01")}
+	f.call("memory_note", edit, &edited)
+	pin := model.AgentNoteWrite{Action: "create", SpaceID: "personal", RequestID: "old-pin", SessionID: legacy,
+		ContextID: project, Pinned: new(true), Statement: "A cited note", Citations: []model.NoteCitation{f.citation}}
+	f.call("memory_note", pin, &pinned)
+
+	args := map[string]any{"space_id": "personal", "action": "update", "id": created.Ref.ID, "request_id": "new-edit", "expected_revision": 2, "due": "2026-12-02"}
+	if result, err := f.client.CallTool(t.Context(), &mcp.CallToolParams{Name: "memory_note", Arguments: args}); err == nil && !result.IsError {
+		t.Fatal("standalone accepted an omitted session_id")
+	}
+
+	// The host binding outlives the active turn file. Replaying old spellings must be read-only.
+	f.client = testNoteClient(t, mcpOwner{data: f.env.data, timeout: 3 * time.Second, agent: "aluna",
+		turnFile: filepath.Join(t.TempDir(), turnConversation+".turn.json")}, "personal")
+	for _, old := range []struct {
+		in   model.AgentNoteWrite
+		want model.BeliefReceipt
+	}{{task, created}, {edit, edited}, {pin, pinned}} {
+		f.call("memory_note", old.in, &receipt)
+		if !receipt.Replayed || receipt.Ref != old.want.Ref || !reflect.DeepEqual(receipt.Transition, old.want.Transition) || !reflect.DeepEqual(receipt.PinUsage, old.want.PinUsage) {
+			t.Fatal(old.in.RequestID, receipt)
+		}
+	}
+	edit.Due = new("2026-12-03")
+	if got := f.call("memory_note", edit, nil); !strings.Contains(got, "session_mismatch") {
+		t.Fatal(got)
+	}
+	args["session_id"] = legacy
+	if got := f.call("memory_note", args, nil); !strings.Contains(got, "session_mismatch") || !strings.Contains(got, "omit session_id") {
+		t.Fatal(got)
+	}
+	delete(args, "session_id")
+	f.call("memory_note", args, &edited)
+	args["session_id"] = turnConversation
+	f.call("memory_note", args, &receipt)
+	if edited.Replayed || !receipt.Replayed || receipt.Ref != edited.Ref || edited.Ref.Revision != 3 {
+		t.Fatal(edited, receipt)
+	}
+	history, err := f.svc.BeliefHistory(t.Context(), model.Auth{Principal: "owner", Owner: true}, created.Ref.ID)
+	if err != nil || len(history) != 3 || history[0].Note.SessionID != legacy || history[1].Note.SessionID != legacy || history[2].Note.SessionID != turnConversation {
+		t.Fatal(history, err)
 	}
 }
 
@@ -103,7 +157,7 @@ func TestMCPTaskTurnSnapshotAndReplay(t *testing.T) {
 	first := f.task(f.project("Turn contract"), "create")
 	f.call("memory_note", first, &created) // Standalone MCP clients can use an exact ref.
 	closeTask := model.AgentNoteWrite{SpaceID: "personal", ContextID: first.ContextID, Action: "complete", ID: created.Ref.ID,
-		SessionID: "from-model", RequestID: "close", ExpectedRevision: created.Ref.Revision, Reason: "The owner asked to close it",
+		SessionID: turnConversation, RequestID: "close", ExpectedRevision: created.Ref.Revision, Reason: "The owner asked to close it",
 		TransitionSource: &model.TaskSourceChoice{Kind: model.TaskSourceOwnerTurn, Quote: "Close it"}}
 	if got := f.call("memory_note", closeTask, nil); !strings.Contains(got, "turn_unavailable") {
 		t.Fatal(got)
@@ -173,7 +227,7 @@ func TestMCPTaskTurnSnapshotAndReplay(t *testing.T) {
 		t.Fatal(got)
 	}
 	edit := model.AgentNoteWrite{SpaceID: "personal", ContextID: first.ContextID, Action: "update", ID: created.Ref.ID,
-		SessionID: "another-model-session", RequestID: "edit", ExpectedRevision: 3, Due: new("2026-12-01")}
+		SessionID: turnConversation, RequestID: "edit", ExpectedRevision: 3, Due: new("2026-12-01")}
 	badEdit := edit
 	badEdit.TransitionSource = first.TransitionSource
 	if got := f.call("memory_note", badEdit, nil); !strings.Contains(got, model.TaskFieldRule(model.ErrTransitionSourceAction)) {
@@ -213,6 +267,7 @@ func TestMCPTaskTurnSnapshotAndReplay(t *testing.T) {
 func TestMCPTaskTurnRejectsUnavailableOrMismatchedFile(t *testing.T) {
 	f := newTaskFixture(t)
 	task := f.task(f.project("Validation"), "create")
+	task.SessionID = turnConversation
 	path := filepath.Join(t.TempDir(), turnConversation+".turn.json")
 	f.client = testNoteClient(t, mcpOwner{data: f.env.data, timeout: 3 * time.Second, agent: "aluna", turnFile: path}, "personal")
 	for _, tc := range []struct{ name, body, error string }{

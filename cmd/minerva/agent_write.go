@@ -7,6 +7,7 @@ import (
 
 	"aluna/minerva"
 	"aluna/minerva/model"
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -106,7 +107,11 @@ func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readReque
 }
 
 func addAgentWriteTool[T any](s *mcp.Server, space, name, description string, call func(context.Context, T) (any, error)) {
-	tool := &mcp.Tool{Name: name, InputSchema: spaceInputSchema[T](space), Description: description, Annotations: &mcp.ToolAnnotations{OpenWorldHint: new(false)}}
+	registerAgentWriteTool(s, name, description, spaceInputSchema[T](space), call)
+}
+
+func registerAgentWriteTool[T any](s *mcp.Server, name, description string, schema *jsonschema.Schema, call func(context.Context, T) (any, error)) {
+	tool := &mcp.Tool{Name: name, InputSchema: schema, Description: description, Annotations: &mcp.ToolAnnotations{OpenWorldHint: new(false)}}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in T) (*mcp.CallToolResult, any, error) {
 		out, err := call(ctx, in)
 		return nil, out, err

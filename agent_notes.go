@@ -8,33 +8,55 @@ import (
 )
 
 type agentNoteStore interface {
-	ReplayAgentNote(context.Context, model.Auth, model.AgentNoteWrite) (*model.BeliefReceipt, error)
+	ReplayAgentNote(context.Context, model.Auth, model.AgentNoteWrite, *model.BeliefWrite) (*model.BeliefReceipt, error)
 	RememberAgentNote(context.Context, model.Auth, model.AgentNoteWrite, model.BeliefWrite) (model.BeliefReceipt, error)
 }
 
-// ReplayAgentNote lets a host look up an accepted request before reading its current turn.
+// ReplayAgentNote checks an existing receipt without a write or a live turn.
 func (s *Service) ReplayAgentNote(ctx context.Context, auth model.Auth, r model.AgentNoteWrite) (*model.BeliefReceipt, error) {
-	if r.TransitionSource == nil && r.Source == nil {
+	store, ok := s.beliefs.(agentNoteStore)
+	if !ok {
 		return nil, nil
 	}
-	if store, ok := s.beliefs.(agentNoteStore); ok {
-		return store.ReplayAgentNote(ctx, auth, r)
+	// Ordinary edits originally stored a belief digest. Reconstruct that input
+	// from the requested revision even if the host's active turn is already over.
+	if r.Source == nil && r.TransitionSource == nil && r.Pinned == nil {
+		w, err := s.prepareAgentNote(ctx, auth, r)
+		if err != nil {
+			return nil, err
+		}
+		if !w.Note.Pinned {
+			return store.ReplayAgentNote(ctx, auth, r, &w)
+		}
 	}
-	return nil, nil
+	return store.ReplayAgentNote(ctx, auth, r, nil)
 }
 
 // WriteAgentNote checks literal quotations. Remember rechecks their visibility,
 // the expected revision, context membership and request receipt in one transaction.
 func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.AgentNoteWrite) (model.BeliefReceipt, error) {
-	var zero model.BeliefReceipt
 	if strings.TrimSpace(r.SessionID) == "" || len(r.SessionID) > 256 || r.PinBudget < 0 || len(r.Citations) > model.MaxEvidenceRefs {
-		return zero, model.ErrInvalid
+		return model.BeliefReceipt{}, model.ErrInvalid
 	}
-	if replay, err := s.ReplayAgentNote(ctx, auth, r); err != nil {
-		return zero, err
-	} else if replay != nil {
-		return *replay, nil
+	if r.Source != nil || r.TransitionSource != nil {
+		if replay, err := s.ReplayAgentNote(ctx, auth, r); err != nil {
+			return model.BeliefReceipt{}, err
+		} else if replay != nil {
+			return *replay, nil
+		}
 	}
+	w, err := s.prepareAgentNote(ctx, auth, r)
+	if err != nil {
+		return model.BeliefReceipt{}, err
+	}
+	if store, ok := s.beliefs.(agentNoteStore); ok && (w.Transition != nil || r.Pinned != nil || w.Note.Pinned) {
+		return store.RememberAgentNote(ctx, auth, r, w)
+	}
+	return s.Remember(ctx, auth, w)
+}
+
+func (s *Service) prepareAgentNote(ctx context.Context, auth model.Auth, r model.AgentNoteWrite) (model.BeliefWrite, error) {
+	var zero model.BeliefWrite
 	w := model.BeliefWrite{ID: r.ID, SpaceID: r.SpaceID, RequestID: r.RequestID, ExpectedRevision: r.ExpectedRevision, Statement: r.Statement,
 		RecordKind: r.RecordKind, Reason: r.Reason, Basis: model.BasisReported, Status: model.StatusActive, Note: &model.NoteDetails{Assignee: r.Assignee}}
 	if r.Source != nil && (r.Source.Kind != model.TaskSourceOwnerTurn || r.Source.Quote == "" || len(r.Source.Quote) > model.MaxStatementBytes || len(r.Citations) > 0 || r.TransitionSource != nil || (r.Action != "create" && r.Action != "update")) {
@@ -43,7 +65,6 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 	if r.ContextID != "" {
 		w.HomeContexts = []string{r.ContextID}
 	}
-	pinWrite := r.Pinned != nil
 	name, named := strings.CutPrefix(auth.Principal, "agent:")
 	named = named && model.ValidAgentName(name)
 	if !named && (r.Assignee == "self" || strings.HasPrefix(r.Assignee, "agent:")) {
@@ -99,8 +120,7 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 		}
 		isTask := model.TaskKind(b.RecordKind)
 		w.Note.Pinned = b.Note.Pinned
-		pinWrite = pinWrite || b.Note.Pinned
-		if (isTask || pinWrite || r.Action == "retire") && len(r.Citations) == 0 && r.Source == nil {
+		if (isTask || b.Note.Pinned || r.Pinned != nil || r.Action == "retire") && len(r.Citations) == 0 && r.Source == nil {
 			// Editing a pinned note can compress the wording while keeping its provenance.
 			canReword := b.Note.Pinned && r.Action == "update"
 			if !canReword && len(b.Evidence) > 0 && w.Statement != "" && w.Statement != b.Statement {
@@ -256,10 +276,7 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 		}
 		w.Basis, w.Attribution = model.BasisUnsupported, model.AttributionAssistant
 	}
-	if store, ok := s.beliefs.(agentNoteStore); ok && (w.Transition != nil || pinWrite) {
-		return store.RememberAgentNote(ctx, auth, r, w)
-	}
-	return s.Remember(ctx, auth, w)
+	return w, nil
 }
 
 func agentTaskTransition(r model.AgentNoteWrite, status model.TaskStatus) (*model.TaskTransitionWrite, error) {

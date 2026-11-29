@@ -551,7 +551,7 @@ func (s *Store) remember(ctx context.Context, auth model.Auth, w model.BeliefWri
 	return r, nil
 }
 
-func (s *Store) ReplayAgentNote(ctx context.Context, auth model.Auth, r model.AgentNoteWrite) (*model.BeliefReceipt, error) {
+func (s *Store) ReplayAgentNote(ctx context.Context, auth model.Auth, r model.AgentNoteWrite, belief *model.BeliefWrite) (*model.BeliefReceipt, error) {
 	if err := s.authorize(ctx, auth, r.SpaceID, policy.MemoryWrite, r.ID); err != nil {
 		return nil, err
 	}
@@ -569,18 +569,23 @@ func (s *Store) ReplayAgentNote(ctx context.Context, auth model.Auth, r model.Ag
 	if err != nil {
 		return nil, err
 	}
-	digest, err := schemeDigest(model.DigestAgentNoteV1, r.Normalize())
+	wantScheme := model.DigestAgentNoteV1
+	var request any = r.Normalize()
+	if belief != nil {
+		wantScheme, request = model.DigestBeliefV1, canonicalWrite(*belief)
+	}
+	digest, err := schemeDigest(wantScheme, request)
 	if err != nil {
 		return nil, err
 	}
-	if scheme != model.DigestAgentNoteV1 || kind != "belief" || prior != digest {
+	if scheme != wantScheme || kind != "belief" || prior != digest {
 		return nil, model.ErrConflict
 	}
 	got, err := s.replayBeliefReceipt(ctx, tx, auth, r.SpaceID, receipt)
 	if err != nil {
 		return nil, err
 	}
-	if r.Source != nil {
+	if wantScheme == model.DigestAgentNoteV1 && r.TransitionSource == nil {
 		got.PinUsage, err = s.pinUsage(ctx, tx, auth, r, got.Ref.ID)
 		if err != nil {
 			return nil, err
