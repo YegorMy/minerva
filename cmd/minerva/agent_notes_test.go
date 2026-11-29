@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +42,33 @@ func testNoteClient(t *testing.T, owner mcpOwner, space string) *mcp.ClientSessi
 	}
 	t.Cleanup(func() { cs.Close() })
 	return cs
+}
+
+func TestTaskEditsInheritHomeContext(t *testing.T) {
+	f := newTaskFixture(t)
+	project := f.project("Home")
+	var receipt model.BeliefReceipt
+	task := f.task(project, "create")
+	task.TagIDs = &[]string{f.tag(project, "release").ID}
+	f.call("memory_note", task, &receipt)
+	edit := model.AgentNoteWrite{SpaceID: "personal", SessionID: "fixture", ID: receipt.Ref.ID, ExpectedRevision: 1,
+		Action: "update", RequestID: "move", ContextID: f.project("Other")}
+	if got := f.call("memory_note", edit, nil); !strings.Contains(got, "conflict") {
+		t.Fatal(got)
+	}
+	edit.ContextID = ""
+	for _, action := range []string{"update", "complete", "reopen", "cancel", "reopen", "retire"} {
+		edit.Action, edit.ExpectedRevision = action, receipt.Ref.Revision
+		edit.RequestID = fmt.Sprintf("%s-%d", action, edit.ExpectedRevision)
+		if action != "update" {
+			edit.Reason, edit.TransitionSource = "Owner decision", exactTaskSource(f.citation)
+		}
+		f.call("memory_note", edit, &receipt)
+		v, err := f.svc.OpenMemory(t.Context(), model.Auth{Principal: "owner", Owner: true}, receipt.Ref)
+		if err != nil || v.Belief == nil || !slices.Equal(v.Belief.HomeContexts, []string{project}) || receipt.Ref.Revision != edit.ExpectedRevision+1 {
+			t.Fatalf("%s: %+v, %v", action, receipt, err)
+		}
+	}
 }
 
 func TestAgentContextOverviewAcrossSessions(t *testing.T) {

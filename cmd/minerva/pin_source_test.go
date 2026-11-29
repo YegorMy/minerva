@@ -59,6 +59,22 @@ func TestPinImportsOnlyCurrentJournalAndReplays(t *testing.T) {
 	if err != nil || !again.Replayed || again.Ref != saved.Ref || again.PinUsage == nil {
 		t.Fatalf("replay: %+v, %v", again, err)
 	}
+	local := note
+	local.ContextID, local.RequestID = f.project("Tea"), "local-pin"
+	created, err := writeOwnerNote(t.Context(), f.svc, auth, local, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local.ContextID, local.Action, local.ID, local.ExpectedRevision, local.RequestID = "", "update", created.Ref.ID, 1, "edit-local"
+	edited, err := writeOwnerNote(t.Context(), f.svc, auth, local, cfg)
+	if err != nil || edited.PinUsage == nil || edited.PinUsage.Scope != "context" {
+		t.Fatalf("local edit: %+v, %v", edited, err)
+	}
+	local.Decision, local.OwnerEventID = nil, ""
+	again, err = writeOwnerNote(t.Context(), f.svc, auth, local, commandOptions{})
+	if err != nil || !again.Replayed || again.Ref != edited.Ref || again.PinUsage == nil || *again.PinUsage != *edited.PinUsage {
+		t.Fatalf("local replay after the turn: %+v, %v", again, err)
+	}
 	wrong := note
 	wrong.RequestID = "bad-quote"
 	wrong.Source = &model.NoteTurnSource{Kind: "owner_turn", Quote: "unmentioned"}

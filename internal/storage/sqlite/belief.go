@@ -224,21 +224,6 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 		if err = c.s.authorize(ctx, c.auth, c.space, policy.MemoryWrite, noteContext); err != nil {
 			return out, err
 		}
-		if len(w.Note.TagIDs) > 0 {
-			ids, err := json.Marshal(w.Note.TagIDs)
-			if err != nil {
-				return out, err
-			}
-			var found int
-			err = c.tx.QueryRowContext(ctx, `SELECT count(*) FROM task_tags WHERE space_id=? AND context_id=?
-				AND id IN (SELECT value FROM json_each(?))`, c.space, noteContext, string(ids)).Scan(&found)
-			if err != nil {
-				return out, err
-			}
-			if found != len(w.Note.TagIDs) {
-				return out, model.ErrTaskTagContext
-			}
-		}
 		w.HomeContexts = []string{noteContext}
 	}
 	id, rev := w.ID, int64(1)
@@ -279,6 +264,21 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 			}
 		}
 		rev = cur + 1
+	}
+	if noteContext != "" && len(w.Note.TagIDs) > 0 {
+		ids, err := json.Marshal(w.Note.TagIDs)
+		if err != nil {
+			return out, err
+		}
+		var found int
+		err = c.tx.QueryRowContext(ctx, `SELECT count(*) FROM task_tags WHERE space_id=? AND context_id=?
+			AND id IN (SELECT value FROM json_each(?))`, c.space, noteContext, string(ids)).Scan(&found)
+		if err != nil {
+			return out, err
+		}
+		if found != len(w.Note.TagIDs) {
+			return out, model.ErrTaskTagContext
+		}
 	}
 	for _, e := range w.Evidence {
 		if err := c.checkEvidence(ctx, e); err != nil {
@@ -540,7 +540,7 @@ func (s *Store) remember(ctx context.Context, auth model.Auth, w model.BeliefWri
 		return zero, err
 	}
 	if note != nil && !model.TaskKind(w.RecordKind) {
-		r.PinUsage, err = s.pinUsage(ctx, tx, auth, *note)
+		r.PinUsage, err = s.pinUsage(ctx, tx, auth, *note, r.Ref.ID)
 		if err != nil {
 			return zero, err
 		}
@@ -581,7 +581,7 @@ func (s *Store) ReplayAgentNote(ctx context.Context, auth model.Auth, r model.Ag
 		return nil, err
 	}
 	if r.Source != nil {
-		got.PinUsage, err = s.pinUsage(ctx, tx, auth, r)
+		got.PinUsage, err = s.pinUsage(ctx, tx, auth, r, got.Ref.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -606,10 +606,8 @@ func (s *Store) replayBeliefReceipt(ctx context.Context, q querier, auth model.A
 	if err := s.authorizeBeliefRoots(ctx, q, auth, r.Ref.ID); err != nil {
 		return model.BeliefReceipt{}, err
 	}
-	var project string
-	err := q.QueryRowContext(ctx, `SELECT coalesce(o.merged_into,o.id) FROM context_notes n
-		JOIN owner_contexts o ON o.id=n.context_id WHERE n.belief_id=?`, r.Ref.ID).Scan(&project)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	project, err := noteHomeContext(ctx, q, r.Ref.ID)
+	if err != nil {
 		return model.BeliefReceipt{}, err
 	}
 	if project != "" {

@@ -105,14 +105,23 @@ func (s *Store) memoSection(ctx context.Context, tx querier, auth model.Auth, sp
 	return section, nil
 }
 
-func (s *Store) pinUsage(ctx context.Context, tx querier, auth model.Auth, r model.AgentNoteWrite) (*model.PinUsage, error) {
-	scope, project := "global", ""
-	if r.ContextID != "" {
-		var err error
-		project, err = canonicalOwnerContext(ctx, tx, r.SpaceID, r.ContextID)
-		if err != nil {
-			return nil, err
-		}
+func noteHomeContext(ctx context.Context, q querier, beliefID string) (string, error) {
+	var project string
+	err := q.QueryRowContext(ctx, `SELECT coalesce(o.merged_into,o.id) FROM context_notes n
+		JOIN owner_contexts o ON o.id=n.context_id WHERE n.belief_id=?`, beliefID).Scan(&project)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return project, err
+}
+
+func (s *Store) pinUsage(ctx context.Context, tx querier, auth model.Auth, r model.AgentNoteWrite, beliefID string) (*model.PinUsage, error) {
+	project, err := noteHomeContext(ctx, tx, beliefID)
+	if err != nil {
+		return nil, err
+	}
+	scope := "global"
+	if project != "" {
 		scope = "context"
 	}
 	sec, err := s.memoSection(ctx, tx, auth, r.SpaceID, project, r.PinBudget, false)

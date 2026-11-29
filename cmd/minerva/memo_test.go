@@ -60,9 +60,9 @@ func TestPinnedMemoThroughOwner(t *testing.T) {
 	if err != nil || got.Context != nil || got.Global.Tokens != 0 {
 		t.Fatalf("other space: %+v, %v", got, err)
 	}
-	edit := model.AgentNoteWrite{Action: "update", SpaceID: "personal", SessionID: "memo", ContextID: project, RequestID: "edit", ID: local.Ref.ID, ExpectedRevision: 1, Statement: "новое"}
+	edit := model.AgentNoteWrite{Action: "update", SpaceID: "personal", SessionID: "memo", RequestID: "edit", ID: local.Ref.ID, ExpectedRevision: 1, Statement: "новое"}
 	f.call("memory_note", edit, &receipt)
-	if receipt.PinUsage == nil || receipt.PinUsage.Tokens != 2 || receipt.Ref.Revision != 2 {
+	if receipt.PinUsage == nil || receipt.PinUsage.Scope != "context" || receipt.PinUsage.Tokens != 2 || receipt.Ref.Revision != 2 {
 		t.Fatalf("preserved pin: %+v", receipt)
 	}
 	owner := model.Auth{Principal: "owner", Owner: true}
@@ -96,7 +96,12 @@ func TestPinnedMemoThroughOwner(t *testing.T) {
 	if err != nil || len(found.Items) != 1 || found.Items[0].Ref != receipt.Ref {
 		t.Fatalf("recall after unpin: %+v, %v", found, err)
 	}
-	edit.RequestID, edit.ContextID, edit.ID, edit.ExpectedRevision, edit.Action, edit.Reason, edit.Pinned = "retire", "", global.Ref.ID, 1, "retire", "superseded", nil
+	edit = model.AgentNoteWrite{Action: "update", SpaceID: "personal", SessionID: "memo", RequestID: "edit-global", ID: global.Ref.ID, ExpectedRevision: 1, Statement: "ёж"}
+	f.call("memory_note", edit, &receipt)
+	if receipt.PinUsage == nil || receipt.PinUsage.Scope != "global" || receipt.PinUsage.Tokens != 1 {
+		t.Fatalf("global edit: %+v", receipt)
+	}
+	edit.RequestID, edit.ExpectedRevision, edit.Action, edit.Reason = "retire", 2, "retire", "superseded"
 	f.call("memory_note", edit, &receipt)
 	if receipt.PinUsage == nil || receipt.PinUsage.Tokens != 0 || receipt.Status != model.StatusArchived {
 		t.Fatalf("retire: %+v", receipt)

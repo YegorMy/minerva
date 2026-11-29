@@ -80,6 +80,9 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 		if b == nil || b.Note == nil || b.SpaceID != r.SpaceID {
 			return zero, model.ErrDenied
 		}
+		if r.ContextID == "" {
+			w.HomeContexts = b.HomeContexts
+		}
 		if w.RecordKind != "" && w.RecordKind != b.RecordKind {
 			return zero, model.ErrInvalid
 		}
