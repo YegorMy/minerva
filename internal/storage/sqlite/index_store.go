@@ -120,8 +120,7 @@ func (s *Store) putProfile(ctx context.Context, auth model.Auth, table, id strin
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.mutateAuth(ctx, auth, "", id); err != nil {
 		return err
 	}
@@ -149,8 +148,7 @@ func (s *Store) putProfile(ctx context.Context, auth model.Auth, table, id strin
 }
 
 func (s *Store) openProfile(ctx context.Context, auth model.Auth, space, table, id string, out any) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.readAuth(ctx, auth, space, id); err != nil {
 		return err
 	}
@@ -243,8 +241,7 @@ func (s *Store) BeginGeneration(ctx context.Context, auth model.Auth, space stri
 	default:
 		return model.GenerationManifest{}, model.ErrInvalid
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.mutateAuth(ctx, auth, space, ""); err != nil {
 		return model.GenerationManifest{}, err
 	}
@@ -317,8 +314,7 @@ func (s *Store) BeginGeneration(ctx context.Context, auth model.Auth, space stri
 }
 
 func (s *Store) ActiveGeneration(ctx context.Context, auth model.Auth, space string, kind model.GenerationKind) (model.GenerationManifest, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.readAuth(ctx, auth, space, ""); err != nil {
 		return model.GenerationManifest{}, err
 	}
@@ -326,8 +322,7 @@ func (s *Store) ActiveGeneration(ctx context.Context, auth model.Auth, space str
 }
 
 func (s *Store) OpenGeneration(ctx context.Context, auth model.Auth, space, gen string) (model.GenerationManifest, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.readAuth(ctx, auth, space, gen); err != nil {
 		return model.GenerationManifest{}, err
 	}
@@ -335,8 +330,7 @@ func (s *Store) OpenGeneration(ctx context.Context, auth model.Auth, space, gen 
 }
 
 func (s *Store) Watermarks(ctx context.Context, auth model.Auth, space string) (int64, int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.readAuth(ctx, auth, space, ""); err != nil {
 		return 0, 0, err
 	}
@@ -344,8 +338,7 @@ func (s *Store) Watermarks(ctx context.Context, auth model.Auth, space string) (
 }
 
 func (s *Store) FailGeneration(ctx context.Context, auth model.Auth, space, gen, reason string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.mutateAuth(ctx, auth, space, gen); err != nil {
 		return err
 	}
@@ -368,8 +361,7 @@ func (s *Store) FailGeneration(ctx context.Context, auth model.Auth, space, gen,
 }
 
 func (s *Store) DeleteGeneration(ctx context.Context, auth model.Auth, space, gen string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.mutateAuth(ctx, auth, space, gen); err != nil {
 		return err
 	}
@@ -422,8 +414,7 @@ func deleteGenerationRows(ctx context.Context, tx *sql.Tx, gen string, kind mode
 }
 
 func (s *Store) PublishGeneration(ctx context.Context, auth model.Auth, space, gen, expectedActive string, seal model.Seal) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.mutateAuth(ctx, auth, space, gen); err != nil {
 		return err
 	}
@@ -591,8 +582,7 @@ func (s *Store) scanSources(ctx context.Context, auth model.Auth, space string, 
 	if lim.MaxItems <= 0 || lim.MaxItems > maxScanItems || lim.MaxBytes <= 0 || lim.MaxBytes > maxScanBytes {
 		return b, fmt.Errorf("scan limits out of range: %w", model.ErrInvalid)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.readAuth(ctx, auth, space, ""); err != nil {
 		return b, err
 	}
@@ -727,8 +717,7 @@ func (c *supportCache) text(ctx context.Context, q querier, space string, sp mod
 }
 
 func (s *Store) FilterCurrent(ctx context.Context, auth model.Auth, space string, spans []model.SpanRef) ([]bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.readAuth(ctx, auth, space, ""); err != nil {
 		return nil, err
 	}
@@ -769,8 +758,7 @@ func (s *Store) FilterCurrent(ctx context.Context, auth model.Auth, space string
 // ---- documents ----
 
 func (s *Store) PutDocuments(ctx context.Context, auth model.Auth, space, gen string, docs []model.IndexDocument) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.mutateAuth(ctx, auth, space, gen); err != nil {
 		return err
 	}
@@ -894,8 +882,7 @@ func (s *Store) PutVectors(ctx context.Context, auth model.Auth, space, gen stri
 	if len(docIDs) != len(vecs) {
 		return fmt.Errorf("document and vector counts differ: %w", model.ErrInvalid)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.mutateAuth(ctx, auth, space, gen); err != nil {
 		return err
 	}

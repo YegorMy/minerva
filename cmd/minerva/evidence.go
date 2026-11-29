@@ -12,6 +12,7 @@ import (
 	"aluna/minerva"
 	"aluna/minerva/embed"
 	"aluna/minerva/embed/config"
+	"aluna/minerva/internal/ownertrace"
 	"aluna/minerva/model"
 	"aluna/minerva/ownerclient"
 )
@@ -258,6 +259,9 @@ func searchEvidence(ctx context.Context, svc *minerva.Service, auth model.Auth, 
 	out.Coverage = searchCoverage{Rerank: res.Coverage.Rerank, SearchProfileID: res.Coverage.SearchProfileID, Strategy: res.Coverage.Strategy, Routes: []searchRoute{}, Truncated: res.Coverage.Truncated, TruncationReason: res.Coverage.TruncationReason}
 	for _, r := range res.Coverage.Routes {
 		out.Coverage.Routes = append(out.Coverage.Routes, searchRoute{Name: r.Name, Status: r.Status, Detail: r.Detail})
+	}
+	if len(res.Hits) > 0 {
+		ownertrace.From(ctx).Stage("final_quotes")
 	}
 	for _, h := range res.Hits {
 		hit := searchHit{Rank: h.Rank, Score: h.Score, Routes: h.Routes, Spans: []searchSpan{}}

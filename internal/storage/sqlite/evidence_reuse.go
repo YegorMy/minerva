@@ -14,8 +14,7 @@ import (
 // host gate can change access without advancing a database watermark, so its
 // builds must always walk and authorize the source rows.
 func (s *Store) ActiveEvidenceBase(ctx context.Context, auth model.Auth, space string, kind model.GenerationKind) (model.GenerationManifest, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	var empty model.GenerationManifest
 	if err := s.mutateAuth(ctx, auth, space, ""); err != nil {
 		return empty, false, err
@@ -51,8 +50,7 @@ func (s *Store) ActiveEvidenceBase(ctx context.Context, auth model.Auth, space s
 // The partial index records only vector documents. Its rowid suffix picks the
 // earliest donor deterministically even when many documents have the same text.
 func (s *Store) EvidenceVectorsByInput(ctx context.Context, auth model.Auth, donor model.GenerationManifest, hashes []string) (map[string][]float32, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.mutateAuth(ctx, auth, donor.SpaceID, donor.ID); err != nil {
 		return nil, err
 	}

@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"aluna/minerva/embed"
+	"aluna/minerva/internal/ownertrace"
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
 )
@@ -298,6 +299,7 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 	exactStatus := model.RouteStatus{Name: "exact", Status: model.RouteStatusDisabled, Detail: model.RouteDetailNotSelected}
 	if strategy == model.StrategyHybridRRFV1 {
 		exactStatus = model.RouteStatus{Name: "exact", Status: "ok", ProfileID: "fts5-literal@1", CorpusWatermark: beforeCorpus, ControlWatermark: beforeControl}
+		ownertrace.From(ctx).Stage("lexical")
 		exactHits, exactCut, exactErr := e.exact(ctx, auth, req)
 		if exactErr == nil {
 			exactErr = addCandidates(pool, exactHits, "exact")
@@ -328,6 +330,7 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 		var page model.QueryPage
 		var queryErr error
 		if r == &lex {
+			ownertrace.From(ctx).Stage("lexical")
 			var normalized string
 			limit := candidateLimit
 			if strategy == model.StrategyDenseIdentifierPriorityV1 {
@@ -342,8 +345,10 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 			}
 		} else {
 			var vectors [][]float32
+			ownertrace.From(ctx).Stage("query_embed")
 			vectors, queryErr = e.embedded(ctx, r.embedding, embed.KindQuery, []string{req.Query})
 			if queryErr == nil {
+				ownertrace.From(ctx).Stage("dense")
 				if req.Scope != nil {
 					page, queryErr = e.store.QueryScopedVectors(ctx, auth, req.SpaceID, r.gen.ID, vectors[0], candidateLimit, *req.Scope)
 				} else {
@@ -379,6 +384,7 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 			r.status.Detail = "candidate_limit"
 		}
 	}
+	ownertrace.From(ctx).Stage("filter")
 	priorityKey := ""
 	if strategy == model.StrategyDenseIdentifierPriorityV1 && len(identifierHits) > 0 && (vec.status.Status == "ok" || vec.status.Status == "partial") {
 		priority, proofErr := e.identifierPriority(ctx, auth, identifiers, identifierHits, pool, lex.projector.profile.Params.MaxChunkBytes)

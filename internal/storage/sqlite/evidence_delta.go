@@ -29,8 +29,7 @@ func changeHead(ctx context.Context, q querier, space string) (int64, error) {
 
 func (s *Store) BeginEvidenceDelta(ctx context.Context, auth model.Auth, req model.BuildRequest, projection, embedding, inputPolicy string) (model.GenerationManifest, int64, error) {
 	var empty model.GenerationManifest
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.mutateAuth(ctx, auth, req.SpaceID, ""); err != nil {
 		return empty, 0, err
 	}
@@ -99,8 +98,7 @@ func (s *Store) ScanChangedSources(ctx context.Context, auth model.Auth, space s
 // Reproduce the public v2 digest in source order from already verified descriptors.
 // No source bodies, lexical text or vectors are read or rewritten by this pass.
 func (s *Store) WalkEvidenceDescriptors(ctx context.Context, auth model.Auth, space, gen string, visit func(model.IndexDocument) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.mutateAuth(ctx, auth, space, gen); err != nil {
 		return err
 	}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"aluna/minerva/internal/app"
+	"aluna/minerva/internal/ownertrace"
 	"aluna/minerva/migrations"
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
@@ -226,6 +227,9 @@ func Open(ctx context.Context, root string, blobs app.BlobStore, gates ...policy
 func (s *Store) authorize(ctx context.Context, auth model.Auth, space string, operation policy.Operation, object string) error {
 	return policy.Authorize(ctx, s.gate, policy.Request{Auth: auth, Operation: operation, SpaceID: space, ObjectID: object})
 }
+
+// lockPrimary records primary connection contention for traced owner operations.
+func (s *Store) lockPrimary(ctx context.Context) func() { return ownertrace.From(ctx).Lock(&s.mu) }
 
 func (s *Store) ready() error {
 	if s.quarantined || s.db == nil {

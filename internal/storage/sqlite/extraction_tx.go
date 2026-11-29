@@ -34,8 +34,7 @@ func parseTS(s string) time.Time {
 // txn runs fn inside BEGIN IMMEDIATE ... COMMIT. fn returning an error rolls back; a business
 // refusal that must still commit its accounting returns nil and reports through a closure.
 func (s *Store) txn(ctx context.Context, op string, fn func(c querier) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.ready(); err != nil {
 		return err
 	}
@@ -72,8 +71,7 @@ func (s *Store) txn(ctx context.Context, op string, fn func(c querier) error) er
 
 // snapshot runs fn in one read snapshot.
 func (s *Store) snapshot(ctx context.Context, fn func(c querier) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.ready(); err != nil {
 		return err
 	}

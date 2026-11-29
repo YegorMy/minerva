@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"aluna/minerva/embed"
+	"aluna/minerva/internal/ownertrace"
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
 	"aluna/minerva/rerank"
@@ -137,6 +138,10 @@ type buildBuffer struct {
 // Build never publishes an incomplete or mixed-watermark scan. Model calls run
 // between short storage operations, never while holding a storage transaction.
 func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequest) (gen model.GenerationManifest, err error) {
+	pollCtx := ctx
+	ctx, phase := ownertrace.StartPoll(pollCtx, "prepare", string(req.Kind))
+	var seal model.Seal
+	defer func() { phase.PollDone(seal.Documents, err) }()
 	if err = ctx.Err(); err != nil {
 		return gen, err
 	}
@@ -235,7 +240,7 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 		gen.State, gen.FailReason = model.GenerationFailed, reason
 	}()
 	collector := newManifestStream()
-	seal := model.Seal{EmbeddingInputPolicy: inputPolicy, RetainSpare: req.Incremental && (req.Kind == model.GenerationLexical || inputPolicy != "")}
+	seal = model.Seal{EmbeddingInputPolicy: inputPolicy, RetainSpare: req.Incremental && (req.Kind == model.GenerationLexical || inputPolicy != "")}
 	var reused int64
 	cur := model.SourceCursor{}
 	var pending buildBuffer
@@ -317,11 +322,13 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 		cur = *batch.Next
 	}
 	if delta {
+		phase.PollDone(seal.Documents, nil)
+		ctx, phase = ownertrace.StartPoll(pollCtx, "descriptors", string(req.Kind))
 		err = changes.WalkEvidenceDescriptors(ctx, auth, req.SpaceID, gen.ID, collector.add)
+		seal.Documents = collector.count
 		if err != nil {
 			return gen, err
 		}
-		seal.Documents = collector.count
 		if req.Kind == model.GenerationVector {
 			seal.Vectors = seal.Documents
 		}
@@ -334,6 +341,8 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 		return gen, fmt.Errorf("chunk manifest changed: %w", model.ErrConflict)
 	}
 	seal.ManifestSHA256 = manifest.SHA256
+	phase.PollDone(seal.Documents, nil)
+	ctx, phase = ownertrace.StartPoll(pollCtx, "publish", string(req.Kind))
 	if err = e.store.PublishGeneration(ctx, auth, req.SpaceID, gen.ID, req.ExpectedActive, seal); err != nil {
 		return gen, err
 	}

@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,6 +17,13 @@ import (
 	"aluna/minerva/model"
 	"aluna/minerva/ownerclient"
 )
+
+type logLines chan string
+
+func (c logLines) Write(p []byte) (int, error) {
+	c <- string(p)
+	return len(p), nil
+}
 
 // The wire protocol returns scores indexed by document and accounts XLM-R pair tokens.
 func localReranker(t *testing.T, e *evEnv) (string, *httptest.Server) {
@@ -78,15 +88,36 @@ func TestSemanticOwnerDefaultAndFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	startTestOwner(t, e, nil, nil, opts...)
+	lines := make(logLines, 10)
+	svc, _ := startTestOwnerLogging(t, e, nil, nil, log.New(lines, "", 0), opts...)
 	client, err := ownerclient.Open(t.Context(), e.data)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	got, err := client.SearchEvidence(t.Context(), model.SearchEvidenceRequest{SpaceID: "personal", Query: "зимородок", MaxItems: 1, MaxTokens: 1500})
+	const id = "0123456789abcdef0123456789abcdef"
+	got, err := client.SearchEvidence(ownerclient.WithRecallID(t.Context(), id), model.SearchEvidenceRequest{SpaceID: "personal", Query: "зимородок", MaxItems: 1, MaxTokens: 1500})
 	if err != nil || got.Status != "matches" || len(got.Hits) != 1 || len(got.Hits[0].Spans) == 0 || got.Hits[0].Spans[0].Text == "" || got.Hits[0].Spans[0].EventID == "" || got.Coverage.Strategy != model.StrategyRerankV1 {
 		t.Fatal(got, err)
+	}
+	line := <-lines
+	for _, field := range []string{"recall_id=" + id, "status=matches", "stage=final_quotes", "query_embed_ms=", "dense_ms=", "lexical_ms=", "filter_ms=", "rerank_ms=", "final_quotes_ms=", "mu_wait_ms=", "rerank_http_calls=" + strconv.FormatInt(*got.Coverage.Rerank.Usage.Calls, 10)} {
+		if !strings.Contains(line, field) {
+			t.Fatalf("missing %s in %s", field, line)
+		}
+	}
+	if strings.Contains(line, "зимородок") || strings.Contains(line, got.Hits[0].Spans[0].Text) {
+		t.Fatal("source text in timing")
+	}
+	// Cancellation before dispatch still produces exactly one line. A malformed
+	// correlation header cannot be used to write arbitrary text to the log.
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	request := httptest.NewRequestWithContext(canceled, http.MethodPost, "/read", strings.NewReader(`{"id":1,"method":"evidence.search","params":{"space_id":"personal","query":"private-query"}}`))
+	request.Header.Set("Minerva-Recall-ID", "private-header")
+	ownerHandler(svc, nil, commandOptions{timeout: time.Minute}, log.New(lines, "", 0)).ServeHTTP(httptest.NewRecorder(), request)
+	if line := <-lines; !strings.Contains(line, "status=canceled") || strings.Contains(line, "private") {
+		t.Fatal(line)
 	}
 	sp := got.Hits[0].Spans[0]
 	if sp.OccurredAt == nil || sp.SourceTime == nil || sp.OccurredAt.Format(time.RFC3339) != sp.SourceTime.At || sp.SourceTime.Precision != model.SourceTimeInstant {

@@ -43,6 +43,12 @@ func Open(ctx context.Context, data string) (*Client, error) {
 }
 func (c *Client) Close() { c.socket.Close() }
 
+// WithRecallID correlates one evidence search with its owner log entry. Pass
+// 16 random bytes encoded as 32 lowercase hex characters.
+func WithRecallID(ctx context.Context, id string) context.Context {
+	return ownersocket.WithRecallID(ctx, id)
+}
+
 // SearchEvidence always requests reranking and exact quotes with their source spans.
 // MaxItems, MaxTokens and Scope use the standard Minerva search semantics.
 func (c *Client) SearchEvidence(ctx context.Context, req model.SearchEvidenceRequest) (SearchResult, error) {

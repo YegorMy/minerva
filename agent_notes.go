@@ -142,7 +142,7 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 	}
 	if r.TransitionSource != nil {
 		if taskStatus == "" {
-			return zero, model.ErrInvalid
+			return zero, model.ErrTransitionSourceAction
 		}
 		transition, err := agentTaskTransition(r, taskStatus)
 		if err != nil {

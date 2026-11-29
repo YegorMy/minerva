@@ -8,6 +8,7 @@ import (
 
 	"aluna/minerva"
 	"aluna/minerva/internal/adapters/aluna"
+	"aluna/minerva/internal/ownertrace"
 	"aluna/minerva/model"
 )
 
@@ -65,12 +66,17 @@ func (l *ownerPoller) outcome(provider string, r model.ImportReceipt, err error,
 }
 
 func (p *ownerPoller) poll(ctx context.Context, svc *minerva.Service, o commandOptions, now func() time.Time) {
+	if o.progress != "never" {
+		ctx = ownertrace.WithPollLogger(ctx, p.Logger)
+	}
 	auth := model.Auth{Principal: "local-owner", Owner: true, Writable: true}
 	for _, source := range []struct{ provider, root string }{{"claude", o.claudeRoot}, {"codex", o.codexRoot}, {"aluna", o.alunaRoot}} {
 		if source.root == "" || ctx.Err() != nil {
 			continue
 		}
-		rec, err := svc.SyncOnceWithOptions(ctx, auth, source.provider, o.origin, o.space, source.root, model.SyncOptions{Mode: model.SyncPoll, MainSessionsOnly: source.provider != "aluna", OnInput: p.reportInput})
+		importCtx, timing := ownertrace.StartPoll(ctx, "import_"+source.provider, "none")
+		rec, err := svc.SyncOnceWithOptions(importCtx, auth, source.provider, o.origin, o.space, source.root, model.SyncOptions{Mode: model.SyncPoll, MainSessionsOnly: source.provider != "aluna", OnInput: p.reportInput})
+		timing.PollDone(int64(rec.Created+rec.Revised), err)
 		p.outcome(source.provider, rec, err, o.progress != "never")
 	}
 	at := now()

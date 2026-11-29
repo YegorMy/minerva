@@ -88,7 +88,7 @@ func Connect(ctx context.Context, path string, config http.Header) (*Client, err
 	dialer := &net.Dialer{}
 	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return dialer.DialContext(ctx, "unix", path) }}
 	c := &Client{http: &http.Client{Transport: tr}, config: config}
-	res, err := c.request(ctx, http.MethodGet, "/ready", nil)
+	res, err := c.request(ctx, http.MethodGet, "/ready", nil, "")
 	if err != nil {
 		tr.CloseIdleConnections()
 		if errors.Is(err, syscall.ECONNREFUSED) || os.IsNotExist(err) || errors.Is(err, syscall.ENOENT) {
@@ -104,12 +104,18 @@ func Connect(ctx context.Context, path string, config http.Header) (*Client, err
 	return c, nil
 }
 
-func (c *Client) request(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+func (c *Client) request(ctx context.Context, method, path string, body io.Reader, recallID string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, "http://minerva"+path, body)
 	if err != nil {
 		return nil, err
 	}
 	req.Header = c.config.Clone()
+	if recallID != "" {
+		if req.Header == nil {
+			req.Header = make(http.Header)
+		}
+		req.Header.Set(RecallHeader, recallID)
+	}
 	return c.http.Do(req)
 }
 
@@ -120,7 +126,12 @@ func (c *Client) Call(ctx context.Context, path string, req Request, result any)
 	if err != nil {
 		return fail
 	}
-	res, err := c.request(ctx, http.MethodPost, path, bytes.NewReader(raw))
+	var id string
+	if path == "/read" && req.Method == "evidence.search" {
+		rawID, _ := ctx.Value(recallKey{}).(string)
+		id = ValidRecallID(rawID)
+	}
+	res, err := c.request(ctx, http.MethodPost, path, bytes.NewReader(raw), id)
 	surfaceRead := path == "/read" && req.Method == CardSurfaceMethod
 	if err != nil {
 		if ctx.Err() != nil {

@@ -20,6 +20,11 @@ import (
 
 func startTestOwner(t *testing.T, e *evEnv, ticks <-chan time.Time, poll func(context.Context), opts ...minerva.Option) (*minerva.Service, string) {
 	t.Helper()
+	return startTestOwnerLogging(t, e, ticks, poll, log.New(io.Discard, "", 0), opts...)
+}
+
+func startTestOwnerLogging(t *testing.T, e *evEnv, ticks <-chan time.Time, poll func(context.Context), logger *log.Logger, opts ...minerva.Option) (*minerva.Service, string) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	svc, err := minerva.Open(ctx, e.data, opts...)
@@ -41,7 +46,7 @@ func startTestOwner(t *testing.T, e *evEnv, ticks <-chan time.Time, poll func(co
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- serveOwner(ctx, l, svc, nil, commandOptions{timeout: time.Minute}, ticks, poll, log.New(io.Discard, "", 0))
+		done <- serveOwner(ctx, l, svc, nil, commandOptions{timeout: time.Minute}, ticks, poll, logger)
 	}()
 	t.Cleanup(func() {
 		cancel()

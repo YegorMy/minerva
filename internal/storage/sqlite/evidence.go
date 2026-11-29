@@ -23,8 +23,7 @@ type importWriter struct {
 }
 
 func (s *Store) CheckArtifacts(ctx context.Context, auth model.Auth, space string, artifacts []app.Artifact) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.ready(); err != nil {
 		return err
 	}
@@ -311,8 +310,7 @@ func (w importWriter) CommitBatch(ctx context.Context, auth model.Auth, run, spa
 }
 
 func (s *Store) FinishImport(ctx context.Context, auth model.Auth, run, space, status string, warnings int) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.ready(); err != nil {
 		return err
 	}
@@ -331,8 +329,7 @@ func (w importWriter) FinishImport(ctx context.Context, auth model.Auth, run, sp
 }
 
 func (s *Store) OpenEvent(ctx context.Context, auth model.Auth, ref model.SourceRef) (model.Event, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.ready(); err != nil {
 		return model.Event{}, err
 	}

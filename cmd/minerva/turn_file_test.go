@@ -174,6 +174,11 @@ func TestMCPTaskTurnSnapshotAndReplay(t *testing.T) {
 	}
 	edit := model.AgentNoteWrite{SpaceID: "personal", ContextID: first.ContextID, Action: "update", ID: created.Ref.ID,
 		SessionID: "another-model-session", RequestID: "edit", ExpectedRevision: 3, Due: new("2026-12-01")}
+	badEdit := edit
+	badEdit.TransitionSource = first.TransitionSource
+	if got := f.call("memory_note", badEdit, nil); !strings.Contains(got, model.TaskFieldRule(model.ErrTransitionSourceAction)) {
+		t.Fatal(got)
+	}
 	var edited model.BeliefReceipt
 	f.call("memory_note", edit, &edited)
 	if edited.Ref.Revision != 4 || edited.Transition != nil {

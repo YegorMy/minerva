@@ -11,8 +11,7 @@ import (
 )
 
 func (s *Store) SyncFiles(ctx context.Context, auth model.Auth, space, provider, origin string) (map[string]storage.SyncFileState, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.ready(); err != nil {
 		return nil, err
 	}
@@ -37,8 +36,7 @@ func (s *Store) SyncFiles(ctx context.Context, auth model.Auth, space, provider,
 }
 
 func (s *Store) SyncCursor(ctx context.Context, auth model.Auth, space, provider, origin, input string) ([]byte, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.ready(); err != nil {
 		return nil, err
 	}

@@ -54,8 +54,7 @@ func literalQuery(s string) (string, error) {
 }
 
 func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery) (model.SearchPage, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	page := model.SearchPage{Tier: q.Tier, Route: "fts5_literal", Results: []model.Hit{}}
 	if err := q.Validate(); err != nil {
 		return page, err
@@ -194,8 +193,7 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 }
 
 func (s *Store) Rebuild(ctx context.Context, auth model.Auth) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.ready(); err != nil {
 		return err
 	}

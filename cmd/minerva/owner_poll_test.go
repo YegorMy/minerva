@@ -97,6 +97,11 @@ func TestOwnerPollIndexesAppendAfterRestart(t *testing.T) {
 	worker := &ownerPoller{Logger: log.New(&logs, "", 0)}
 	poll := func() { worker.poll(ctx, svc, o, func() time.Time { return now }) }
 	poll()
+	for _, stage := range []string{"import_aluna index=none", "prepare index=lexical", "publish index=vector"} {
+		if !strings.Contains(logs.String(), "poll stage="+stage) {
+			t.Fatalf("missing %s: %s", stage, logs.String())
+		}
+	}
 	for _, word := range []string{"juniper", "hazel", "heron"} {
 		found := routes(word)
 		if !slices.Contains(found, "lexical") || !slices.Contains(found, "vector") {

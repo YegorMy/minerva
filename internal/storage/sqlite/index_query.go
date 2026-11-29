@@ -82,8 +82,7 @@ func (s *Store) queryLexical(ctx context.Context, auth model.Auth, space, gen, q
 		words[i] = "\"" + strings.ReplaceAll(w, "\"", "\"\"") + "\""
 	}
 	match := strings.Join(words, " OR ")
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.readAuth(ctx, auth, space, gen); err != nil {
 		return page, err
 	}
@@ -161,8 +160,7 @@ func (s *Store) queryVectors(ctx context.Context, auth model.Auth, space, gen st
 	if k <= 0 || k > maxQueryK {
 		return page, fmt.Errorf("k out of range: %w", model.ErrInvalid)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.readAuth(ctx, auth, space, gen); err != nil {
 		return page, err
 	}

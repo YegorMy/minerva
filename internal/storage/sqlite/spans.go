@@ -45,8 +45,7 @@ func (s *Store) checkEvent(ctx context.Context, auth model.Auth, eventID string)
 }
 
 func (s *Store) OpenSpan(ctx context.Context, auth model.Auth, ref model.SpanRef) (model.SpanQuote, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.ready(); err != nil {
 		return model.SpanQuote{}, err
 	}
@@ -270,8 +269,7 @@ func (s *Store) readContext(ctx context.Context, id string) (model.Context, erro
 }
 
 func (s *Store) OpenConversation(ctx context.Context, auth model.Auth, id string) (model.Conversation, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockPrimary(ctx)()
 	if err := s.ready(); err != nil {
 		return model.Conversation{}, err
 	}

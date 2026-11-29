@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"aluna/minerva/embed"
+	"aluna/minerva/internal/ownertrace"
 	"aluna/minerva/model"
 	"aluna/minerva/rerank"
 	"aluna/minerva/storage"
@@ -128,6 +129,9 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 			out.Hits = []model.EvidenceHit{}
 			out.Limits.TokensEmitted = 0
 		}
+		if ctx.Err() == nil {
+			ownertrace.From(ctx).Stage("filter")
+		}
 		afterCorpus, afterControl, err := e.store.Watermarks(ctx, auth, req.SpaceID)
 		if err != nil {
 			out.Hits = []model.EvidenceHit{}
@@ -220,8 +224,10 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 		k := p.DenseTopK
 		if r == &vec {
 			var v [][]float32
+			ownertrace.From(ctx).Stage("query_embed")
 			v, queryErr = e.embedded(ctx, r.embedding, embed.KindQuery, []string{req.Query})
 			if queryErr == nil {
+				ownertrace.From(ctx).Stage("dense")
 				if req.Scope != nil {
 					page, queryErr = e.store.QueryScopedVectors(ctx, auth, req.SpaceID, r.gen.ID, v[0], k, *req.Scope)
 				} else {
@@ -229,6 +235,7 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 				}
 			}
 		} else {
+			ownertrace.From(ctx).Stage("lexical")
 			k = p.LexicalTopK
 			var q string
 			q, queryErr = r.projector.evidenceLexicalQuery(req.Query)
@@ -263,6 +270,7 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 			cutReasons = append(cutReasons, r.status.Name+"_candidates")
 		}
 	}
+	ownertrace.From(ctx).Stage("filter")
 	rc.CandidatesPooled = len(pool)
 	ordered := make([]*candidate, 0, len(pool))
 	for _, c := range pool {
@@ -327,7 +335,9 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 		return out, ctx.Err()
 	}
 	rc.CandidatesSubmitted = n
+	ownertrace.From(ctx).Stage("rerank")
 	scores, usage, callErr := e.reranker.Rerank(ctx, req.Query, docs)
+	ownertrace.From(ctx).RerankCalls(usage.Calls)
 	rc.Usage = usage
 	if usage.Validate() != nil {
 		rc.Usage = model.RerankUsage{}
@@ -340,6 +350,7 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 		rc.Status, rc.Detail = model.RerankFailed, "cancelled"
 		return out, ctx.Err()
 	}
+	ownertrace.From(ctx).Stage("filter")
 	if callErr != nil {
 		return finish(model.RerankFailed, "reranker_failed")
 	}
