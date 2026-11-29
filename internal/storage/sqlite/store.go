@@ -24,8 +24,9 @@ import (
 )
 
 type Store struct {
-	cardDB      *sql.DB
-	cardAccess  sync.RWMutex // excludes deletion/quarantine and Close, independently of import
+	readerDB     *sql.DB
+	readerAccess sync.RWMutex // excludes deletion/quarantine and Close, independently of import
+
 	cardCacheMu sync.Mutex
 	cardCache   map[string]*cardGraph
 	cardWake    chan struct{}
@@ -134,11 +135,11 @@ func Open(ctx context.Context, root string, blobs app.BlobStore, gates ...policy
 		}
 		version++
 	}
-	s.cardDB, err = sql.Open("sqlite", u.String()+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)")
+	s.readerDB, err = sql.Open("sqlite", u.String()+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
 	}
-	s.cardDB.SetMaxOpenConns(4)
+	s.readerDB.SetMaxOpenConns(4)
 	s.cardWake = make(chan struct{}, 1)
 	if err = s.ensureContexts(ctx); err != nil {
 		return nil, err
@@ -239,11 +240,11 @@ func (s *Store) ready() error {
 }
 
 func (s *Store) Close() error {
-	s.cardAccess.Lock()
-	defer s.cardAccess.Unlock()
-	if s.cardDB != nil {
-		s.cardDB.Close()
-		s.cardDB = nil
+	s.readerAccess.Lock()
+	defer s.readerAccess.Unlock()
+	if s.readerDB != nil {
+		s.readerDB.Close()
+		s.readerDB = nil
 	}
 	s.cardCache = nil
 	s.mu.Lock()

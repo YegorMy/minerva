@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"context"
-	"database/sql"
 	"math"
 	"slices"
 	"sort"
@@ -491,12 +490,7 @@ func (s *Store) SurfaceCards(ctx context.Context, a model.Auth, r model.SurfaceC
 	if err := s.authorize(ctx, a, r.SpaceID, policy.MemoryHistory, ""); err != nil {
 		return out, err
 	}
-	s.cardAccess.RLock()
-	defer s.cardAccess.RUnlock()
-	if s.quarantined {
-		return out, model.ErrDenied
-	}
-	query := func(q querier) error {
+	err := s.readerSnapshot(ctx, func(q querier) error {
 		now := time.Now()
 		g, err := s.surfaceGraph(ctx, q, r.SpaceID, now)
 		if err != nil {
@@ -505,17 +499,7 @@ func (s *Store) SurfaceCards(ctx context.Context, a model.Auth, r model.SurfaceC
 		x := surfaceRun{s: s, g: g, ctx: ctx, auth: a, now: now.Unix(), sourceOK: map[string]bool{}, cardOK: map[string]bool{}, contextOK: map[string]bool{}, visible: map[string]*graphCard{}, matches: map[string][]graphAlias{}, groupMembers: map[string]map[string]bool{}, names: map[string]float64{}, seeds: map[string]float64{}, exclude: map[string]bool{}, strength: map[cardPath]cardStrength{}, explicitEvents: map[cardPath]map[string]bool{}, personContexts: map[string]map[string]map[string]graphBasis{}, result: map[string]model.SurfaceCard{}}
 		out = x.headers(r)
 		return ctx.Err()
-	}
-	if s.cardDB == nil {
-		err := s.snapshot(ctx, query)
-		return out, err
-	}
-	tx, err := s.cardDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return out, err
-	}
-	defer tx.Rollback()
-	err = query(tx)
+	})
 	return out, err
 }
 func (s *ReadStore) SurfaceCards(ctx context.Context, a model.Auth, r model.SurfaceCardsRequest) (model.SurfaceCardsResult, error) {

@@ -22,8 +22,8 @@ type deletionEntry struct {
 }
 
 func (s *Store) DeleteArtifact(ctx context.Context, auth model.Auth, id string) (app.DeleteReceipt, error) {
-	s.cardAccess.Lock()
-	defer s.cardAccess.Unlock()
+	s.readerAccess.Lock()
+	defer s.readerAccess.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := app.DeleteReceipt{ArtifactID: id, ExternalCopies: "not_managed", PhysicalPurge: "pending"}

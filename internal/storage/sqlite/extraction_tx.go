@@ -69,6 +69,26 @@ func (s *Store) txn(ctx context.Context, op string, fn func(c querier) error) er
 	return nil
 }
 
+// readerSnapshot shares the owner's read-only WAL pool. The read barrier keeps
+// deletion/quarantine and Close ordered with the entire read. Ordinary imports
+// and primary-connection searches can run throughout the snapshot.
+func (s *Store) readerSnapshot(ctx context.Context, read func(querier) error) error {
+	s.readerAccess.RLock()
+	defer s.readerAccess.RUnlock()
+	if s.quarantined {
+		return model.ErrDenied
+	}
+	if s.readerDB == nil {
+		return s.snapshot(ctx, read) // standalone read-only handle, or closed store
+	}
+	tx, err := s.readerDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	return read(tx)
+}
+
 // snapshot runs fn in one read snapshot.
 func (s *Store) snapshot(ctx context.Context, fn func(c querier) error) error {
 	defer s.lockPrimary(ctx)()

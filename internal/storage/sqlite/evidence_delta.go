@@ -9,6 +9,7 @@ import (
 
 	"aluna/minerva/internal/app"
 	"aluna/minerva/model"
+	"aluna/minerva/policy"
 	"aluna/minerva/storage"
 )
 
@@ -98,25 +99,25 @@ func (s *Store) ScanChangedSources(ctx context.Context, auth model.Auth, space s
 // Reproduce the public v2 digest in source order from already verified descriptors.
 // No source bodies, lexical text or vectors are read or rewritten by this pass.
 func (s *Store) WalkEvidenceDescriptors(ctx context.Context, auth model.Auth, space, gen string, visit func(model.IndexDocument) error) error {
-	defer s.lockPrimary(ctx)()
-	if err := s.mutateAuth(ctx, auth, space, gen); err != nil {
-		return err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	m, err := loadGen(ctx, tx, space, gen)
-	if err != nil {
-		return err
-	}
-	if s.gate != nil || m.State != model.GenerationBuilding || beliefIndexKind(m.Kind) {
-		return model.ErrConflict
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT d.id,d.source_sha256,d.lexical_sha256,p.event_id,p.revision,p.part_index,p.utf8_start,p.utf8_end
+	return s.readerSnapshot(ctx, func(q querier) error {
+		if err := s.authorize(ctx, auth, space, policy.IndexRebuild, gen); err != nil {
+			return err
+		}
+		m, err := loadGen(ctx, q, space, gen)
+		if err != nil {
+			return err
+		}
+		if s.gate != nil || m.State != model.GenerationBuilding || beliefIndexKind(m.Kind) {
+			return model.ErrConflict
+		}
+		return walkEvidenceDescriptors(ctx, q, m, visit)
+	})
+}
+
+func walkEvidenceDescriptors(ctx context.Context, q querier, m model.GenerationManifest, visit func(model.IndexDocument) error) error {
+	rows, err := q.QueryContext(ctx, `SELECT d.id,d.source_sha256,d.lexical_sha256,p.event_id,p.revision,p.part_index,p.utf8_start,p.utf8_end
  FROM index_documents d JOIN index_document_spans p ON p.doc_rowid=d.rowid WHERE d.generation_id=?
- ORDER BY p.event_id,p.revision,p.part_index,p.utf8_start,p.utf8_end`, evidenceSlot(gen))
+ ORDER BY p.event_id,p.revision,p.part_index,p.utf8_start,p.utf8_end`, evidenceSlot(m.ID))
 	if err != nil {
 		return err
 	}
