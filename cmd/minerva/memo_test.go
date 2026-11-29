@@ -60,10 +60,20 @@ func TestPinnedMemoThroughOwner(t *testing.T) {
 	if err != nil || got.Context != nil || got.Global.Tokens != 0 {
 		t.Fatalf("other space: %+v, %v", got, err)
 	}
-	edit := model.AgentNoteWrite{Action: "update", SpaceID: "personal", SessionID: "memo", ContextID: project, RequestID: "edit", ID: local.Ref.ID, ExpectedRevision: 1, Statement: "новое", Citations: create.Citations}
+	edit := model.AgentNoteWrite{Action: "update", SpaceID: "personal", SessionID: "memo", ContextID: project, RequestID: "edit", ID: local.Ref.ID, ExpectedRevision: 1, Statement: "новое"}
 	f.call("memory_note", edit, &receipt)
 	if receipt.PinUsage == nil || receipt.PinUsage.Tokens != 2 || receipt.Ref.Revision != 2 {
 		t.Fatalf("preserved pin: %+v", receipt)
+	}
+	owner := model.Auth{Principal: "owner", Owner: true}
+	history, err := f.svc.BeliefHistory(t.Context(), owner, local.Ref.ID)
+	if err != nil || len(history) != 2 || history[0].Statement != create.Statement || history[1].Statement != edit.Statement {
+		t.Fatalf("compression history: %+v, %v", history, err)
+	}
+	for _, rev := range history {
+		if len(rev.Evidence) != 1 || rev.Evidence[0].Span == nil || *rev.Evidence[0].Span != f.citation.Span {
+			t.Fatalf("revision %d lost its source", rev.Revision)
+		}
 	}
 	edit.RequestID, edit.ExpectedRevision, edit.Statement, edit.Citations, edit.Pinned = "unpin", 2, "", nil, new(false)
 	f.call("memory_note", edit, &receipt)
@@ -74,7 +84,11 @@ func TestPinnedMemoThroughOwner(t *testing.T) {
 	if err != nil || saved.Belief.Status != model.StatusActive || saved.Belief.Statement != "новое" || saved.Belief.Note.Pinned {
 		t.Fatalf("unpin lost note: %+v %v", saved, err)
 	}
-	owner := model.Auth{Principal: "owner", Owner: true}
+	uncited := edit
+	uncited.Pinned, uncited.RequestID, uncited.ExpectedRevision, uncited.Statement = nil, "uncited", receipt.Ref.Revision, "изменено"
+	if msg := f.call("memory_note", uncited, nil); !strings.Contains(msg, "provide exact citations") {
+		t.Fatalf("uncited edit after unpin: %s", msg)
+	}
 	if _, err = f.svc.BuildBeliefIndex(t.Context(), owner, model.BuildRequest{SpaceID: "personal", Kind: model.GenerationBeliefLexical}); err != nil {
 		t.Fatal(err)
 	}

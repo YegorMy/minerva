@@ -95,7 +95,9 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 		w.Note.Pinned = b.Note.Pinned
 		pinWrite = pinWrite || b.Note.Pinned
 		if (isTask || pinWrite || r.Action == "retire") && len(r.Citations) == 0 {
-			if len(b.Evidence) > 0 && w.Statement != "" && w.Statement != b.Statement {
+			// Editing a pinned note can compress the wording while keeping its provenance.
+			canReword := b.Note.Pinned && r.Action == "update"
+			if !canReword && len(b.Evidence) > 0 && w.Statement != "" && w.Statement != b.Statement {
 				return zero, model.ErrNoteCitation
 			}
 			w.Evidence, w.Attribution = b.Evidence, b.Attribution
