@@ -146,7 +146,7 @@ func ownerHandler(svc *minerva.Service, config http.Header, o commandOptions, lo
 			w.Header().Set("Minerva-Search", string(model.StrategyRerankV1))
 			var res readResponse
 			if r.URL.Path == "/write" {
-				res = dispatchAgentWrite(ctx, svc, req)
+				res = dispatchAgentWrite(ctx, svc, req, o)
 			} else {
 				if req.Method == ownersocket.CardSurfaceMethod {
 					w.Header().Set(ownersocket.CardSurfaceHeader, "1")

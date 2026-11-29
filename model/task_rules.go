@@ -23,6 +23,9 @@ var (
 	ErrTransitionSourceAction = &taskRule{ErrInvalid, "transition_source applies only when creating a task or changing its status. For update, omit transition_source; use citations to support edited text."}
 	ErrRequestReused          = &taskRule{ErrConflict, "choose a new request_id for different arguments"}
 	ErrNamedAgent             = &taskRule{ErrInvalid, "a named agent requires mcp --agent NAME"}
+	ErrPinSource              = &taskRule{ErrInvalid, "use source.kind=owner_turn with an exact quote on a pinned note create/update; omit citations and transition_source"}
+	ErrPinSourcePending       = &taskRule{ErrNotFound, "the current owner message is not available yet; retry in the next turn with an imported citation"}
+	ErrPinSourceQuote         = &taskRule{ErrInvalid, "the quote does not match the current owner message; quote its exact words"}
 	ErrPinTask                = &taskRule{ErrInvalid, "only non-task memory notes can be pinned; omit pinned on tasks"}
 	ErrNoteCitation           = &taskRule{ErrInvalid, "provide exact citations, or create a commitment or plan assigned to self with a named agent"}
 

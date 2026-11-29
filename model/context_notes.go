@@ -84,7 +84,14 @@ type NoteCitation struct {
 	Quote string  `json:"quote"`
 }
 
+// NoteTurnSource quotes the owner message addressed by the host's current turn file.
+type NoteTurnSource struct {
+	Kind  string `json:"kind"`
+	Quote string `json:"quote"`
+}
+
 type AgentNoteWrite struct {
+	Source           *NoteTurnSource       `json:"source,omitempty"`
 	Pinned           *bool                 `json:"pinned,omitempty"`
 	PinBudget        int                   `json:"-"` // configured by the MCP host
 	TransitionSource *TaskSourceChoice     `json:"transition_source,omitempty"`

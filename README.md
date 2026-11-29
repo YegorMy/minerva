@@ -35,6 +35,8 @@ the local owner's memory tools to the client, including context catalog edits. T
 configuration applies to semantic searches.
 
 Add `--agent aluna` (or another stable local name) to the MCP launch command.
+A pinned `memory_note` can cite the current owner message with `source: {"kind":"owner_turn","quote":"exact words"}` when the harness supplies `--turn-file`. The owner can catch up that conversation from its configured Aluna journal directory.
+
 With `memory_note`, create a commitment or plan using `assignee=self` to take
 a task on your own initiative. Supply the current session and a unique request ID.
 A self-task can start without a quotation. Attach a verified quote in a later

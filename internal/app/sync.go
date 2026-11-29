@@ -34,8 +34,10 @@ func (p *syncPass) reportInput(id, state, reason string) {
 // SyncOnce checks the explicitly selected files and commits each changed file
 // separately. A broken input cannot starve the remaining sessions.
 func (s *Service) SyncOnce(ctx context.Context, auth model.Auth, provider, origin, space, path string, opts model.SyncOptions) (model.ImportReceipt, error) {
-	s.writes.Lock()
-	defer s.writes.Unlock()
+	if err := s.writes.Acquire(ctx, 1); err != nil {
+		return model.ImportReceipt{}, err
+	}
+	defer s.writes.Release(1)
 	store, ok := s.Repo.(storage.SyncStore)
 	if !ok {
 		return model.ImportReceipt{}, fmt.Errorf("storage does not support atomic sync")

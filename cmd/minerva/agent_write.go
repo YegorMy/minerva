@@ -20,7 +20,7 @@ type memoryNoteParams struct {
 
 // Only the owner's write socket path dispatches mutations. The read-only
 // JSON-lines transport and /read do not accept these methods.
-func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readRequest) readResponse {
+func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readRequest, o commandOptions) readResponse {
 	if req.Agent != "" && !model.ValidAgentName(req.Agent) {
 		return readResponse{ID: req.ID, Error: readErrorCode(model.ErrInvalid)}
 	}
@@ -82,12 +82,12 @@ func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readReque
 		var p memoryNoteParams
 		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {
 			auth := writer(p.SessionID, p.SpaceID)
+			p.AgentNoteWrite.PinBudget = p.PinBudget
 			if req.Method == "memory.note.replay" {
 				result, err = svc.ReplayAgentNote(ctx, auth, p.AgentNoteWrite)
 			} else {
-				p.AgentNoteWrite.PinBudget = p.PinBudget
 				p.AgentNoteWrite.Decision, p.AgentNoteWrite.OwnerEventID = p.Decision, p.OwnerEventID
-				result, err = svc.WriteAgentNote(ctx, auth, p.AgentNoteWrite)
+				result, err = writeOwnerNote(ctx, svc, auth, p.AgentNoteWrite, o)
 			}
 		}
 	case "context.mark":

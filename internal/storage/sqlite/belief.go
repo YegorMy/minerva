@@ -580,6 +580,12 @@ func (s *Store) ReplayAgentNote(ctx context.Context, auth model.Auth, r model.Ag
 	if err != nil {
 		return nil, err
 	}
+	if r.Source != nil {
+		got.PinUsage, err = s.pinUsage(ctx, tx, auth, r)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return &got, nil
 }
 

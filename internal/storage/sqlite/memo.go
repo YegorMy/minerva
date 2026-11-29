@@ -125,3 +125,25 @@ func (s *Store) pinUsage(ctx context.Context, tx querier, auth model.Auth, r mod
 	}
 	return usage, nil
 }
+
+// OwnerTurnSpan resolves the same journal address and exact quote used by task history.
+func (s *Store) OwnerTurnSpan(ctx context.Context, auth model.Auth, j model.TaskJournalSource, quote string) (model.SpanRef, error) {
+	var span model.SpanRef
+	err := s.readerSnapshot(ctx, func(q querier) error {
+		wc := wctx{s: s, auth: auth, tx: q, space: j.Conversation.SpaceID}
+		t := model.TaskTransitionWrite{Source: model.TaskSourceChoice{Kind: model.TaskSourceOwnerTurn, Quote: quote}, Journal: &j}
+		source, _, state, err := wc.prepareTaskSource(ctx, &t, auth.Principal)
+		if err != nil {
+			return err
+		}
+		if state == model.TaskSourcePending {
+			return model.ErrPinSourcePending
+		}
+		if state != model.TaskSourceVerified || source.Span == nil {
+			return model.ErrPinSourceQuote
+		}
+		span = *source.Span
+		return nil
+	})
+	return span, err
+}

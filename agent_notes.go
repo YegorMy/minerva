@@ -14,7 +14,7 @@ type agentNoteStore interface {
 
 // ReplayAgentNote lets a host look up an accepted request before reading its current turn.
 func (s *Service) ReplayAgentNote(ctx context.Context, auth model.Auth, r model.AgentNoteWrite) (*model.BeliefReceipt, error) {
-	if r.TransitionSource == nil {
+	if r.TransitionSource == nil && r.Source == nil {
 		return nil, nil
 	}
 	if store, ok := s.beliefs.(agentNoteStore); ok {
@@ -37,6 +37,9 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 	}
 	w := model.BeliefWrite{ID: r.ID, SpaceID: r.SpaceID, RequestID: r.RequestID, ExpectedRevision: r.ExpectedRevision, Statement: r.Statement,
 		RecordKind: r.RecordKind, Reason: r.Reason, Basis: model.BasisReported, Status: model.StatusActive, Note: &model.NoteDetails{Assignee: r.Assignee}}
+	if r.Source != nil && (r.Source.Kind != model.TaskSourceOwnerTurn || r.Source.Quote == "" || len(r.Source.Quote) > model.MaxStatementBytes || len(r.Citations) > 0 || r.TransitionSource != nil || (r.Action != "create" && r.Action != "update")) {
+		return zero, model.ErrPinSource
+	}
 	if r.ContextID != "" {
 		w.HomeContexts = []string{r.ContextID}
 	}
@@ -94,7 +97,7 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 		isTask := model.TaskKind(b.RecordKind)
 		w.Note.Pinned = b.Note.Pinned
 		pinWrite = pinWrite || b.Note.Pinned
-		if (isTask || pinWrite || r.Action == "retire") && len(r.Citations) == 0 {
+		if (isTask || pinWrite || r.Action == "retire") && len(r.Citations) == 0 && r.Source == nil {
 			// Editing a pinned note can compress the wording while keeping its provenance.
 			canReword := b.Note.Pinned && r.Action == "update"
 			if !canReword && len(b.Evidence) > 0 && w.Statement != "" && w.Statement != b.Statement {
@@ -190,7 +193,30 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 	if r.Due != nil {
 		w.Note.Due = *r.Due
 	}
-	for _, c := range r.Citations {
+	citations := r.Citations
+	if r.Source != nil {
+		if !w.Note.Pinned || model.TaskKind(w.RecordKind) {
+			return zero, model.ErrPinSource
+		}
+		if r.Decision == nil || r.Decision.Conversation.SpaceID != r.SpaceID || r.Decision.Conversation.Provider != "aluna" || r.Decision.Conversation.Origin == "" || r.Decision.TurnID == "" {
+			return zero, model.ErrTaskTurnUnavailable
+		}
+		if r.OwnerEventID == "" {
+			return zero, model.ErrTaskOwnerMessageAbsent
+		}
+		store, ok := s.beliefs.(interface {
+			OwnerTurnSpan(context.Context, model.Auth, model.TaskJournalSource, string) (model.SpanRef, error)
+		})
+		if !ok {
+			return zero, model.ErrInvalid
+		}
+		span, err := store.OwnerTurnSpan(ctx, auth, model.TaskJournalSource{Conversation: r.Decision.Conversation, TurnID: r.Decision.TurnID, EventExternalID: r.OwnerEventID}, r.Source.Quote)
+		if err != nil {
+			return zero, err
+		}
+		citations = []model.NoteCitation{{Span: span, Quote: r.Source.Quote}}
+	}
+	for _, c := range citations {
 		if c.Quote == "" || c.Span.ValidateShape() != nil || len(c.Quote) != c.Span.End-c.Span.Start {
 			return zero, model.ErrInvalid
 		}

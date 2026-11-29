@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"sync"
 	"time"
 
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
 	"aluna/minerva/source"
 	"aluna/minerva/storage"
+	"golang.org/x/sync/semaphore"
 )
 
 type Service struct {
@@ -19,7 +19,7 @@ type Service struct {
 	Search         SearchBackend
 	Blobs          BlobStore
 	adapters       map[string]source.Adapter
-	writes         sync.Mutex
+	writes         *semaphore.Weighted // one importer/deleter, with cancelable waits
 	sessionClasses map[string]map[string]classifiedFile
 }
 
@@ -27,7 +27,7 @@ func New(repo Repository, search SearchBackend, blobs BlobStore, adapters ...sou
 	if repo == nil || search == nil || blobs == nil {
 		return nil, fmt.Errorf("all storage components are required")
 	}
-	s := &Service{Repo: repo, Search: search, Blobs: blobs, adapters: map[string]source.Adapter{}}
+	s := &Service{writes: semaphore.NewWeighted(1), Repo: repo, Search: search, Blobs: blobs, adapters: map[string]source.Adapter{}}
 	for _, a := range adapters {
 		if a == nil || a.ID() == "" {
 			return nil, fmt.Errorf("invalid adapter")
@@ -49,20 +49,26 @@ func (s *Service) Adapter(provider string) (source.Adapter, error) {
 }
 
 func (s *Service) Delete(ctx context.Context, auth model.Auth, id string) (DeleteReceipt, error) {
-	s.writes.Lock()
-	defer s.writes.Unlock()
+	if err := s.writes.Acquire(ctx, 1); err != nil {
+		return DeleteReceipt{}, err
+	}
+	defer s.writes.Release(1)
 	return s.Repo.DeleteArtifact(ctx, auth, id)
 }
 
 func (s *Service) RecoverImport(ctx context.Context, auth model.Auth, space, runID, completedRunID string) (model.ImportRecoveryReceipt, error) {
-	s.writes.Lock()
-	defer s.writes.Unlock()
+	if err := s.writes.Acquire(ctx, 1); err != nil {
+		return model.ImportRecoveryReceipt{}, err
+	}
+	defer s.writes.Release(1)
 	return s.Repo.RecoverImport(ctx, auth, space, runID, completedRunID)
 }
 
 func (s *Service) Import(ctx context.Context, auth model.Auth, provider, origin, space string, snapshot source.Snapshot) (receipt model.ImportReceipt, err error) {
-	s.writes.Lock()
-	defer s.writes.Unlock()
+	if err := s.writes.Acquire(ctx, 1); err != nil {
+		return receipt, err
+	}
+	defer s.writes.Release(1)
 	return s.importSnapshot(ctx, s.Repo, auth, provider, origin, space, snapshot, false, nil)
 }
 
