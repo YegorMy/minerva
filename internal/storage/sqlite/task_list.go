@@ -62,7 +62,7 @@ func (s *Store) visibleNoteHead(ctx context.Context, q querier, auth model.Auth,
 	return true, nil
 }
 
-func (s *Store) visibleNote(ctx context.Context, tx *sql.Tx, auth model.Auth, space string, h noteHead) (*model.Belief, error) {
+func (s *Store) visibleNote(ctx context.Context, tx querier, auth model.Auth, space string, h noteHead) (*model.Belief, error) {
 	show, err := s.visibleNoteHead(ctx, tx, auth, space, h)
 	if err != nil || !show {
 		return nil, err

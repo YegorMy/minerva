@@ -26,7 +26,7 @@ From the Claude Code project that should have access to this store, register the
 product binary with absolute paths:
 
 ```sh
-claude mcp add --transport stdio --scope project minerva -- /absolute/path/to/minerva --data /absolute/path/to/store mcp --stdio --space personal
+claude mcp add --transport stdio --scope project minerva -- /absolute/path/to/minerva --data /absolute/path/to/store mcp --stdio --space personal --pin-budget 2000
 ```
 
 The client starts the MCP process. Each tool call connects to the running

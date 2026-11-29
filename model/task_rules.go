@@ -23,6 +23,7 @@ var (
 	ErrTransitionSourceAction = &taskRule{ErrInvalid, "transition_source applies only when creating a task or changing its status. For update, omit transition_source; use citations to support edited text."}
 	ErrRequestReused          = &taskRule{ErrConflict, "choose a new request_id for different arguments"}
 	ErrNamedAgent             = &taskRule{ErrInvalid, "a named agent requires mcp --agent NAME"}
+	ErrPinTask                = &taskRule{ErrInvalid, "only non-task memory notes can be pinned; omit pinned on tasks"}
 	ErrNoteCitation           = &taskRule{ErrInvalid, "provide exact citations, or create a commitment or plan assigned to self with a named agent"}
 
 	ErrTaskLinkUpdate      = &taskRule{ErrInvalid, "related_add and related_remove require an update to an active commitment or plan"}

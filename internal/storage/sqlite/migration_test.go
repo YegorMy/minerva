@@ -9,6 +9,7 @@ import (
 
 	"aluna/minerva/internal/storage/blobfs"
 	"aluna/minerva/migrations"
+	"aluna/minerva/model"
 )
 
 // Older-schema fixtures synthesized from a current store also remove 019.
@@ -143,5 +144,36 @@ func TestUpgrade30AddsEmptyCardCatalog(t *testing.T) {
 		(SELECT count(*) FROM pragma_foreign_key_check)`).Scan(&version, &cards, &old, &broken)
 	if err != nil || version != migrations.Version || cards != 0 || old != 1 || broken != 0 {
 		t.Fatal(version, cards, old, broken, err)
+	}
+}
+
+func TestUpgrade31PreservesUnpinnedNote(t *testing.T) {
+	f := bfx(t)
+	project, err := f.s.WriteOwnerContext(f.ctx, owner, model.ContextWrite{SpaceID: "a", Action: "create", Name: "Project"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := bw("", 0, "note", "active", span("a/e1", 0, 6))
+	w.Note, w.HomeContexts = &model.NoteDetails{}, []string{project.ID}
+	old := mustRemember(t, f, w)
+	if _, err = f.s.db.Exec("DROP TABLE memo_pins; PRAGMA user_version=31"); err != nil {
+		t.Fatal(err)
+	}
+	f.reopen()
+	replay := mustRemember(t, f, w)
+	if !replay.Replayed || replay.Ref != old.Ref {
+		t.Fatal(replay)
+	}
+	req := model.MemoRequest{SpaceID: "a", ContextName: "Project"}
+	got, err := f.s.ReadMemo(f.ctx, owner, req)
+	if err != nil || got.Context == nil || len(got.Context.Entries) != 0 {
+		t.Fatalf("old note in memo: %+v, %v", got, err)
+	}
+	w.ID, w.ExpectedRevision, w.RequestID, w.Note.Pinned = old.Ref.ID, 1, "pin", true
+	pinned := mustRemember(t, f, w)
+	f.reopen()
+	got, err = f.s.ReadMemo(f.ctx, owner, req)
+	if err != nil || got.Context == nil || len(got.Context.Entries) != 1 || got.Context.Entries[0].Ref != pinned.Ref {
+		t.Fatalf("pin after reopening: %+v, %v", got, err)
 	}
 }

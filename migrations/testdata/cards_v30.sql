@@ -1,4 +1,5 @@
--- Remove schema 031 when constructing a pre-card fixture.
+-- Revert the current schema to 030 to construct a pre-card fixture.
+DROP TABLE memo_pins;
 DROP TRIGGER card_change_insert;
 DROP TRIGGER card_change_update;
 DROP TRIGGER card_context_name_add;

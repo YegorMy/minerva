@@ -47,7 +47,7 @@ func (o mcpOwner) writeNote(ctx context.Context, in model.AgentNoteWrite) (any, 
 	// One tool timeout covers both the replay lookup and the subsequent write.
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
-	p := memoryNoteParams{AgentNoteWrite: in}
+	p := memoryNoteParams{AgentNoteWrite: in, PinBudget: o.pinBudget}
 	if o.turnFile != "" && in.TransitionSource != nil && in.Action != "update" {
 		// The active turn can change while the owner looks up a replay.
 		turn, turnErr := readAlunaTurn(o.turnFile, in.SpaceID)

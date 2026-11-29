@@ -212,7 +212,7 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 	var out storedWrite
 	w = w.Normalize()
 	var noteContext string
-	if w.Note != nil {
+	if w.Note != nil && len(w.HomeContexts) != 0 {
 		if w.Note.SelfAssigned && w.Note.Assignee != c.auth.Principal {
 			return out, model.ErrDenied
 		}
@@ -256,18 +256,18 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 			return out, &model.ConflictError{Current: model.MemoryRef{Kind: model.RefBelief, ID: id, Revision: cur}}
 		}
 		var oldContext, oldKind, selfAssignee string
-		err = c.tx.QueryRowContext(ctx, `SELECT coalesce(o.merged_into,o.id),r.record_kind,
+		var wasNote bool
+		err = c.tx.QueryRowContext(ctx, `SELECT coalesce(o.merged_into,o.id,''),r.body->'$.note' IS NOT NULL,r.record_kind,
 			CASE WHEN r.body->>'$.note.self_assigned'=1 THEN coalesce(r.body->>'$.note.assignee','') ELSE '' END
-			FROM context_notes n JOIN owner_contexts o ON o.id=n.context_id
-			JOIN belief_revisions r ON r.belief_id=n.belief_id AND r.revision=?
-			WHERE n.belief_id=?`, cur, id).Scan(&oldContext, &oldKind, &selfAssignee)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			FROM belief_revisions r LEFT JOIN context_notes n ON n.belief_id=r.belief_id
+			LEFT JOIN owner_contexts o ON o.id=n.context_id WHERE r.revision=? AND r.belief_id=?`, cur, id).Scan(&oldContext, &wasNote, &oldKind, &selfAssignee)
+		if err != nil {
 			return out, err
 		}
-		if oldContext != noteContext {
+		if wasNote != (w.Note != nil) || oldContext != noteContext {
 			return out, model.ErrConflict
 		}
-		if model.TaskKind(oldKind) {
+		if wasNote && model.TaskKind(oldKind) {
 			if selfAssignee != "" && c.auth.Principal != selfAssignee {
 				return out, model.ErrDenied
 			}
@@ -363,7 +363,17 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
  ON CONFLICT(id) DO UPDATE SET current_revision=excluded.current_revision, legacy=0`, id, c.space, rev); err != nil {
 		return out, err
 	}
-	if rev == 1 && w.Note != nil {
+	if w.Note != nil {
+		if w.Note.Pinned && status == model.StatusActive {
+			_, err = c.tx.ExecContext(ctx, "INSERT OR IGNORE INTO memo_pins(space_id,belief_id) VALUES(?,?)", c.space, id)
+		} else if rev > 1 {
+			_, err = c.tx.ExecContext(ctx, "DELETE FROM memo_pins WHERE space_id=? AND belief_id=?", c.space, id)
+		}
+		if err != nil {
+			return out, err
+		}
+	}
+	if rev == 1 && noteContext != "" {
 		if _, err := c.tx.ExecContext(ctx, "INSERT INTO context_notes(belief_id,space_id,context_id) VALUES(?,?,?)", id, c.space, noteContext); err != nil {
 			return out, err
 		}
@@ -528,6 +538,12 @@ func (s *Store) remember(ctx context.Context, auth model.Auth, w model.BeliefWri
 	r, err := s.rememberTx(ctx, tx, auth, w, rememberOpts{AgentNote: note, Now: time.Now(), BumpMemoryWatermark: true, Audit: true})
 	if err != nil {
 		return zero, err
+	}
+	if note != nil && !model.TaskKind(w.RecordKind) {
+		r.PinUsage, err = s.pinUsage(ctx, tx, auth, *note)
+		if err != nil {
+			return zero, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return zero, err

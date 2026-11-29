@@ -27,7 +27,7 @@ func (s *Service) ReplayAgentNote(ctx context.Context, auth model.Auth, r model.
 // the expected revision, context membership and request receipt in one transaction.
 func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.AgentNoteWrite) (model.BeliefReceipt, error) {
 	var zero model.BeliefReceipt
-	if strings.TrimSpace(r.SessionID) == "" || len(r.SessionID) > 256 || r.ContextID == "" || len(r.Citations) > model.MaxEvidenceRefs {
+	if strings.TrimSpace(r.SessionID) == "" || len(r.SessionID) > 256 || r.PinBudget < 0 || len(r.Citations) > model.MaxEvidenceRefs {
 		return zero, model.ErrInvalid
 	}
 	if replay, err := s.ReplayAgentNote(ctx, auth, r); err != nil {
@@ -36,7 +36,11 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 		return *replay, nil
 	}
 	w := model.BeliefWrite{ID: r.ID, SpaceID: r.SpaceID, RequestID: r.RequestID, ExpectedRevision: r.ExpectedRevision, Statement: r.Statement,
-		RecordKind: r.RecordKind, Reason: r.Reason, Basis: model.BasisReported, Status: model.StatusActive, HomeContexts: []string{r.ContextID}, Note: &model.NoteDetails{Assignee: r.Assignee}}
+		RecordKind: r.RecordKind, Reason: r.Reason, Basis: model.BasisReported, Status: model.StatusActive, Note: &model.NoteDetails{Assignee: r.Assignee}}
+	if r.ContextID != "" {
+		w.HomeContexts = []string{r.ContextID}
+	}
+	pinWrite := r.Pinned != nil
 	name, named := strings.CutPrefix(auth.Principal, "agent:")
 	named = named && model.ValidAgentName(name)
 	if !named && (r.Assignee == "self" || strings.HasPrefix(r.Assignee, "agent:")) {
@@ -52,7 +56,7 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 	switch r.Action {
 	case "create":
 		w.Note.SelfAssigned = r.Assignee == "self"
-		if r.ID != "" || r.ExpectedRevision != 0 {
+		if r.ID != "" || r.ExpectedRevision != 0 || (r.ContextID == "" && (r.Pinned == nil || !*r.Pinned)) {
 			return zero, model.ErrInvalid
 		}
 		if w.RecordKind == "" {
@@ -88,7 +92,9 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 			return zero, model.ErrInvalid
 		}
 		isTask := model.TaskKind(b.RecordKind)
-		if isTask && len(r.Citations) == 0 {
+		w.Note.Pinned = b.Note.Pinned
+		pinWrite = pinWrite || b.Note.Pinned
+		if (isTask || pinWrite || r.Action == "retire") && len(r.Citations) == 0 {
 			if len(b.Evidence) > 0 && w.Statement != "" && w.Statement != b.Statement {
 				return zero, model.ErrNoteCitation
 			}
@@ -136,6 +142,15 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 		}
 	default:
 		return zero, model.ErrInvalid
+	}
+	if r.Pinned != nil {
+		if model.TaskKind(w.RecordKind) {
+			return zero, model.ErrPinTask
+		}
+		if r.Action != "create" && r.Action != "update" {
+			return zero, model.ErrInvalid
+		}
+		w.Note.Pinned = *r.Pinned
 	}
 	if taskStatus != "" {
 		w.Status = taskStatus.BeliefStatus()
@@ -210,7 +225,7 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 		}
 		w.Basis, w.Attribution = model.BasisUnsupported, model.AttributionAssistant
 	}
-	if store, ok := s.beliefs.(agentNoteStore); ok && w.Transition != nil {
+	if store, ok := s.beliefs.(agentNoteStore); ok && (w.Transition != nil || pinWrite) {
 		return store.RememberAgentNote(ctx, auth, r, w)
 	}
 	return s.Remember(ctx, auth, w)
@@ -236,4 +251,14 @@ func agentTaskTransition(r model.AgentNoteWrite, status model.TaskStatus) (*mode
 		t.Journal.EventExternalID = r.OwnerEventID
 	}
 	return t, nil
+}
+
+func (s *Service) ReadMemo(ctx context.Context, auth model.Auth, r model.MemoRequest) (model.MemoResult, error) {
+	store, ok := s.core.Repo.(interface {
+		ReadMemo(context.Context, model.Auth, model.MemoRequest) (model.MemoResult, error)
+	})
+	if !ok {
+		return model.MemoResult{}, model.ErrInvalid
+	}
+	return store.ReadMemo(ctx, auth, r)
 }

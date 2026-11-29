@@ -13,6 +13,7 @@ import (
 // The local MCP process adds the decision address after decoding tool arguments.
 type memoryNoteParams struct {
 	model.AgentNoteWrite
+	PinBudget    int                         `json:"pin_budget,omitempty"`
 	Decision     *model.TaskDecisionLocation `json:"decision,omitempty"`
 	OwnerEventID string                      `json:"owner_event_id,omitempty"`
 }
@@ -84,6 +85,7 @@ func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readReque
 			if req.Method == "memory.note.replay" {
 				result, err = svc.ReplayAgentNote(ctx, auth, p.AgentNoteWrite)
 			} else {
+				p.AgentNoteWrite.PinBudget = p.PinBudget
 				p.AgentNoteWrite.Decision, p.AgentNoteWrite.OwnerEventID = p.Decision, p.OwnerEventID
 				result, err = svc.WriteAgentNote(ctx, auth, p.AgentNoteWrite)
 			}

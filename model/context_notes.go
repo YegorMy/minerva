@@ -6,8 +6,9 @@ import (
 	"time"
 )
 
-// An agent-authored note belongs to a single named owner context via HomeContexts.
+// An agent-authored note may belong to one project or to the space-wide memo.
 type NoteDetails struct {
+	Pinned       bool   `json:"pinned,omitempty"`
 	SelfAssigned bool   `json:"self_assigned,omitempty"`
 	SessionID    string `json:"session_id,omitempty"` // named writer's session for this revision
 	RequestID    string `json:"request_id,omitempty"`
@@ -24,7 +25,7 @@ func (n NoteDetails) validate(w BeliefWrite) error {
 	if n.SelfAssigned && (!TaskKind(w.RecordKind) || !namedAssignee(n.Assignee) || n.SessionID == "" || n.RequestID == "") {
 		return ErrInvalid
 	}
-	if len(w.HomeContexts) != 1 {
+	if len(w.HomeContexts) > 1 || (len(w.HomeContexts) == 0 && (TaskKind(w.RecordKind) || (w.ID == "" && !n.Pinned))) {
 		return ErrInvalid
 	}
 	unsupportedTask := TaskKind(w.RecordKind) && w.Basis == BasisUnsupported &&
@@ -45,6 +46,9 @@ func (n NoteDetails) validate(w BeliefWrite) error {
 			return ErrInvalid
 		}
 	} else {
+		if n.Pinned {
+			return ErrPinTask
+		}
 		if !validTaskAssignee(n.Assignee) {
 			return ErrInvalid
 		}
@@ -81,6 +85,8 @@ type NoteCitation struct {
 }
 
 type AgentNoteWrite struct {
+	Pinned           *bool                 `json:"pinned,omitempty"`
+	PinBudget        int                   `json:"-"` // configured by the MCP host
 	TransitionSource *TaskSourceChoice     `json:"transition_source,omitempty"`
 	Decision         *TaskDecisionLocation `json:"-"` // trusted host input
 	OwnerEventID     string                `json:"-"` // trusted host input
@@ -90,7 +96,7 @@ type AgentNoteWrite struct {
 	TagIDs           *[]string             `json:"tag_ids,omitempty"`
 	Action           string                `json:"action"`
 	SpaceID          string                `json:"space_id"`
-	ContextID        string                `json:"context_id"`
+	ContextID        string                `json:"context_id,omitempty"`
 	SessionID        string                `json:"session_id"`
 	RequestID        string                `json:"request_id"`
 	ID               string                `json:"id,omitempty"`

@@ -5,6 +5,14 @@ import "time"
 // DefaultPinBudget applies independently to the global memo and the project memo.
 const DefaultPinBudget = 2000
 
+type PinUsage struct {
+	Scope      string `json:"scope"`
+	Tokens     int    `json:"tokens"`
+	Budget     int    `json:"budget"`
+	OverBudget bool   `json:"over_budget"`
+	Hint       string `json:"hint,omitempty"`
+}
+
 type MemoRequest struct {
 	SpaceID     string `json:"space_id"`
 	ContextName string `json:"context_name,omitempty"`

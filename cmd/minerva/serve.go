@@ -162,6 +162,16 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest, 
 		return who, nil
 	}
 	switch req.Method {
+	case "memo.read":
+		var p model.MemoRequest
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		who, err := reader(p.SpaceID)
+		if err != nil {
+			return nil, err
+		}
+		return svc.ReadMemo(ctx, who, p)
 	case ownersocket.CardSurfaceMethod:
 		var p model.SurfaceCardsRequest
 		if err := decode(&p); err != nil {

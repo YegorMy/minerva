@@ -510,6 +510,7 @@ func (e *ConflictError) Unwrap() error { return ErrConflict }
 
 // BeliefReceipt is the result of Remember.
 type BeliefReceipt struct {
+	PinUsage        *PinUsage              `json:"pin_usage,omitempty"`
 	Transition      *TaskTransitionReceipt `json:"transition,omitempty"`
 	Ref             MemoryRef              `json:"ref"`
 	Status          string                 `json:"status"`                     // actual status after the guard
