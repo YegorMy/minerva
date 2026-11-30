@@ -7,14 +7,55 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"aluna/minerva/internal/ownertrace"
 	"aluna/minerva/model"
 )
+
+func TestPollStampOnlyKeepsClaudeCursor(t *testing.T) {
+	file := transcript(t, message("first", "", "user", "birch"))
+	s := open(t, t.TempDir())
+	defer s.Close()
+	var logs bytes.Buffer
+	ctx := ownertrace.WithPollLogger(t.Context(), log.New(&logs, "", 0))
+	poll := func() model.ImportReceipt {
+		t.Helper()
+		r, err := s.SyncOnceMode(ctx, owner, "claude", "mac", "s", file, model.SyncPoll)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := poll(); r.Created == 0 {
+		t.Fatal("missing initial event")
+	}
+	touch := time.Unix(3000, 0)
+	if err := os.Chtimes(file, touch, touch); err != nil {
+		t.Fatal(err)
+	}
+	r := poll()
+	if r.Status != "unchanged" || r.Files.Skipped != 0 || r.Files.Replayed != 0 || r.Files.JSONLBytes != 0 ||
+		strings.Count(logs.String(), "poll stamp_only bytes=") != 1 || !strings.Contains(logs.String(), " match=true") {
+		t.Fatalf("touched file: %+v, %s", r, &logs)
+	}
+	if r := poll(); r.Files.Skipped != 1 {
+		t.Fatal("verified stamp not saved")
+	}
+	// Same-size edit under a fresh stamp must reach the existing event revision.
+	if err := os.WriteFile(file, []byte(message("first", "", "user", "larch")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if r := poll(); r.Revised != 1 || r.Files.Replayed != 1 || !strings.Contains(logs.String(), " match=false") {
+		t.Fatalf("modified file: %+v, %s", r, &logs)
+	}
+}
 
 func TestSyncCursorMatchesFullImportAndKeepsOldOrdinals(t *testing.T) {
 	for _, provider := range []string{"claude", "codex"} {

@@ -162,6 +162,9 @@ For a minute-by-minute importer, use `sync once --mode poll` for short passes
 and schedule `sync once --mode verify` once nightly on the same selection.
 Polling skips unchanged files by metadata. For enrolled JSONL logs it verifies
 the last 64 KiB of the committed prefix and imports only new complete lines.
+When only the modification time changes on a fully imported JSONL file of up
+to 512 MiB, polling checks its SHA-256 before opening the import transaction.
+A stable match keeps the cursor and updates the saved file timestamp.
 Each raw segment, its occurrences, new events, search updates and parser cursor
 commit together. On restart, fallback IDs keep the original file label and
 physical source line. Segment references add their source byte offset and the

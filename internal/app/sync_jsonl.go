@@ -98,11 +98,7 @@ func (p *syncPass) syncJSONL(ctx context.Context, id string, f source.SyncFile, 
 			return model.ImportReceipt{}, err
 		}
 	}
-	if seg.Prefix.PendingStamp != "" {
-		// SyncOnce skips a matching stamp without loading the cursor. Only mark
-		// the full file current when all complete records have been committed.
-		next.Stamp = ""
-	}
+	next.Stamp = seg.Stamp
 	receipt, err := p.store.SyncImport(ctx, p.auth, p.space, p.provider, p.origin, id, previous, &next, force, func(w storage.ImportWriter) (model.ImportReceipt, error) {
 		r := model.ImportReceipt{Provider: p.provider, Status: "empty"}
 		if captured > 0 {

@@ -13,9 +13,13 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
+
+	"aluna/minerva/internal/ownertrace"
 )
 
 const tailBytes int64 = 64 << 10
+const maxStampOnlyBytes = 512 << 20
 
 var ErrSegmentBudget = errors.New("JSONL replay or append exceeds this pass budget")
 
@@ -40,6 +44,8 @@ type JSONLSegment struct {
 	Start    int64
 	Prefix   JSONLPrefix
 	Replay   bool
+	// Stamp is current only if selection still matches after the last chunk.
+	Stamp string
 }
 
 type sectionReader struct {
@@ -68,6 +74,25 @@ func tailDigest(ctx context.Context, f *os.File, end int64) (string, error) {
 	return digestRange(ctx, f, end-size, size)
 }
 
+// Claude periodically touches open transcripts. Confirm the whole committed
+// file before treating a changed timestamp as a metadata-only update.
+func (f SyncFile) matchesStampOnly(ctx context.Context, in *os.File, want string) (bool, error) {
+	before, err := in.Stat()
+	if err != nil || fileStamp(before) != f.Stamp {
+		return false, err
+	}
+	start := time.Now()
+	digest, err := digestRange(ctx, in, 0, f.Size)
+	elapsed := time.Since(start)
+	if err != nil {
+		return false, err
+	}
+	after, err := os.Lstat(f.Path)
+	match := err == nil && fileStamp(after) == f.Stamp && digest == want
+	ownertrace.PollStampOnly(ctx, f.Size, elapsed, match)
+	return match, err
+}
+
 // resumeJSONL validates the saved digest and checks the last committed block.
 // Verification reads the entire saved prefix, including changes away from the tail.
 func resumeJSONL(ctx context.Context, in *os.File, f SyncFile, id string, prior *JSONLPrefix, verify bool, limit int64) (hash.Hash, int64, error) {
@@ -77,6 +102,13 @@ func resumeJSONL(ctx context.Context, in *os.File, f SyncFile, id string, prior 
 	}
 	if err := h.(encoding.BinaryUnmarshaler).UnmarshalBinary(prior.HashState); err != nil || hex.EncodeToString(h.Sum(nil)) != prior.SHA256 {
 		return sha256.New(), 0, nil
+	}
+	if !verify && prior.End == f.Size && prior.PendingStamp == "" && f.Size <= maxStampOnlyBytes {
+		match, err := f.matchesStampOnly(ctx, in, prior.SHA256)
+		if !match {
+			return sha256.New(), 0, err
+		}
+		return h, prior.End, nil
 	}
 	var digest, want string
 	var err error
@@ -217,6 +249,8 @@ func (f SyncFile) jsonlInto(ctx context.Context, root, name string, prior *JSONL
 	}
 	if stop < f.Size {
 		result.Prefix.PendingStamp = f.Stamp
+	} else if fileStamp(after) == f.Stamp {
+		result.Stamp = f.Stamp
 	}
 	result.Prefix.FileID, result.Prefix.SeenSize = id, f.Size
 	result.Replay = prior != nil && (id != prior.FileID || f.Size < prior.SeenSize || start < prior.End)

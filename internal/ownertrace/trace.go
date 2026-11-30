@@ -82,6 +82,12 @@ func WithPollLogger(ctx context.Context, logger *log.Logger) context.Context {
 	return context.WithValue(ctx, pollLoggerKey{}, logger)
 }
 
+func PollStampOnly(ctx context.Context, bytes int64, elapsed time.Duration, match bool) {
+	if logger, _ := ctx.Value(pollLoggerKey{}).(*log.Logger); logger != nil {
+		logger.Printf("poll stamp_only bytes=%d hash_ms=%d match=%t", bytes, elapsed.Milliseconds(), match)
+	}
+}
+
 // Each poll phase has a separate context so lock time is counted only once.
 func StartPoll(ctx context.Context, stage, index string) (context.Context, *Trace) {
 	logger, _ := ctx.Value(pollLoggerKey{}).(*log.Logger)

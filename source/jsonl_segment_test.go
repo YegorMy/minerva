@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestJSONLSegmentPreservesBoundariesAndAuditsEarlierBytes(t *testing.T) {
@@ -254,6 +255,95 @@ func TestJSONLSegmentBudgetAppliesToCapturedRange(t *testing.T) {
 	rewrite := write("original altered\nb\n")
 	if _, _, err := rewrite.CaptureJSONLBounded(context.Background(), rewrite.Name, &full.Prefix, false, 8); !errors.Is(err, ErrSegmentBudget) {
 		t.Fatalf("large replay: %v", err)
+	}
+}
+
+func TestTouchedPrefixLargerThanCaptureBudget(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	body := bytes.Repeat([]byte("abc\n"), int(tailBytes))
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	selectFile := func() SyncFile {
+		t.Helper()
+		files, _, err := SelectSync(t.Context(), path, "claude")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return files[0]
+	}
+	file := selectFile()
+	base, done, err := file.CaptureJSONL(t.Context(), file.Name, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done()
+	const chunk = 4096
+	for _, edit := range []bool{false, true} {
+		if edit {
+			body[len(body)/2] = 'X' // outside both ends of the file
+			if err := os.WriteFile(path, body, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		touch := time.Unix(1000, 0)
+		if err := os.Chtimes(path, touch, touch); err != nil {
+			t.Fatal(err)
+		}
+		file = selectFile()
+		seg, done, err := file.CaptureJSONLBounded(t.Context(), file.Name, &base.Prefix, false, chunk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done()
+		if edit {
+			if !seg.Replay || seg.Start != 0 || seg.Prefix.End != chunk || seg.Stamp != "" {
+				t.Fatal("modified middle did not trigger bounded replay")
+			}
+		} else if seg.Replay || seg.Start != file.Size || seg.Prefix.SHA256 != base.Prefix.SHA256 || len(seg.Snapshot.Files) != 0 || seg.Stamp != file.Stamp {
+			t.Fatal("timestamp change lost a completed cursor")
+		}
+	}
+}
+
+type onFirstHashRead struct {
+	context.Context
+	change func()
+}
+
+func (c *onFirstHashRead) Err() error {
+	if c.change != nil {
+		c.change()
+		c.change = nil
+	}
+	return c.Context.Err()
+}
+
+func TestStampChangeDuringPrefixHash(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	body := []byte("immutable bytes\n")
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	files, _, err := SelectSync(t.Context(), path, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	ctx := &onFirstHashRead{Context: t.Context(), change: func() {
+		touch := time.Unix(2000, 0)
+		if err := os.Chtimes(path, touch, touch); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	sum := sha256.Sum256(body)
+	match, err := files[0].matchesStampOnly(ctx, in, hex.EncodeToString(sum[:]))
+	if err != nil || match || ctx.change != nil {
+		t.Fatalf("changed stamp accepted=%t, err=%v", match, err)
 	}
 }
 
