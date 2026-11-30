@@ -1,4 +1,7 @@
 -- Revert the current schema to 030 to construct a pre-card fixture.
+DROP TRIGGER evidence_coordinate_insert;
+DROP TRIGGER evidence_coordinate_delete;
+DROP TABLE evidence_coordinates;
 DROP TABLE memo_pins;
 DROP TRIGGER card_change_insert;
 DROP TRIGGER card_change_update;

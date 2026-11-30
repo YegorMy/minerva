@@ -156,7 +156,8 @@ func TestUpgrade31PreservesUnpinnedNote(t *testing.T) {
 	w := bw("", 0, "note", "active", span("a/e1", 0, 6))
 	w.Note, w.HomeContexts = &model.NoteDetails{}, []string{project.ID}
 	old := mustRemember(t, f, w)
-	if _, err = f.s.db.Exec("DROP TABLE memo_pins; PRAGMA user_version=31"); err != nil {
+	if _, err = f.s.db.Exec(`DROP TRIGGER evidence_coordinate_insert; DROP TRIGGER evidence_coordinate_delete;
+		DROP TABLE evidence_coordinates; DROP TABLE memo_pins; PRAGMA user_version=31;`); err != nil {
 		t.Fatal(err)
 	}
 	f.reopen()
@@ -175,5 +176,44 @@ func TestUpgrade31PreservesUnpinnedNote(t *testing.T) {
 	got, err = f.s.ReadMemo(f.ctx, owner, req)
 	if err != nil || got.Context == nil || len(got.Context.Entries) != 1 || got.Context.Entries[0].Ref != pinned.Ref {
 		t.Fatalf("pin after reopening: %+v, %v", got, err)
+	}
+}
+
+func TestUpgrade32OrdersExistingEvidenceSlots(t *testing.T) {
+	f := newFx(t)
+	if _, err := f.s.db.Exec(`DROP TRIGGER evidence_coordinate_insert; DROP TRIGGER evidence_coordinate_delete;
+		DROP TABLE evidence_coordinates; PRAGMA user_version=32;`); err != nil {
+		t.Fatal(err)
+	}
+	f.imp("a", "art", map[string][]string{"old": {"one"}})
+	p := f.proj()
+	doc := f.doc("a", "old", p.ID, "one", 1, "one")
+	var slots []model.GenerationManifest
+	for i := 0; i < 2; i++ {
+		g := f.begin("a", model.GenerationLexical, p.ID, "")
+		if err := f.s.PutDocuments(f.ctx, owner, "a", g.ID, []model.IndexDocument{doc}); err != nil {
+			t.Fatal(err)
+		}
+		slots = append(slots, g)
+	}
+	f.reopen()
+	for _, g := range slots {
+		var ids []string
+		err := walkEvidenceDescriptors(f.ctx, f.s.db, g, func(d model.IndexDocument) error {
+			ids = append(ids, d.ID)
+			return nil
+		})
+		if err != nil || len(ids) != 1 || ids[0] != doc.ID {
+			t.Fatalf("migrated slot %s: ids %v, err %v", g.ID, ids, err)
+		}
+	}
+	if err := f.s.DeleteGeneration(f.ctx, owner, "a", slots[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, f.s, "SELECT count(*) FROM evidence_coordinates WHERE slot=?", slots[1].ID); n != 1 {
+		t.Fatalf("surviving slot has %d coordinates", n)
+	}
+	if n := count(t, f.s, "SELECT count(*) FROM evidence_coordinates"); n != 1 {
+		t.Fatalf("generation cleanup left %d coordinates", n)
 	}
 }

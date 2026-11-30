@@ -116,7 +116,7 @@ func (s *Store) WalkEvidenceDescriptors(ctx context.Context, auth model.Auth, sp
 
 func walkEvidenceDescriptors(ctx context.Context, q querier, m model.GenerationManifest, visit func(model.IndexDocument) error) error {
 	rows, err := q.QueryContext(ctx, `SELECT d.id,d.source_sha256,d.lexical_sha256,p.event_id,p.revision,p.part_index,p.utf8_start,p.utf8_end
- FROM index_documents d JOIN index_document_spans p ON p.doc_rowid=d.rowid WHERE d.generation_id=?
+ FROM evidence_coordinates p CROSS JOIN index_documents d ON d.rowid=p.doc_rowid WHERE p.slot=?
  ORDER BY p.event_id,p.revision,p.part_index,p.utf8_start,p.utf8_end`, evidenceSlot(m.ID))
 	if err != nil {
 		return err
