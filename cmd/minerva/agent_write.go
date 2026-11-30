@@ -106,18 +106,26 @@ func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readReque
 	return readResponse{ID: req.ID, Result: result}
 }
 
-func addAgentWriteTool[T any](s *mcp.Server, space, name, description string, call func(context.Context, T) (any, error)) {
-	registerAgentWriteTool(s, name, description, spaceInputSchema[T](space), call)
+func writeInputSchema[T any](space, turnFile string) *jsonschema.Schema {
+	schema := spaceInputSchema[T](space)
+	if session, err := turnFileSession(turnFile); err == nil {
+		defaultStringField(schema, "session_id", session)
+		schema.Properties["session_id"].Description = "Omit to use the bound conversation. An explicit session_id must match it."
+	}
+	return schema
 }
 
-func registerAgentWriteTool[T any](s *mcp.Server, name, description string, schema *jsonschema.Schema, call func(context.Context, T) (any, error)) {
-	tool := &mcp.Tool{Name: name, InputSchema: schema, Description: description, Annotations: &mcp.ToolAnnotations{OpenWorldHint: new(false)}}
+func addAgentWriteTool[T any](s *mcp.Server, owner mcpOwner, space, name, description string, call func(context.Context, T) (any, error)) {
+	tool := &mcp.Tool{Name: name, InputSchema: writeInputSchema[T](space, owner.turnFile), Description: description, Annotations: &mcp.ToolAnnotations{OpenWorldHint: new(false)}}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in T) (*mcp.CallToolResult, any, error) {
 		out, err := call(ctx, in)
 		return nil, out, err
 	})
 }
 
-func ownerWrite[T any](o mcpOwner, method string) func(context.Context, T) (any, error) {
-	return func(ctx context.Context, in T) (any, error) { return o.rpc(ctx, "/write", method, in) }
+func (o mcpOwner) write(ctx context.Context, method, session string, args any) (any, error) {
+	if err := o.checkWriteSession(session); err != nil {
+		return nil, err
+	}
+	return o.rpc(ctx, "/write", method, args)
 }

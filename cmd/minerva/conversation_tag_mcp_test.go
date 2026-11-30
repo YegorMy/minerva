@@ -20,7 +20,7 @@ func TestMCPConversationTagEditCurrentConversation(t *testing.T) {
 	f := newTaskFixture(t)
 	project := f.project("Research")
 	tag := f.tag(project, "Shipping")
-	args := map[string]any{"space_id": "personal", "context_id": project, "tag_id": tag.ID, "session_id": "fixture", "action": "assign", "current_conversation": true}
+	args := map[string]any{"space_id": "personal", "context_id": project, "tag_id": tag.ID, "action": "assign", "current_conversation": true}
 	wantError := func(want string) {
 		t.Helper()
 		if got := f.call("conversation_tag_edit", args, nil); got != want {
@@ -62,7 +62,7 @@ func TestMCPConversationTagEditCurrentConversation(t *testing.T) {
 	}
 	args["context_id"] = project
 
-	mark := model.MarkWrite{SpaceID: "personal", Action: "attach", ContextID: project, Evidence: &source.Ref, Scope: "point", SessionID: "fixture"}
+	mark := model.MarkWrite{SpaceID: "personal", Action: "attach", ContextID: project, Evidence: &source.Ref, Scope: "point", SessionID: turnConversation}
 	var marked model.OwnerMark
 	f.call("context_mark", mark, &marked)
 	wantError("conflict: " + model.TaskFieldRule(model.ErrConversationTagNeedsBinding))

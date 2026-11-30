@@ -35,7 +35,7 @@ the local owner's memory tools to the client, including context catalog edits. T
 configuration applies to semantic searches.
 
 Add `--agent aluna` (or another stable local name) to the MCP launch command.
-With `--turn-file`, omit `session_id` from `memory_note` to use the conversation named by the host. Standalone clients supply their own session ID.
+With `--turn-file`, omit `session_id` on write tools to use the conversation named by the host. An explicit ID must match. Supply the original arguments when retrying a previously accepted note or card. Standalone clients follow each tool’s session ID requirements.
 
 A pinned `memory_note` can cite the current owner message with `source: {"kind":"owner_turn","quote":"exact words"}` when the harness supplies `--turn-file`. The owner can catch up that conversation from its configured Aluna journal directory.
 

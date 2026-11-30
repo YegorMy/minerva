@@ -44,25 +44,39 @@ func (o mcpOwner) resolveConversationID(space string, explicit *string, current 
 	return app.ConversationID(key.SpaceID, key.Provider, key.Origin, key.ExternalID), nil
 }
 
+var errSessionMismatch = errors.New("session_mismatch: omit session_id to use the conversation bound by --turn-file")
+
+func (o mcpOwner) checkWriteSession(session string) error {
+	if o.turnFile == "" {
+		return nil
+	}
+	bound, err := turnFileSession(o.turnFile)
+	if err == nil && session != bound {
+		return errSessionMismatch
+	}
+	return err
+}
+
+// A legacy request with a different spelling may only replay an existing receipt.
+func (o mcpOwner) checkSessionOrReplay(ctx context.Context, session, replayMethod string, args any) (any, error) {
+	err := o.checkWriteSession(session)
+	if err != errSessionMismatch {
+		return nil, err
+	}
+	prior, lookupErr := o.rpc(ctx, "/write", replayMethod, args)
+	if prior != nil && lookupErr == nil {
+		return prior, nil
+	}
+	return nil, errors.Join(errSessionMismatch, lookupErr)
+}
+
 func (o mcpOwner) writeNote(ctx context.Context, in model.AgentNoteWrite) (any, error) {
 	// One tool timeout covers both the replay lookup and the subsequent write.
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
 	p := memoryNoteParams{AgentNoteWrite: in, PinBudget: o.pinBudget}
-	if o.turnFile != "" {
-		session, err := turnFileSession(o.turnFile)
-		if err != nil {
-			return nil, err
-		}
-		if in.SessionID != session {
-			// A pre-binding client could have already committed this spelling.
-			// The replay operation checks its receipt without performing a write.
-			prior, err := o.rpc(ctx, "/write", "memory.note.replay", p)
-			if err == nil && prior != nil {
-				return prior, nil
-			}
-			return nil, errors.Join(errors.New("session_mismatch: omit session_id to use the conversation bound by --turn-file"), err)
-		}
+	if receipt, err := o.checkSessionOrReplay(ctx, in.SessionID, "memory.note.replay", p); err != nil || receipt != nil {
+		return receipt, err
 	}
 	if in.Source != nil || (o.turnFile != "" && in.TransitionSource != nil && in.Action != "update") {
 		// The active turn can change while the owner looks up a replay.

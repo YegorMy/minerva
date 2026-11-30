@@ -12,7 +12,7 @@ import (
 )
 
 func addContextMarkTool(s *mcp.Server, space string, owner mcpOwner) {
-	schema := spaceInputSchema[model.MarkWrite](space)
+	schema := writeInputSchema[model.MarkWrite](space, owner.turnFile)
 	schema.Properties["action"].Enum = []any{"attach", "remove"}
 	shape, err := schema.Resolve(nil)
 	if err != nil {
@@ -20,12 +20,12 @@ func addContextMarkTool(s *mcp.Server, space string, owner mcpOwner) {
 	}
 	tool := &mcp.Tool{
 		Name: "context_mark", InputSchema: schema, Annotations: &mcp.ToolAnnotations{OpenWorldHint: new(false)},
-		Description: "Attach requires context_id and a reference to an exact message: evidence.event_id and evidence.revision. Get the reference from source_search. Set session_id for attribution. When own_conversation_id matches the cited message's conversation, the default scope expands from that message to the conversation. To remove a mark, pass mark_id and expected_revision.",
+		Description: "Attach requires context_id and a reference to an exact message: evidence.event_id and evidence.revision. Get the reference from source_search. When own_conversation_id matches the cited message's conversation, the default scope expands from that message to the conversation. To remove a mark, pass mark_id and expected_revision.",
 	}
 	// The SDK's default enum error includes the rejected value. Only expose field rules.
 	s.AddTool(tool, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		result := new(mcp.CallToolResult)
-		mark, err := decodeMarkArgs(req.Params.Arguments, space, shape)
+		mark, err := owner.decodeMarkArgs(req.Params.Arguments, space, shape)
 		if err != nil {
 			result.SetError(err)
 			return result, nil
@@ -45,8 +45,9 @@ func addContextMarkTool(s *mcp.Server, space string, owner mcpOwner) {
 	})
 }
 
-func decodeMarkArgs(raw json.RawMessage, space string, shape *jsonschema.Resolved) (model.MarkWrite, error) {
-	mark := model.MarkWrite{SpaceID: space}
+func (o mcpOwner) decodeMarkArgs(raw json.RawMessage, space string, shape *jsonschema.Resolved) (model.MarkWrite, error) {
+	session, _ := turnFileSession(o.turnFile)
+	mark := model.MarkWrite{SpaceID: space, SessionID: session}
 	var args map[string]any
 	if err := json.Unmarshal(raw, &args); err != nil || args == nil {
 		return mark, errors.New("invalid: context_mark arguments must be an object")
@@ -58,6 +59,9 @@ func decodeMarkArgs(raw json.RawMessage, space string, shape *jsonschema.Resolve
 			return mark, fmt.Errorf("invalid: %s must have its declared type (%s)", field.Field, field.Type)
 		}
 		return mark, errors.New("invalid: context_mark arguments must match the published schema")
+	}
+	if err := o.checkWriteSession(mark.SessionID); err != nil {
+		return mark, err
 	}
 	if err := mark.Validate(); err != nil {
 		return mark, err

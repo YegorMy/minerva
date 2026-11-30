@@ -151,6 +151,74 @@ func TestMCPNoteBoundSessionBetweenTurns(t *testing.T) {
 	}
 }
 
+func TestMCPBoundWriteTools(t *testing.T) {
+	f := newTaskFixture(t)
+	f.client = namedNoteClient(t, f.env, "aluna")
+	task := f.task(f.project("History"), "task")
+	var taskReceipt model.BeliefReceipt
+	f.call("memory_note", task, &taskReceipt)
+	old := model.CardWrite{Action: "draft", SpaceID: "personal", Kind: "person", Title: "Legacy", SessionID: "aluna-" + turnConversation, RequestID: "legacy-card"}
+	var oldCard, replay model.CardReceipt
+	f.call("card_write", old, &oldCard)
+	path := filepath.Join(t.TempDir(), turnConversation+".turn.json")
+	owner := mcpOwner{data: f.env.data, agent: "aluna", timeout: 3 * time.Second, turnFile: path}
+	f.client = testNoteClient(t, owner, "personal")
+	f.call("card_write", old, &replay) // A verified historical retry needs no active turn.
+	if replay.Outcome != "replayed" || replay.Card != oldCard.Card {
+		t.Fatal(replay)
+	}
+	writeTurnFixture(t, path, ownerTurnFixture)
+
+	call := func(tool string, args map[string]any) map[string]any {
+		t.Helper()
+		args["session_id"] = old.SessionID
+		if got := f.call(tool, args, nil); !strings.HasPrefix(got, errSessionMismatch.Error()) {
+			t.Fatalf("%s: %s", tool, got)
+		}
+		delete(args, "session_id")
+		var first, again map[string]any
+		f.call(tool, args, &first)
+		args["session_id"] = turnConversation
+		f.call(tool, args, &again)
+		switch tool {
+		case "card_write":
+			if first["outcome"] != "created" || again["outcome"] != "replayed" {
+				t.Fatal(first, again)
+			}
+			delete(first, "outcome")
+			delete(again, "outcome")
+		case "project_note_write":
+			if again["replayed"] != true {
+				t.Fatal(again)
+			}
+			delete(again, "replayed")
+		}
+		if !reflect.DeepEqual(first, again) {
+			t.Fatalf("%s: %v, replay %v", tool, first, again)
+		}
+		return first
+	}
+	project := call("context_edit", map[string]any{"action": "create", "name": "Bound writes"})["id"]
+	tag := call("task_tag_edit", map[string]any{"action": "create", "name": "Release", "context_id": project})["id"]
+	source := exactTaskSource(f.citation)
+	mark := call("context_mark", map[string]any{"action": "attach", "scope": "conversation", "context_id": project, "evidence": source.Ref})
+	if mark["author"] != "agent:aluna" {
+		t.Fatal(mark)
+	}
+	call("conversation_tag_edit", map[string]any{"action": "assign", "context_id": project, "conversation_id": mark["conversation_id"], "tag_id": tag})
+	call("project_note_write", map[string]any{"action": "draft", "context_id": project, "topic": "One", "title": "Two", "body": "Draft", "request_id": "draft"})
+	call("card_write", map[string]any{"action": "draft", "kind": "person", "title": "Current", "request_id": "card"})
+	call("task_transition_source_correct", map[string]any{"task_id": taskReceipt.Ref.ID, "number": 1, "expected_source_version": 1, "source": source, "request_id": "correct"})
+
+	owner.agent = ""
+	f.client = testNoteClient(t, owner, "personal")
+	anon := call("context_edit", map[string]any{"action": "create", "name": "Anonymous bound"})["id"]
+	anonMark := call("context_mark", map[string]any{"action": "attach", "context_id": anon, "evidence": source.Ref})
+	if anonMark["author"] != "agent/"+turnConversation {
+		t.Fatal(anonMark)
+	}
+}
+
 func TestMCPTaskTurnSnapshotAndReplay(t *testing.T) {
 	f := newTaskFixture(t)
 	var created model.BeliefReceipt

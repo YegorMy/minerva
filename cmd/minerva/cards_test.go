@@ -109,7 +109,7 @@ func TestCardMCPTurnImportAndDeletion(t *testing.T) {
 	path := filepath.Join(t.TempDir(), turnConversation+".turn.json")
 	f.client = testNoteClient(t, mcpOwner{data: f.env.data, agent: "aluna", timeout: 5 * time.Second, turnFile: path}, "personal")
 	writeTurnFixture(t, path, wakeTurnFixture)
-	w := model.CardWrite{SpaceID: "personal", Action: "publish", SessionID: "s", RequestID: "person", Kind: "person", Title: "Денис", Sources: []model.CardBasis{{TaskSourceChoice: model.TaskSourceChoice{Kind: "owner_turn", Quote: "вышел на работу"}}}}
+	w := model.CardWrite{SpaceID: "personal", Action: "publish", SessionID: turnConversation, RequestID: "person", Kind: "person", Title: "Денис", Sources: []model.CardBasis{{TaskSourceChoice: model.TaskSourceChoice{Kind: "owner_turn", Quote: "вышел на работу"}}}}
 	if msg := f.call("card_write", w, nil); !strings.Contains(msg, "owner_message_absent") {
 		t.Fatal(msg)
 	}

@@ -14,6 +14,9 @@ type mcpConversationTagEdit struct {
 }
 
 func (o mcpOwner) editConversationTag(ctx context.Context, in mcpConversationTagEdit) (any, error) {
+	if err := o.checkWriteSession(in.SessionID); err != nil {
+		return nil, err
+	}
 	id, err := o.resolveConversationID(in.SpaceID, in.ConversationID, in.CurrentConversation)
 	if err != nil {
 		return nil, err
