@@ -22,6 +22,7 @@ const tailBytes int64 = 64 << 10
 const maxStampOnlyBytes = 512 << 20
 
 var ErrSegmentBudget = errors.New("JSONL replay or append exceeds this pass budget")
+var errStampChanged = errors.New("JSONL metadata changed during the prefix check")
 
 // JSONLPrefix identifies all committed bytes up to End (an LF boundary).
 // HashState lets subsequent appends extend the full SHA-256 without reading
@@ -35,6 +36,11 @@ type JSONLPrefix struct {
 	HashState  []byte
 	// PendingStamp identifies an unchanged file with more complete ranges to fetch.
 	PendingStamp string `json:",omitempty"`
+}
+
+// CanCheckStamp reports whether an entire committed file fits the poll hash budget.
+func (p *JSONLPrefix) CanCheckStamp() bool {
+	return p != nil && p.PendingStamp == "" && p.End == p.SeenSize && p.End >= 0 && p.End <= maxStampOnlyBytes
 }
 
 // JSONLSegment contains only the complete bytes [Start, Prefix.End). A replay
@@ -78,19 +84,31 @@ func tailDigest(ctx context.Context, f *os.File, end int64) (string, error) {
 // file before treating a changed timestamp as a metadata-only update.
 func (f SyncFile) matchesStampOnly(ctx context.Context, in *os.File, want string) (bool, error) {
 	before, err := in.Stat()
-	if err != nil || fileStamp(before) != f.Stamp {
+	if err != nil {
 		return false, err
+	}
+	if fileStamp(before) != f.Stamp {
+		return false, errStampChanged
 	}
 	start := time.Now()
 	digest, err := digestRange(ctx, in, 0, f.Size)
 	elapsed := time.Since(start)
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return false, errStampChanged
+	}
 	if err != nil {
 		return false, err
 	}
-	after, err := os.Lstat(f.Path)
-	match := err == nil && fileStamp(after) == f.Stamp && digest == want
+	match := digest == want
 	ownertrace.PollStampOnly(ctx, f.Size, elapsed, match)
-	return match, err
+	after, err := os.Lstat(f.Path)
+	if err != nil {
+		return false, err
+	}
+	if fileStamp(after) != f.Stamp {
+		return false, errStampChanged
+	}
+	return match, nil
 }
 
 // resumeJSONL validates the saved digest and checks the last committed block.
@@ -103,10 +121,13 @@ func resumeJSONL(ctx context.Context, in *os.File, f SyncFile, id string, prior 
 	if err := h.(encoding.BinaryUnmarshaler).UnmarshalBinary(prior.HashState); err != nil || hex.EncodeToString(h.Sum(nil)) != prior.SHA256 {
 		return sha256.New(), 0, nil
 	}
-	if !verify && prior.End == f.Size && prior.PendingStamp == "" && f.Size <= maxStampOnlyBytes {
+	if !verify && prior.CanCheckStamp() && prior.End == f.Size {
 		match, err := f.matchesStampOnly(ctx, in, prior.SHA256)
+		if err != nil {
+			return nil, 0, err
+		}
 		if !match {
-			return sha256.New(), 0, err
+			return sha256.New(), 0, nil
 		}
 		return h, prior.End, nil
 	}
@@ -198,6 +219,11 @@ func (f SyncFile) jsonlInto(ctx context.Context, root, name string, prior *JSONL
 		return result, errors.New("JSONL changed before resuming capture")
 	}
 	prefixHash, start, err := resumeJSONL(ctx, in, f, id, prior, verify, limit)
+	if errors.Is(err, errStampChanged) {
+		// Nothing was captured. Preserve even the old tail hash and leave Stamp
+		// empty so the next poll verifies the file it actually observes.
+		return JSONLSegment{Start: prior.End, Prefix: *prior, Snapshot: Snapshot{Root: root}}, nil
+	}
 	if err != nil {
 		return result, err
 	}

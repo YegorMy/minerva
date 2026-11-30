@@ -49,7 +49,10 @@ func (p *syncPass) syncJSONL(ctx context.Context, id string, f source.SyncFile, 
 	var close func()
 	var err error
 	if p.options.Mode == model.SyncPoll {
-		seg, close, err = f.CaptureJSONLBounded(ctx, next.Name, prior, previous.ErasedPrefixEnd != 0, maxPollJSONLBytes)
+		// An append can follow a racing same-size rewrite. After an unconfirmed
+		// stamp, validate the old prefix once before accepting the new suffix.
+		verifyAppend := previous.Stamp == "" && prior.CanCheckStamp() && f.Size > prior.End
+		seg, close, err = f.CaptureJSONLBounded(ctx, next.Name, prior, previous.ErasedPrefixEnd != 0 || verifyAppend, maxPollJSONLBytes)
 	} else {
 		seg, close, err = f.CaptureJSONL(ctx, next.Name, prior, true)
 	}

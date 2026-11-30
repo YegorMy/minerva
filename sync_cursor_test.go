@@ -17,6 +17,7 @@ import (
 
 	"aluna/minerva/internal/ownertrace"
 	"aluna/minerva/model"
+	"aluna/minerva/source"
 )
 
 func TestPollStampOnlyKeepsClaudeCursor(t *testing.T) {
@@ -54,6 +55,61 @@ func TestPollStampOnlyKeepsClaudeCursor(t *testing.T) {
 	}
 	if r := poll(); r.Revised != 1 || r.Files.Replayed != 1 || !strings.Contains(logs.String(), " match=false") {
 		t.Fatalf("modified file: %+v, %s", r, &logs)
+	}
+}
+
+func TestPollAppendAfterUnconfirmedStamp(t *testing.T) {
+	for _, mutation := range []string{"append", "rewrite-and-append"} {
+		t.Run(mutation, func(t *testing.T) {
+			first := message("a", "", "user", "birch")
+			// An edit to the first message is outside the ordinary 64 KiB tail check.
+			second := message("b", "a", "assistant", strings.Repeat("x", 70<<10))
+			file := transcript(t, first, second)
+			s := open(t, t.TempDir())
+			poll := func(ctx context.Context) model.ImportReceipt {
+				t.Helper()
+				r, err := s.SyncOnceMode(ctx, owner, "claude", "mac", "s", file, model.SyncPoll)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return r
+			}
+			poll(t.Context())
+			at := time.Unix(1000, 0)
+			if err := os.Chtimes(file, at, at); err != nil {
+				t.Fatal(err)
+			}
+			changed := false
+			ctx := source.WithProgress(t.Context(), func(p source.Progress) {
+				if changed || p.Phase != source.Capturing {
+					return
+				}
+				changed = true
+				if mutation == "rewrite-and-append" {
+					first = strings.Replace(first, "birch", "larch", 1)
+				}
+				third := message("c", "b", "user", "cedar")
+				if err := os.WriteFile(file, []byte(strings.Join([]string{first, second, third, ""}, "\n")), 0600); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if r := poll(ctx); !changed || r.Files.JSONLBytes != 0 || r.Files.Replayed != 0 {
+				t.Fatalf("racing poll: %+v", r)
+			}
+			r := poll(t.Context())
+			if r.Created != 1 {
+				t.Fatalf("lost appended message: %+v", r)
+			}
+			if mutation == "append" && (r.Files.Appended != 1 || r.Files.Replayed != 0 || r.Revised != 0) {
+				t.Fatalf("unnecessary replay: %+v", r)
+			}
+			if mutation == "rewrite-and-append" && (r.Files.Replayed != 1 || r.Revised != 1) {
+				t.Fatalf("missed edited prefix: %+v", r)
+			}
+			if r := poll(t.Context()); r.Files.Skipped != 1 {
+				t.Fatal("stable stamp not committed")
+			}
+		})
 	}
 }
 

@@ -7,10 +7,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
+
+	"aluna/minerva/internal/ownertrace"
 )
 
 func TestJSONLSegmentPreservesBoundariesAndAuditsEarlierBytes(t *testing.T) {
@@ -306,44 +310,68 @@ func TestTouchedPrefixLargerThanCaptureBudget(t *testing.T) {
 	}
 }
 
-type onFirstHashRead struct {
-	context.Context
-	change func()
-}
+// The hash diagnostic is synchronous, between digest calculation and the final stat.
+type afterHash func()
 
-func (c *onFirstHashRead) Err() error {
-	if c.change != nil {
-		c.change()
-		c.change = nil
-	}
-	return c.Context.Err()
+func (f afterHash) Write(p []byte) (int, error) {
+	f()
+	return len(p), nil
 }
 
 func TestStampChangeDuringPrefixHash(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
-	body := []byte("immutable bytes\n")
-	if err := os.WriteFile(path, body, 0600); err != nil {
-		t.Fatal(err)
-	}
-	files, _, err := SelectSync(t.Context(), path, "claude")
-	if err != nil {
-		t.Fatal(err)
-	}
-	in, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer in.Close()
-	ctx := &onFirstHashRead{Context: t.Context(), change: func() {
-		touch := time.Unix(2000, 0)
-		if err := os.Chtimes(path, touch, touch); err != nil {
-			t.Fatal(err)
-		}
-	}}
-	sum := sha256.Sum256(body)
-	match, err := files[0].matchesStampOnly(ctx, in, hex.EncodeToString(sum[:]))
-	if err != nil || match || ctx.change != nil {
-		t.Fatalf("changed stamp accepted=%t, err=%v", match, err)
+	for _, when := range []string{"before", "during"} {
+		t.Run(when, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "session.jsonl")
+			if err := os.WriteFile(path, []byte("one\ntwo\nthree\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			selectFile := func() SyncFile {
+				t.Helper()
+				files, _, err := SelectSync(t.Context(), path, "claude")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return files[0]
+			}
+			f := selectFile()
+			base, done, err := f.CaptureJSONL(t.Context(), f.Name, nil, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done()
+			touch := func(sec int64) {
+				t.Helper()
+				at := time.Unix(sec, 0)
+				if err := os.Chtimes(path, at, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			touch(1000)
+			f = selectFile()
+			ctx := t.Context()
+			if when == "before" {
+				touch(2000)
+			} else {
+				ctx = ownertrace.WithPollLogger(ctx, log.New(afterHash(func() { touch(2000) }), "", 0))
+			}
+			for _, stable := range []bool{false, true} {
+				if stable {
+					f = selectFile()
+					ctx = t.Context()
+				}
+				seg, done, err := f.CaptureJSONLBounded(ctx, f.Name, &base.Prefix, false, 4)
+				if err != nil {
+					t.Fatal(err)
+				}
+				done()
+				if seg.Replay || seg.Start != base.Prefix.End || !reflect.DeepEqual(seg.Prefix, base.Prefix) || len(seg.Snapshot.Files) != 0 {
+					t.Fatal("lost the committed cursor or captured a replay")
+				}
+				if !stable && seg.Stamp != "" || stable && seg.Stamp != f.Stamp {
+					t.Fatalf("stable=%t, stamp=%q", stable, seg.Stamp)
+				}
+			}
+		})
 	}
 }
 
