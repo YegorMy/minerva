@@ -50,8 +50,15 @@ func validContextText(s string, max int) bool {
 }
 
 func (r ContextLookup) Validate() error {
-	if r.SpaceID == "" || (r.ID != "" && r.Name != "") || r.Limit < 0 || r.Limit > 50 || !validContextText(r.Name, 256) || (r.Name != "" && NormalizeContextName(r.Name) == "") {
-		return ErrInvalid
+	switch {
+	case r.SpaceID == "":
+		return ErrReadSpace
+	case r.ID != "" && r.Name != "":
+		return &taskRule{ErrInvalid, "omit name when selecting a context by ID"}
+	case r.Limit < 0 || r.Limit > 50:
+		return &taskRule{ErrInvalid, "limit must be 0 to 50"}
+	case !validContextText(r.Name, 256) || (r.Name != "" && NormalizeContextName(r.Name) == ""):
+		return &taskRule{ErrInvalid, "name must have visible text within 256 UTF-8 bytes and contain no control characters"}
 	}
 	return nil
 }

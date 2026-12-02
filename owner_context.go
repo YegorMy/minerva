@@ -56,7 +56,7 @@ func (s *Service) WriteOwnerMark(ctx context.Context, auth model.Auth, r model.M
 func (s *Service) ContextOverview(ctx context.Context, auth model.Auth, r model.ContextOverviewRequest) (model.ContextOverview, error) {
 	if r.Provider != "" || r.SessionID != "" || r.Origin != "" {
 		if r.SessionID == "" || r.Origin == "" || r.ConversationID != "" {
-			return model.ContextOverview{}, model.ErrInvalid
+			return model.ContextOverview{}, model.ErrOverviewSession
 		}
 		key := r.SessionID
 		switch r.Provider {
@@ -68,7 +68,7 @@ func (s *Service) ContextOverview(ctx context.Context, auth model.Auth, r model.
 			key = codex.SessionKey(key)
 		case "chatgpt":
 		default:
-			return model.ContextOverview{}, model.ErrInvalid
+			return model.ContextOverview{}, model.ErrOverviewSession
 		}
 		r.ConversationID = app.ConversationID(r.SpaceID, r.Provider, r.Origin, key)
 	}
@@ -76,7 +76,7 @@ func (s *Service) ContextOverview(ctx context.Context, auth model.Auth, r model.
 		ContextOverview(context.Context, model.Auth, model.ContextOverviewRequest) (model.ContextOverview, error)
 	})
 	if !ok {
-		return model.ContextOverview{}, model.ErrInvalid
+		return model.ContextOverview{}, model.ErrOverviewBackend
 	}
 	return store.ContextOverview(ctx, auth, r)
 }

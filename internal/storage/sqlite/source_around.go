@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"errors"
 	"sort"
 
 	"aluna/minerva/model"
@@ -22,15 +23,21 @@ func (s *Store) SourceAround(ctx context.Context, auth model.Auth, r model.Sourc
 		ref = model.SourceRef{EventID: r.Span.EventID, Revision: r.Span.Revision}
 	}
 	if _, _, err := s.checkEvent(ctx, auth, ref.EventID); err != nil {
+		if errors.Is(err, model.ErrNotFound) {
+			return page, model.ErrSourceAnchorMissing
+		}
 		return page, err
 	}
 	anchor, err := s.navigationRevision(ctx, ref)
+	if errors.Is(err, model.ErrNotFound) {
+		return page, model.ErrSourceAnchorMissing
+	}
 	if err != nil {
 		return page, err
 	}
 	if r.Span != nil {
 		if _, err := r.Span.Extract(anchor.Parts); err != nil {
-			return page, err
+			return page, model.ErrSourceSpan
 		}
 	}
 	conv, err := loadConvRow(ctx, s.db, anchor.ConversationID)

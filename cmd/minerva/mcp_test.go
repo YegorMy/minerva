@@ -76,6 +76,9 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 		}
 		schema := tool.InputSchema.(map[string]any)
 		props := schema["properties"].(map[string]any)
+		if tool.Name == "context_overview" && props["limit"].(map[string]any)["maximum"] != float64(50) {
+			t.Fatalf("context_overview limit schema: %v", props["limit"])
+		}
 		if tool.Name == "memory_note" {
 			if props["transition_source"] == nil || props["decision"] != nil || props["owner_event_id"] != nil {
 				t.Fatalf("memory_note schema exposed the decision address: %v", props)
@@ -115,6 +118,10 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 	}
 	args := map[string]any{"query": "зимородок"}
 	call("search", args, nil) // Discovery works without the owner, reads require it.
+	invalid, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "context_overview", Arguments: map[string]any{"name": "Лето", "limit": 60}})
+	if err != nil || !invalid.IsError || !strings.Contains(invalid.Content[0].(*mcp.TextContent).Text, "50") {
+		t.Fatalf("MCP context_overview limit 60: %v, %v", invalid, err)
+	}
 	embCfg := e.config(localCfg(embedServer(t, new(atomic.Int64)).URL))
 	cfg, _ := localReranker(t, e)
 	emb, err := loadLoopbackEmbedder(embCfg)
@@ -137,6 +144,10 @@ func TestMCPReadToolsThroughOwner(t *testing.T) {
 		t.Fatal(label, found)
 	}
 	readOnly := mcpOwner{data: e.data, timeout: 5 * time.Second}
+	// Call the owner directly so the MCP schema cannot mask a missing owner detail.
+	if _, err := readOnly.call(ctx, "context.overview", model.ContextOverviewRequest{SpaceID: "personal", Name: "Лето", Limit: 60}); err == nil || !strings.HasPrefix(err.Error(), "invalid: limit") || !strings.Contains(err.Error(), "50") {
+		t.Fatalf("context.overview limit 60: %v", err)
+	}
 	if _, err := readOnly.call(ctx, "context.edit", model.ContextWrite{SpaceID: "personal", Action: "create", Name: "Другое"}); err == nil || err.Error() != "invalid" {
 		t.Fatalf("mutation on read transport: %v", err)
 	}

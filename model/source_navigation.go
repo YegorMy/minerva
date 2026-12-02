@@ -6,6 +6,13 @@ import (
 	"unicode/utf8"
 )
 
+var (
+	ErrSourceFrom          = &taskRule{ErrInvalid, "from must be an RFC3339 timestamp or a YYYY-MM-DD date in the owner's time zone"}
+	ErrSourceUntil         = &taskRule{ErrInvalid, "until must be an exclusive RFC3339 timestamp or an inclusive YYYY-MM-DD date in the owner's time zone"}
+	ErrSourceAnchorMissing = &taskRule{ErrNotFound, "copy the exact message ref (event_id and revision) from source_search, or the span from search"}
+	ErrSourceSpan          = &taskRule{ErrInvalid, "pass the exact span from search, including event_id, revision, part_index and UTF-8 byte offsets, or open the whole message by ref"}
+)
+
 // SourceScope narrows source navigation to a conversation, a source message,
 // or the conversations supporting an exact belief revision. At most one anchor
 // is allowed. WorkspacePrefix is an additional literal CWD path restriction.
@@ -28,27 +35,27 @@ func (s SourceScope) Validate() error {
 	if s.Source != nil {
 		anchors++
 		if s.Source.EventID == "" || s.Source.Revision <= 0 {
-			return ErrInvalid
+			return &taskRule{ErrInvalid, "scope.source requires an event_id and a positive revision"}
 		}
 	}
 	if s.Memory != nil {
 		anchors++
 		if s.Memory.Kind != RefBelief || s.Memory.Validate() != nil {
-			return ErrInvalid
+			return &taskRule{ErrInvalid, "scope.memory requires kind belief, an id and a positive revision"}
 		}
 	}
 	if anchors > 1 {
-		return ErrInvalid
+		return &taskRule{ErrInvalid, "choose only one of scope.conversation_id, scope.source or scope.memory"}
 	}
 	if p := s.WorkspacePrefix; p != "" && (!strings.HasPrefix(p, "/") || len(p) > 4096 || !utf8.ValidString(p) || strings.ContainsRune(p, 0)) {
-		return ErrInvalid
+		return &taskRule{ErrInvalid, "scope.workspace_prefix must be an absolute UTF-8 path of at most 4096 bytes without NUL characters"}
 	}
 	return nil
 }
 
 func validateSourceRange(from, until *time.Time) error {
 	if from != nil && until != nil && !from.Before(*until) {
-		return ErrInvalid
+		return &taskRule{ErrInvalid, "from must precede the exclusive upper bound of until (a YYYY-MM-DD until includes the whole day)"}
 	}
 	return nil
 }
@@ -86,8 +93,15 @@ type SourceTimelineRequest struct {
 }
 
 func (r SourceTimelineRequest) Validate() error {
-	if r.SpaceID == "" || !r.Scope.HasAnchor() || r.Limit < 0 || r.Limit > 100 || r.MaxBytes < 0 || r.MaxBytes > 65536 {
-		return ErrInvalid
+	switch {
+	case r.SpaceID == "":
+		return ErrReadSpace
+	case !r.Scope.HasAnchor():
+		return &taskRule{ErrInvalid, "provide scope.conversation_id, scope.source or scope.memory for source_timeline"}
+	case r.Limit < 0 || r.Limit > 100:
+		return &taskRule{ErrInvalid, "limit must be 0 to 100 (0 or omitted uses 20)"}
+	case r.MaxBytes < 0 || r.MaxBytes > 65536:
+		return errSourceMaxBytes
 	}
 	if err := r.Scope.Validate(); err != nil {
 		return err
@@ -95,17 +109,17 @@ func (r SourceTimelineRequest) Validate() error {
 	switch r.Order {
 	case "":
 		if r.Before != nil {
-			return ErrInvalid
+			return &taskRule{ErrInvalid, "before requires order=session_back or branch_back"}
 		}
 	case "session_back", "branch_back":
 		if r.Scope.ConversationID == "" || r.Scope.WorkspacePrefix != "" || r.From != nil || r.Until != nil || r.Provider != "" || r.Role != "" {
-			return ErrInvalid
+			return &taskRule{ErrInvalid, "session_back and branch_back require scope.conversation_id alone. Omit order and before to filter by role, provider, from, until or scope.workspace_prefix"}
 		}
 		if r.Before != nil && (r.Before.EventID == "" || r.Before.Revision < 1) {
-			return ErrInvalid
+			return &taskRule{ErrInvalid, "before requires an event_id and a positive revision. Use next_before from the previous page"}
 		}
 	default:
-		return ErrInvalid
+		return &taskRule{ErrInvalid, "omit order for chronological results, or use session_back or branch_back"}
 	}
 	return validateSourceRange(r.From, r.Until)
 }
@@ -118,16 +132,24 @@ type SourceAroundRequest struct {
 	MaxBytes int       `json:"max_bytes,omitempty"`
 }
 
+var errSourceMaxBytes = &taskRule{ErrInvalid, "max_bytes must be 0 to 65536 (0 or omitted uses 16384)"}
+
 func (r SourceAroundRequest) Validate() error {
 	if r.Span != nil {
-		if r.Ref.EventID != "" || r.Ref.Revision != 0 || r.Span.ValidateShape() != nil {
-			return ErrInvalid
+		if r.Ref.EventID != "" || r.Ref.Revision != 0 {
+			return &taskRule{ErrInvalid, "supply only one of ref or span"}
+		}
+		if r.Span.ValidateShape() != nil {
+			return ErrSourceSpan
 		}
 	} else if r.Ref.EventID == "" || r.Ref.Revision <= 0 {
-		return ErrInvalid
+		return &taskRule{ErrInvalid, "provide ref.event_id and a positive ref.revision from source_search, or a span from search"}
 	}
-	if r.Before < 0 || r.After < 0 || r.Before > 50 || r.After > 50 || r.Before+r.After > 50 || r.MaxBytes < 0 || r.MaxBytes > 65536 {
-		return ErrInvalid
+	if r.Before < 0 || r.After < 0 || r.Before > 50 || r.After > 50 || r.Before+r.After > 50 {
+		return &taskRule{ErrInvalid, "before and after must each be 0 to 50 with a combined total of at most 50"}
+	}
+	if r.MaxBytes < 0 || r.MaxBytes > 65536 {
+		return errSourceMaxBytes
 	}
 	return nil
 }

@@ -1,5 +1,17 @@
 package model
 
+const MaxContextOverviewLimit = 50
+
+var (
+	ErrReadSpace        = &taskRule{ErrInvalid, "space_id is required"}
+	ErrReadTimeZone     = &taskRule{ErrInvalid, "time_zone must be an IANA time zone name, for example Europe/London"}
+	ErrOverviewSession  = &taskRule{ErrInvalid, "use provider aluna, claude, codex or chatgpt with origin and native session_id. Omit conversation_id when using these fields"}
+	ErrOverviewLimit    = &taskRule{ErrInvalid, "limit must be 0 to 50 per section (0 or omitted uses 8)"}
+	ErrOverviewTag      = &taskRule{ErrInvalid, "use tag_id only with context_id or name. Omit conversation_id, evidence, provider, origin, session_id and directory"}
+	ErrOverviewSelector = &taskRule{ErrInvalid, "when using name or context_id, omit conversation_id, evidence and provider session fields"}
+	ErrOverviewBackend  = &taskRule{ErrInvalid, "context_overview requires a store that supports owner contexts"}
+)
+
 type ContextOverviewRequest struct {
 	TagID          string     `json:"tag_id,omitempty"`
 	SpaceID        string     `json:"space_id"`

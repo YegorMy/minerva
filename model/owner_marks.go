@@ -89,12 +89,12 @@ func (r MarkLookup) Validate() error {
 	}
 	if r.Evidence != nil {
 		if r.Evidence.EventID == "" || r.Evidence.Revision <= 0 {
-			return ErrInvalid
+			return &taskRule{ErrInvalid, "provide evidence.event_id and a positive evidence.revision from a source result"}
 		}
 		n++
 	}
 	if n != 1 {
-		return ErrInvalid
+		return &taskRule{ErrInvalid, "provide one lookup selector, for example conversation_id or evidence"}
 	}
 	return nil
 }

@@ -38,10 +38,14 @@ func sourceBounds(from, until *string, zone string) (start, end *time.Time, cale
 		if raw == nil {
 			return nil, nil
 		}
+		invalid := model.ErrSourceFrom
+		if upper {
+			invalid = model.ErrSourceUntil
+		}
 		if len(*raw) != len(time.DateOnly) {
 			t, err := time.Parse(time.RFC3339Nano, *raw)
 			if err != nil {
-				return nil, model.ErrInvalid
+				return nil, invalid
 			}
 			return &t, nil
 		}
@@ -51,13 +55,13 @@ func sourceBounds(from, until *string, zone string) (start, end *time.Time, cale
 				var err error
 				calendar, err = time.LoadLocation(zone)
 				if err != nil {
-					return nil, model.ErrInvalid
+					return nil, model.ErrReadTimeZone
 				}
 			}
 		}
 		d, err := time.Parse(time.DateOnly, *raw)
 		if err != nil {
-			return nil, model.ErrInvalid
+			return nil, invalid
 		}
 		if upper {
 			d = d.AddDate(0, 0, 1)

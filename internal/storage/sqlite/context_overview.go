@@ -17,14 +17,17 @@ func (s *Store) ContextOverview(ctx context.Context, auth model.Auth, r model.Co
 		var err error
 		loc, err = time.LoadLocation(r.TimeZone)
 		if err != nil {
-			return out, model.ErrInvalid
+			return out, model.ErrReadTimeZone
 		}
 	}
 	if r.TagID != "" && (r.ContextID == "" && r.Name == "" || r.ConversationID != "" || r.Evidence != nil || r.Provider != "" || r.Origin != "" || r.SessionID != "" || r.Directory != "") {
-		return out, model.ErrInvalid
+		return out, model.ErrOverviewTag
 	}
-	if r.Limit < 0 || r.Limit > 50 || r.SpaceID == "" {
-		return out, model.ErrInvalid
+	if r.Limit < 0 || r.Limit > model.MaxContextOverviewLimit {
+		return out, model.ErrOverviewLimit
+	}
+	if r.SpaceID == "" {
+		return out, model.ErrReadSpace
 	}
 	if r.Limit == 0 {
 		r.Limit = 8
@@ -42,7 +45,7 @@ func (s *Store) ContextOverview(ctx context.Context, auth model.Auth, r model.Co
 	var ids []string
 	if r.Name != "" || r.ContextID != "" {
 		if r.ConversationID != "" || r.Evidence != nil {
-			return out, model.ErrInvalid
+			return out, model.ErrOverviewSelector
 		}
 		m, err := s.findContexts(ctx, tx, auth, model.ContextLookup{SpaceID: r.SpaceID, ID: r.ContextID, Name: r.Name, Limit: r.Limit})
 		if err != nil {
