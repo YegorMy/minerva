@@ -157,7 +157,7 @@ func TestUpgrade31PreservesUnpinnedNote(t *testing.T) {
 	w.Note, w.HomeContexts = &model.NoteDetails{}, []string{project.ID}
 	old := mustRemember(t, f, w)
 	if _, err = f.s.db.Exec(`DROP TRIGGER evidence_coordinate_insert; DROP TRIGGER evidence_coordinate_delete;
-		DROP TABLE evidence_coordinates; DROP TABLE memo_pins; PRAGMA user_version=31;`); err != nil {
+		DROP TABLE evidence_manifest_buckets; DROP TABLE evidence_coordinates; DROP TABLE memo_pins; PRAGMA user_version=31;`); err != nil {
 		t.Fatal(err)
 	}
 	f.reopen()
@@ -182,7 +182,7 @@ func TestUpgrade31PreservesUnpinnedNote(t *testing.T) {
 func TestUpgrade32OrdersExistingEvidenceSlots(t *testing.T) {
 	f := newFx(t)
 	if _, err := f.s.db.Exec(`DROP TRIGGER evidence_coordinate_insert; DROP TRIGGER evidence_coordinate_delete;
-		DROP TABLE evidence_coordinates; PRAGMA user_version=32;`); err != nil {
+		DROP TABLE evidence_manifest_buckets; DROP TABLE evidence_coordinates; PRAGMA user_version=32;`); err != nil {
 		t.Fatal(err)
 	}
 	f.imp("a", "art", map[string][]string{"old": {"one"}})

@@ -1,9 +1,14 @@
 package model
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
-// ChunkManifestStreamSchema pins the JSONL stream encoding used by evidence plans.
-const ChunkManifestStreamSchema = "minerva.chunk-manifest/v2"
+var ErrManifestMismatch = errors.New("evidence manifest mismatch")
+
+// ChunkManifestStreamSchema pins the bucketed SHA-256 encoding used by evidence plans.
+const ChunkManifestStreamSchema = "minerva.chunk-manifest/v3"
 
 // ChunkManifestSummary pins a source epoch and chunk stream without retaining the inventory.
 // SHA256 is deliberately different from the DocumentID-sorted v1 ChunkManifest hash.

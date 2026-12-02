@@ -253,18 +253,20 @@ a separately selected real embedding profile and a fixed corpus/chunk manifest.
 ## Shared chunk manifest
 
 `Engine.Manifest` (`Service.PlanEvidenceIndex`) scans authorized sources without
-writing profiles or generations. It returns the `minerva.chunk-manifest/v2`
-summary: projection, source/control epoch, chunk count and SHA-256. It retains
-only the running digest and previous source span, with no total chunk/JSON cap.
-Existing per-source scan and projector bounds still apply.
+writing profiles or generations. It returns the `minerva.chunk-manifest/v3`
+summary with projection, source/control epoch, chunk count and SHA-256.
 
-The v2 digest hashes the schema plus newline, each typed `ChunkDescriptor` as
-`encoding/json` plus newline in `(event_id, revision, part_index, start, end)`
-order, then the typed `ChunkManifestSummary` JSON plus newline with SHA256 omitted.
-The final summary includes the count; nil projection stemmers encode as `[]`.
-Scan page and write batch boundaries do not participate. Source bytes, document
-IDs, projection IDs and chunk boundaries are unchanged. The digest deliberately
-differs from v1; old build pins must be replanned, never silently resumed.
+The split points are the strings `evt_001` through `evt_fff` in byte order.
+Each of the 4096 ranges hashes its typed `ChunkDescriptor` JSON lines in
+(event_id, revision, part_index, start, end) order. The root hashes the schema
+name and newline, then one JSON line per nonempty range in increasing order
+with fields `bucket`, `docs`, `sha256`, then the typed summary JSON line with
+SHA256 omitted. Nil projection stemmers encode as `[]`.
+
+A delta reads only the ranges touched since the physical copy's applied cursor.
+Range receipts commit with the active pointer. A slot without v3 receipts is
+initialized by one full descriptor scan. The owner checks active receipts against
+a full descriptor scan once per day. Existing v1/v2 build pins must be replanned.
 
 `BuildRequest.ExpectedManifestSHA256` pins the exact source set, projection and
 epoch. Build hashes the documents it writes and compares before publishing;

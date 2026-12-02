@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"sort"
 
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
+	"aluna/minerva/storage"
 )
 
 const maxManifestChunks = 100000
@@ -46,7 +48,7 @@ func (c *manifestCollector) finish() (model.ChunkManifest, error) {
 	return c.manifest, c.manifest.Validate()
 }
 
-// Manifest plans a v2 stream digest without retaining chunk descriptors.
+// Manifest plans a v3 bucketed digest without retaining chunk descriptors.
 func (e *Engine) Manifest(ctx context.Context, auth model.Auth, space string, projection model.ProjectionProfile) (model.ChunkManifestSummary, error) {
 	h := newManifestStream()
 	summary, err := e.scanManifest(ctx, auth, space, projection, h.add, true)
@@ -146,4 +148,41 @@ func (e *Engine) scanManifest(ctx context.Context, auth model.Auth, space string
 		return empty, model.ErrConflict
 	}
 	return summary, nil
+}
+
+// VerifyManifest recomputes the active receipt from the physical descriptors on
+// a WAL snapshot. A concurrent publication or stale epoch is a retryable conflict.
+func (e *Engine) VerifyManifest(ctx context.Context, auth model.Auth, space string, kind model.GenerationKind) (int64, error) {
+	changes, ok := e.store.(storage.EvidenceChanges)
+	if !ok {
+		return 0, model.ErrInvalid
+	}
+	m, err := e.ActiveGeneration(ctx, auth, space, kind)
+	if err != nil {
+		return 0, err
+	}
+	// Migration clears v2 receipts until the first v3 publication.
+	if m.ManifestSHA256 == "" {
+		return 0, model.ErrConflict
+	}
+	p, err := e.store.OpenProjectionProfile(ctx, auth, space, m.ProjectionProfileID)
+	if err != nil {
+		return 0, err
+	}
+	h := newManifestStream()
+	saved, err := changes.WalkEvidenceDescriptors(ctx, auth, space, m.ID, h.add)
+	if err != nil {
+		return h.count, err
+	}
+	got, err := h.finish(model.ChunkManifestSummary{SpaceID: space, Projection: p, CorpusWatermark: m.CorpusWatermark, ControlWatermark: m.ControlWatermark})
+	if err != nil {
+		return h.count, err
+	}
+	if _, ok := h.buckets[0]; !ok {
+		h.buckets[0] = emptyBucketZero
+	}
+	if !maps.Equal(saved, h.buckets) || m.Documents == nil || got.Chunks != *m.Documents || got.SHA256 != m.ManifestSHA256 {
+		return h.count, model.ErrManifestMismatch
+	}
+	return h.count, nil
 }

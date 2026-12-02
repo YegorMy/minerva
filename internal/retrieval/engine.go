@@ -321,18 +321,17 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 		}
 		cur = *batch.Next
 	}
+	var retained []model.ManifestBucket
+	var dirty []int
 	if delta {
 		phase.PollDone(seal.Documents, nil)
-		ctx, phase = ownertrace.StartPoll(pollCtx, "descriptors", string(req.Kind))
-		err = changes.WalkEvidenceDescriptors(ctx, auth, req.SpaceID, gen.ID, collector.add)
-		seal.Documents = collector.count
+		ctx, phase = ownertrace.StartPoll(pollCtx, "manifest_delta", string(req.Kind))
+		retained, dirty, err = changes.WalkChangedEvidenceDescriptors(ctx, auth, req.SpaceID, gen.ID, since, collector.add)
 		if err != nil {
 			return gen, err
 		}
-		if req.Kind == model.GenerationVector {
-			seal.Vectors = seal.Documents
-		}
 	}
+	seal.ManifestBuckets = collector.updates(dirty, retained)
 	manifest, manifestErr := collector.finish(model.ChunkManifestSummary{SpaceID: req.SpaceID, Projection: projector.profile, CorpusWatermark: gen.CorpusWatermark, ControlWatermark: gen.ControlWatermark})
 	if manifestErr != nil {
 		return gen, manifestErr
@@ -341,7 +340,13 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 		return gen, fmt.Errorf("chunk manifest changed: %w", model.ErrConflict)
 	}
 	seal.ManifestSHA256 = manifest.SHA256
-	phase.PollDone(seal.Documents, nil)
+	phase.PollDone(collector.count, nil)
+	if delta {
+		seal.Documents = manifest.Chunks
+		if req.Kind == model.GenerationVector {
+			seal.Vectors = seal.Documents
+		}
+	}
 	ctx, phase = ownertrace.StartPoll(pollCtx, "publish", string(req.Kind))
 	if err = e.store.PublishGeneration(ctx, auth, req.SpaceID, gen.ID, req.ExpectedActive, seal); err != nil {
 		return gen, err

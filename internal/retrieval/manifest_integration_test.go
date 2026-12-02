@@ -23,7 +23,7 @@ func TestManifestPinsLexicalAndVectorBuildsWithoutText(t *testing.T) {
 	}
 	inventory, err := h.engine.InspectChunks(ctx, owner, "personal", plan.Projection)
 	if err != nil || int64(len(inventory.Chunks)) != plan.Chunks || inventory.SHA256 == plan.SHA256 {
-		t.Fatalf("inventory/v2 plan: %+v %v", inventory, err)
+		t.Fatalf("inventory/v3 plan: %+v %v", inventory, err)
 	}
 	paged := retrieval.New(&changingScan{IndexStore: h.store, pageSize: 1}, h.service, fake.New())
 	pagedPlan, err := paged.Manifest(ctx, owner, "personal", plan.Projection)

@@ -1,8 +1,9 @@
 package storage
 
 import (
-	"aluna/minerva/model"
 	"context"
+
+	"aluna/minerva/model"
 )
 
 // EvidenceReuse provides a consistent active-generation receipt and bounded
@@ -17,5 +18,6 @@ type EvidenceReuse interface {
 type EvidenceChanges interface {
 	BeginEvidenceDelta(context.Context, model.Auth, model.BuildRequest, string, string, string) (model.GenerationManifest, int64, error)
 	ScanChangedSources(context.Context, model.Auth, string, int64, model.SourceCursor, model.ScanLimits) (model.SourceBatch, error)
-	WalkEvidenceDescriptors(context.Context, model.Auth, string, string, func(model.IndexDocument) error) error
+	WalkChangedEvidenceDescriptors(context.Context, model.Auth, string, string, int64, func(model.IndexDocument) error) (retained []model.ManifestBucket, dirty []int, err error)
+	WalkEvidenceDescriptors(context.Context, model.Auth, string, string, func(model.IndexDocument) error) (map[int]model.ManifestBucket, error)
 }

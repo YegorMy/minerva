@@ -39,9 +39,10 @@ func pollInputLogger(logger *log.Logger) func(string, string, string) {
 // One serial worker owns the journal diagnostics and the index publication deadline.
 type ownerPoller struct {
 	*log.Logger
-	reportInput    func(string, string, string)
-	journalFailed  bool
-	nextIndexCheck time.Time
+	reportInput       func(string, string, string)
+	journalFailed     bool
+	nextIndexCheck    time.Time
+	nextManifestCheck map[model.GenerationKind]time.Time
 }
 
 func (l *ownerPoller) outcome(provider string, r model.ImportReceipt, err error, verbose bool) {
@@ -84,6 +85,9 @@ func (p *ownerPoller) poll(ctx context.Context, svc *minerva.Service, o commandO
 		return
 	}
 	p.nextIndexCheck = at.Add(5 * time.Minute)
+	if !p.verifyManifests(ctx, svc, auth, o, at) {
+		return
+	}
 	// An earlier pass may have committed its file cursors before publishing both indexes.
 	o.incremental = true
 	rec, err := runEvidenceBuild(ctx, svc, auth, o, nil, nil)
@@ -95,4 +99,36 @@ func (p *ownerPoller) poll(ctx context.Context, svc *minerva.Service, o commandO
 	if err != nil {
 		p.Printf("evidence build: %s", readErrorCode(err))
 	}
+	// A first build or an import can make the previously deferred audit possible.
+	p.verifyManifests(ctx, svc, auth, o, at)
+}
+
+// Audit a current generation before a build could replace it. Missing indexes
+// and stale epochs are retried after publication; neither is a hash mismatch.
+func (p *ownerPoller) verifyManifests(ctx context.Context, svc *minerva.Service, auth model.Auth, o commandOptions, at time.Time) bool {
+	if p.nextManifestCheck == nil {
+		p.nextManifestCheck = make(map[model.GenerationKind]time.Time)
+	}
+	ok := true
+	for _, kind := range []model.GenerationKind{model.GenerationLexical, model.GenerationVector} {
+		if kind == model.GenerationVector && o.embeddingConfig == "" || at.Before(p.nextManifestCheck[kind]) || ctx.Err() != nil {
+			continue
+		}
+		start := time.Now()
+		docs, err := svc.VerifyEvidenceManifest(ctx, auth, o.space, kind)
+		if errors.Is(err, model.ErrNotFound) || errors.Is(err, model.ErrConflict) {
+			continue
+		}
+		status := "ok"
+		if err != nil {
+			ok = false
+			status = "ERROR_" + readErrorCode(err)
+			if errors.Is(err, model.ErrManifestMismatch) {
+				status = "ERROR_manifest_mismatch"
+			}
+		}
+		p.Printf("poll stage=manifest_verify index=%s docs=%d total_ms=%d match=%t status=%s", kind, docs, time.Since(start).Milliseconds(), err == nil, status)
+		p.nextManifestCheck[kind] = at.Add(24 * time.Hour)
+	}
+	return ok
 }

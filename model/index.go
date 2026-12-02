@@ -237,6 +237,8 @@ type Seal struct {
 	ScanComplete         bool   `json:"scan_complete"`
 	Documents            int64  `json:"documents"`
 	Vectors              int64  `json:"vectors"`
+
+	ManifestBuckets []ManifestBucket `json:"-"` // Recomputed ranges of this physical evidence copy.
 }
 
 type SourceCursor struct {
@@ -441,7 +443,7 @@ type BuildRequest struct {
 	Kind           GenerationKind    `json:"kind"`
 	Projection     ProjectionProfile `json:"projection"`
 	ExpectedActive string            `json:"expected_active,omitempty"`
-	// ExpectedManifestSHA256 is the v2 ChunkManifestSummary.SHA256 the build must reproduce; it must be
+	// ExpectedManifestSHA256 is the v3 ChunkManifestSummary.SHA256 the build must reproduce; it must be
 	// lowercase 64-hex (see ValidSHA256Hex) and is validated before side effects. Empty
 	// accepts the current manifest. A matching verified receipt can satisfy the pin when the
 	// generation is current. A changed build reproduces the digest before publication.

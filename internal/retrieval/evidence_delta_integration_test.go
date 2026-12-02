@@ -1,14 +1,20 @@
 package retrieval_test
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"log"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"aluna/minerva"
 	"aluna/minerva/embed/fake"
+	"aluna/minerva/internal/ownertrace"
 	"aluna/minerva/internal/retrieval"
 	"aluna/minerva/model"
 )
@@ -44,12 +50,29 @@ func TestIncrementalEvidenceMatchesFullAndExpiresOldPins(t *testing.T) {
 				})
 			}
 		}
+		// The three warm copies have the same missing bucket state as migrated v2 slots.
+		if step == 3 {
+			db, err := sql.Open("sqlite", filepath.Join(inc.root, "minerva.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = db.Exec("DELETE FROM evidence_manifest_buckets")
+			db.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
 		for _, kind := range kinds {
 			var gens [2]model.GenerationManifest
 			for i, h := range []*harness{inc, full} {
-				g, err := h.engine.Build(ctx, owner, model.BuildRequest{Kind: kind, SpaceID: "personal", ExpectedActive: active[i][kind], Incremental: i == 0})
+				var logbuf bytes.Buffer
+				buildCtx := ownertrace.WithPollLogger(ctx, log.New(&logbuf, "", 0))
+				g, err := h.engine.Build(buildCtx, owner, model.BuildRequest{Kind: kind, SpaceID: "personal", ExpectedActive: active[i][kind], Incremental: i == 0})
 				if err != nil {
 					t.Fatalf("step %d store %d %s: %v", step, i, kind, err)
+				}
+				if got, want := strings.Contains(logbuf.String(), "stage=descriptors "), i == 0 && step >= 3 && step <= 5; got != want {
+					t.Fatalf("step %d bootstrap=%v, want %v: %s", step, got, want, &logbuf)
 				}
 				active[i][kind] = g.ID
 				gens[i] = g

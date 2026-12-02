@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -150,6 +151,25 @@ func TestOwnerPollIndexesAppendAfterRestart(t *testing.T) {
 	if emb.calls != before || active(model.GenerationVector) != newVec || active(model.GenerationLexical) != newLex {
 		t.Fatal("idle pass rebuilt an index", logs.String())
 	}
+	// A quiet store still gets a daily audit. A bad pin is reported and kept
+	// available for inspection, without publishing a replacement.
+	bad := strings.Repeat("0", 64)
+	db, err := sql.Open("sqlite", filepath.Join(data, "minerva.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec("UPDATE generations SET manifest_sha256=? WHERE id=?", bad, newVec); err != nil {
+		t.Fatal(err)
+	}
+	logs.Reset()
+	now = now.Add(24 * time.Hour)
+	poll()
+	current, err := svc.ActiveEvidenceGeneration(ctx, auth, o.space, model.GenerationVector)
+	if err != nil || current.ID != newVec || current.ManifestSHA256 != bad || strings.Count(logs.String(), "stage=manifest_verify") != 2 || !strings.Contains(logs.String(), "match=false status=ERROR_manifest_mismatch") {
+		t.Fatalf("daily verification: %v, %s", err, &logs)
+	}
+
 }
 
 func TestOwnerEmptyPollAndRestartBeforePublication(t *testing.T) {

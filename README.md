@@ -483,9 +483,9 @@ must invoke these checks with `minerva` as the working directory.
 
 ## Belief index and Recall
 
-Evidence planning streams a `minerva.chunk-manifest/v2` digest and count, including
+Evidence planning streams a `minerva.chunk-manifest/v3` digest and count, including
 for stores above 100,000 chunks. It does not retain a complete chunk list. Existing
-v1 build pins must be replanned; source/document/projection IDs are unchanged.
+v1 and v2 build pins must be replanned. Delta builds rehash the affected ranges of event IDs. The polling owner verifies active receipts daily.
 SQLite uses automatic PASSIVE checkpoints and limits the retained WAL to 64 MiB
 after reset; a reader can still pin a larger active WAL.
 

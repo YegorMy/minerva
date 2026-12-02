@@ -36,7 +36,7 @@ func TestEvidenceDescriptorSnapshotDuringPublication(t *testing.T) {
 	seen := 0
 	walk := make(chan error, 1)
 	go func() {
-		walk <- f.s.WalkEvidenceDescriptors(f.ctx, owner, "a", scanned, func(d model.IndexDocument) error {
+		_, err := f.s.WalkEvidenceDescriptors(f.ctx, owner, "a", scanned, func(d model.IndexDocument) error {
 			seen++
 			if seen == 1 {
 				close(entered)
@@ -47,6 +47,7 @@ func TestEvidenceDescriptorSnapshotDuringPublication(t *testing.T) {
 			}
 			return nil
 		})
+		walk <- err
 	}()
 	select {
 	case <-entered:

@@ -49,8 +49,8 @@ func TestManifestStreamEncodingAndSourceOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Computed independently from the documented JSONL encoding; do not rewrite on format changes.
-	const want = "1aef66a585d1e34b12a9a65a96afe0124e7abcf4434a5f88042ea4db638d9695"
+	// Computed independently from the documented JSONL encoding for the v3 bucket root.
+	const want = "559e128bde227013097b7a6a56eb1ec3aaac7f817daf3ea9ef16118b90465108"
 	if err := h.add(streamDoc(2, p)); !errors.Is(err, model.ErrInvalid) {
 		t.Fatal("duplicate accepted", err)
 	}
@@ -59,7 +59,7 @@ func TestManifestStreamEncodingAndSourceOrder(t *testing.T) {
 	}
 	got, err := h.finish(model.ChunkManifestSummary{SpaceID: "s", Projection: p, CorpusWatermark: 7, ControlWatermark: 2})
 	if err != nil || got.SHA256 != want {
-		t.Fatalf("canonical v2 stream changed: %+v %v", got, err)
+		t.Fatalf("canonical v3 stream changed: %+v %v", got, err)
 	}
 
 }

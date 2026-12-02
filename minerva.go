@@ -208,6 +208,14 @@ func (s *Service) BuildEvidenceIndex(ctx context.Context, auth model.Auth, req m
 	return s.engine.Build(ctx, auth, req)
 }
 
+// VerifyEvidenceManifest independently checks the active source index receipt.
+func (s *Service) VerifyEvidenceManifest(ctx context.Context, auth model.Auth, space string, kind model.GenerationKind) (int64, error) {
+	if s.engine == nil {
+		return 0, model.ErrInvalid
+	}
+	return s.engine.VerifyManifest(ctx, auth, space, kind)
+}
+
 // ActiveEvidenceGeneration returns the active index generation of space and kind, or an
 // error wrapping model.ErrNotFound when none is active. Pass its ID as
 // BuildRequest.ExpectedActive to replace it; an empty ExpectedActive asserts that none
@@ -229,7 +237,7 @@ func (s *Service) HasEvidenceSources(ctx context.Context, auth model.Auth, space
 	return len(batch.Items) != 0, err
 }
 
-// PlanEvidenceIndex returns the v2 chunk stream SHA-256 and count a build of space
+// PlanEvidenceIndex returns the v3 bucketed SHA-256 and count a build of space
 // under projection would produce, without embedding, registering profiles or
 // writing an index. An empty projection selects the pinned default, as in Build.
 // Pass the manifest's SHA256 as BuildRequest.ExpectedManifestSHA256 to make a

@@ -489,6 +489,17 @@ func (s *Store) PublishGeneration(ctx context.Context, auth model.Auth, space, g
 		if n != 1 {
 			return model.ErrConflict
 		}
+		for _, b := range seal.ManifestBuckets {
+			if b.Docs == 0 && b.Bucket != 0 {
+				_, err = tx.ExecContext(ctx, "DELETE FROM evidence_manifest_buckets WHERE slot=? AND bucket=?", evidenceSlot(gen), b.Bucket)
+			} else {
+				_, err = tx.ExecContext(ctx, `INSERT INTO evidence_manifest_buckets(slot,bucket,sha256,docs) VALUES(?,?,?,?)
+				ON CONFLICT(slot,bucket) DO UPDATE SET sha256=excluded.sha256,docs=excluded.docs`, evidenceSlot(gen), b.Bucket, b.SHA256, b.Docs)
+			}
+			if err != nil {
+				return err
+			}
+		}
 	}
 	if active != "" {
 		if _, err := tx.ExecContext(ctx, "UPDATE generations SET state='retired' WHERE id=?", active); err != nil {
@@ -599,7 +610,7 @@ func (s *Store) scanSources(ctx context.Context, auth model.Auth, space string, 
 	args := []any{cur.AfterEventID}
 	if since != nil {
 		// Page by journal sequence so a mature journal does not walk all previously
-		// changed event IDs for a one-event update. The final v2 digest orders spans.
+		// changed event IDs for a one-event update. Manifest ranges order their spans at seal time.
 		from = "(SELECT event_id,seq FROM evidence_changes WHERE space_id=?) ch CROSS JOIN events e ON e.id=ch.event_id"
 		key, seq = "ch.seq", "ch.seq"
 		args = []any{space, max(*since, cur.AfterChange)}

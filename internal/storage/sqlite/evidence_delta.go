@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"aluna/minerva/internal/app"
+	"aluna/minerva/internal/ownertrace"
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
 	"aluna/minerva/storage"
@@ -96,28 +99,138 @@ func (s *Store) ScanChangedSources(ctx context.Context, auth model.Auth, space s
 	return s.scanSources(ctx, auth, space, cur, lim, &since)
 }
 
-// Reproduce the public v2 digest in source order from already verified descriptors.
-// No source bodies, lexical text or vectors are read or rewritten by this pass.
-func (s *Store) WalkEvidenceDescriptors(ctx context.Context, auth model.Auth, space, gen string, visit func(model.IndexDocument) error) error {
-	return s.readerSnapshot(ctx, func(q querier) error {
-		if err := s.authorize(ctx, auth, space, policy.IndexRebuild, gen); err != nil {
-			return err
-		}
-		m, err := loadGen(ctx, q, space, gen)
+// The full and range walks read descriptor coordinates on a pinned WAL snapshot.
+func (s *Store) descriptorGeneration(ctx context.Context, q querier, auth model.Auth, space, gen string) (model.GenerationManifest, error) {
+	if err := s.authorize(ctx, auth, space, policy.IndexRebuild, gen); err != nil {
+		return model.GenerationManifest{}, err
+	}
+	m, err := loadGen(ctx, q, space, gen)
+	if err == nil && (s.gate != nil || beliefIndexKind(m.Kind)) {
+		err = model.ErrConflict
+	}
+	return m, err
+}
+
+func (s *Store) WalkEvidenceDescriptors(ctx context.Context, auth model.Auth, space, gen string, visit func(model.IndexDocument) error) (map[int]model.ManifestBucket, error) {
+	var saved map[int]model.ManifestBucket
+	err := s.readerSnapshot(ctx, func(q querier) error {
+		m, err := s.descriptorGeneration(ctx, q, auth, space, gen)
 		if err != nil {
 			return err
 		}
-		if s.gate != nil || m.State != model.GenerationBuilding || beliefIndexKind(m.Kind) {
+		switch m.State {
+		case model.GenerationReady:
+			// A deletion may have purged active rows before the next publication.
+			corpus, control, err := readWatermarks(ctx, q)
+			if err != nil {
+				return err
+			}
+			if corpus != m.CorpusWatermark || control != m.ControlWatermark {
+				return model.ErrConflict
+			}
+		case model.GenerationBuilding:
+		default:
 			return model.ErrConflict
+		}
+		saved, err = readManifestBuckets(ctx, q, evidenceSlot(gen))
+		if err != nil {
+			return err
 		}
 		return walkEvidenceDescriptors(ctx, q, m, visit)
 	})
+	return saved, err
+}
+
+func readManifestBuckets(ctx context.Context, q querier, slot string) (map[int]model.ManifestBucket, error) {
+	rows, err := q.QueryContext(ctx, "SELECT bucket,docs,sha256 FROM evidence_manifest_buckets WHERE slot=?", slot)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	saved := make(map[int]model.ManifestBucket)
+	for rows.Next() {
+		var b model.ManifestBucket
+		if err := rows.Scan(&b.Bucket, &b.Docs, &b.SHA256); err != nil {
+			return nil, err
+		}
+		saved[b.Bucket] = b
+	}
+	return saved, rows.Err()
+}
+
+func (s *Store) WalkChangedEvidenceDescriptors(ctx context.Context, auth model.Auth, space, gen string, since int64, visit func(model.IndexDocument) error) (retained []model.ManifestBucket, dirty []int, err error) {
+	err = s.readerSnapshot(ctx, func(q querier) error {
+		m, err := s.descriptorGeneration(ctx, q, auth, space, gen)
+		if err != nil {
+			return err
+		}
+		if m.State != model.GenerationBuilding {
+			return model.ErrConflict
+		}
+		saved, err := readManifestBuckets(ctx, q, evidenceSlot(gen))
+		if err != nil {
+			return err
+		}
+		if len(saved) == 0 {
+			tctx, timing := ownertrace.StartPoll(ctx, "descriptors", string(m.Kind))
+			var count int64
+			err := walkEvidenceDescriptors(tctx, q, m, func(d model.IndexDocument) error {
+				count++
+				return visit(d)
+			})
+			timing.PollDone(count, err)
+			return err
+		}
+		events, err := q.QueryContext(ctx, "SELECT event_id FROM evidence_changes WHERE space_id=? AND seq>?", space, since)
+		if err != nil {
+			return err
+		}
+		defer events.Close()
+		changed := map[int]bool{}
+		for events.Next() {
+			var event string
+			if err := events.Scan(&event); err != nil {
+				return err
+			}
+			changed[model.ManifestBucketFor(event)] = true
+		}
+		if err := events.Err(); err != nil {
+			return err
+		}
+		for _, b := range saved {
+			if !changed[b.Bucket] {
+				retained = append(retained, b)
+			}
+		}
+		dirty = slices.Sorted(maps.Keys(changed))
+		for _, i := range dirty {
+			lower, upper := model.ManifestBucketBounds(i)
+			if err := walkDescriptorRange(ctx, q, m, lower, upper, visit); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return retained, dirty, err
 }
 
 func walkEvidenceDescriptors(ctx context.Context, q querier, m model.GenerationManifest, visit func(model.IndexDocument) error) error {
-	rows, err := q.QueryContext(ctx, `SELECT d.id,d.source_sha256,d.lexical_sha256,p.event_id,p.revision,p.part_index,p.utf8_start,p.utf8_end
- FROM evidence_coordinates p CROSS JOIN index_documents d ON d.rowid=p.doc_rowid WHERE p.slot=?
- ORDER BY p.event_id,p.revision,p.part_index,p.utf8_start,p.utf8_end`, evidenceSlot(m.ID))
+	return walkDescriptorRange(ctx, q, m, "", "", visit)
+}
+
+func walkDescriptorRange(ctx context.Context, q querier, m model.GenerationManifest, lower, upper string, visit func(model.IndexDocument) error) error {
+	query := `SELECT d.id,d.source_sha256,d.lexical_sha256,p.event_id,p.revision,p.part_index,p.utf8_start,p.utf8_end
+ FROM evidence_coordinates p CROSS JOIN index_documents d ON d.rowid=p.doc_rowid WHERE p.slot=?`
+	args := []any{evidenceSlot(m.ID)}
+	if lower != "" {
+		query += " AND p.event_id>=?"
+		args = append(args, lower)
+	}
+	if upper != "" {
+		query += " AND p.event_id<?"
+		args = append(args, upper)
+	}
+	rows, err := q.QueryContext(ctx, query+" ORDER BY p.event_id,p.revision,p.part_index,p.utf8_start,p.utf8_end", args...)
 	if err != nil {
 		return err
 	}
