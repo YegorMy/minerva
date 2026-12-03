@@ -113,7 +113,7 @@ func (s *Store) ImportProjection(ctx context.Context, auth model.Auth, p storage
 			if err != nil {
 				return err
 			}
-			if err := indexEvent(ctx, c, p.SpaceID, ev, false); err != nil {
+			if err := indexEvent(ctx, c, p.SpaceID, ev, nil); err != nil {
 				return err
 			}
 		}

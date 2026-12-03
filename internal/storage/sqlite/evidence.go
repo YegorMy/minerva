@@ -230,8 +230,11 @@ func (w importWriter) CommitBatch(ctx context.Context, auth model.Auth, run, spa
 			return r, err
 		}
 		var oldDigest string
+		var previousBody []byte
 		var current int64
-		err = tx.QueryRowContext(ctx, "SELECT e.current_revision,r.digest FROM events e JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision WHERE e.id=? AND e.deleted=0", e.ID).Scan(&current, &oldDigest)
+		err = tx.QueryRowContext(ctx, `SELECT e.current_revision,r.digest,CASE WHEN r.digest<>? THEN r.body END
+ FROM events e JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
+ WHERE e.id=? AND e.deleted=0`, digest, e.ID).Scan(&current, &oldDigest, &previousBody)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return r, err
 		}
@@ -281,7 +284,7 @@ func (w importWriter) CommitBatch(ctx context.Context, auth model.Auth, run, spa
 					return r, err
 				}
 			}
-			if err := indexEvent(ctx, tx, space, e, current > 1); err != nil {
+			if err := indexEvent(ctx, tx, space, e, previousBody); err != nil {
 				return r, err
 			}
 		}

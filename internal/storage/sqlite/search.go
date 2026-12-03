@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -22,16 +23,25 @@ func searchable(e model.Event) string {
 	return b.String()
 }
 
-// indexEvent writes the event's FTS row. replace is true only when the event may
-// already have an FTS row (a new revision of an existing event); the DELETE scans
-// the whole FTS table, so callers must not set it for new events or after a full clear.
-func indexEvent(ctx context.Context, tx execer, space string, e model.Event, replace bool) error {
-	if replace {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM event_fts WHERE event_id=?", e.ID); err != nil {
+// previousBody is the stored revision before replacement, or nil for a new FTS row.
+func indexEvent(ctx context.Context, tx execer, space string, e model.Event, previousBody []byte) error {
+	text := searchable(e)
+	if previousBody != nil {
+		var previous model.Event
+		if err := json.Unmarshal(previousBody, &previous); err != nil {
 			return err
 		}
+		oldText := searchable(previous)
+		if previous.ConversationID == e.ConversationID && oldText == text {
+			return nil
+		}
+		// event_id is UNINDEXED in FTS5. Only scan for a row the old text produced.
+		if strings.TrimSpace(oldText) != "" {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM event_fts WHERE event_id=?", e.ID); err != nil {
+				return err
+			}
+		}
 	}
-	text := searchable(e)
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
@@ -228,7 +238,7 @@ func (s *Store) Rebuild(ctx context.Context, auth model.Auth) error {
 			rows.Close()
 			return err
 		}
-		if err := indexEvent(ctx, tx, space, e, false); err != nil {
+		if err := indexEvent(ctx, tx, space, e, nil); err != nil {
 			rows.Close()
 			return err
 		}
