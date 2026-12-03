@@ -11,6 +11,12 @@ type taskRule struct {
 func (e *taskRule) Error() string { return e.kind.Error() + ": " + e.rule }
 func (e *taskRule) Unwrap() error { return e.kind }
 
+// Accept fixed field rules. The unexported string type prevents callers outside
+// model from passing request strings or raw storage errors as owner-visible text.
+type fieldRuleText string
+
+func InvalidField(rule fieldRuleText) error { return &taskRule{ErrInvalid, string(rule)} }
+
 func TaskFieldRule(err error) string {
 	var e *taskRule
 	if errors.As(err, &e) {

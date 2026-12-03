@@ -65,11 +65,17 @@ func ValidSourceTier(tier string) bool {
 }
 
 func (q SearchQuery) Validate() error {
-	if !ValidSourceTier(q.Tier) || (q.Order != "" && q.Order != "oldest" && q.Order != "newest") {
-		return ErrInvalid
-	}
-	if q.SpaceID == "" || len(q.Text) > 4096 || !utf8.ValidString(q.Text) || len(strings.Fields(q.Text)) == 0 || len(strings.Fields(q.Text)) > 32 || q.Limit < 0 || q.Limit > 100 {
-		return ErrInvalid
+	switch {
+	case !ValidSourceTier(q.Tier):
+		return &taskRule{ErrInvalid, "tier must be short, long, all or omitted"}
+	case q.Order != "" && q.Order != "oldest" && q.Order != "newest":
+		return &taskRule{ErrInvalid, "order must be oldest or newest, or omitted for relevance"}
+	case q.SpaceID == "":
+		return ErrReadSpace
+	case len(q.Text) > 4096 || !utf8.ValidString(q.Text) || len(strings.Fields(q.Text)) == 0 || len(strings.Fields(q.Text)) > 32:
+		return &taskRule{ErrInvalid, "text must contain 1 to 32 words and at most 4096 UTF-8 bytes"}
+	case q.Limit < 0 || q.Limit > 100:
+		return &taskRule{ErrInvalid, "limit must be 0 to 100"}
 	}
 	if err := q.Scope.Validate(); err != nil {
 		return err

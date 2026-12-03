@@ -36,7 +36,7 @@ func (s *Service) ReplayAgentNote(ctx context.Context, auth model.Auth, r model.
 // the expected revision, context membership and request receipt in one transaction.
 func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.AgentNoteWrite) (model.BeliefReceipt, error) {
 	if strings.TrimSpace(r.SessionID) == "" || len(r.SessionID) > 256 || r.PinBudget < 0 || len(r.Citations) > model.MaxEvidenceRefs {
-		return model.BeliefReceipt{}, model.ErrInvalid
+		return model.BeliefReceipt{}, model.InvalidField("supply a nonblank session_id within 256 bytes and at most 64 citations; the configured pin budget must be nonnegative")
 	}
 	if r.Source != nil || r.TransitionSource != nil {
 		if replay, err := s.ReplayAgentNote(ctx, auth, r); err != nil {
@@ -81,7 +81,7 @@ func (s *Service) prepareAgentNote(ctx context.Context, auth model.Auth, r model
 	case "create":
 		w.Note.SelfAssigned = r.Assignee == "self"
 		if r.ID != "" || r.ExpectedRevision != 0 || (r.ContextID == "" && (r.Pinned == nil || !*r.Pinned)) {
-			return zero, model.ErrInvalid
+			return zero, model.InvalidField("create requires context_id unless pinned globally; omit id and expected_revision")
 		}
 		if w.RecordKind == "" {
 			w.RecordKind = model.RecordNote
@@ -91,7 +91,7 @@ func (s *Service) prepareAgentNote(ctx context.Context, auth model.Auth, r model
 		}
 	case "update", "complete", "cancel", "retire", "reopen":
 		if r.ID == "" || r.ExpectedRevision < 1 {
-			return zero, model.ErrInvalid
+			return zero, model.InvalidField("this action requires id and a positive expected_revision")
 		}
 		v, err := s.OpenMemory(ctx, auth, model.MemoryRef{Kind: model.RefBelief, ID: r.ID, Revision: r.ExpectedRevision})
 		if err != nil {
@@ -105,18 +105,18 @@ func (s *Service) prepareAgentNote(ctx context.Context, auth model.Auth, r model
 			w.HomeContexts = b.HomeContexts
 		}
 		if w.RecordKind != "" && w.RecordKind != b.RecordKind {
-			return zero, model.ErrInvalid
+			return zero, model.InvalidField("record_kind cannot change on an existing note")
 		}
 		if b.Note.SelfAssigned {
 			if auth.Principal != b.Note.Assignee {
 				return zero, model.ErrDenied
 			}
 			if w.Note.Assignee != "" && w.Note.Assignee != b.Note.Assignee {
-				return zero, model.ErrInvalid
+				return zero, model.InvalidField("keep the original assignee on a self-assigned task")
 			}
 			w.Note.SelfAssigned = true
 		} else if r.Assignee == "self" {
-			return zero, model.ErrInvalid
+			return zero, model.InvalidField("choose self when creating the task")
 		}
 		isTask := model.TaskKind(b.RecordKind)
 		w.Note.Pinned = b.Note.Pinned
@@ -152,7 +152,7 @@ func (s *Service) prepareAgentNote(ctx context.Context, auth model.Auth, r model
 		switch r.Action {
 		case "complete", "cancel", "reopen":
 			if !isTask {
-				return zero, model.ErrInvalid
+				return zero, model.InvalidField("complete, cancel and reopen apply only to a commitment or plan")
 			}
 			switch r.Action {
 			case "complete":
@@ -169,14 +169,14 @@ func (s *Service) prepareAgentNote(ctx context.Context, auth model.Auth, r model
 			}
 		}
 	default:
-		return zero, model.ErrInvalid
+		return zero, model.InvalidField("action must be create, update, complete, cancel, retire or reopen")
 	}
 	if r.Pinned != nil {
 		if model.TaskKind(w.RecordKind) {
 			return zero, model.ErrPinTask
 		}
 		if r.Action != "create" && r.Action != "update" {
-			return zero, model.ErrInvalid
+			return zero, model.InvalidField("set pinned only on create or update")
 		}
 		w.Note.Pinned = *r.Pinned
 	}
@@ -231,7 +231,7 @@ func (s *Service) prepareAgentNote(ctx context.Context, auth model.Auth, r model
 			OwnerTurnSpan(context.Context, model.Auth, model.TaskJournalSource, string) (model.SpanRef, error)
 		})
 		if !ok {
-			return zero, model.ErrInvalid
+			return zero, model.InvalidField("owner_turn requires a store that supports current-turn quotations")
 		}
 		span, err := store.OwnerTurnSpan(ctx, auth, model.TaskJournalSource{Conversation: r.Decision.Conversation, TurnID: r.Decision.TurnID, EventExternalID: r.OwnerEventID}, r.Source.Quote)
 		if err != nil {
@@ -241,14 +241,14 @@ func (s *Service) prepareAgentNote(ctx context.Context, auth model.Auth, r model
 	}
 	for _, c := range citations {
 		if c.Quote == "" || c.Span.ValidateShape() != nil || len(c.Quote) != c.Span.End-c.Span.Start {
-			return zero, model.ErrInvalid
+			return zero, model.InvalidField("citations require exact spans and matching nonempty UTF-8 byte ranges")
 		}
 		q, err := s.OpenSpan(ctx, auth, c.Span)
 		if err != nil {
 			return zero, err
 		}
 		if q.Text != c.Quote {
-			return zero, model.ErrInvalid
+			return zero, model.InvalidField("quote must match the cited text exactly")
 		}
 		var attr model.Attribution
 		switch q.Role {
@@ -257,7 +257,7 @@ func (s *Service) prepareAgentNote(ctx context.Context, auth model.Auth, r model
 		case "assistant":
 			attr = model.AttributionAssistant
 		default:
-			return zero, model.ErrInvalid
+			return zero, model.InvalidField("cite a user or assistant message")
 		}
 		if w.Attribution == "" {
 			w.Attribution = attr
@@ -306,7 +306,7 @@ func (s *Service) ReadMemo(ctx context.Context, auth model.Auth, r model.MemoReq
 		ReadMemo(context.Context, model.Auth, model.MemoRequest) (model.MemoResult, error)
 	})
 	if !ok {
-		return model.MemoResult{}, model.ErrInvalid
+		return model.MemoResult{}, model.InvalidField("memory_memo requires storage with pinned note support")
 	}
 	return store.ReadMemo(ctx, auth, r)
 }

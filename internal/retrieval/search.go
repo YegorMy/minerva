@@ -226,8 +226,11 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 		return out, fmt.Errorf("unsupported_filter_m0b: %w", model.ErrInvalid)
 	}
 	if req.Scope != nil {
-		if err := req.Scope.Validate(); err != nil || !req.Scope.HasAnchor() {
-			return out, model.ErrInvalid
+		if err := req.Scope.Validate(); err != nil {
+			return out, err
+		}
+		if !req.Scope.HasAnchor() {
+			return out, model.InvalidField("scope requires conversation_id, source or memory; omit scope for a global search")
 		}
 		switch strategy {
 		case model.StrategyAutoV1, model.StrategyDenseOnlyV1:
@@ -242,7 +245,7 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 		return out, fmt.Errorf("continuation unsupported in M0b: %w", model.ErrInvalid)
 	}
 	if strings.TrimSpace(req.Query) == "" || len(req.Query) > 4096 || !utf8.ValidString(req.Query) {
-		return out, model.ErrInvalid
+		return out, model.InvalidField("query must be nonblank UTF-8 text of at most 4096 bytes")
 	}
 	if req.MaxItems == 0 {
 		req.MaxItems = 20
@@ -251,7 +254,7 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 		req.MaxTokens = 8192
 	}
 	if req.MaxItems < 1 || req.MaxItems > 100 || req.MaxTokens < 1 || req.MaxTokens > 65536 {
-		return out, model.ErrInvalid
+		return out, model.InvalidField("max_items must be 0 to 100 and max_tokens 0 to 65536; 0 uses the default")
 	}
 	out.Limits = model.AppliedLimits{MaxItems: req.MaxItems, MaxTokens: req.MaxTokens, Tokenizer: "utf8-bytes@1"}
 	if strategy == model.StrategyRerankV1 || strategy == model.StrategyDenseRerankV1 {

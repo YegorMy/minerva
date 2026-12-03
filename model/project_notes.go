@@ -24,31 +24,47 @@ func requiredNoteField(s string, max int) bool {
 	return strings.TrimSpace(s) != "" && validContextText(s, max)
 }
 
+var ErrProjectNoteQuote = InvalidField("quote must exactly match the text selected by the citation span")
+
 func (r ProjectNoteWrite) Validate() error {
-	if r.SpaceID == "" || r.ContextID == "" ||
-		!requiredNoteField(r.SessionID, 256) || !requiredNoteField(r.RequestID, MaxRequestIDBytes) ||
-		r.ExpectedRevision < 0 || (r.ID == "") != (r.ExpectedRevision == 0) {
-		return ErrInvalid
+	switch {
+	case r.SpaceID == "":
+		return ErrReadSpace
+	case r.ContextID == "":
+		return &taskRule{ErrInvalid, "context_id is required; use context_find to look up the project"}
+	case !requiredNoteField(r.SessionID, 256):
+		return &taskRule{ErrInvalid, "session_id requires visible text within 256 UTF-8 bytes without control characters"}
+	case !requiredNoteField(r.RequestID, MaxRequestIDBytes):
+		return &taskRule{ErrInvalid, "request_id requires visible text within 256 UTF-8 bytes without control characters"}
+	case r.ExpectedRevision < 0 || (r.ID == "") != (r.ExpectedRevision == 0):
+		return &taskRule{ErrInvalid, "to create, omit id and expected_revision; to edit, pass id and a positive expected_revision"}
 	}
 	if r.Action == "retire" {
 		if r.ID == "" || r.Topic != "" || r.Title != "" || r.Body != "" || len(r.Citations) > 0 {
-			return ErrInvalid
+			return &taskRule{ErrInvalid, "retire requires id and expected_revision; omit topic, title, body and citations"}
 		}
 		return nil
 	}
-	if r.Action != "draft" && r.Action != "publish" {
-		return ErrInvalid
-	}
-	if !requiredNoteField(r.Title, 256) || !requiredNoteField(r.Topic, 256) ||
-		strings.TrimSpace(r.Body) == "" || !utf8.ValidString(r.Body) || len(r.Body) > MaxStatementBytes {
-		return ErrInvalid
-	}
-	if (r.Action == "publish") != (len(r.Citations) > 0) || len(r.Citations) > MaxEvidenceRefs {
-		return ErrInvalid
+	switch {
+	case r.Action != "draft" && r.Action != "publish":
+		return &taskRule{ErrInvalid, "action must be draft, publish or retire"}
+	case !requiredNoteField(r.Title, 256):
+		return &taskRule{ErrInvalid, "title requires visible text within 256 UTF-8 bytes without control characters"}
+	case !requiredNoteField(r.Topic, 256):
+		return &taskRule{ErrInvalid, "topic requires visible text within 256 UTF-8 bytes without control characters"}
+	case strings.TrimSpace(r.Body) == "" || !utf8.ValidString(r.Body) || len(r.Body) > MaxStatementBytes:
+		return &taskRule{ErrInvalid, "body requires nonblank UTF-8 text of at most 65536 bytes"}
+	case r.Action == "draft" && len(r.Citations) > 0:
+		return &taskRule{ErrInvalid, "omit citations when saving a draft"}
+	case r.Action == "publish" && (len(r.Citations) == 0 || len(r.Citations) > MaxEvidenceRefs):
+		return &taskRule{ErrInvalid, "publish requires 1 to 64 citations with exact quotations"}
 	}
 	for _, c := range r.Citations {
-		if c.Span.ValidateShape() != nil || c.Quote == "" || len(c.Quote) != c.Span.End-c.Span.Start {
-			return ErrInvalid
+		if c.Span.ValidateShape() != nil {
+			return &taskRule{ErrInvalid, "each citation needs span.event_id, a positive revision, a nonnegative part_index and UTF-8 byte offsets with 0 <= utf8_start < utf8_end"}
+		}
+		if c.Quote == "" || len(c.Quote) != c.Span.End-c.Span.Start {
+			return ErrProjectNoteQuote
 		}
 	}
 	return nil
@@ -105,15 +121,23 @@ type ProjectNoteSection struct {
 }
 
 func (r ProjectNoteLookup) Validate() error {
-	if r.SpaceID == "" || (r.ID == "" && r.ContextID == "") || r.Revision < 0 || r.Limit < 0 || r.Limit > 200 || (r.Author != "" && !ValidAgentName(r.Author)) || !validContextText(r.Topic, 256) {
-		return ErrInvalid
-	}
-	if r.ID != "" {
-		if r.Drafts || r.Topic != "" || r.Author != "" || r.AfterID != "" || r.Limit != 0 {
-			return ErrInvalid
-		}
-	} else if r.Revision != 0 {
-		return ErrInvalid
+	switch {
+	case r.SpaceID == "":
+		return ErrReadSpace
+	case r.ID == "" && r.ContextID == "":
+		return &taskRule{ErrInvalid, "pass context_id from context_find to list notes, or id from the catalog to open a note"}
+	case r.Revision < 0:
+		return &taskRule{ErrInvalid, "revision must be positive to read a saved version; omit it or use 0 for the latest"}
+	case r.Limit < 0 || r.Limit > 200:
+		return &taskRule{ErrInvalid, "catalog limit must be 0 to 200 (0 or omitted uses 50)"}
+	case r.Author != "" && !ValidAgentName(r.Author):
+		return &taskRule{ErrInvalid, "author is a bare agent name: start with a lowercase letter, then use lowercase letters, digits, underscores or hyphens; maximum 64 characters"}
+	case !validContextText(r.Topic, 256):
+		return &taskRule{ErrInvalid, "topic must be at most 256 UTF-8 bytes without control characters"}
+	case r.ID != "" && (r.Drafts || r.Topic != "" || r.Author != "" || r.AfterID != "" || r.Limit != 0):
+		return &taskRule{ErrInvalid, "to open a note (including your own draft), pass id and optional revision or context_id; omit drafts, topic, author, after_id and limit"}
+	case r.ID == "" && r.Revision != 0:
+		return &taskRule{ErrInvalid, "revision requires a note id; omit revision when listing a context"}
 	}
 	return nil
 }

@@ -47,21 +47,21 @@ type HeapBrowseRequest struct {
 
 func (r HeapBrowseRequest) Validate(open bool) error {
 	if r.SpaceID == "" || r.Level < 0 || r.Level > 4 || r.Limit < 0 || r.Limit > 50 || r.MaxBytes < 0 || r.MaxBytes > 32768 || open != (r.Node != nil) {
-		return ErrInvalid
+		return InvalidField("provide space_id, level 0 to 4, limit 0 to 50 and max_bytes 0 to 32768; include node only for heap_node_open")
 	}
 	if r.Node == nil && r.Level == 0 || r.Node != nil && (*r.Node < 0 || r.Level == 0 && *r.Node != 0) {
-		return ErrInvalid
+		return InvalidField("use level 1 to 4 for a topic, or level 0 and node 0 for unassigned messages; node must be nonnegative")
 	}
 	if c := r.Cursor; c != nil {
 		if c.Generation == "" || c.Level != r.Level || (c.Node == nil) != (r.Node == nil) || c.Node != nil && *c.Node != *r.Node || c.AfterNode < 0 {
-			return ErrInvalid
+			return InvalidField("pass the next cursor from the previous page at the same level and node")
 		}
 		if open && r.Level <= 1 {
 			if c.AfterMember <= 0 || c.AfterNode != 0 {
-				return ErrInvalid
+				return InvalidField("pass the member cursor from the previous page for this node")
 			}
 		} else if c.AfterMember != 0 {
-			return ErrInvalid
+			return InvalidField("pass the node cursor from the previous page")
 		}
 	}
 	return nil
@@ -81,7 +81,7 @@ type HeapPathRequest struct {
 
 func (r HeapPathRequest) Validate() error {
 	if r.SpaceID == "" || r.Source.EventID == "" || r.Source.Revision < 1 {
-		return ErrInvalid
+		return InvalidField("provide space_id and source with event_id and positive revision")
 	}
 	return nil
 }

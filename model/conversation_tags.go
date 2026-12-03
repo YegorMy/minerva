@@ -14,10 +14,10 @@ type ConversationTagWrite struct {
 func (r ConversationTagWrite) Validate() error {
 	if r.SpaceID == "" || r.ContextID == "" || r.ConversationID == "" || r.TagID == "" ||
 		r.SessionID == "" || !validContextText(r.SessionID, 256) {
-		return ErrInvalid
+		return &taskRule{ErrInvalid, "provide space_id, context_id, conversation_id, tag_id and a session_id within 256 UTF-8 bytes without control characters"}
 	}
 	if r.Action != "assign" && r.Action != "remove" {
-		return ErrInvalid
+		return &taskRule{ErrInvalid, "action must be assign or remove"}
 	}
 	return nil
 }
@@ -41,10 +41,10 @@ type TaggedConversationRequest struct {
 
 func (r TaggedConversationRequest) Validate() error {
 	if r.SpaceID == "" || r.ContextID == "" || r.Limit < 0 || r.Limit > 100 || (r.TagID == "") == (r.TagName == "") {
-		return ErrInvalid
+		return &taskRule{ErrInvalid, "provide space_id, context_id, exactly one of tag_id or tag_name, and a limit of 0 to 100"}
 	}
 	if r.TagName != "" && (NormalizeContextName(r.TagName) == "" || !validContextText(r.TagName, 256)) {
-		return ErrInvalid
+		return &taskRule{ErrInvalid, "tag_name needs visible text within 256 UTF-8 bytes without control characters"}
 	}
 	return nil
 }

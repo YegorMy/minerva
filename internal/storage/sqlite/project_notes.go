@@ -51,9 +51,12 @@ func (s *Store) projectQuote(ctx context.Context, q querier, auth model.Auth, sp
 		return out, err
 	}
 	if event.Role != "user" && event.Role != "assistant" {
-		return out, model.ErrInvalid
+		return out, model.InvalidField("cite an imported user or assistant message")
 	}
 	quote, err := span.Extract(event.Parts)
+	if errors.Is(err, model.ErrInvalid) {
+		return out, model.InvalidField("use the cited revision's part_index and UTF-8 byte offsets within that part, and its matching part_sha256 when supplied")
+	}
 	return model.ProjectNoteSource{Span: &span, Quote: quote, Role: event.Role}, err
 }
 
@@ -123,7 +126,7 @@ func (s *Store) WriteProjectNote(ctx context.Context, auth model.Auth, r model.P
 				return out, e
 			}
 			if resolved.Quote != c.Quote {
-				return out, model.ErrInvalid
+				return out, model.ErrProjectNoteQuote
 			}
 			refs = append(refs, c.Span)
 		}

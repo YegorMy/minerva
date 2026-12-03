@@ -131,7 +131,7 @@ func (s *Store) cardLinkTarget(ctx context.Context, q querier, auth model.Auth, 
 func (s *Store) ReadCard(ctx context.Context, auth model.Auth, r model.CardLookup) (model.CardReadResult, error) {
 	var out model.CardReadResult
 	if r.SpaceID == "" || r.ID == "" || r.Revision < 0 {
-		return out, model.ErrInvalid
+		return out, model.InvalidField("pass space_id and card id; omit revision for the current card or pass a positive revision")
 	}
 	err := s.snapshot(ctx, func(q querier) error {
 		var c cardRevision

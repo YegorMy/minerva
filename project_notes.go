@@ -21,7 +21,7 @@ func (s *Service) ReadProjectNotes(ctx context.Context, auth model.Auth, r model
 		ReadProjectNotes(context.Context, model.Auth, model.ProjectNoteLookup) (model.ProjectNotePage, error)
 	})
 	if !ok {
-		return model.ProjectNotePage{}, model.ErrInvalid
+		return model.ProjectNotePage{}, model.InvalidField("project_note_read requires storage with project note support")
 	}
 	return store.ReadProjectNotes(ctx, auth, r)
 }

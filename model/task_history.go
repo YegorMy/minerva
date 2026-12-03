@@ -1,7 +1,6 @@
 package model
 
 import (
-	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -72,12 +71,12 @@ type TaskSourceChoice struct {
 
 func (s TaskSourceChoice) Validate() error {
 	if len(s.Quote) > MaxStatementBytes || !utf8.ValidString(s.Quote) {
-		return ErrInvalid
+		return InvalidField("quote must be valid UTF-8 within 65536 bytes")
 	}
 	switch s.Kind {
 	case TaskSourceRef:
 		if s.Ref == nil || s.Ref.EventID == "" || s.Ref.Revision <= 0 {
-			return ErrInvalid
+			return InvalidField("ref requires event_id and a positive revision")
 		}
 		if s.Quote == "" && s.Span == nil {
 			return nil
@@ -85,18 +84,18 @@ func (s TaskSourceChoice) Validate() error {
 		if s.Span == nil || s.Span.ValidateShape() != nil ||
 			s.Span.EventID != s.Ref.EventID || s.Span.Revision != s.Ref.Revision ||
 			s.Quote == "" || len(s.Quote) != s.Span.End-s.Span.Start {
-			return ErrInvalid
+			return InvalidField("the quote and span must select the same revision as ref and cover exactly the quoted bytes")
 		}
 	case TaskSourceOwnerTurn:
 		if s.Ref != nil || s.Span != nil {
-			return ErrInvalid
+			return InvalidField("owner_turn takes a quotation and omits ref and span")
 		}
 	case TaskSourceAssistantTurn:
 		if s.Ref != nil || s.Span != nil || s.Quote != "" {
-			return ErrInvalid
+			return InvalidField("assistant_turn omits ref, span and quote")
 		}
 	default:
-		return ErrInvalid
+		return InvalidField("source kind must be ref, owner_turn or assistant_turn")
 	}
 	return nil
 }
@@ -187,7 +186,7 @@ type TaskHistoryRequest struct {
 
 func (r TaskHistoryRequest) Validate() error {
 	if r.SpaceID == "" || r.TaskID == "" || r.Before < 0 || r.Limit < 0 || r.Limit > 100 {
-		return fmt.Errorf("task history requires space_id and task_id, with limit at most 100: %w", ErrInvalid)
+		return &taskRule{ErrInvalid, "provide space_id and task_id, a nonnegative before, and a limit of 0 to 100"}
 	}
 	return nil
 }
@@ -218,13 +217,13 @@ type ConversationTaskHistoryRequest struct {
 
 func (r ConversationTaskHistoryRequest) Validate() error {
 	if r.SpaceID == "" || r.ConversationID == "" || r.Limit < 0 || r.Limit > 100 {
-		return ErrInvalid
+		return InvalidField("provide space_id, conversation_id and a limit of 0 to 100")
 	}
 	if r.Relation != "" && r.Relation != TaskDecidedHere && r.Relation != TaskBasedOn {
-		return ErrInvalid
+		return InvalidField("relation must be decided_here, based_on or omitted")
 	}
 	if r.Before != nil && (r.Before.RecordedAt.IsZero() || r.Before.TaskID == "" || r.Before.Number < 1) {
-		return ErrInvalid
+		return InvalidField("pass the full next_before cursor from the previous page")
 	}
 	return nil
 }
@@ -261,7 +260,7 @@ func (r TaskSourceCorrectionRequest) Validate() error {
 	if r.SpaceID == "" || r.TaskID == "" || r.Number < 1 || r.ExpectedSourceVersion < 1 ||
 		r.RequestID == "" || len(r.RequestID) > MaxRequestIDBytes || strings.TrimSpace(r.SessionID) == "" || len(r.SessionID) > 256 ||
 		r.Source.Kind != TaskSourceRef {
-		return ErrInvalid
+		return InvalidField("provide space_id, task_id, positive number and expected_source_version, request_id and session_id within 256 bytes, and source.kind=ref")
 	}
 	return r.Source.Validate()
 }

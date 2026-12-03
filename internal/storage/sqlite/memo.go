@@ -15,8 +15,11 @@ import (
 func (s *Store) ReadMemo(ctx context.Context, auth model.Auth, r model.MemoRequest) (model.MemoResult, error) {
 	var out model.MemoResult
 	lookup := model.ContextLookup{SpaceID: r.SpaceID, Name: r.ContextName}
-	if err := lookup.Validate(); err != nil || r.Budget < 0 {
-		return out, model.ErrInvalid
+	if err := lookup.Validate(); err != nil {
+		return out, err
+	}
+	if r.Budget < 0 {
+		return out, model.InvalidField("the configured memo token budget must be nonnegative")
 	}
 	if err := s.authorize(ctx, auth, r.SpaceID, policy.MemoryHistory, ""); err != nil {
 		return out, err

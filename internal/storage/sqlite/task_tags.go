@@ -82,7 +82,7 @@ func (s *Store) authorizedOwnerContext(ctx context.Context, q querier, auth mode
 func (s *Store) ListTaskTags(ctx context.Context, auth model.Auth, r model.TaskTagLookup) (model.TaskTagPage, error) {
 	out := model.TaskTagPage{Tags: []model.TaskTag{}}
 	if r.SpaceID == "" || r.ContextID == "" {
-		return out, model.ErrInvalid
+		return out, model.InvalidField("space_id and context_id are required to list project tags")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

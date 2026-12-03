@@ -86,7 +86,7 @@ func newMCPServer(owner mcpOwner, space string) *mcp.Server {
 	addAgentWriteTool(s, owner, space, "project_note_write", "Save your working memory in a named context. With --agent configured, send action=draft for a private thought, or publish a card with exact user or assistant quotations from imported messages. For draft or publish supply the whole topic, title and body. To revise include id and expected_revision. Retire removes the card from the catalog. Every write needs a request_id.", func(ctx context.Context, in model.ProjectNoteWrite) (any, error) {
 		return owner.write(ctx, "project_note.write", in.SessionID, in)
 	})
-	addMemoryTool(s, space, "project_note_read", "Browse a context's published cards grouped by topic, optionally filtered by author or topic. Use drafts=true for your own private drafts. Pass id to open the text and resolve its source quotations. Optional revision reads that version. Use next as after_id to page.", ownerRead[model.ProjectNoteLookup](owner, "project_note.read"))
+	addMemoryTool(s, space, "project_note_read", "Browse a context's published cards grouped by topic, optionally filtered by author or topic. List with context_id from context_find and limit 0 to 200 (default 50). Use drafts=true to list your own private drafts. Omit list filters, including drafts, when opening a note by id. Pass id to open the text and resolve its source quotations. Optional revision reads that version. Use next as after_id to page.", ownerRead[model.ProjectNoteLookup](owner, "project_note.read"))
 	addContextMarkTool(s, space, owner)
 	addCardTools(s, space, owner)
 	addMemoryTool(s, space, "context_overview", "Read cited open or overdue tasks and recent decisions in a named context or a session. Urgent tasks appear first in each task list. Limit is 0 to 50 per section (0 or omitted uses 8). With context_id or name, pass tag_id for tasks carrying that project tag. Give context_id, name, an exact source, or provider + origin + native session_id. In Codex take CODEX_THREAD_ID from your shell. Supply time_zone for the owner’s calendar; defaults to the owner’s configured zone. Directory hints only list possible names.", ownerRead[model.ContextOverviewRequest](owner, "context.overview"))
@@ -154,7 +154,7 @@ func (o mcpOwner) rpc(ctx context.Context, path, method string, args any) (any, 
 	defer c.Close()
 	raw, err := json.Marshal(args)
 	if err != nil {
-		return nil, model.ErrInvalid
+		return nil, fmt.Errorf("%w: arguments must be JSON encodable", model.ErrInvalid)
 	}
 	req := readRequest{ID: 1, Method: method, Params: raw, Agent: o.agent}
 	res := c.Call(ctx, path, req, nil)
@@ -164,6 +164,10 @@ func (o mcpOwner) rpc(ctx context.Context, path, method string, args any) (any, 
 		}
 		if res.Detail != "" {
 			return nil, fmt.Errorf("%s: %s", res.Error, res.Detail)
+		}
+		// Older owners and storage-level failures can have a code without a field rule.
+		if res.Error == "invalid" {
+			return nil, fmt.Errorf("invalid: check the required fields and allowed combinations for %s in the tool description", method)
 		}
 		return nil, errors.New(res.Error)
 	}

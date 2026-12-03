@@ -65,7 +65,7 @@ func (r ContextLookup) Validate() error {
 
 func (r ContextWrite) Validate() error {
 	if r.SpaceID == "" || !validContextText(r.SessionID, 256) || !validContextText(r.Name, 256) || !validContextText(r.Description, 2048) {
-		return ErrInvalid
+		return &taskRule{ErrInvalid, "space_id is required; session_id and name allow up to 256 UTF-8 bytes and description up to 2048, without control characters"}
 	}
 	name := NormalizeContextName(r.Name)
 	switch r.Action {
@@ -82,5 +82,5 @@ func (r ContextWrite) Validate() error {
 			return nil
 		}
 	}
-	return ErrInvalid
+	return &taskRule{ErrInvalid, "create takes name; rename or alias takes id and name; merge takes id and target_id. Only create accepts description"}
 }

@@ -78,7 +78,7 @@ type MarkPage struct {
 
 func (r MarkLookup) Validate() error {
 	if r.SpaceID == "" {
-		return ErrInvalid
+		return ErrReadSpace
 	}
 	n := 0
 	if r.ConversationID != "" {

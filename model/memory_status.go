@@ -9,7 +9,7 @@ type MemoryStatusRequest struct {
 
 func (r MemoryStatusRequest) Validate() error {
 	if r.SpaceID == "" || r.ConversationID == "" {
-		return ErrInvalid
+		return &taskRule{ErrInvalid, "space_id and conversation_id are required"}
 	}
 	return nil
 }
