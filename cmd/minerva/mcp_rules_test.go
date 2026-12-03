@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -71,6 +72,19 @@ func TestMCPInvalidArgumentRules(t *testing.T) {
 	for _, tool := range list.Tools {
 		if !seen[tool.Name] {
 			t.Error("missing bad-argument case for", tool.Name)
+		}
+	}
+}
+
+func TestMCPToolErrorFromOlderOwner(t *testing.T) {
+	for _, bare := range []error{errors.New("invalid"), model.ErrInvalid} {
+		if got := mcpToolError("card_read", bare); !strings.Contains(got.Error(), "card_read") {
+			t.Fatal(got)
+		}
+	}
+	for _, specific := range []error{nil, model.ErrProjectNoteQuote, model.ErrDenied, errors.New("conflict")} {
+		if got := mcpToolError("card_read", specific); got != specific {
+			t.Fatal(got)
 		}
 	}
 }

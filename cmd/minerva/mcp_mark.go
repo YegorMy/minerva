@@ -27,12 +27,12 @@ func addContextMarkTool(s *mcp.Server, space string, owner mcpOwner) {
 		result := new(mcp.CallToolResult)
 		mark, err := owner.decodeMarkArgs(req.Params.Arguments, space, shape)
 		if err != nil {
-			result.SetError(err)
+			result.SetError(mcpToolError(tool.Name, err))
 			return result, nil
 		}
 		out, err := owner.rpc(ctx, "/write", "context.mark", mark)
 		if err != nil {
-			result.SetError(err)
+			result.SetError(mcpToolError(tool.Name, err))
 			return result, nil
 		}
 		text, err := json.Marshal(out)

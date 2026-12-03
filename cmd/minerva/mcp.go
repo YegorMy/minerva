@@ -132,8 +132,17 @@ func addMemoryTool[T any](s *mcp.Server, space, name, description string, call f
 	tool := &mcp.Tool{Name: name, InputSchema: schema, Description: description, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)}}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in T) (*mcp.CallToolResult, any, error) {
 		out, err := call(ctx, in)
-		return nil, out, err
+		return nil, out, mcpToolError(name, err)
 	})
+}
+
+// Preserve specific field rules and non-validation errors. An older owner can
+// send just the protocol code, and a local validator can return ErrInvalid itself.
+func mcpToolError(tool string, err error) error {
+	if err != nil && (err == model.ErrInvalid || err.Error() == "invalid") {
+		return fmt.Errorf("invalid: check the required fields and allowed combinations in the %s tool description", tool)
+	}
+	return err
 }
 
 func ownerRead[T any](o mcpOwner, method string) func(context.Context, T) (any, error) {
@@ -164,10 +173,6 @@ func (o mcpOwner) rpc(ctx context.Context, path, method string, args any) (any, 
 		}
 		if res.Detail != "" {
 			return nil, fmt.Errorf("%s: %s", res.Error, res.Detail)
-		}
-		// Older owners and storage-level failures can have a code without a field rule.
-		if res.Error == "invalid" {
-			return nil, fmt.Errorf("invalid: check the required fields and allowed combinations for %s in the tool description", method)
 		}
 		return nil, errors.New(res.Error)
 	}

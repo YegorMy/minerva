@@ -20,7 +20,7 @@ func addCardTools(s *mcp.Server, space string, owner mcpOwner) {
 			}
 			return &mcp.CallToolResult{IsError: true, StructuredContent: out, Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}, nil, nil
 		}
-		return nil, out, err
+		return nil, out, mcpToolError(tool.Name, err)
 	})
 	addMemoryTool(s, space, "card_read", "Read one person or event card by id. An optional revision opens that historical version. The result includes publication, aliases, cited state lines and links.", ownerRead[model.CardLookup](owner, "card.read"))
 }

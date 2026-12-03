@@ -119,7 +119,7 @@ func addAgentWriteTool[T any](s *mcp.Server, owner mcpOwner, space, name, descri
 	tool := &mcp.Tool{Name: name, InputSchema: writeInputSchema[T](space, owner.turnFile), Description: description, Annotations: &mcp.ToolAnnotations{OpenWorldHint: new(false)}}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in T) (*mcp.CallToolResult, any, error) {
 		out, err := call(ctx, in)
-		return nil, out, err
+		return nil, out, mcpToolError(name, err)
 	})
 }
 
