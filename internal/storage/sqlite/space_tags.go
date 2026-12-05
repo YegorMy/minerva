@@ -143,6 +143,21 @@ func (s *Store) FindTags(ctx context.Context, auth model.Auth, r model.TagFind) 
 			col, key = "id", r.TagID
 		}
 		err := q.QueryRowContext(ctx, "SELECT id FROM space_tags WHERE space_id=? AND "+col+"=?", r.SpaceID, key).Scan(&tagID)
+		if errors.Is(err, sql.ErrNoRows) && r.TagID != "" {
+			// A legacy ID names a word through its area. After a merge, the
+			// surviving definition supplies the current word, even after a rename.
+			var area string
+			err = q.QueryRowContext(ctx, `SELECT t.id, original.context_id FROM task_tags original
+ JOIN task_tags current ON current.id=coalesce(original.merged_into,original.id) AND current.space_id=original.space_id
+ JOIN space_tags t ON t.space_id=current.space_id AND t.normalized=current.normalized
+ WHERE original.space_id=? AND original.id=?`, r.SpaceID, r.TagID).Scan(&tagID, &area)
+			if err == nil {
+				_, err = s.authorizedOwnerContext(ctx, q, auth, r.SpaceID, area, policy.MemoryHistory)
+				if errors.Is(err, model.ErrDenied) {
+					tagID, err = "", nil
+				}
+			}
+		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -340,7 +355,7 @@ func (s *Store) EditTag(ctx context.Context, auth model.Auth, r model.TagEdit) (
 				return err
 			}
 			if r.Kind == "conversation" {
-				if _, err := c.conversationBinding(ctx, r.ID, out.ContextID); err != nil {
+				if _, err := s.authorizedOwnerContext(ctx, q, auth, r.SpaceID, out.ContextID, policy.MemoryHistory); err != nil {
 					return err
 				}
 			}

@@ -1,12 +1,14 @@
 package sqlite
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"slices"
 	"testing"
 
 	"aluna/minerva/model"
+	"aluna/minerva/policy"
 )
 
 // The pre-037 fixture has the same word under two local IDs, a tagged task,
@@ -52,7 +54,18 @@ func TestSpaceTagMigrationAndLocalBindings(t *testing.T) {
 		}
 		return page
 	}
-	rust := find("RUST", "conv-a", task.Ref.ID).TagID
+	checkID := func(id string, want model.TagPage) {
+		t.Helper()
+		got, err := f.s.FindTags(f.ctx, owner, model.TagFind{SpaceID: "a", TagID: id})
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("tag %s: got %+v, want %+v, err %v", id, got, want, err)
+		}
+	}
+	initial := find("RUST", "conv-a", task.Ref.ID)
+	for _, tag := range tags {
+		checkID(tag.ID, initial)
+	}
+	rust := initial.TagID
 	if rust == "" || tags[0].ID == tags[1].ID || count(t, f.s, "SELECT count(*) FROM tag_changes WHERE actor IS NULL AND basis IS NULL AND recorded_at IS NULL") != 3 {
 		t.Fatal("unexpected migrated assignments")
 	}
@@ -87,6 +100,16 @@ func TestSpaceTagMigrationAndLocalBindings(t *testing.T) {
 	if _, err := f.s.WriteOwnerMark(f.ctx, owner, model.MarkWrite{SpaceID: "a", SessionID: "old-client", Action: "remove", MarkID: marks[0].ID, ExpectedRevision: marks[0].Revision}); err != nil {
 		t.Fatal(err)
 	}
+	f.reopen()
+	retried, err := f.s.EditTag(f.ctx, owner, conv)
+	if err != nil || !reflect.DeepEqual(retried, receiptConv) {
+		t.Fatal("lost conversation receipt", retried, err)
+	}
+	fresh := conv
+	fresh.RequestID = "after-detach"
+	if _, err := f.s.EditTag(f.ctx, owner, fresh); !errors.Is(err, model.ErrConversationTagNeedsBinding) {
+		t.Fatal("new assignment without a mark", err)
+	}
 	find("compiler-test")
 	find("compiler", task.Ref.ID)
 	find("rust", "conv-a")
@@ -116,5 +139,25 @@ func TestSpaceTagMigrationAndLocalBindings(t *testing.T) {
 	list, err := f.s.ListTaggedConversations(f.ctx, owner, model.TaggedConversationRequest{SpaceID: "a", ContextID: other.ID, TagID: tags[1].ID})
 	if err != nil || len(list.Conversations) != 1 {
 		t.Fatal(list, err)
+	}
+	// A retained ID follows the surviving definition even after its word changes.
+	if _, err := f.s.WriteTaskTag(f.ctx, owner, model.TaskTagWrite{SpaceID: "a", SessionID: "legacy", ContextID: a, ID: list.Tag.ID, Action: "rename", Name: "toolchain"}); err != nil {
+		t.Fatal(err)
+	}
+	checkID(tags[1].ID, find("toolchain", "conv-a", task.Ref.ID))
+	// The old area's ID cannot disclose the canonical tag to a reader who lost that area.
+	hidden := other.ID
+	f.reopenGate(policy.GateFunc(func(_ context.Context, r policy.Request) error {
+		if r.ObjectID == hidden {
+			return model.ErrDenied
+		}
+		return nil
+	}))
+	checkID(tags[1].ID, model.TagPage{Items: []model.TaggedObject{}})
+	for id, want := range map[string]error{a: model.ErrDenied, "conv-a": model.ErrNotFound} {
+		hidden = id
+		if got, err := f.s.EditTag(f.ctx, owner, conv); !errors.Is(err, want) || !reflect.DeepEqual(got, model.TagReceipt{}) {
+			t.Fatal("inaccessible conversation receipt", got, err)
+		}
 	}
 }
