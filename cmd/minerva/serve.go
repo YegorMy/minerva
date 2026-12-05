@@ -265,12 +265,26 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest, 
 			return nil, err
 		}
 		return svc.ContextOverview(ctx, auth, p)
+	case "area.tree":
+		var p model.AreaTreeRequest
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		who, err := reader(p.SpaceID)
+		if err != nil {
+			return nil, err
+		}
+		return svc.AreaTree(ctx, who, p)
 	case "context.find":
 		var p model.ContextLookup
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
-		return svc.FindOwnerContexts(ctx, auth, p)
+		who, err := reader(p.SpaceID)
+		if err != nil {
+			return nil, err
+		}
+		return svc.FindOwnerContexts(ctx, who, p)
 	case "node.list":
 		var p model.NodeListRequest
 		if err := decode(&p); err != nil {

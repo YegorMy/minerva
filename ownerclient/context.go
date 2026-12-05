@@ -6,6 +6,11 @@ import (
 	"aluna/minerva/model"
 )
 
+// AreaTree browses direct neighbors or items in one home.
+func (c *Client) AreaTree(ctx context.Context, req model.AreaTreeRequest) (model.AreaTreeResult, error) {
+	return call[model.AreaTreeResult](ctx, c, "/read", "area.tree", req)
+}
+
 // FindOwnerContexts lists or resolves named contexts visible in the requested space.
 func (c *Client) FindOwnerContexts(ctx context.Context, req model.ContextLookup) (model.ContextMatches, error) {
 	return call[model.ContextMatches](ctx, c, "/read", "context.find", req)

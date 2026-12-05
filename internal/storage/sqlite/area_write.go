@@ -25,7 +25,9 @@ func (s *Store) WriteOwnerContext(ctx context.Context, auth model.Auth, r model.
 	r.ParentIDs = slices.Clone(r.ParentIDs)
 	slices.Sort(r.ParentIDs)
 	r.ParentIDs = slices.Compact(r.ParentIDs)
-	digest, err := schemeDigest("area_change_v1", r)
+	argsForReplay := r
+	argsForReplay.SessionID = ""
+	digest, err := schemeDigest("area_change_v1", argsForReplay)
 	if err != nil {
 		return out, err
 	}
@@ -118,6 +120,7 @@ func (s *Store) WriteOwnerContext(ctx context.Context, auth model.Auth, r model.
 			return e
 		}
 		out = v.info(id)
+		out.PrimaryParentID = ""
 		out.Path = nil // paths are computed by context_find, not frozen in write receipts
 		if !changed && r.RequestID == "" {
 			return nil
@@ -166,6 +169,12 @@ func (c *wctx) applyAreaEdit(ctx context.Context, r model.ContextWrite) (string,
 			err := c.tx.QueryRowContext(ctx, `SELECT n.context_id FROM owner_context_names n WHERE n.space_id=? AND n.normalized=?
     AND NOT EXISTS(SELECT 1 FROM area_edges e WHERE e.space_id=n.space_id AND e.child_id=n.context_id)`, c.space, key).Scan(&id)
 			if err == nil {
+				// A hidden root reserves its name, but cannot be reused or disclosed.
+				if e := c.s.authorize(ctx, c.auth, c.space, policy.MemoryHistory, id); errors.Is(e, model.ErrDenied) {
+					return "", false, model.ErrConflict
+				} else if e != nil {
+					return "", false, e
+				}
 				return id, false, c.s.authorize(ctx, c.auth, c.space, policy.MemoryWrite, id)
 			}
 			if !errors.Is(err, sql.ErrNoRows) {
@@ -236,7 +245,16 @@ func (c *wctx) mergeAreas(ctx context.Context, id, target string) error {
 		if err := rows.Scan(&neighbor); err != nil {
 			return err
 		}
-		return c.s.authorize(ctx, c.auth, c.space, policy.MemoryWrite, neighbor)
+		for _, op := range []policy.Operation{policy.MemoryHistory, policy.MemoryWrite} {
+			err := c.s.authorize(ctx, c.auth, c.space, op, neighbor)
+			if errors.Is(err, model.ErrDenied) {
+				return model.ErrConflict
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return err

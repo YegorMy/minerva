@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
@@ -174,6 +176,24 @@ func TestAreaGraphDiamondAndVisibility(t *testing.T) {
 	if count(t, f.s, "SELECT count(*) FROM owner_contexts") != 61 || count(t, f.s, "SELECT count(*) FROM area_edges") != 80 {
 		t.Fatal("unexpected diamond")
 	}
+	catalog := model.ContextLookup{Limit: 12}
+	seen := map[string]bool{}
+	for {
+		page := f.find(catalog)
+		for _, row := range page.Candidates {
+			if seen[row.ID] {
+				t.Fatal("duplicate in diamond catalog", row.ID)
+			}
+			seen[row.ID] = true
+		}
+		catalog.Cursor = page.NextCursor
+		if catalog.Cursor == "" {
+			break
+		}
+	}
+	if len(seen) != 61 {
+		t.Fatal(len(seen))
+	}
 	a, b := f.area("hidden"), f.area("visible")
 	priv, pub := f.area("duplicate", a), f.area("duplicate", b)
 	hiddenParent := f.area("also-hidden")
@@ -219,5 +239,111 @@ func TestAreaChangeCanceledBeforeCommit(t *testing.T) {
 	}
 	if x := f.edit(req); x.Receipt == nil {
 		t.Fatal(x)
+	}
+}
+
+func TestAreaReplayFromAnotherWindow(t *testing.T) {
+	f := areas(t)
+	req := f.request("create", "", "Отдел", "")
+	req.SessionID = "window-one"
+	first := f.edit(req)
+	req.SessionID = "window-two"
+	if got := f.edit(req); !reflect.DeepEqual(got, first) || count(t, f.s, "SELECT count(*) FROM area_changes") != 1 {
+		t.Fatal(got)
+	}
+	req.Name = "Другой отдел"
+	f.refused(req, model.ErrRequestReused)
+}
+
+func TestAreaHiddenRootAndMergeNeighbor(t *testing.T) {
+	f := areas(t)
+	from, to := f.area("Из"), f.area("В")
+	privateRoot, privateChild := f.area("Личный"), f.area("Скрытый", from)
+	f.reopenGate(policy.GateFunc(func(_ context.Context, r policy.Request) error {
+		if r.Operation == policy.MemoryHistory && (r.ObjectID == privateRoot || r.ObjectID == privateChild) {
+			return model.ErrDenied
+		}
+		return nil
+	}))
+	merge := f.request("merge", from, "", "")
+	merge.TargetID = to
+	for _, req := range []model.ContextWrite{{SpaceID: "a", Action: "create", Name: "Личный"}, merge} {
+		before := count(t, f.s, "SELECT count(*) FROM area_changes")
+		got, err := f.s.WriteOwnerContext(f.ctx, owner, req)
+		if err != model.ErrConflict || got.ID != "" || count(t, f.s, "SELECT count(*) FROM area_changes") != before {
+			t.Fatal(got, err)
+		}
+	}
+	if f.find(model.ContextLookup{ID: from}).Exact.ID != from || count(t, f.s, "SELECT count(*) FROM area_edges") != 1 {
+		t.Fatal("failed merge changed graph")
+	}
+}
+
+func TestAreaCatalogAndNeighborPages(t *testing.T) {
+	f := areas(t)
+	a, b := f.area("А"), f.area("Б")
+	root := f.area("Центр", a, b)
+	for i := range 32 {
+		req := f.request("create", "", fmt.Sprintf("%02d-%s", i, strings.Repeat("ж", 110)), "")
+		req.ParentIDs = []string{root}
+		req.Description = strings.Repeat("ч", 900)
+		f.edit(req)
+	}
+	cat := model.ContextLookup{Limit: 5}
+	seen := map[string]bool{}
+	for {
+		page := f.find(cat)
+		for _, row := range page.Candidates {
+			if seen[row.ID] {
+				t.Fatal("catalog duplicate", row.ID)
+			}
+			seen[row.ID] = true
+			if row.ID == root && (row.PrimaryParentID != a || len(row.ParentIDs) != 2) {
+				t.Fatal(row)
+			}
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		cat.Cursor = page.NextCursor
+	}
+	if len(seen) != 35 {
+		t.Fatal(len(seen))
+	}
+	tree := model.AreaTreeRequest{SpaceID: "a", AreaID: root, Limit: 50}
+	clear(seen)
+	first, err := f.s.AreaTree(f.ctx, owner, tree)
+	if err != nil || len(first.Parents) != 2 || len(first.Children) == 0 || first.NextCursor == "" {
+		t.Fatal(first, err)
+	}
+	for {
+		page, err := f.s.AreaTree(f.ctx, owner, tree)
+		if err != nil || utf8.RuneCountInString(page.Block) > 3000 || !strings.Contains(page.Block, page.NextCursor) {
+			t.Fatal(page, err)
+		}
+		for _, row := range append(page.Parents, page.Children...) {
+			if seen[row.ID] || strings.Contains(page.Block, row.ID) {
+				t.Fatal(row)
+			}
+			seen[row.ID] = true
+		}
+		tree.Cursor = page.NextCursor
+		if tree.Cursor == "" {
+			break
+		}
+	}
+	if len(seen) != 34 {
+		t.Fatal(len(seen))
+	}
+	cat.Cursor = ""
+	cat.Cursor = f.find(cat).NextCursor
+	tree.Cursor = first.NextCursor
+	f.area("Дополнение", root)
+	if _, err := f.s.AreaTree(f.ctx, owner, tree); err != model.ErrAreaCursor {
+		t.Fatal(err)
+	}
+	cat.SpaceID = "a"
+	if _, err := f.s.FindOwnerContexts(f.ctx, owner, cat); err != model.ErrAreaCursor {
+		t.Fatal(err)
 	}
 }

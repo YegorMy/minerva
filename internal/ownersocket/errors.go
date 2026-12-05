@@ -18,6 +18,7 @@ var wireErrors = []struct {
 	{model.ErrDenied, "denied"},
 	{model.ErrDeleted, "deleted"},
 	{model.ErrNotFound, "not_found"},
+	{model.ErrAreaCursor, "area_cursor"},
 	{model.ErrInvalid, "invalid"},
 	{model.ErrRequestReused, "request_reused"},
 	{model.ErrConflict, "conflict"},

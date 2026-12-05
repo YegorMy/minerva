@@ -571,6 +571,9 @@ opening any writer. The ownerbench harness can reuse it with `--transport stdio`
 Go hosts can attach to a running owner with `ownerclient.Open(ctx, data)` and
 call `SearchEvidence(ctx, model.SearchEvidenceRequest{SpaceID: space, Query: text, MaxItems: 5, MaxTokens: 1500})`.
 Hosts can also call `FindOwnerContexts`, `ContextOverview`, and `WriteOwnerMark` with their corresponding model requests. Attaching a mark requires an imported source revision and a session ID for attribution.
+For area navigation, open the window client with `ownerclient.OpenForAgent(ctx, data, "aluna")` when its MCP uses `--agent aluna`. A reader can pass its cursor between those two entry points.
+`context_find` without a selector lists each visible area once, with its shortest path, visible parents and `primary_parent_id`. Pass `next_cursor` back as `cursor` with the same arguments.
+`area_tree` (RPC `area.tree`, Go `AreaTree`) takes `area_id`. Its default `neighbors` view includes direct counts and a ready-to-insert Russian `block` of up to 1000 estimated tokens, including continuation. Use `view:"items"` for direct records. Both views accept `limit` (default 12, maximum 50) and `cursor`. On `area_cursor`, restart at the first page. Legacy placements report their canonical home and null actor/basis. Unified tags are currently empty.
 Each hit contains exact quotes in `Spans` with their source references. Use a context with a deadline and close the client after use.
 
 To share one store between agents, run `minerva --data ./data owner` in a foreground

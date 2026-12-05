@@ -14,11 +14,22 @@ import (
 // ErrUnavailable means there is no running owner for the selected store.
 var ErrUnavailable = ownersocket.ErrUnavailable
 
-type Client struct{ socket *ownersocket.Client }
+type Client struct {
+	socket      *ownersocket.Client
+	readerAgent string
+}
 
 // Open connects to the existing owner and never opens or creates a database.
 // Supply a context deadline for both connection and individual searches.
 func Open(ctx context.Context, data string) (*Client, error) {
+	return OpenForAgent(ctx, data, "")
+}
+
+// OpenForAgent uses the same named reader as MCP, so the window can hand a cursor to its agent.
+func OpenForAgent(ctx context.Context, data, agent string) (*Client, error) {
+	if agent != "" && !model.ValidAgentName(agent) {
+		return nil, model.ErrInvalid
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -39,7 +50,7 @@ func Open(ctx context.Context, data string) (*Client, error) {
 	if c == nil {
 		return nil, ErrUnavailable
 	}
-	return &Client{socket: c}, nil
+	return &Client{socket: c, readerAgent: agent}, nil
 }
 func (c *Client) Close() { c.socket.Close() }
 
@@ -66,7 +77,11 @@ func call[T any](ctx context.Context, c *Client, path, method string, params any
 		return zero, err
 	}
 	var result *T
-	out := c.socket.Call(ctx, path, ownersocket.Request{ID: 1, Method: method, Params: raw}, &result)
+	req := ownersocket.Request{ID: 1, Method: method, Params: raw}
+	if path == "/read" {
+		req.Agent = c.readerAgent
+	}
+	out := c.socket.Call(ctx, path, req, &result)
 	if out.Error != "" {
 		if ctx.Err() != nil {
 			return zero, ctx.Err()

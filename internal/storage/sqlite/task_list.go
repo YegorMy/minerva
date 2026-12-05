@@ -19,7 +19,7 @@ type noteHead struct {
 const urgencySQL = "coalesce(br.body->>'$.note.urgent',0)"
 
 // Load only head coordinates before checking visibility on the same read transaction.
-func activeNoteHeads(ctx context.Context, tx *sql.Tx, space, where string, args ...any) ([]noteHead, error) {
+func activeNoteHeads(ctx context.Context, tx querier, space, where string, args ...any) ([]noteHead, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT b.id,b.current_revision,project.id,project.name
 		FROM context_notes n JOIN owner_contexts c ON c.id=n.context_id
 		JOIN owner_contexts project ON project.id=coalesce(c.merged_into,c.id)

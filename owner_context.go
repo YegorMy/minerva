@@ -17,6 +17,16 @@ type ownerContextWriter interface {
 	WriteOwnerContext(context.Context, model.Auth, model.ContextWrite) (model.OwnerContext, error)
 }
 
+func (s *Service) AreaTree(ctx context.Context, auth model.Auth, r model.AreaTreeRequest) (model.AreaTreeResult, error) {
+	store, ok := s.core.Repo.(interface {
+		AreaTree(context.Context, model.Auth, model.AreaTreeRequest) (model.AreaTreeResult, error)
+	})
+	if !ok {
+		return model.AreaTreeResult{}, model.ErrInvalid
+	}
+	return store.AreaTree(ctx, auth, r)
+}
+
 func (s *Service) FindOwnerContexts(ctx context.Context, auth model.Auth, r model.ContextLookup) (model.ContextMatches, error) {
 	store, ok := s.core.Repo.(ownerContextReader)
 	if !ok {

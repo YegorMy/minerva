@@ -1,0 +1,271 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"aluna/minerva/model"
+	"aluna/minerva/policy"
+)
+
+func (s *ReadStore) AreaTree(ctx context.Context, auth model.Auth, r model.AreaTreeRequest) (model.AreaTreeResult, error) {
+	return s.st.AreaTree(ctx, auth, r)
+}
+
+func (s *Store) AreaTree(ctx context.Context, auth model.Auth, r model.AreaTreeRequest) (model.AreaTreeResult, error) {
+	if err := r.Validate(); err != nil {
+		return model.AreaTreeResult{}, err
+	}
+	if r.View == "" {
+		r.View = "neighbors"
+	}
+	if r.Limit == 0 {
+		r.Limit = 12
+	}
+	out := model.AreaTreeResult{View: r.View, Parents: []model.AreaNeighbor{}, Children: []model.AreaNeighbor{}, Items: []model.AreaItem{}}
+	err := s.readerSnapshot(ctx, func(q querier) error {
+		id, err := s.authorizedOwnerContext(ctx, q, auth, r.SpaceID, r.AreaID, policy.MemoryHistory)
+		if err != nil {
+			return err
+		}
+		out.AreaID = id
+		if r.View == "items" {
+			var rows []model.AreaItem
+			err := s.areaContents(ctx, q, auth, r.SpaceID, []string{id}, func(item model.AreaItem, pinned bool) {
+				rows = append(rows, item)
+			})
+			if err != nil {
+				return err
+			}
+			slices.SortFunc(rows, func(a, b model.AreaItem) int {
+				if a.Kind != b.Kind {
+					return strings.Compare(a.Kind, b.Kind)
+				}
+				return strings.Compare(a.ID, b.ID)
+			})
+			start, prefix, err := treePage(auth.Principal, r, rows, len(rows))
+			if err != nil {
+				return err
+			}
+			end := min(start+r.Limit, len(rows))
+			out.Items = append(out.Items, rows[start:end]...)
+			out.NextCursor = areaContinuation(prefix, end, len(rows))
+			return nil
+		}
+		return s.areaNeighbors(ctx, q, auth, r, &out)
+	})
+	if err != nil {
+		return model.AreaTreeResult{}, err
+	}
+	return out, nil
+}
+
+func treePage(reader string, r model.AreaTreeRequest, rows any, total int) (int, string, error) {
+	cursor := r.Cursor
+	r.Cursor = ""
+	return areaPage(reader, r, rows, cursor, total)
+}
+
+// Enumerate only records in the requested homes (including their old merged IDs).
+// Use the same current-head and evidence checks as task_list before counting or paging.
+func (s *Store) areaContents(ctx context.Context, q querier, auth model.Auth, space string, homes []string, visit func(model.AreaItem, bool)) error {
+	if len(homes) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(homes)
+	if err != nil {
+		return err
+	}
+	where := ` AND n.context_id IN (SELECT id FROM owner_contexts WHERE space_id=?
+		AND coalesce(merged_into,id) IN (SELECT value FROM json_each(?)))`
+	heads, err := activeNoteHeads(ctx, q, space, where, space, string(raw))
+	if err != nil {
+		return err
+	}
+	for _, h := range heads {
+		b, err := s.visibleNote(ctx, q, auth, space, h)
+		if err != nil {
+			return err
+		}
+		if b == nil {
+			continue
+		}
+		kind := "note"
+		if model.TaskKind(b.RecordKind) {
+			kind = "task"
+		}
+		visit(areaItem(kind, h.ref.ID, b.Statement, h.project), b.Note.Pinned)
+	}
+	return graphRows(ctx, q, `SELECT n.id,n.context_id,v.title`+projectHeads+
+		` WHERE n.space_id=? AND n.context_id IN (SELECT value FROM json_each(?)) AND v.state='published'`,
+		[]any{space, string(raw)}, func(row *sql.Rows) error {
+			var id, home, title string
+			if err := row.Scan(&id, &home, &title); err != nil {
+				return err
+			}
+			err := s.authorize(ctx, auth, space, policy.MemoryHistory, id)
+			if errors.Is(err, model.ErrDenied) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			visit(areaItem("project_note", id, title, home), false)
+			return nil
+		})
+}
+
+func areaItem(kind, id, title, home string) model.AreaItem {
+	return model.AreaItem{Kind: kind, ID: id, Title: areaLine(title, 160), Placement: model.AreaPlacement{AreaID: home}, Tags: []string{}}
+}
+
+func areaLine(s string, maxRunes int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	return string([]rune(s)[:maxRunes-1]) + "…"
+}
+
+type areaRelation struct {
+	Parent bool
+	Row    model.AreaNeighbor
+}
+
+func (s *Store) areaNeighbors(ctx context.Context, q querier, auth model.Auth, r model.AreaTreeRequest, out *model.AreaTreeResult) error {
+	// Only adjacent areas are needed; order each direction independently.
+	const neighbors = `WITH adjacent(id,parent) AS (
+		SELECT parent_id,1 FROM area_edges WHERE space_id=? AND child_id=?
+		UNION ALL SELECT child_id,0 FROM area_edges WHERE space_id=? AND parent_id=?)
+		SELECT c.id,c.name,c.description,a.parent FROM adjacent a JOIN owner_contexts c ON c.id=a.id`
+	var parents, children []*areaRelation
+	byID := map[string]*areaRelation{}
+	var homes []string
+	err := graphRows(ctx, q, neighbors, []any{r.SpaceID, out.AreaID, r.SpaceID, out.AreaID}, func(row *sql.Rows) error {
+		n := &areaRelation{}
+		if err := row.Scan(&n.Row.ID, &n.Row.Name, &n.Row.Description, &n.Parent); err != nil {
+			return err
+		}
+		err := s.authorize(ctx, auth, r.SpaceID, policy.MemoryHistory, n.Row.ID)
+		if errors.Is(err, model.ErrDenied) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		n.Row.Description = strings.Join(strings.Fields(n.Row.Description), " ")
+		n.Row.Tags = []string{}
+		if n.Parent {
+			parents = append(parents, n)
+		} else {
+			children = append(children, n)
+		}
+		homes = append(homes, n.Row.ID)
+		byID[n.Row.ID] = n
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	err = s.areaContents(ctx, q, auth, r.SpaceID, homes, func(item model.AreaItem, pinned bool) {
+		row := &byID[item.Placement.AreaID].Row
+		switch item.Kind {
+		case "task":
+			row.OpenTasks++
+		case "note":
+			row.Notes++
+			row.HasMemo = row.HasMemo || pinned
+		case "project_note":
+			row.PublishedProjectNotes++
+		}
+	})
+	if err != nil {
+		return err
+	}
+	order := func(a, b *areaRelation) int {
+		if cmp := strings.Compare(model.NormalizeContextName(a.Row.Name), model.NormalizeContextName(b.Row.Name)); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(a.Row.ID, b.Row.ID)
+	}
+	slices.SortFunc(parents, order)
+	slices.SortFunc(children, order)
+	var rows []*areaRelation
+	for i := 0; i < max(len(parents), len(children)); i++ {
+		if i < len(parents) {
+			rows = append(rows, parents[i])
+		}
+		if i < len(children) {
+			rows = append(rows, children[i])
+		}
+	}
+	start, prefix, err := treePage(auth.Principal, r, rows, len(rows))
+	if err != nil {
+		return err
+	}
+	renderAreaPage(out, rows, start, r.Limit, prefix)
+	return nil
+}
+
+const areaBlockTokens = 1000
+
+// The two directions share one interleaved cursor. Charge the Russian headings
+// and the actual continuation against the same 3-runes-per-token memo estimate.
+func renderAreaPage(out *model.AreaTreeResult, rows []*areaRelation, start, limit int, prefix string) {
+	var parents, children []string
+	block := func(next string) string {
+		lines := []string{"Области", "Родители"}
+		if len(parents) == 0 {
+			lines = append(lines, "• На этой странице нет.")
+		} else {
+			lines = append(lines, parents...)
+		}
+		lines = append(lines, "Дочерние области")
+		if len(children) == 0 {
+			lines = append(lines, "• На этой странице нет.")
+		} else {
+			lines = append(lines, children...)
+		}
+		if next != "" {
+			lines = append(lines, "Продолжение в area_tree, курсор "+next)
+		}
+		return strings.Join(lines, "\n")
+	}
+	out.Block = block("")
+	for i := start; i < min(len(rows), start+limit); i++ {
+		n := rows[i]
+		memo := ""
+		if n.Row.HasMemo {
+			memo = " · есть памятка"
+		}
+		line := fmt.Sprintf("• %s · открытых дел %d · заметок %d · опубликованных заметок проекта %d%s", n.Row.Name, n.Row.OpenTasks, n.Row.Notes, n.Row.PublishedProjectNotes, memo)
+		if n.Row.Description != "" {
+			line += " · " + areaLine(n.Row.Description, 160)
+		}
+		if len(n.Row.Tags) > 0 {
+			line += " · " + areaLine(strings.Join(n.Row.Tags, ", "), 70)
+		}
+		if n.Parent {
+			parents = append(parents, line)
+		} else {
+			children = append(children, line)
+		}
+		next := areaContinuation(prefix, i+1, len(rows))
+		candidate := block(next)
+		if utf8.RuneCountInString(candidate) > 3*areaBlockTokens {
+			break
+		}
+		out.Block, out.NextCursor = candidate, next
+		if n.Parent {
+			out.Parents = append(out.Parents, n.Row)
+		} else {
+			out.Children = append(out.Children, n.Row)
+		}
+	}
+}

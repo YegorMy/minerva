@@ -72,7 +72,7 @@ func (s *Store) findContexts(ctx context.Context, tx querier, auth model.Auth, r
 	if err != nil {
 		return zero, err
 	}
-	return visible.lookup(ctx, r)
+	return visible.lookup(ctx, auth.Principal, r)
 }
 
 func (s *ReadStore) FindOwnerContexts(ctx context.Context, auth model.Auth, r model.ContextLookup) (model.ContextMatches, error) {

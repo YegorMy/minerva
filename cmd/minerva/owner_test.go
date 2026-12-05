@@ -18,12 +18,12 @@ import (
 	"aluna/minerva/policy"
 )
 
-func startTestOwner(t *testing.T, e *evEnv, ticks <-chan time.Time, poll func(context.Context), opts ...minerva.Option) (*minerva.Service, string) {
+func startTestOwner(t testing.TB, e *evEnv, ticks <-chan time.Time, poll func(context.Context), opts ...minerva.Option) (*minerva.Service, string) {
 	t.Helper()
 	return startTestOwnerLogging(t, e, ticks, poll, log.New(io.Discard, "", 0), opts...)
 }
 
-func startTestOwnerLogging(t *testing.T, e *evEnv, ticks <-chan time.Time, poll func(context.Context), logger *log.Logger, opts ...minerva.Option) (*minerva.Service, string) {
+func startTestOwnerLogging(t testing.TB, e *evEnv, ticks <-chan time.Time, poll func(context.Context), logger *log.Logger, opts ...minerva.Option) (*minerva.Service, string) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

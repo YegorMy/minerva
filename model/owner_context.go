@@ -11,14 +11,15 @@ import (
 
 // OwnerContext is a named part of the owner's life or work. Its ID survives renames.
 type OwnerContext struct {
-	ID          string       `json:"id"`
-	Kind        string       `json:"kind"`
-	Name        string       `json:"name"`
-	Description string       `json:"description,omitempty"`
-	Aliases     []string     `json:"aliases,omitempty"`
-	ParentIDs   []string     `json:"parent_ids,omitempty"`
-	Path        []string     `json:"path,omitempty"`
-	Receipt     *AreaReceipt `json:"receipt,omitempty"`
+	ID              string       `json:"id"`
+	Kind            string       `json:"kind"`
+	Name            string       `json:"name"`
+	Description     string       `json:"description,omitempty"`
+	Aliases         []string     `json:"aliases,omitempty"`
+	PrimaryParentID string       `json:"primary_parent_id,omitempty"`
+	ParentIDs       []string     `json:"parent_ids,omitempty"`
+	Path            []string     `json:"path,omitempty"`
+	Receipt         *AreaReceipt `json:"receipt,omitempty"`
 }
 
 type AreaReceipt struct {
@@ -43,12 +44,14 @@ type ContextLookup struct {
 	Name    string   `json:"name,omitempty"`
 	Limit   int      `json:"limit,omitempty"`
 	Path    []string `json:"path,omitempty"`
+	Cursor  string   `json:"cursor,omitempty"`
 	AfterID string   `json:"after_id,omitempty"`
 }
 
 type ContextMatches struct {
 	Exact      *OwnerContext  `json:"exact,omitempty"`
 	Candidates []OwnerContext `json:"candidates"`
+	NextCursor string         `json:"next_cursor,omitempty"`
 	NextAfter  string         `json:"next_after,omitempty"`
 }
 
@@ -79,6 +82,8 @@ func (r ContextLookup) Validate() error {
 	switch {
 	case r.SpaceID == "":
 		return ErrReadSpace
+	case r.Cursor != "" && (r.AfterID != "" || r.ID != "" || r.Name != "" || len(r.Path) != 0):
+		return InvalidField("use cursor only for the area catalog, without selectors or after_id")
 	case len(r.Path) > 0 && (r.Name != "" || r.ID != ""):
 		return InvalidField("select exactly one of id, name or path segments")
 	case r.ID != "" && r.Name != "":

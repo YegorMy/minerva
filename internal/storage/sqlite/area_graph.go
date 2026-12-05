@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -142,8 +143,11 @@ func (s *Store) viewAreas(ctx context.Context, g *areaGraph, auth model.Auth, sp
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if s.authorize(ctx, auth, space, policy.MemoryHistory, n.ID) != nil {
-			continue
+		if err := s.authorize(ctx, auth, space, policy.MemoryHistory, n.ID); err != nil {
+			if errors.Is(err, model.ErrDenied) {
+				continue
+			}
+			return nil, err
 		}
 		v.visible[n.ID] = true
 		if len(n.ParentIDs) == 0 {
@@ -170,7 +174,7 @@ func (s *Store) viewAreas(ctx context.Context, g *areaGraph, auth model.Auth, sp
 	return v, nil
 }
 
-func (v *areaView) info(id string) model.OwnerContext {
+func (v *areaView) summary(id string) model.OwnerContext {
 	x := v.nodes[id].OwnerContext
 	x.ParentIDs = nil
 	for _, p := range v.nodes[id].ParentIDs {
@@ -178,6 +182,12 @@ func (v *areaView) info(id string) model.OwnerContext {
 			x.ParentIDs = append(x.ParentIDs, p)
 		}
 	}
+	x.PrimaryParentID = v.via[id]
+	return x
+}
+
+func (v *areaView) info(id string) model.OwnerContext {
+	x := v.summary(id)
 	if _, ok := v.via[id]; ok {
 		for current := id; current != ""; current = v.via[current] {
 			x.Path = append(x.Path, v.nodes[current].Name)
@@ -229,7 +239,7 @@ func fuzzyAreaMatch(n *areaNode, words []string) bool {
 	return false
 }
 
-func (v *areaView) lookup(ctx context.Context, r model.ContextLookup) (model.ContextMatches, error) {
+func (v *areaView) lookup(ctx context.Context, reader string, r model.ContextLookup) (model.ContextMatches, error) {
 	out := model.ContextMatches{Candidates: []model.OwnerContext{}}
 	id := r.ID
 	if len(r.Path) > 0 {
@@ -281,16 +291,40 @@ func (v *areaView) lookup(ctx context.Context, r model.ContextLookup) (model.Con
 	if len(exact) > 0 {
 		ids = exact
 	}
+	limit := r.Limit
+	if limit == 0 {
+		limit = 12
+	}
+	if r.Name == "" && r.AfterID == "" && (len(ids) > limit || r.Cursor != "") {
+		// Every visible path is determined by primary parents and reachable
+		// roots. Hash these once instead of expanding every path of a deep DAG.
+		summaries := make([]model.OwnerContext, 0, len(ids))
+		for _, id := range ids {
+			if err := ctx.Err(); err != nil {
+				return out, err
+			}
+			x := v.summary(id)
+			if parent, reachable := v.via[id]; reachable && parent == "" {
+				x.Path = []string{x.Name}
+			}
+			summaries = append(summaries, x)
+		}
+		cursor := r.Cursor
+		r.Cursor = ""
+		r.Limit = limit
+		start, prefix, err := areaPage(reader, r, summaries, cursor, len(ids))
+		if err != nil {
+			return out, err
+		}
+		out.NextCursor = areaContinuation(prefix, start+limit, len(ids))
+		ids = ids[start:]
+	}
 	if r.AfterID != "" {
 		i := slices.Index(ids, r.AfterID)
 		if i < 0 {
 			return out, model.InvalidField("refresh context_find before continuing with after_id")
 		}
 		ids = ids[i+1:]
-	}
-	limit := r.Limit
-	if limit == 0 {
-		limit = 12
 	}
 	if len(ids) > limit {
 		ids = ids[:limit]
