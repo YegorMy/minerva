@@ -39,7 +39,8 @@ type Store struct {
 	quarantined bool
 	gate        policy.Gate
 	freshness   model.FreshnessBudget
-	vectorRAM   *vectorRAM // only the immutable, shared-locked read runtime
+	ownerRAM    *ownerVectorCache // guarded by mu, worker lives with the owner
+	vectorRAM   *vectorRAM        // only the immutable, shared-locked read runtime
 	// Test seams of the jobs core: an error from faultBeforeCommit rolls the transaction back;
 	// an error from faultAfterCommit is returned after a successful commit (lost reply).
 	faultBeforeCommit func(op string) error
@@ -240,6 +241,15 @@ func (s *Store) ready() error {
 }
 
 func (s *Store) Close() error {
+	s.mu.Lock()
+	cache := s.ownerRAM
+	if cache != nil {
+		cache.cancel()
+	}
+	s.mu.Unlock()
+	if cache != nil {
+		<-cache.done
+	}
 	s.readerAccess.Lock()
 	defer s.readerAccess.Unlock()
 	if s.readerDB != nil {
@@ -250,6 +260,7 @@ func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.vectorRAM = nil
+	s.ownerRAM = nil
 	var err error
 	if s.db != nil {
 		err = s.db.Close()

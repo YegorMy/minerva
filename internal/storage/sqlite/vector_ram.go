@@ -74,27 +74,47 @@ func (s *Store) ramVectorIDs(ctx context.Context, tx querier, space string, m mo
 
 // An optional rowid set is tested before accessing a vector or doing any dot products.
 func nearestRAM(ctx context.Context, g *ramGeneration, ep model.EmbeddingProfile, query []float32, k int, eligible map[int64]bool) ([]int64, error) {
-	queryNorm := cosineNorm(query)
-	h := make(vectorHeap, 0, k)
-	for i, id := range g.ids {
-		if i%1024 == 0 {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-		}
+	neighbors, err := nearestCosine(ctx, query, k, len(g.ids), func(i int) (int64, []float32, float64) {
+		id := g.ids[i]
 		if eligible != nil && !eligible[id] {
-			continue
+			return 0, nil, 0
+		}
+		if g.sourceOrdered {
+			id = int64(i)
 		}
 		start := i * ep.Dimensions
-		distance := cosineDistance(query, g.vectors[start:start+ep.Dimensions], queryNorm, g.norms[i])
+		return id, g.vectors[start : start+ep.Dimensions], g.norms[i]
+	})
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, len(neighbors))
+	for i, n := range neighbors {
+		ids[i] = n.id
+		if g.sourceOrdered {
+			ids[i] = g.ids[n.id]
+		}
+	}
+	return ids, nil
+}
+
+// row returns the caller's tie key and vector, or nil for an ineligible row.
+func nearestCosine(ctx context.Context, query []float32, k, count int, row func(int) (int64, []float32, float64)) (vectorHeap, error) {
+	queryNorm := cosineNorm(query)
+	h := make(vectorHeap, 0, k)
+	for i := 0; i < count; i++ {
+		if i%1024 == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		id, v, norm := row(i)
+		if v == nil {
+			continue
+		}
+		distance := cosineDistance(query, v, queryNorm, norm)
 		if math.IsNaN(float64(distance)) {
 			return nil, fmt.Errorf("undefined cosine distance: %w", model.ErrInvalid)
 		}
-		tieID := id
-		if g.sourceOrdered {
-			tieID = int64(i)
-		}
-		candidate := vectorNeighbor{tieID, float64(distance)}
+		candidate := vectorNeighbor{id, float64(distance)}
 		if len(h) < k {
 			heap.Push(&h, candidate)
 		} else if nearerVector(candidate, h[0]) {
@@ -103,14 +123,17 @@ func nearestRAM(ctx context.Context, g *ramGeneration, ep model.EmbeddingProfile
 		}
 	}
 	sort.Slice(h, func(i, j int) bool { return nearerVector(h[i], h[j]) })
-	ids := make([]int64, len(h))
-	for i, v := range h {
-		ids[i] = v.id
-		if g.sourceOrdered {
-			ids[i] = g.ids[v.id]
-		}
+	return h, nil
+}
+
+func decodeVector(raw []byte, v []float32, ep model.EmbeddingProfile) error {
+	if len(raw) != 4*len(v) {
+		return model.ErrInvalid
 	}
-	return ids, nil
+	for j := range v {
+		v[j] = math.Float32frombits(binary.LittleEndian.Uint32(raw[j*4:]))
+	}
+	return checkVector(ep, v)
 }
 
 func loadRAMGeneration(ctx context.Context, tx querier, space, gen string, ep model.EmbeddingProfile) (*ramGeneration, error) {
@@ -162,10 +185,7 @@ func loadRAMGeneration(ctx context.Context, tx querier, space, gen string, ep mo
 		}
 		g.ids[pos] = id
 		v := g.vectors[pos*ep.Dimensions : (pos+1)*ep.Dimensions]
-		for j := range v {
-			v[j] = math.Float32frombits(binary.LittleEndian.Uint32(raw[j*4:]))
-		}
-		if err := checkVector(ep, v); err != nil {
+		if err := decodeVector(raw, v, ep); err != nil {
 			return nil, err
 		}
 		g.norms[pos] = cosineNorm(v)

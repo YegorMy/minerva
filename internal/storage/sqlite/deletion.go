@@ -111,6 +111,9 @@ func (s *Store) DeleteArtifact(ctx context.Context, auth model.Auth, id string) 
 	if err != nil {
 		return r, err
 	}
+	if s.ownerRAM != nil && s.ownerRAM.space == space {
+		s.ownerRAM.invalidate(true)
+	}
 	// Journal first: replay after process failure must never revive denied content.
 	if err := json.NewEncoder(s.journal).Encode(entry); err != nil {
 		s.quarantined = true

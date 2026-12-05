@@ -2,13 +2,11 @@ package sqlite
 
 import (
 	"context"
-	"encoding/binary"
-	"math"
 
 	"aluna/minerva/model"
 )
 
-func scopedDocuments(space, gen string, scope model.SourceScope, conversations []string) (string, []any) {
+func scopedDocuments(column, space, gen string, scope model.SourceScope, conversations []string) (string, []any) {
 	where, args := sourceRestrictions(conversations, scope, "", "")
 	args = append([]any{space}, args...)
 	args = append(args, evidenceSlot(gen))
@@ -18,14 +16,14 @@ func scopedDocuments(space, gen string, scope model.SourceScope, conversations [
  SELECT e.id FROM conversations c JOIN events e ON e.conversation_id=c.id
  LEFT JOIN conversation_workspace cw ON cw.conversation_id=c.id
  WHERE c.space_id=? AND c.deleted=0 AND e.deleted=0` + where + `)
- SELECT p.doc_rowid FROM eligible_events e
+ SELECT ` + column + ` FROM eligible_events e
  CROSS JOIN index_document_spans p INDEXED BY index_document_spans_event ON p.event_id=e.id
  JOIN index_documents d ON d.rowid=p.doc_rowid
  WHERE d.generation_id=?`, args
 }
 
 func (s *Store) scopedVectorIDs(ctx context.Context, tx querier, space string, m model.GenerationManifest, ep model.EmbeddingProfile, query []float32, k int, scope model.SourceScope, conversations []string) ([]int64, error) {
-	querySQL, args := scopedDocuments(space, m.ID, scope, conversations)
+	querySQL, args := scopedDocuments("p.doc_rowid", space, m.ID, scope, conversations)
 	order := "p.doc_rowid"
 	if evidenceSlot(m.ID) != m.ID {
 		order = spanOrder
@@ -65,14 +63,8 @@ func (s *Store) scopedVectorIDs(ctx context.Context, tx querier, space string, m
 		if err := tx.QueryRowContext(ctx, "SELECT embedding FROM "+vecTable(m.ID)+" WHERE doc_rowid=?", id).Scan(&raw); err != nil {
 			return nil, err
 		}
-		if len(raw) != ep.Dimensions*4 {
-			return nil, model.ErrInvalid
-		}
 		v := make([]float32, ep.Dimensions)
-		for j := range v {
-			v[j] = math.Float32frombits(binary.LittleEndian.Uint32(raw[j*4:]))
-		}
-		if err := checkVector(ep, v); err != nil {
+		if err := decodeVector(raw, v, ep); err != nil {
 			return nil, err
 		}
 		g.ids = append(g.ids, id)

@@ -133,6 +133,9 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 						}
 					}
 				}
+				if name == "owner" && !strings.Contains(out.String(), "vectors in RAM") {
+					t.Fatal("missing owner RAM warmup help")
+				}
 				if name == "evidence search" && !strings.Contains(out.String(), "64 distinct whole terms") {
 					t.Fatal("missing lexical query limit")
 				}

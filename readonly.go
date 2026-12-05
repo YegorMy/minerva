@@ -69,3 +69,10 @@ func (readOnlyBlobs) Put(context.Context, string, string, string) (string, error
 	return "", model.ErrDenied
 }
 func (readOnlyBlobs) Remove(string) error { return model.ErrDenied }
+
+// RunEvidenceVectorCache warms the polling owner's evidence space until ctx is canceled.
+func (s *Service) RunEvidenceVectorCache(ctx context.Context, space string, logf func(string, ...any)) {
+	if store, ok := s.core.Repo.(*sqlite.Store); ok {
+		store.RunEvidenceVectorCache(ctx, space, logf)
+	}
+}

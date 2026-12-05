@@ -543,7 +543,10 @@ func (s *Store) PublishGeneration(ctx context.Context, auth model.Auth, space, g
 			return err
 		}
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err == nil && s.ownerRAM != nil && s.ownerRAM.space == space && m.Kind == model.GenerationVector {
+		s.ownerRAM.invalidate(false)
+	}
+	return err
 }
 
 // ---- sources ----
@@ -943,7 +946,10 @@ func (s *Store) PutVectors(ctx context.Context, auth model.Auth, space, gen stri
 			return err
 		}
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err == nil && m.Kind == model.GenerationVector && evidenceSlot(gen) != gen {
+		s.recordVectorChanges(space, evidenceSlot(gen), docIDs)
+	}
+	return err
 }
 
 // checkVector validates dimensions, finiteness, zero vectors under cosine and unit norm.
@@ -980,24 +986,11 @@ func purgeIndexForBelief(ctx context.Context, tx *sql.Tx, id string) error {
 }
 
 func purgeIndexRows(ctx context.Context, tx *sql.Tx, query string, args ...any) error {
-	rows, err := tx.QueryContext(ctx, query, args...)
+	ids, err := scanValues[int64](ctx, tx, query, args...)
 	if err != nil {
 		return err
 	}
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		ids = append(ids, id)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return err
-	}
+
 	for _, id := range ids {
 		var gen string
 		var kind model.GenerationKind

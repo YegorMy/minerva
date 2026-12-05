@@ -74,9 +74,17 @@ func (s *Store) BeginEvidenceDelta(ctx context.Context, auth model.Auth, req mod
 	}
 	// Replaying the entire interval is safe after interruption, including when the
 	// preceding attempt had already replaced some rows before failing.
-	err = purgeIndexRows(ctx, tx, `SELECT p.doc_rowid FROM evidence_changes c
+	changedRows := ` FROM evidence_changes c
  CROSS JOIN index_document_spans p ON p.event_id=c.event_id JOIN index_documents d ON d.rowid=p.doc_rowid
- WHERE c.space_id=? AND c.seq>? AND d.generation_id=?`, req.SpaceID, since, slot)
+ WHERE c.space_id=? AND c.seq>? AND d.generation_id=?`
+	var removed []string
+	if req.Kind == model.GenerationVector && s.ownerRAM != nil && s.ownerRAM.space == req.SpaceID {
+		removed, err = scanValues[string](ctx, tx, "SELECT d.id"+changedRows, req.SpaceID, since, slot)
+		if err != nil {
+			return empty, 0, err
+		}
+	}
+	err = purgeIndexRows(ctx, tx, "SELECT p.doc_rowid"+changedRows, req.SpaceID, since, slot)
 	if err != nil {
 		return empty, 0, err
 	}
@@ -92,7 +100,10 @@ func (s *Store) BeginEvidenceDelta(ctx context.Context, auth model.Auth, req mod
 	if err != nil {
 		return empty, 0, err
 	}
-	return m, since, tx.Commit()
+	if err = tx.Commit(); err == nil {
+		s.recordVectorChanges(req.SpaceID, slot, removed)
+	}
+	return m, since, err
 }
 
 func (s *Store) ScanChangedSources(ctx context.Context, auth model.Auth, space string, since int64, cur model.SourceCursor, lim model.ScanLimits) (model.SourceBatch, error) {

@@ -197,6 +197,9 @@ func serveOwner(ctx context.Context, l *ownerListener, svc *minerva.Service, con
 		return done
 	}
 	workers.Go(func() { svc.RunCardIndex(ctx, func(err error) { logger.Printf("card mention index: %v", err) }) })
+	if o.space != "" {
+		workers.Go(func() { svc.RunEvidenceVectorCache(ctx, o.space, logger.Printf) })
+	}
 	serving := serve(l)
 	wakePoll := startOwnerPoll(ctx, &workers, poll)
 	for {

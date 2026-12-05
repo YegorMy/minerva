@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -93,7 +94,7 @@ func (s *Store) queryLexical(ctx context.Context, auth model.Auth, space, gen, q
 		if err != nil {
 			return page, err
 		}
-		scoped, values := scopedDocuments(space, gen, *scope, conversations)
+		scoped, values := scopedDocuments("p.doc_rowid", space, gen, *scope, conversations)
 		filter = " AND f.rowid IN (" + scoped + ")"
 		args = append(args, values...)
 	}
@@ -189,15 +190,26 @@ func (s *Store) queryVectors(ctx context.Context, auth model.Auth, space, gen st
 		return page, err
 	}
 	var ids []int64
-	if scope != nil {
-		if m.Kind != model.GenerationVector || ep.Metric != "cosine" {
-			return page, fmt.Errorf("scope requires source cosine generation: %w", model.ErrInvalid)
+	usedRAM := false
+	if r := s.ownerRAM; r != nil && r.ready != nil && r.space == space && r.ready.gen == gen && r.ready.profile == ep.ID {
+		ids, err = r.ready.neighbors(ctx, tx, space, vec, k, scope, conversations)
+		if errors.Is(err, model.ErrConflict) {
+			r.invalidate(true)
+		} else {
+			usedRAM = true
 		}
-		ids, err = s.scopedVectorIDs(ctx, tx, space, m, ep, vec, k, *scope, conversations)
-	} else if s.vectorRAM != nil && ep.Metric == "cosine" {
-		ids, err = s.ramVectorIDs(ctx, tx, space, m, ep, vec, k)
-	} else {
-		ids, err = sqlVectorIDs(ctx, tx, gen, vec, k)
+	}
+	if !usedRAM {
+		if scope != nil {
+			if m.Kind != model.GenerationVector || ep.Metric != "cosine" {
+				return page, fmt.Errorf("scope requires source cosine generation: %w", model.ErrInvalid)
+			}
+			ids, err = s.scopedVectorIDs(ctx, tx, space, m, ep, vec, k, *scope, conversations)
+		} else if s.vectorRAM != nil && ep.Metric == "cosine" {
+			ids, err = s.ramVectorIDs(ctx, tx, space, m, ep, vec, k)
+		} else {
+			ids, err = sqlVectorIDs(ctx, tx, gen, vec, k)
+		}
 	}
 	if err != nil {
 		return page, err
