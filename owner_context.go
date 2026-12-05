@@ -17,6 +17,16 @@ type ownerContextWriter interface {
 	WriteOwnerContext(context.Context, model.Auth, model.ContextWrite) (model.OwnerContext, error)
 }
 
+func (s *Service) MoveAreaItem(ctx context.Context, auth model.Auth, r model.AreaMove) (model.AreaMoveReceipt, error) {
+	store, ok := s.core.Repo.(interface {
+		MoveAreaItem(context.Context, model.Auth, model.AreaMove) (model.AreaMoveReceipt, error)
+	})
+	if !ok {
+		return model.AreaMoveReceipt{}, model.ErrDenied
+	}
+	return store.MoveAreaItem(ctx, auth, r)
+}
+
 func (s *Service) AreaTree(ctx context.Context, auth model.Auth, r model.AreaTreeRequest) (model.AreaTreeResult, error) {
 	store, ok := s.core.Repo.(interface {
 		AreaTree(context.Context, model.Auth, model.AreaTreeRequest) (model.AreaTreeResult, error)

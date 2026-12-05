@@ -212,6 +212,16 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 	var out storedWrite
 	w = w.Normalize()
 	var noteContext string
+	if w.InheritNoteHome && w.Note != nil && w.ID != "" {
+		home, err := noteHomeContext(ctx, c.tx, w.ID)
+		if err != nil {
+			return out, err
+		}
+		w.HomeContexts = nil
+		if home != "" {
+			w.HomeContexts = []string{home}
+		}
+	}
 	if w.Note != nil && len(w.HomeContexts) != 0 {
 		if w.Note.SelfAssigned && w.Note.Assignee != c.auth.Principal {
 			return out, model.ErrDenied
@@ -271,8 +281,9 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 			return out, err
 		}
 		var found int
-		err = c.tx.QueryRowContext(ctx, `SELECT count(*) FROM task_tags WHERE space_id=? AND context_id=?
-			AND id IN (SELECT value FROM json_each(?))`, c.space, noteContext, string(ids)).Scan(&found)
+		err = c.tx.QueryRowContext(ctx, `SELECT count(*) FROM task_tags WHERE space_id=? AND id IN (SELECT value FROM json_each(?))
+ AND (context_id=? OR id IN (SELECT value FROM belief_revisions prev, json_each(prev.body,'$.note.tag_ids')
+ WHERE prev.belief_id=? AND prev.revision=?))`, c.space, string(ids), noteContext, w.ID, w.ExpectedRevision).Scan(&found)
 		if err != nil {
 			return out, err
 		}
@@ -374,6 +385,9 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 		}
 	}
 	if rev == 1 && noteContext != "" {
+		if err := c.firstPlacement(ctx, placedBeliefKind(w.RecordKind), id, noteContext, w.PlacementSource); err != nil {
+			return out, err
+		}
 		if _, err := c.tx.ExecContext(ctx, "INSERT INTO context_notes(belief_id,space_id,context_id) VALUES(?,?,?)", id, c.space, noteContext); err != nil {
 			return out, err
 		}

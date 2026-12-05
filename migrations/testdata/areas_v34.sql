@@ -1,4 +1,6 @@
 -- Restore the flat context catalog used by pre-035 fixtures.
+DROP TABLE item_move_receipts;
+DROP TABLE item_placements;
 DROP TABLE area_changes;
 DROP TABLE area_edges;
 CREATE TABLE flat_names (

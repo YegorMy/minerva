@@ -95,13 +95,21 @@ func (s *Store) ListTaskTags(ctx context.Context, auth model.Auth, r model.TaskT
 	if err != nil {
 		return out, err
 	}
-	out.Tags, err = readTaskTags(ctx, tx, r.SpaceID, project, nil)
+	out.Tags, err = s.readTaskTags(ctx, tx, auth, r.SpaceID, project, nil, "")
 	return out, err
 }
 
-func readTaskTags(ctx context.Context, q querier, space, project string, ids []string) ([]model.TaskTag, error) {
-	query := "SELECT id,context_id,name,description FROM task_tags WHERE space_id=? AND context_id=?"
-	args := []any{space, project}
+func (s *Store) readTaskTags(ctx context.Context, q querier, auth model.Auth, space, project string, ids []string, name string) ([]model.TaskTag, error) {
+	query := "SELECT id,context_id,name,description FROM task_tags WHERE space_id=?"
+	args := []any{space}
+	if project != "" {
+		query += " AND context_id=?"
+		args = append(args, project)
+	}
+	if name != "" {
+		query += " AND normalized=?"
+		args = append(args, model.NormalizeContextName(name))
+	}
 	if ids != nil {
 		raw, err := json.Marshal(ids)
 		if err != nil {
@@ -119,6 +127,12 @@ func readTaskTags(ctx context.Context, q querier, space, project string, ids []s
 	for rows.Next() {
 		var tag model.TaskTag
 		if err = rows.Scan(&tag.ID, &tag.ContextID, &tag.Name, &tag.Description); err != nil {
+			return nil, err
+		}
+		if err := s.authorize(ctx, auth, space, policy.MemoryHistory, tag.ContextID); err != nil {
+			if errors.Is(err, model.ErrDenied) {
+				continue
+			}
 			return nil, err
 		}
 		tags = append(tags, tag)

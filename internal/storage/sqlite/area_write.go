@@ -79,19 +79,9 @@ func (s *Store) WriteOwnerContext(ctx context.Context, auth model.Auth, r model.
 			}
 			return nil
 		}
-		source := model.TaskSourceChoice{Kind: "self"}
-		if r.Source != nil {
-			source = *r.Source
-		}
-		if source.Kind == model.TaskSourceRef {
-			verified, _, _, e := c.prepareTaskSource(ctx, &model.TaskTransitionWrite{Source: source}, auth.Principal)
-			if e != nil {
-				return e
-			}
-			if verified.Role != "owner" && verified.Role != "person" {
-				return model.InvalidField("source.ref must identify an owner message")
-			}
-			source.Quote = "" // the immutable revision/span is sufficient
+		source, e := c.placementBasis(ctx, r.Source)
+		if e != nil {
+			return e
 		}
 		id, changed, e := c.applyAreaEdit(ctx, r)
 		if e != nil {

@@ -125,6 +125,10 @@ func (s *Store) fillContextNotes(ctx context.Context, tx *sql.Tx, auth model.Aut
 	where := " AND project.id=?"
 	args := []any{id}
 	if r.TagID != "" {
+		tags, err := s.readTaskTags(ctx, tx, auth, r.SpaceID, "", []string{r.TagID}, "")
+		if err != nil || len(tags) == 0 {
+			return err
+		}
 		where += " AND EXISTS(SELECT 1 FROM json_each(br.body,'$.note.tag_ids') WHERE value=?)"
 		args = append(args, r.TagID)
 	}

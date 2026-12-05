@@ -254,6 +254,8 @@ type Belief struct {
 // BeliefWrite is what a writer states about a belief. Revision, RecordedAt, Author and
 // Legacy are set by storage.
 type BeliefWrite struct {
+	InheritNoteHome  bool                 `json:"-"` // resolve an omitted agent-note context in the write transaction
+	PlacementSource  *TaskSourceChoice    `json:"placement_source,omitempty"`
 	Transition       *TaskTransitionWrite `json:"transition,omitempty"`
 	ID               string               `json:"id,omitempty"` // "" = a new belief
 	SpaceID          string               `json:"space_id"`
@@ -405,6 +407,14 @@ func (w BeliefWrite) Validate() error {
 	}
 	if !knownStatus(w.Status) {
 		return bad("unknown status %q", w.Status)
+	}
+	if w.PlacementSource != nil {
+		if w.ID != "" || w.Note == nil || len(w.HomeContexts) != 1 {
+			return InvalidField("placement_source is for a new note in an area")
+		}
+		if err := ValidatePlacementSource(w.PlacementSource); err != nil {
+			return err
+		}
 	}
 	if err := w.Scope.Validate(); err != nil {
 		return err

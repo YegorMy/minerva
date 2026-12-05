@@ -88,7 +88,7 @@ func (s *Store) notePointer(ctx context.Context, tx *sql.Tx, auth model.Auth, sp
 	}
 	if len(b.Note.TagIDs) > 0 {
 		var err error
-		n.Tags, err = readTaskTags(ctx, tx, space, h.project, b.Note.TagIDs)
+		n.Tags, err = s.readTaskTags(ctx, tx, auth, space, "", b.Note.TagIDs, "")
 		if err != nil {
 			return n, err
 		}
@@ -147,9 +147,20 @@ func (s *Store) ListTasks(ctx context.Context, auth model.Auth, r model.TaskList
 		args = append(args, r.Assignee)
 	}
 	if r.TagName != "" {
-		where += ` AND EXISTS(SELECT 1 FROM task_tags tag JOIN json_each(br.body,'$.note.tag_ids') member
-			ON member.value=tag.id WHERE tag.space_id=n.space_id AND tag.context_id=project.id AND tag.normalized=?)`
-		args = append(args, model.NormalizeContextName(r.TagName))
+		tags, err := s.readTaskTags(ctx, tx, auth, r.SpaceID, "", nil, r.TagName)
+		if err != nil || len(tags) == 0 {
+			return out, err
+		}
+		ids := make([]string, 0, len(tags))
+		for _, tag := range tags {
+			ids = append(ids, tag.ID)
+		}
+		raw, err := json.Marshal(ids)
+		if err != nil {
+			return out, err
+		}
+		where += " AND EXISTS(SELECT 1 FROM json_each(br.body,'$.note.tag_ids') WHERE value IN (SELECT value FROM json_each(?)))"
+		args = append(args, string(raw))
 	}
 	heads, err := activeNoteHeads(ctx, tx, r.SpaceID, where, args...)
 	if err != nil {

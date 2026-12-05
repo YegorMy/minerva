@@ -111,20 +111,10 @@ func (r ContextWrite) Validate() error {
 	if r.RequestID == "" && (r.Source != nil || r.ParentIDs != nil || r.ParentID != "" || r.Action == "link" || r.Action == "unlink") {
 		return InvalidField("graph edits require request_id and source")
 	}
-	if r.Source != nil {
-		switch r.Source.Kind {
-		case "self":
-			if r.Source.Ref != nil || r.Source.Span != nil || r.Source.Quote != "" {
-				return InvalidField("self takes no source coordinates or quotation")
-			}
-		case TaskSourceRef:
-			if err := r.Source.Validate(); err != nil {
-				return err
-			}
-		default:
-			return InvalidField("source.kind must be self or ref to an owner message")
-		}
+	if err := ValidatePlacementSource(r.Source); err != nil {
+		return err
 	}
+
 	if r.ParentIDs != nil && r.Action != "create" || r.ParentID != "" && r.Action != "link" && r.Action != "unlink" {
 		return InvalidField("use parent_ids on create and parent_id on link or unlink")
 	}

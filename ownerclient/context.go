@@ -1,7 +1,9 @@
 package ownerclient
 
 import (
+	"aluna/minerva/internal/ownersocket"
 	"context"
+	"encoding/json"
 
 	"aluna/minerva/model"
 )
@@ -42,4 +44,30 @@ func (c *Client) LookupJournalEvent(ctx context.Context, space, origin, sessionI
 // ListTasks reads visible open tasks across a space, with a total count before the limit.
 func (c *Client) ListTasks(ctx context.Context, r model.TaskListRequest) (model.TaskList, error) {
 	return call[model.TaskList](ctx, c, "/read", "task.list", r)
+}
+
+// MoveAreaItem returns a PlacementConflict with the visible current home and version on a lost race.
+func (c *Client) MoveAreaItem(ctx context.Context, r model.AreaMove) (model.AreaMoveReceipt, error) {
+	var receipt model.AreaMoveReceipt
+	params, err := json.Marshal(r)
+	if err != nil {
+		return receipt, err
+	}
+	var result json.RawMessage
+	res := c.socket.Call(ctx, "/write", ownersocket.Request{ID: 1, Method: "area.move", Agent: c.readerAgent, Params: params}, &result)
+	if res.Error == "conflict" && len(result) > 0 {
+		var clash model.PlacementConflict
+		if err := json.Unmarshal(result, &clash); err != nil {
+			return receipt, err
+		}
+		return receipt, &clash
+	}
+	if res.Error != "" {
+		if err := ctx.Err(); err != nil {
+			return receipt, err
+		}
+		return receipt, ownersocket.ErrorForCode(res.Error)
+	}
+	err = json.Unmarshal(result, &receipt)
+	return receipt, err
 }

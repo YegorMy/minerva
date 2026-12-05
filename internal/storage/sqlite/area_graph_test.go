@@ -10,6 +10,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"aluna/minerva/migrations"
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
 )
@@ -66,7 +67,7 @@ func TestAreaGraphMigrationAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.reopen()
-	if count(t, f.s, "PRAGMA user_version") != 35 || count(t, f.s, "SELECT count(*) FROM pragma_foreign_key_check") != 0 {
+	if count(t, f.s, "PRAGMA user_version") != migrations.Version || count(t, f.s, "SELECT count(*) FROM pragma_foreign_key_check") != 0 {
 		t.Fatal("invalid upgraded schema")
 	}
 	for _, req := range []model.ContextLookup{{ID: "redirect"}, {Name: "Former"}} {

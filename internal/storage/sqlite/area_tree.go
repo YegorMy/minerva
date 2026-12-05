@@ -49,6 +49,13 @@ func (s *Store) AreaTree(ctx context.Context, auth model.Auth, r model.AreaTreeR
 				}
 				return strings.Compare(a.ID, b.ID)
 			})
+			for i := range rows {
+				p, err := s.itemPlacement(ctx, q, auth, r.SpaceID, rows[i].Kind, rows[i].ID, id)
+				if err != nil {
+					return err
+				}
+				rows[i].Placement = p
+			}
 			start, prefix, err := treePage(auth.Principal, r, rows, len(rows))
 			if err != nil {
 				return err
@@ -145,8 +152,6 @@ func (s *Store) areaNeighbors(ctx context.Context, q querier, auth model.Auth, r
 		UNION ALL SELECT child_id,0 FROM area_edges WHERE space_id=? AND parent_id=?)
 		SELECT c.id,c.name,c.description,a.parent FROM adjacent a JOIN owner_contexts c ON c.id=a.id`
 	var parents, children []*areaRelation
-	byID := map[string]*areaRelation{}
-	var homes []string
 	err := graphRows(ctx, q, neighbors, []any{r.SpaceID, out.AreaID, r.SpaceID, out.AreaID}, func(row *sql.Rows) error {
 		n := &areaRelation{}
 		if err := row.Scan(&n.Row.ID, &n.Row.Name, &n.Row.Description, &n.Parent); err != nil {
@@ -166,24 +171,7 @@ func (s *Store) areaNeighbors(ctx context.Context, q querier, auth model.Auth, r
 		} else {
 			children = append(children, n)
 		}
-		homes = append(homes, n.Row.ID)
-		byID[n.Row.ID] = n
 		return nil
-	})
-	if err != nil {
-		return err
-	}
-	err = s.areaContents(ctx, q, auth, r.SpaceID, homes, func(item model.AreaItem, pinned bool) {
-		row := &byID[item.Placement.AreaID].Row
-		switch item.Kind {
-		case "task":
-			row.OpenTasks++
-		case "note":
-			row.Notes++
-			row.HasMemo = row.HasMemo || pinned
-		case "project_note":
-			row.PublishedProjectNotes++
-		}
 	})
 	if err != nil {
 		return err
@@ -209,7 +197,39 @@ func (s *Store) areaNeighbors(ctx context.Context, q querier, auth model.Auth, r
 	if err := q.QueryRowContext(ctx, "SELECT name FROM owner_contexts WHERE id=?", out.AreaID).Scan(&name); err != nil {
 		return err
 	}
-	start, prefix, err := treePage(auth.Principal, r, []any{name, rows}, len(rows))
+	// Only identity and displayed metadata affect the order and membership of these pages.
+	type neighborKey struct {
+		Parent                bool
+		ID, Name, Description string
+	}
+	keys := make([]neighborKey, 0, len(rows))
+	for _, n := range rows {
+		keys = append(keys, neighborKey{Parent: n.Parent, ID: n.Row.ID, Name: n.Row.Name, Description: n.Row.Description})
+	}
+	start, prefix, err := treePage(auth.Principal, r, []any{name, keys}, len(rows))
+	if err != nil {
+		return err
+	}
+	// Read direct counts for this page on the same snapshot.
+	page := rows[start:min(start+r.Limit, len(rows))]
+	homes := make([]string, 0, len(page))
+	byID := make(map[string]*areaRelation, len(page))
+	for _, n := range page {
+		homes = append(homes, n.Row.ID)
+		byID[n.Row.ID] = n
+	}
+	err = s.areaContents(ctx, q, auth, r.SpaceID, homes, func(item model.AreaItem, pinned bool) {
+		row := &byID[item.Placement.AreaID].Row
+		switch item.Kind {
+		case "task":
+			row.OpenTasks++
+		case "note":
+			row.Notes++
+			row.HasMemo = row.HasMemo || pinned
+		case "project_note":
+			row.PublishedProjectNotes++
+		}
+	})
 	if err != nil {
 		return err
 	}

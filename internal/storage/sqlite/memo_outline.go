@@ -139,8 +139,11 @@ func outlinePage(rows []model.MemoHeading, start int, prefix string, known map[m
 		}
 		line := "\n• " + e.Title
 		if e.ContextID != last {
-			path, _ := json.Marshal(e.Path)
-			heading := "\npath=" + string(path)
+			var path strings.Builder
+			encoder := json.NewEncoder(&path)
+			encoder.SetEscapeHTML(false)
+			_ = encoder.Encode(e.Path)
+			heading := "\npath=" + strings.TrimSuffix(path.String(), "\n")
 			if len(e.Path) == 0 || utf8.RuneCountInString(memoOutlineIntro+heading+line+more) > 3*areaBlockTokens {
 				heading = "\n" + e.Name + " · context_id=" + e.ContextID
 			}

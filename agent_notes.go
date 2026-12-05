@@ -57,7 +57,7 @@ func (s *Service) WriteAgentNote(ctx context.Context, auth model.Auth, r model.A
 
 func (s *Service) prepareAgentNote(ctx context.Context, auth model.Auth, r model.AgentNoteWrite) (model.BeliefWrite, error) {
 	var zero model.BeliefWrite
-	w := model.BeliefWrite{ID: r.ID, SpaceID: r.SpaceID, RequestID: r.RequestID, ExpectedRevision: r.ExpectedRevision, Statement: r.Statement,
+	w := model.BeliefWrite{PlacementSource: r.PlacementSource, ID: r.ID, SpaceID: r.SpaceID, RequestID: r.RequestID, ExpectedRevision: r.ExpectedRevision, Statement: r.Statement,
 		RecordKind: r.RecordKind, Reason: r.Reason, Basis: model.BasisReported, Status: model.StatusActive, Note: &model.NoteDetails{Assignee: r.Assignee}}
 	if r.Source != nil && (r.Source.Kind != model.TaskSourceOwnerTurn || r.Source.Quote == "" || len(r.Source.Quote) > model.MaxStatementBytes || len(r.Citations) > 0 || r.TransitionSource != nil || (r.Action != "create" && r.Action != "update")) {
 		return zero, model.ErrPinSource
@@ -102,7 +102,8 @@ func (s *Service) prepareAgentNote(ctx context.Context, auth model.Auth, r model
 			return zero, model.ErrDenied
 		}
 		if r.ContextID == "" {
-			w.HomeContexts = b.HomeContexts
+			w.HomeContexts = b.HomeContexts // original revision is part of the legacy replay digest
+			w.InheritNoteHome = true
 		}
 		if w.RecordKind != "" && w.RecordKind != b.RecordKind {
 			return zero, model.InvalidField("record_kind cannot change on an existing note")

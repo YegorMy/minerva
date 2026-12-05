@@ -7,17 +7,18 @@ import (
 
 // Draft and publish write complete snapshots. Retire only needs the revision coordinates.
 type ProjectNoteWrite struct {
-	SpaceID          string         `json:"space_id"`
-	ContextID        string         `json:"context_id"`
-	SessionID        string         `json:"session_id"`
-	RequestID        string         `json:"request_id"`
-	Action           string         `json:"action"`
-	ID               string         `json:"id,omitempty"`
-	ExpectedRevision int64          `json:"expected_revision,omitempty"`
-	Topic            string         `json:"topic,omitempty"`
-	Title            string         `json:"title,omitempty"`
-	Body             string         `json:"body,omitempty"`
-	Citations        []NoteCitation `json:"citations,omitempty"`
+	PlacementSource  *TaskSourceChoice `json:"placement_source,omitempty"`
+	SpaceID          string            `json:"space_id"`
+	ContextID        string            `json:"context_id"`
+	SessionID        string            `json:"session_id"`
+	RequestID        string            `json:"request_id"`
+	Action           string            `json:"action"`
+	ID               string            `json:"id,omitempty"`
+	ExpectedRevision int64             `json:"expected_revision,omitempty"`
+	Topic            string            `json:"topic,omitempty"`
+	Title            string            `json:"title,omitempty"`
+	Body             string            `json:"body,omitempty"`
+	Citations        []NoteCitation    `json:"citations,omitempty"`
 }
 
 func requiredNoteField(s string, max int) bool {
@@ -38,6 +39,14 @@ func (r ProjectNoteWrite) Validate() error {
 		return &taskRule{ErrInvalid, "request_id requires visible text within 256 UTF-8 bytes without control characters"}
 	case r.ExpectedRevision < 0 || (r.ID == "") != (r.ExpectedRevision == 0):
 		return &taskRule{ErrInvalid, "to create, omit id and expected_revision; to edit, pass id and a positive expected_revision"}
+	}
+	if r.PlacementSource != nil {
+		if r.ID != "" {
+			return InvalidField("placement_source applies only when creating a project note")
+		}
+		if err := ValidatePlacementSource(r.PlacementSource); err != nil {
+			return err
+		}
 	}
 	if r.Action == "retire" {
 		if r.ID == "" || r.Topic != "" || r.Title != "" || r.Body != "" || len(r.Citations) > 0 {

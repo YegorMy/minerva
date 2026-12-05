@@ -91,6 +91,7 @@ type NoteTurnSource struct {
 }
 
 type AgentNoteWrite struct {
+	PlacementSource  *TaskSourceChoice     `json:"placement_source,omitempty"`
 	Source           *NoteTurnSource       `json:"source,omitempty"`
 	Pinned           *bool                 `json:"pinned,omitempty"`
 	PinBudget        int                   `json:"-"` // configured by the MCP host

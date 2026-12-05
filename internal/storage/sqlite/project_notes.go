@@ -91,8 +91,11 @@ func (s *Store) WriteProjectNote(ctx context.Context, auth model.Auth, r model.P
         FROM project_note_revisions v JOIN project_notes n ON n.id=v.note_id
         WHERE v.author=? AND v.request_id=?`, auth.Principal, r.RequestID).Scan(&out.ID, &out.Revision, &prior, &space, &home)
 	if err == nil {
-		if prior != digest || space != r.SpaceID || project != home {
+		if prior != digest || space != r.SpaceID {
 			return model.ProjectNoteReceipt{}, model.ErrConflict
+		}
+		if _, err = s.authorizedOwnerContext(ctx, tx, auth, space, home, policy.MemoryHistory); err != nil {
+			return model.ProjectNoteReceipt{}, err
 		}
 		out.Replayed = true
 		return out, nil
@@ -139,6 +142,10 @@ func (s *Store) WriteProjectNote(ctx context.Context, auth model.Auth, r model.P
 	}
 	if r.ID == "" {
 		out.ID = app.NewID("pnote")
+		c := wctx{s: s, tx: tx, auth: auth, space: r.SpaceID}
+		if err = c.firstPlacement(ctx, "project_note", out.ID, project, r.PlacementSource); err != nil {
+			return model.ProjectNoteReceipt{}, err
+		}
 		_, err = tx.ExecContext(ctx, "INSERT INTO project_notes(id,space_id,context_id,author,head) VALUES(?,?,?,?,?)", out.ID, r.SpaceID, project, auth.Principal, out.Revision)
 	} else {
 		_, err = tx.ExecContext(ctx, "UPDATE project_notes SET head=? WHERE id=? AND head=?", out.Revision, out.ID, r.ExpectedRevision)

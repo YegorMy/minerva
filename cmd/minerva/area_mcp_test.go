@@ -125,7 +125,7 @@ func TestAreaTreeFromWindowToMCP(t *testing.T) {
 	}
 	var kinds []string
 	for _, item := range items {
-		if item.Title == w.Title || item.Placement.AreaID != api.ID || item.Placement.Actor != nil || item.Placement.Basis != nil {
+		if item.Title == w.Title || item.Placement.AreaID != api.ID || item.Placement.Actor == nil || *item.Placement.Actor != "agent:aluna" || item.Placement.Basis == nil || item.Placement.Basis.Kind != "self" || item.Placement.Version != 1 {
 			t.Fatal(item)
 		}
 		kinds = append(kinds, item.Kind)
