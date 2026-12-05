@@ -341,8 +341,19 @@ func (x *surfaceRun) candidates(r model.SurfaceCardsRequest) {
 			x.seeds[id] = .6
 		}
 	}
-	if id := x.g.contextNames[model.NormalizeContextName(r.Context)]; id != "" && x.contextVisible(id) {
-		x.seeds[id] = .4
+	var contextSeed string
+	for _, id := range x.g.contextNames[model.NormalizeContextName(r.Context)] {
+		if !x.contextVisible(id) {
+			continue
+		}
+		if contextSeed != "" {
+			contextSeed = ""
+			break
+		}
+		contextSeed = id
+	}
+	if contextSeed != "" {
+		x.seeds[contextSeed] = .4
 	}
 	x.g.lex.match(r.Text, func(k, form string) {
 		choices := x.named(k)

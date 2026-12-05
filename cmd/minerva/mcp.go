@@ -91,8 +91,8 @@ func newMCPServer(owner mcpOwner, space string) *mcp.Server {
 	addCardTools(s, space, owner)
 	addMemoryTool(s, space, "context_overview", "Read cited open or overdue tasks and recent decisions in a named context or a session. Urgent tasks appear first in each task list. Limit is 0 to 50 per section (0 or omitted uses 8). With context_id or name, pass tag_id for tasks carrying that project tag. Give context_id, name, an exact source, or provider + origin + native session_id. In Codex take CODEX_THREAD_ID from your shell. Supply time_zone for the owner’s calendar; defaults to the owner’s configured zone. Directory hints only list possible names.", ownerRead[model.ContextOverviewRequest](owner, "context.overview"))
 	addMemoryTool(s, space, "context_marks", "Read conversation_contexts for a conversation or an exact source. For an exact source, message_marks lists the point marks on that revision. The marks array contains all returned marks. Use mark_id to read one mark's revision history.", ownerRead[model.MarkLookup](owner, "context.marks"))
-	addMemoryTool(s, space, "context_find", "Find the owner’s named work or life contexts in one space. Look up an ID or name, including aliases. A partial name returns candidates.", ownerRead[model.ContextLookup](owner, "context.find"))
-	addAgentWriteTool(s, owner, space, "context_edit", "Create or reuse a named context, rename it, add an alias, or explicitly merge it into target_id. Run context_find before creating a context.", func(ctx context.Context, in model.ContextWrite) (any, error) {
+	addMemoryTool(s, space, "context_find", "Find the owner’s named work or life contexts in one space. Choose id, name (including aliases), or path as an array of literal name segments from a root. An ambiguous or partial name returns visible candidates. Pass next_after as after_id to continue.", ownerRead[model.ContextLookup](owner, "context.find"))
+	addAgentWriteTool(s, owner, space, "context_edit", "Create an area with parent_ids, link or unlink id with parent_id, rename, alias, or merge id into target_id. Supply request_id and source (kind=self, or ref with an exact owner message) for a replayable edit. A legacy create without request_id reuses a matching root. Use context_find to resolve names and paths.", func(ctx context.Context, in model.ContextWrite) (any, error) {
 		return owner.write(ctx, "context.edit", in.SessionID, in)
 	})
 	return s
@@ -168,7 +168,7 @@ func (o mcpOwner) rpc(ctx context.Context, path, method string, args any) (any, 
 	req := readRequest{ID: 1, Method: method, Params: raw, Agent: o.agent}
 	res := c.Call(ctx, path, req, nil)
 	if res.Error != "" {
-		if method == "card.write" && res.Error == "conflict" && res.Result != nil {
+		if (method == "card.write" || method == "context.edit") && res.Error == "conflict" && res.Result != nil {
 			return res.Result, model.ErrConflict
 		}
 		if res.Detail != "" {

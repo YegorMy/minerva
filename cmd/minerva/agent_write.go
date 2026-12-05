@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 
 	"aluna/minerva"
@@ -78,6 +79,10 @@ func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readReque
 				auth = writer(p.SessionID, p.SpaceID)
 			}
 			result, err = svc.WriteOwnerContext(ctx, auth, p)
+			var clash *model.AreaNameConflict
+			if errors.As(err, &clash) {
+				return readResponse{ID: req.ID, Error: "conflict", Result: map[string]any{"error": "conflict", "detail": clash.Error(), "candidates": []*model.OwnerContext{clash.Candidate}}}
+			}
 		}
 	case "memory.note", "memory.note.replay":
 		var p memoryNoteParams
@@ -119,7 +124,7 @@ func addAgentWriteTool[T any](s *mcp.Server, owner mcpOwner, space, name, descri
 	tool := &mcp.Tool{Name: name, InputSchema: writeInputSchema[T](space, owner.turnFile), Description: description, Annotations: &mcp.ToolAnnotations{OpenWorldHint: new(false)}}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in T) (*mcp.CallToolResult, any, error) {
 		out, err := call(ctx, in)
-		return nil, out, mcpToolError(name, err)
+		return agentWriteResult(name, out, err)
 	})
 }
 
@@ -128,4 +133,15 @@ func (o mcpOwner) write(ctx context.Context, method, session string, args any) (
 		return nil, err
 	}
 	return o.rpc(ctx, "/write", method, args)
+}
+
+func agentWriteResult(name string, out any, err error) (*mcp.CallToolResult, any, error) {
+	if err != nil && out != nil {
+		raw, e := json.Marshal(out)
+		if e != nil {
+			return nil, nil, e
+		}
+		return &mcp.CallToolResult{IsError: true, StructuredContent: out, Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}, nil, nil
+	}
+	return nil, out, mcpToolError(name, err)
 }

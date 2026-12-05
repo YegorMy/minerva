@@ -168,7 +168,7 @@ func TestTaskHistoryMigrationPreservesArchivedTask(t *testing.T) {
 	w.Evidence = []model.EvidenceRef{span("a/e1", 0, 5), span("a/e2", 0, 5)}
 	r := mustRemember(t, f, w)
 	archived := mustRemember(t, f, taskStep(w, r.Ref, model.TaskRetired, "old archive"))
-	if _, err := f.s.db.Exec(migrationFixture(t, "cards_v30.sql") + `DROP TABLE task_source_corrections; DROP TABLE task_transitions; DROP TABLE conversation_tags; PRAGMA user_version=29`); err != nil {
+	if _, err := f.s.db.Exec(beforeCards(t) + `DROP TABLE task_source_corrections; DROP TABLE task_transitions; DROP TABLE conversation_tags; PRAGMA user_version=29`); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {

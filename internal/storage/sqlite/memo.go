@@ -31,15 +31,22 @@ func (s *Store) ReadMemo(ctx context.Context, auth model.Auth, r model.MemoReque
 			return err
 		}
 		var id, name string
-		err = tx.QueryRowContext(ctx, `SELECT c.id,c.name FROM owner_context_names n JOIN owner_contexts c ON c.id=n.context_id
- WHERE n.space_id=? AND n.normalized=?`, r.SpaceID, model.NormalizeContextName(r.ContextName)).Scan(&id, &name)
-		if errors.Is(err, sql.ErrNoRows) {
+		err = graphRows(ctx, tx, `SELECT c.id,c.name FROM owner_context_names n JOIN owner_contexts c ON c.id=n.context_id
+ WHERE n.space_id=? AND n.normalized=?`, []any{r.SpaceID, model.NormalizeContextName(r.ContextName)}, func(row *sql.Rows) error {
+			var candidate, label string
+			if err := row.Scan(&candidate, &label); err != nil {
+				return err
+			}
+			if s.authorize(ctx, auth, r.SpaceID, policy.MemoryHistory, candidate) != nil {
+				return ctx.Err()
+			}
+			if id != "" {
+				return model.ErrAmbiguousArea
+			}
+			id, name = candidate, label
 			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if err = s.authorize(ctx, auth, r.SpaceID, policy.MemoryHistory, id); err != nil {
+		})
+		if err != nil || id == "" {
 			return err
 		}
 		project, err := s.memoSection(ctx, tx, auth, r.SpaceID, id, r.Budget, true)

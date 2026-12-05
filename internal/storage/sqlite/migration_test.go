@@ -22,8 +22,12 @@ func migrationFixture(t *testing.T, name string) string {
 	return string(b)
 }
 
+func beforeCards(t *testing.T) string {
+	return migrationFixture(t, "areas_v34.sql") + migrationFixture(t, "cards_v30.sql")
+}
+
 func withoutEvidenceReuse(t *testing.T) string {
-	return migrationFixture(t, "cards_v30.sql") + migrationFixture(t, "evidence_reuse_v18.sql")
+	return beforeCards(t) + migrationFixture(t, "evidence_reuse_v18.sql")
 }
 
 func TestUpgradeVersionOnePreservesCanonicalRows(t *testing.T) {
@@ -108,7 +112,7 @@ func TestUpgradeVersionTwoAddsContextsAndKeepsData(t *testing.T) {
 func TestUpgrade28ProjectNotes(t *testing.T) {
 	f := newFx(t)
 	ctx := t.Context()
-	if _, err := f.s.db.ExecContext(ctx, migrationFixture(t, "cards_v30.sql")+`INSERT INTO owner_contexts(id,space_id,name,description) VALUES('p','s','Project','');
+	if _, err := f.s.db.ExecContext(ctx, beforeCards(t)+`INSERT INTO owner_contexts(id,space_id,name,description) VALUES('p','s','Project','');
         DROP TABLE project_note_revisions;
         DROP TABLE project_notes;
         DROP TABLE task_source_corrections;
@@ -132,7 +136,7 @@ func TestUpgrade28ProjectNotes(t *testing.T) {
 
 func TestUpgrade30AddsEmptyCardCatalog(t *testing.T) {
 	f := newFx(t)
-	if _, err := f.s.db.Exec(migrationFixture(t, "cards_v30.sql") + `INSERT INTO owner_contexts(id,space_id,name,description) VALUES('c','s','Work','');
+	if _, err := f.s.db.Exec(beforeCards(t) + `INSERT INTO owner_contexts(id,space_id,name,description) VALUES('c','s','Work','');
 		INSERT INTO project_notes(id,space_id,context_id,author,head) VALUES('note','s','c','owner',1);
 		PRAGMA user_version=30;`); err != nil {
 		t.Fatal(err)
@@ -156,7 +160,7 @@ func TestUpgrade31PreservesUnpinnedNote(t *testing.T) {
 	w := bw("", 0, "note", "active", span("a/e1", 0, 6))
 	w.Note, w.HomeContexts = &model.NoteDetails{}, []string{project.ID}
 	old := mustRemember(t, f, w)
-	if _, err = f.s.db.Exec(`DROP TRIGGER evidence_coordinate_insert; DROP TRIGGER evidence_coordinate_delete;
+	if _, err = f.s.db.Exec(migrationFixture(t, "areas_v34.sql") + `DROP TRIGGER evidence_coordinate_insert; DROP TRIGGER evidence_coordinate_delete;
 		DROP TABLE evidence_manifest_buckets; DROP TABLE evidence_coordinates; DROP TABLE memo_pins; PRAGMA user_version=31;`); err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +185,7 @@ func TestUpgrade31PreservesUnpinnedNote(t *testing.T) {
 
 func TestUpgrade32OrdersExistingEvidenceSlots(t *testing.T) {
 	f := newFx(t)
-	if _, err := f.s.db.Exec(`DROP TRIGGER evidence_coordinate_insert; DROP TRIGGER evidence_coordinate_delete;
+	if _, err := f.s.db.Exec(migrationFixture(t, "areas_v34.sql") + `DROP TRIGGER evidence_coordinate_insert; DROP TRIGGER evidence_coordinate_delete;
 		DROP TABLE evidence_manifest_buckets; DROP TABLE evidence_coordinates; PRAGMA user_version=32;`); err != nil {
 		t.Fatal(err)
 	}

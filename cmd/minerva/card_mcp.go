@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 
 	"aluna/minerva/model"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -13,14 +12,7 @@ func addCardTools(s *mcp.Server, space string, owner mcpOwner) {
 	tool := &mcp.Tool{Name: "card_write", Description: description, InputSchema: writeInputSchema[model.CardWrite](space, owner.turnFile), Annotations: &mcp.ToolAnnotations{OpenWorldHint: new(false)}}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in model.CardWrite) (*mcp.CallToolResult, any, error) {
 		out, err := owner.writeCard(ctx, in)
-		if err != nil && out != nil {
-			raw, e := json.Marshal(out)
-			if e != nil {
-				return nil, nil, e
-			}
-			return &mcp.CallToolResult{IsError: true, StructuredContent: out, Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}, nil, nil
-		}
-		return nil, out, mcpToolError(tool.Name, err)
+		return agentWriteResult(tool.Name, out, err)
 	})
 	addMemoryTool(s, space, "card_read", "Read one person or event card by id. An optional revision opens that historical version. The result includes publication, aliases, cited state lines and links.", ownerRead[model.CardLookup](owner, "card.read"))
 }

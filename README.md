@@ -85,10 +85,20 @@ An old revision returns `conflict` from `heap_path` and remains readable at its
 exact reference through `source_around` while retained.
 
 Use `context_find` with a space and a name or ID to find a work or life context.
-A partial name returns possible matches. Use `context_edit` to create a context,
-rename it, add an alias, or explicitly merge two entries. Renaming preserves the
-old spelling as an alias. Old IDs and names resolve directly to the surviving entry
-after a merge. Catalog edits apply only to the requested space.
+A partial or ambiguous name returns candidates. Select an area by ID or pass a
+`path` array of literal name segments to `context_find`. A slash inside a name
+stays in its segment. Use `after_id` with the returned `next_after` to continue.
+An area can belong to several parents. Names and aliases must be unique among
+siblings and among roots. A rename keeps the old name as an alias.
+
+Use `context_edit` to create an area with `parent_ids`, link or unlink it with
+`id` and `parent_id`, rename it, add an alias or merge it into `target_id`.
+For example, creating `api` under both groups takes
+`{"action":"create","name":"api","parent_ids":["<backend-id>","<microservices-id>"],"request_id":"group-api","source":{"kind":"self"}}`
+in the selected space. Save the receipt; retrying the same request returns the
+original result. For an owner's message, use `source.kind=ref` with its event
+ID and revision. An excerpt additionally takes the exact span and quotation.
+Legacy creates without a request ID reuse a matching root.
 
 Use `context_mark` to attach a context to an exact `event_id` and `revision`.
 Supply your session ID for attribution. A source in your own conversation

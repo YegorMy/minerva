@@ -55,14 +55,15 @@ type markedMention struct {
 	marks []graphMark
 }
 type cardGraph struct {
-	space                                             string
-	version, day                                      int64
-	cards                                             map[string]*graphCard
-	redirect, contextIDs, contextNames, contextLabels map[string]string
-	evidence                                          map[string]graphBasis
-	lex                                               cardLexicon
-	aliases                                           map[string][]graphAlias
-	groups                                            map[string]*mentionGroup
+	space                               string
+	version, day                        int64
+	cards                               map[string]*graphCard
+	contextNames                        map[string][]string
+	redirect, contextIDs, contextLabels map[string]string
+	evidence                            map[string]graphBasis
+	lex                                 cardLexicon
+	aliases                             map[string][]graphAlias
+	groups                              map[string]*mentionGroup
 	// Explicit source IDs need membership in the mention index to avoid double counting.
 	sourceWords map[string]string
 	uses        map[cardPath][]graphUse
@@ -108,7 +109,7 @@ func (g *cardGraph) addCard(c *graphCard) {
 	}
 }
 func loadCardGraph(ctx context.Context, q querier, space string, version, day int64, gated bool) (*cardGraph, error) {
-	g := &cardGraph{space: space, version: version, day: day, cards: map[string]*graphCard{}, redirect: map[string]string{}, evidence: map[string]graphBasis{}, aliases: map[string][]graphAlias{}, contextIDs: map[string]string{}, contextNames: map[string]string{}, contextLabels: map[string]string{}, groups: map[string]*mentionGroup{}, sourceWords: map[string]string{}, uses: map[cardPath][]graphUse{}, marked: map[string]*markedMention{}}
+	g := &cardGraph{space: space, version: version, day: day, cards: map[string]*graphCard{}, redirect: map[string]string{}, evidence: map[string]graphBasis{}, aliases: map[string][]graphAlias{}, contextIDs: map[string]string{}, contextNames: map[string][]string{}, contextLabels: map[string]string{}, groups: map[string]*mentionGroup{}, sourceWords: map[string]string{}, uses: map[cardPath][]graphUse{}, marked: map[string]*markedMention{}}
 	if version == 0 {
 		return g, nil
 	}
@@ -190,7 +191,7 @@ func loadCardGraph(ctx context.Context, q querier, space string, version, day in
 		if err := r.Scan(&k, &id); err != nil {
 			return err
 		}
-		g.contextNames[k] = g.contextIDs[id]
+		g.contextNames[k] = append(g.contextNames[k], g.contextIDs[id])
 		return nil
 	})
 	if err != nil {
