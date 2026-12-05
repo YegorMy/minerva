@@ -254,6 +254,7 @@ type Belief struct {
 // BeliefWrite is what a writer states about a belief. Revision, RecordedAt, Author and
 // Legacy are set by storage.
 type BeliefWrite struct {
+	InheritNoteTags  bool                 `json:"-"` // read current tags inside the write transaction for an omitted tag_ids
 	InheritNoteHome  bool                 `json:"-"` // resolve an omitted agent-note context in the write transaction
 	PlacementSource  *TaskSourceChoice    `json:"placement_source,omitempty"`
 	Transition       *TaskTransitionWrite `json:"transition,omitempty"`

@@ -204,7 +204,7 @@ func (c *wctx) applyAreaEdit(ctx context.Context, r model.ContextWrite) (string,
 		if id == r.TargetID {
 			return id, false, nil
 		}
-		return r.TargetID, true, c.mergeAreas(ctx, id, r.TargetID)
+		return r.TargetID, true, c.mergeAreas(ctx, id, r.TargetID, r.RequestID == "")
 	}
 	_, err := c.tx.ExecContext(ctx, `INSERT INTO owner_context_names(space_id,normalized,label,context_id) VALUES(?,?,?,?)
  ON CONFLICT(space_id,context_id,normalized) DO NOTHING`, c.space, key, r.Name, id)
@@ -219,14 +219,9 @@ func (c *wctx) linkArea(ctx context.Context, parent, child string) error {
 	return err
 }
 
-func (c *wctx) mergeAreas(ctx context.Context, id, target string) error {
-	var clash bool
-	if err := c.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_tags a JOIN task_tags b
-  ON b.space_id=a.space_id AND b.normalized=a.normalized WHERE a.space_id=? AND a.context_id=? AND b.context_id=?)`, c.space, id, target).Scan(&clash); err != nil {
+func (c *wctx) mergeAreas(ctx context.Context, id, target string, legacy bool) error {
+	if err := c.mergeAreaTags(ctx, id, target, legacy); err != nil {
 		return err
-	}
-	if clash {
-		return model.ErrTaskTagNameConflict
 	}
 	// Repoint every incident edge. Only the two endpoints become one node.
 	err := graphRows(ctx, c.tx, `SELECT parent_id FROM area_edges WHERE space_id=? AND child_id=?
@@ -256,7 +251,6 @@ func (c *wctx) mergeAreas(ctx context.Context, id, target string) error {
 		{`INSERT OR IGNORE INTO area_edges SELECT space_id,parent_id,? FROM area_edges WHERE space_id=? AND child_id=? AND parent_id<>?`, []any{target, c.space, id, target}},
 		{`INSERT OR IGNORE INTO area_edges SELECT space_id,?,child_id FROM area_edges WHERE space_id=? AND parent_id=? AND child_id<>?`, []any{target, c.space, id, target}},
 		{"DELETE FROM area_edges WHERE space_id=? AND (parent_id=? OR child_id=?)", []any{c.space, id, id}},
-		{"UPDATE task_tags SET context_id=? WHERE space_id=? AND context_id=?", []any{target, c.space, id}},
 		{"UPDATE project_notes SET context_id=? WHERE space_id=? AND context_id=?", []any{target, c.space, id}},
 		{`INSERT OR IGNORE INTO owner_context_names SELECT space_id,normalized,label,? FROM owner_context_names WHERE space_id=? AND context_id=?`, []any{target, c.space, id}},
 		{"DELETE FROM owner_context_names WHERE space_id=? AND context_id=?", []any{c.space, id}},

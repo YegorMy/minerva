@@ -49,18 +49,26 @@ func (s *Store) AreaTree(ctx context.Context, auth model.Auth, r model.AreaTreeR
 				}
 				return strings.Compare(a.ID, b.ID)
 			})
-			for i := range rows {
-				p, err := s.itemPlacement(ctx, q, auth, r.SpaceID, rows[i].Kind, rows[i].ID, id)
-				if err != nil {
-					return err
-				}
-				rows[i].Placement = p
+			keys := make([][3]string, len(rows))
+			for i, row := range rows {
+				keys[i] = [3]string{row.Kind, row.ID, row.Title}
 			}
-			start, prefix, err := treePage(auth.Principal, r, rows, len(rows))
+			start, prefix, err := treePage(auth.Principal, r, keys, len(rows))
 			if err != nil {
 				return err
 			}
 			end := min(start+r.Limit, len(rows))
+			for i := start; i < end; i++ {
+				row := &rows[i]
+				row.Placement, err = s.itemPlacement(ctx, q, auth, r.SpaceID, row.Kind, row.ID, id)
+				if err != nil {
+					return err
+				}
+				row.Tags, err = s.objectTagNames(ctx, q, auth, r.SpaceID, row.Kind, row.ID)
+				if err != nil {
+					return err
+				}
+			}
 			out.Items = append(out.Items, rows[start:end]...)
 			out.NextCursor = areaContinuation(prefix, end, len(rows))
 			return nil
@@ -215,6 +223,10 @@ func (s *Store) areaNeighbors(ctx context.Context, q querier, auth model.Auth, r
 	homes := make([]string, 0, len(page))
 	byID := make(map[string]*areaRelation, len(page))
 	for _, n := range page {
+		n.Row.Tags, err = s.objectTagNames(ctx, q, auth, r.SpaceID, "area", n.Row.ID)
+		if err != nil {
+			return err
+		}
 		homes = append(homes, n.Row.ID)
 		byID[n.Row.ID] = n
 	}

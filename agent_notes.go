@@ -93,7 +93,13 @@ func (s *Service) prepareAgentNote(ctx context.Context, auth model.Auth, r model
 		if r.ID == "" || r.ExpectedRevision < 1 {
 			return zero, model.InvalidField("this action requires id and a positive expected_revision")
 		}
-		v, err := s.OpenMemory(ctx, auth, model.MemoryRef{Kind: model.RefBelief, ID: r.ID, Revision: r.ExpectedRevision})
+		open := s.OpenMemory
+		if store, ok := s.reader.(interface {
+			OpenRevisionForWrite(context.Context, model.Auth, model.MemoryRef) (model.MemoryView, error)
+		}); ok {
+			open = store.OpenRevisionForWrite
+		}
+		v, err := open(ctx, auth, model.MemoryRef{Kind: model.RefBelief, ID: r.ID, Revision: r.ExpectedRevision})
 		if err != nil {
 			return zero, err
 		}
@@ -138,6 +144,7 @@ func (s *Service) prepareAgentNote(ctx context.Context, auth model.Auth, r model
 		}
 		w.Note.Due = b.Note.Due
 		w.Note.Urgent, w.Note.TagIDs = b.Note.Urgent, b.Note.TagIDs
+		w.InheritNoteTags = r.TagIDs == nil
 		if b.Status != model.StatusActive {
 			switch {
 			case r.Action == "reopen" && isTask && (b.Status == model.StatusCompleted || b.Status == model.StatusArchived):

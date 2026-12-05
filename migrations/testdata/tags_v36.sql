@@ -1,0 +1,10 @@
+DROP VIEW space_tag_members;
+DROP TRIGGER task_tag_dictionary_insert;
+DROP TRIGGER task_tag_dictionary_rename;
+DROP TABLE tag_requests;
+DROP TABLE tag_changes;
+DROP TABLE object_tags;
+DROP TABLE current_task_tags;
+ALTER TABLE task_tags DROP COLUMN merged_into;
+DROP TABLE space_tags;
+PRAGMA user_version=36;

@@ -125,12 +125,16 @@ func (s *Store) fillContextNotes(ctx context.Context, tx *sql.Tx, auth model.Aut
 	where := " AND project.id=?"
 	args := []any{id}
 	if r.TagID != "" {
-		tags, err := s.readTaskTags(ctx, tx, auth, r.SpaceID, "", []string{r.TagID}, "")
+		tagID, err := canonicalTaskTag(ctx, tx, r.SpaceID, r.TagID)
+		if err != nil {
+			return err
+		}
+		tags, err := s.readTaskTags(ctx, tx, auth, r.SpaceID, "", []string{tagID}, "")
 		if err != nil || len(tags) == 0 {
 			return err
 		}
-		where += " AND EXISTS(SELECT 1 FROM json_each(br.body,'$.note.tag_ids') WHERE value=?)"
-		args = append(args, r.TagID)
+		where += " AND EXISTS(SELECT 1 FROM current_task_tags mt WHERE mt.item_id=b.id AND mt.local_id=?)"
+		args = append(args, tagID)
 	}
 	heads, err := activeNoteHeads(ctx, tx, r.SpaceID, where, args...)
 	if err != nil {

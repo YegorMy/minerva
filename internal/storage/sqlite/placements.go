@@ -106,16 +106,16 @@ func (s *Store) itemPlacement(ctx context.Context, q querier, auth model.Auth, s
 	return p, nil
 }
 
-func (c *wctx) movableHome(ctx context.Context, kind, id string) (string, error) {
+func (c *wctx) visibleItem(ctx context.Context, kind, id string) (tagObject, error) {
+	var o tagObject
 	var home string
-	var selfAssignee string
 	if kind == "project_note" {
-		err := c.tx.QueryRowContext(ctx, "SELECT n.context_id"+projectHeads+" WHERE n.space_id=? AND n.id=? AND (v.state='published' OR (v.state='draft' AND n.author=?))", c.space, id, c.auth.Principal).Scan(&home)
+		err := c.tx.QueryRowContext(ctx, "SELECT n.context_id,v.title"+projectHeads+" WHERE n.space_id=? AND n.id=? AND (v.state='published' OR (v.state='draft' AND n.author=?))", c.space, id, c.auth.Principal).Scan(&home, &o.Title)
 		if errors.Is(err, sql.ErrNoRows) {
-			return "", model.ErrNotFound
+			return tagObject{}, model.ErrNotFound
 		}
 		if err != nil {
-			return "", err
+			return tagObject{}, err
 		}
 	} else {
 		h := noteHead{ref: model.MemoryRef{ID: id, Kind: model.RefBelief}}
@@ -123,40 +123,48 @@ func (c *wctx) movableHome(ctx context.Context, kind, id string) (string, error)
    LEFT JOIN context_notes n ON n.belief_id=b.id LEFT JOIN owner_contexts o ON o.id=n.context_id
    WHERE b.space_id=? AND b.id=? AND b.quarantined=0`, c.space, id).Scan(&h.ref.Revision, &home)
 		if errors.Is(err, sql.ErrNoRows) {
-			return "", model.ErrNotFound
+			return tagObject{}, model.ErrNotFound
 		}
 		if err != nil {
-			return "", err
+			return tagObject{}, err
 		}
 		h.project = home
 		b, err := c.s.visibleNote(ctx, c.tx, c.auth, c.space, h)
 		if err != nil {
-			return "", err
+			return tagObject{}, err
 		}
 		if b == nil || placedBeliefKind(b.RecordKind) != kind {
-			return "", model.ErrNotFound
+			return tagObject{}, model.ErrNotFound
 		}
+		o.Title = areaLine(b.Statement, 160)
 		if b.Note.SelfAssigned {
-			selfAssignee = b.Note.Assignee
+			o.selfAssignee = b.Note.Assignee
 		}
 	}
 	for _, object := range []string{id, home} {
 		if err := c.s.authorize(ctx, c.auth, c.space, policy.MemoryHistory, object); err != nil {
 			if errors.Is(err, model.ErrDenied) {
-				return "", model.ErrNotFound
+				return tagObject{}, model.ErrNotFound
 			}
-			return "", err
+			return tagObject{}, err
 		}
 	}
-	if selfAssignee != "" && selfAssignee != c.auth.Principal {
-		return "", model.ErrDenied
+	o.Home = home
+	return o, nil
+}
+
+type tagObject struct{ Home, Title, selfAssignee string }
+
+func (c *wctx) mayWriteItem(ctx context.Context, id string, o tagObject) error {
+	if o.selfAssignee != "" && o.selfAssignee != c.auth.Principal {
+		return model.ErrDenied
 	}
-	for _, object := range []string{id, home} {
-		if err := c.s.authorize(ctx, c.auth, c.space, policy.MemoryWrite, object); err != nil {
-			return "", err
+	for _, obj := range []string{id, o.Home} {
+		if err := c.s.authorize(ctx, c.auth, c.space, policy.MemoryWrite, obj); err != nil {
+			return err
 		}
 	}
-	return home, nil
+	return nil
 }
 
 func (s *Store) MoveAreaItem(ctx context.Context, auth model.Auth, r model.AreaMove) (model.AreaMoveReceipt, error) {
@@ -172,15 +180,8 @@ func (s *Store) MoveAreaItem(ctx context.Context, auth model.Auth, r model.AreaM
 	}
 	err = s.txn(ctx, "area.move", func(q querier) error {
 		c := wctx{s: s, tx: q, auth: auth, space: r.SpaceID}
-		home, err := c.movableHome(ctx, r.Kind, r.ID)
+		obj, err := c.visibleItem(ctx, r.Kind, r.ID)
 		if err != nil {
-			return err
-		}
-		to, err := s.authorizedOwnerContext(ctx, q, auth, r.SpaceID, r.ToAreaID, policy.MemoryWrite)
-		if err != nil {
-			return err
-		}
-		if _, err = s.authorizedOwnerContext(ctx, q, auth, r.SpaceID, r.ToAreaID, policy.MemoryHistory); err != nil {
 			return err
 		}
 		var prior, raw string
@@ -203,6 +204,17 @@ func (s *Store) MoveAreaItem(ctx context.Context, auth model.Auth, r model.AreaM
 			return c.checkPlacementRef(ctx, out.Basis.Ref)
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		home := obj.Home
+		if err := c.mayWriteItem(ctx, r.ID, obj); err != nil {
+			return err
+		}
+		to, err := s.authorizedOwnerContext(ctx, q, auth, r.SpaceID, r.ToAreaID, policy.MemoryWrite)
+		if err != nil {
+			return err
+		}
+		if _, err = s.authorizedOwnerContext(ctx, q, auth, r.SpaceID, r.ToAreaID, policy.MemoryHistory); err != nil {
 			return err
 		}
 		var version int64

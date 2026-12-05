@@ -216,7 +216,7 @@ func (s *Store) applyDeletion(ctx context.Context, e deletionEntry) error {
 		}
 	}
 	for conversation := range taggedConversations {
-		if err := pruneConversationTags(ctx, tx, e.SpaceID, conversation); err != nil {
+		if err := pruneConversationTags(ctx, tx, e.SpaceID, conversation, e.Principal); err != nil {
 			return err
 		}
 	}

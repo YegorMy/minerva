@@ -71,3 +71,10 @@ func (c *Client) MoveAreaItem(ctx context.Context, r model.AreaMove) (model.Area
 	err = json.Unmarshal(result, &receipt)
 	return receipt, err
 }
+
+func (c *Client) FindTags(ctx context.Context, r model.TagFind) (model.TagPage, error) {
+	return call[model.TagPage](ctx, c, "/read", "tag.find", r)
+}
+func (c *Client) EditTag(ctx context.Context, r model.TagEdit) (model.TagReceipt, error) {
+	return call[model.TagReceipt](ctx, c, "/write", "tag.edit", r)
+}

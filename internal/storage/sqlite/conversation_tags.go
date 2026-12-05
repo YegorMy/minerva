@@ -17,6 +17,11 @@ func findConversationTag(ctx context.Context, q querier, auth model.Auth, space,
 	query := "SELECT id,context_id,name,description FROM task_tags WHERE space_id=? AND context_id=?"
 	var key string
 	if id != "" {
+		canonical, err := canonicalTaskTag(ctx, q, space, id)
+		if err != nil {
+			return tag, err
+		}
+		id = canonical
 		query += " AND id=?"
 		key = id
 	} else {
@@ -58,22 +63,18 @@ func (s *Store) WriteConversationTag(ctx context.Context, auth model.Auth, r mod
 			return err
 		}
 		assigned := r.Action == "assign"
-		query := "DELETE FROM conversation_tags WHERE space_id=? AND conversation_id=? AND tag_id=?"
+		op := "untag"
 		if assigned {
 			if err := s.checkConversationTagBinding(ctx, q, auth, r.SpaceID, project, r.ConversationID); err != nil {
 				return err
 			}
-			query = "INSERT OR IGNORE INTO conversation_tags(space_id,conversation_id,tag_id) VALUES(?,?,?)"
+			op = "tag"
 		}
-		res, err := q.ExecContext(ctx, query, r.SpaceID, r.ConversationID, tag.ID)
+		changed, err := changeLocalTag(ctx, q, r.SpaceID, "conversation", r.ConversationID, tag.ID, op, auth.Principal, nil)
 		if err != nil {
 			return err
 		}
-		changed, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if changed > 0 {
+		if changed {
 			target, err := json.Marshal([3]string{r.SessionID, r.ConversationID, tag.ID})
 			if err != nil {
 				return err
@@ -188,12 +189,28 @@ func (s *Store) ListTaggedConversations(ctx context.Context, auth model.Auth, r 
 
 // The assignment disappears with its last live project binding. This runs in
 // the same transaction as removing or erasing that binding.
-func pruneConversationTags(ctx context.Context, q querier, space, conversation string) error {
-	_, err := q.ExecContext(ctx, `DELETE FROM conversation_tags AS tag WHERE tag.space_id=? AND tag.conversation_id=?
-		AND NOT EXISTS (SELECT 1`+markFrom+`
-		JOIN task_tags tt ON tt.id=tag.tag_id AND tt.space_id=tag.space_id AND tt.context_id=coalesce(c.merged_into,c.id)
-		WHERE m.space_id=tag.space_id AND m.conversation_id=tag.conversation_id AND `+liveConversationMark+")", space, conversation)
-	return err
+func pruneConversationTags(ctx context.Context, q querier, space, conversation, actor string) error {
+	var ids []string
+	err := graphRows(ctx, q, `SELECT tag.tag_id FROM conversation_tags tag WHERE tag.space_id=? AND tag.conversation_id=?
+ AND NOT EXISTS (SELECT 1`+markFrom+`
+ JOIN task_tags tt ON tt.id=tag.tag_id AND tt.space_id=tag.space_id AND tt.context_id=coalesce(c.merged_into,c.id)
+ WHERE m.space_id=tag.space_id AND m.conversation_id=tag.conversation_id AND `+liveConversationMark+")", []any{space, conversation}, func(row *sql.Rows) error {
+		var id string
+		if err := row.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err := changeLocalTag(ctx, q, space, "conversation", conversation, id, "untag", actor, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *ReadStore) ListTaggedConversations(ctx context.Context, auth model.Auth, r model.TaggedConversationRequest) (model.TaggedConversationPage, error) {

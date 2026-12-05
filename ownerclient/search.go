@@ -78,7 +78,7 @@ func call[T any](ctx context.Context, c *Client, path, method string, params any
 	}
 	var result *T
 	req := ownersocket.Request{ID: 1, Method: method, Params: raw}
-	if path == "/read" {
+	if path == "/read" || method == "tag.edit" {
 		req.Agent = c.readerAgent
 	}
 	out := c.socket.Call(ctx, path, req, &result)

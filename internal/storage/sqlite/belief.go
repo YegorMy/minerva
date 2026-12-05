@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -275,15 +276,39 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 		}
 		rev = cur + 1
 	}
+	var assigned []string
+	if w.Note != nil && model.TaskKind(w.RecordKind) && w.ID != "" {
+		var err error
+		assigned, err = currentTaskTagIDs(ctx, c.tx, w.ID)
+		if err != nil {
+			return out, err
+		}
+		if w.InheritNoteTags {
+			note := *w.Note
+			note.TagIDs = assigned
+			w.Note = &note
+		}
+	}
 	if noteContext != "" && len(w.Note.TagIDs) > 0 {
+		idsNow := slices.Clone(w.Note.TagIDs)
+		for i, id := range idsNow {
+			actual, err := canonicalTaskTag(ctx, c.tx, c.space, id)
+			if err != nil {
+				return out, err
+			}
+			idsNow[i] = actual
+		}
+		slices.Sort(idsNow)
+		note := *w.Note
+		note.TagIDs = slices.Compact(idsNow)
+		w.Note = &note
 		ids, err := json.Marshal(w.Note.TagIDs)
 		if err != nil {
 			return out, err
 		}
 		var found int
 		err = c.tx.QueryRowContext(ctx, `SELECT count(*) FROM task_tags WHERE space_id=? AND id IN (SELECT value FROM json_each(?))
- AND (context_id=? OR id IN (SELECT value FROM belief_revisions prev, json_each(prev.body,'$.note.tag_ids')
- WHERE prev.belief_id=? AND prev.revision=?))`, c.space, string(ids), noteContext, w.ID, w.ExpectedRevision).Scan(&found)
+ AND (context_id=? OR id IN (SELECT local_id FROM current_task_tags WHERE item_id=?))`, c.space, string(ids), noteContext, w.ID).Scan(&found)
 		if err != nil {
 			return out, err
 		}
@@ -395,6 +420,22 @@ func (c *wctx) beliefWrite(ctx context.Context, w model.BeliefWrite, implicit st
 	if _, err := c.tx.ExecContext(ctx, `INSERT INTO belief_revisions(belief_id,revision,body,status,basis,record_kind,attribution,author,recorded_at)
  VALUES(?,?,?,?,?,?,?,?,?)`, id, rev, string(body), status, string(w.Basis), w.RecordKind, string(w.Attribution), b.Author, c.now.Format(time.RFC3339Nano)); err != nil {
 		return out, err
+	}
+	if w.Note != nil && model.TaskKind(w.RecordKind) && !slices.Equal(assigned, w.Note.TagIDs) {
+		for _, old := range assigned {
+			if !slices.Contains(w.Note.TagIDs, old) {
+				if _, err := changeLocalTag(ctx, c.tx, c.space, "task", id, old, "untag", c.auth.Principal, nil); err != nil {
+					return out, err
+				}
+			}
+		}
+		for _, tag := range w.Note.TagIDs {
+			if !slices.Contains(assigned, tag) {
+				if _, err := changeLocalTag(ctx, c.tx, c.space, "task", id, tag, "tag", c.auth.Principal, nil); err != nil {
+					return out, err
+				}
+			}
+		}
 	}
 	for i, e := range w.Evidence {
 		var err error

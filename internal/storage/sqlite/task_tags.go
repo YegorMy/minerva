@@ -36,6 +36,12 @@ func (s *Store) WriteTaskTag(ctx context.Context, auth model.Auth, r model.TaskT
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return tag, err
 	}
+	if r.ID != "" {
+		r.ID, err = canonicalTaskTag(ctx, tx, r.SpaceID, r.ID)
+		if err != nil {
+			return tag, err
+		}
+	}
 	if r.Action == "create" {
 		if tag.ID != "" {
 			return tag, nil
@@ -49,10 +55,24 @@ func (s *Store) WriteTaskTag(ctx context.Context, auth model.Auth, r model.TaskT
 		if tag.ID != "" && tag.ID != r.ID {
 			return model.TaskTag{}, model.ErrTaskTagNameConflict
 		}
+		var old string
+		if err := tx.QueryRowContext(ctx, "SELECT normalized FROM task_tags WHERE id=? AND context_id=? AND space_id=?", r.ID, project, r.SpaceID).Scan(&old); errors.Is(err, sql.ErrNoRows) {
+			return tag, model.ErrNotFound
+		} else if err != nil {
+			return tag, err
+		}
+		if old != key {
+			if err := auditLocalTagRename(ctx, tx, r.ID, auth.Principal, "untag"); err != nil {
+				return tag, err
+			}
+		}
 		err = tx.QueryRowContext(ctx, `UPDATE task_tags SET name=?,normalized=?,description=coalesce(?,description)
 			WHERE id=? AND space_id=? AND context_id=? RETURNING id,context_id,name,description`, name, key, r.Description, r.ID, r.SpaceID, project).Scan(&tag.ID, &tag.ContextID, &tag.Name, &tag.Description)
 		if errors.Is(err, sql.ErrNoRows) {
 			return model.TaskTag{}, model.ErrNotFound
+		}
+		if err == nil && old != key {
+			err = auditLocalTagRename(ctx, tx, r.ID, auth.Principal, "tag")
 		}
 	}
 	if err != nil {
@@ -100,7 +120,7 @@ func (s *Store) ListTaskTags(ctx context.Context, auth model.Auth, r model.TaskT
 }
 
 func (s *Store) readTaskTags(ctx context.Context, q querier, auth model.Auth, space, project string, ids []string, name string) ([]model.TaskTag, error) {
-	query := "SELECT id,context_id,name,description FROM task_tags WHERE space_id=?"
+	query := "SELECT id,context_id,name,description FROM task_tags WHERE space_id=? AND merged_into IS NULL"
 	args := []any{space}
 	if project != "" {
 		query += " AND context_id=?"
@@ -142,4 +162,78 @@ func (s *Store) readTaskTags(ctx context.Context, q querier, auth model.Auth, sp
 
 func (s *ReadStore) ListTaskTags(ctx context.Context, auth model.Auth, r model.TaskTagLookup) (model.TaskTagPage, error) {
 	return s.st.ListTaskTags(ctx, auth, r)
+}
+
+func currentTaskTagIDs(ctx context.Context, q querier, id string) ([]string, error) {
+	var ids []string
+	err := graphRows(ctx, q, "SELECT local_id FROM current_task_tags WHERE item_id=? ORDER BY local_id", []any{id}, func(row *sql.Rows) error {
+		var tag string
+		if err := row.Scan(&tag); err != nil {
+			return err
+		}
+		ids = append(ids, tag)
+		return nil
+	})
+	return ids, err
+}
+
+// Resolve retained IDs appearing in old requests or task revisions after an area merge.
+func canonicalTaskTag(ctx context.Context, q querier, space, id string) (string, error) {
+	var actual string
+	err := q.QueryRowContext(ctx, "SELECT coalesce(merged_into,id) FROM task_tags WHERE space_id=? AND id=?", space, id).Scan(&actual)
+	if errors.Is(err, sql.ErrNoRows) {
+		return id, nil
+	}
+	return actual, err
+}
+
+func auditLocalTagRename(ctx context.Context, q querier, local, actor, op string) error {
+	_, err := q.ExecContext(ctx, `INSERT INTO tag_changes(tag_id,kind,item_id,binding_area,op,actor)
+ SELECT tag_id,kind,item_id,binding_area,?,? FROM space_tag_members WHERE local_id=?`, op, actor, local)
+	return err
+}
+
+func (c *wctx) mergeAreaTags(ctx context.Context, from, to string, legacy bool) error {
+	var pairs [][2]string
+	err := graphRows(ctx, c.tx, `SELECT a.id,b.id FROM task_tags a JOIN task_tags b ON a.space_id=b.space_id AND a.normalized=b.normalized
+ WHERE a.space_id=? AND a.context_id=? AND b.context_id=? AND a.merged_into IS NULL AND b.merged_into IS NULL`, []any{c.space, from, to}, func(r *sql.Rows) error {
+		var p [2]string
+		if err := r.Scan(&p[0], &p[1]); err != nil {
+			return err
+		}
+		pairs = append(pairs, p)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if legacy && len(pairs) > 0 {
+		return model.ErrTaskTagNameConflict
+	}
+	for _, p := range pairs {
+		losing, winning := p[0], p[1]
+		for _, stmt := range []string{
+			"INSERT OR IGNORE INTO current_task_tags SELECT item_id,? FROM current_task_tags WHERE local_id=?",
+			"INSERT OR IGNORE INTO conversation_tags SELECT space_id,conversation_id,? FROM conversation_tags WHERE tag_id=?",
+			"UPDATE task_tags SET merged_into=?1 WHERE merged_into=?2 OR id=?2",
+		} {
+			if _, err := c.tx.ExecContext(ctx, stmt, winning, losing); err != nil {
+				return err
+			}
+		}
+		if _, err = c.tx.ExecContext(ctx, "DELETE FROM current_task_tags WHERE local_id=?", losing); err != nil {
+			return err
+		}
+		if _, err = c.tx.ExecContext(ctx, "DELETE FROM conversation_tags WHERE tag_id=?", losing); err != nil {
+			return err
+		}
+	}
+	if _, err = c.tx.ExecContext(ctx, "UPDATE task_tags SET context_id=? WHERE space_id=? AND context_id=? AND merged_into IS NULL", to, c.space, from); err != nil {
+		return err
+	}
+	if _, err = c.tx.ExecContext(ctx, "INSERT OR IGNORE INTO object_tags SELECT tag_id,kind,? FROM object_tags WHERE kind='area' AND item_id=?", to, from); err != nil {
+		return err
+	}
+	_, err = c.tx.ExecContext(ctx, "DELETE FROM object_tags WHERE kind='area' AND item_id=?", from)
+	return err
 }

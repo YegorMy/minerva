@@ -13,7 +13,7 @@ func TestPlacementMigrationAndReplay(t *testing.T) {
 	f := areas(t)
 	a, b := f.area("old"), f.area("new")
 	// Construct a 035 store with an existing content revision but no placement history.
-	if _, err := f.s.db.Exec("DROP TABLE item_move_receipts; DROP TABLE item_placements; PRAGMA user_version=35;"); err != nil {
+	if _, err := f.s.db.Exec(migrationFixture(t, "tags_v36.sql") + "DROP TABLE item_move_receipts; DROP TABLE item_placements; PRAGMA user_version=35;"); err != nil {
 		t.Fatal(err)
 	}
 	const note = "pnote_old"

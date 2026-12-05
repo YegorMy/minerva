@@ -86,15 +86,17 @@ func (s *Store) notePointer(ctx context.Context, tx *sql.Tx, auth model.Auth, sp
 	if len(b.Evidence) > 0 {
 		n.Source = *b.Evidence[0].Span
 	}
-	if len(b.Note.TagIDs) > 0 {
-		var err error
-		n.Tags, err = s.readTaskTags(ctx, tx, auth, space, "", b.Note.TagIDs, "")
+	if model.TaskKind(b.RecordKind) {
+		ids, err := currentTaskTagIDs(ctx, tx, h.ref.ID)
 		if err != nil {
 			return n, err
 		}
-	}
-	if model.TaskKind(b.RecordKind) {
-		var err error
+		if len(ids) > 0 {
+			n.Tags, err = s.readTaskTags(ctx, tx, auth, space, "", ids, "")
+			if err != nil {
+				return n, err
+			}
+		}
 		n.TaskStatus, n.TransitionCount, err = taskHistorySummary(ctx, tx, h.ref.ID)
 		if err != nil {
 			return n, err
@@ -159,7 +161,7 @@ func (s *Store) ListTasks(ctx context.Context, auth model.Auth, r model.TaskList
 		if err != nil {
 			return out, err
 		}
-		where += " AND EXISTS(SELECT 1 FROM json_each(br.body,'$.note.tag_ids') WHERE value IN (SELECT value FROM json_each(?)))"
+		where += " AND EXISTS(SELECT 1 FROM current_task_tags mt WHERE mt.item_id=b.id AND mt.local_id IN (SELECT value FROM json_each(?)))"
 		args = append(args, string(raw))
 	}
 	heads, err := activeNoteHeads(ctx, tx, r.SpaceID, where, args...)

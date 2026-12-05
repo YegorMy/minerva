@@ -100,3 +100,22 @@ func (s *Service) ContextOverview(ctx context.Context, auth model.Auth, r model.
 	}
 	return store.ContextOverview(ctx, auth, r)
 }
+
+func (s *Service) EditTag(ctx context.Context, auth model.Auth, r model.TagEdit) (model.TagReceipt, error) {
+	store, ok := s.core.Repo.(interface {
+		EditTag(context.Context, model.Auth, model.TagEdit) (model.TagReceipt, error)
+	})
+	if !ok {
+		return model.TagReceipt{}, model.ErrDenied
+	}
+	return store.EditTag(ctx, auth, r)
+}
+func (s *Service) FindTags(ctx context.Context, auth model.Auth, r model.TagFind) (model.TagPage, error) {
+	store, ok := s.core.Repo.(interface {
+		FindTags(context.Context, model.Auth, model.TagFind) (model.TagPage, error)
+	})
+	if !ok {
+		return model.TagPage{}, model.ErrInvalid
+	}
+	return store.FindTags(ctx, auth, r)
+}

@@ -119,7 +119,7 @@ func (s *Store) WriteOwnerMark(ctx context.Context, auth model.Auth, r model.Mar
 		return model.OwnerMark{}, err
 	}
 	if !active && m.Scope == "conversation" {
-		if err := pruneConversationTags(ctx, tx, r.SpaceID, m.ConversationID); err != nil {
+		if err := pruneConversationTags(ctx, tx, r.SpaceID, m.ConversationID, auth.Principal); err != nil {
 			return model.OwnerMark{}, err
 		}
 	}

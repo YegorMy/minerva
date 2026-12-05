@@ -307,6 +307,15 @@ func hasSupports(ctx context.Context, q querier, id string, rev int64) (bool, er
 // OpenMemory returns exactly the requested revision with freshness computed now. Unavailable and
 // unverified results carry Freshness and Reasons but no text.
 func (s *Store) OpenMemory(ctx context.Context, auth model.Auth, ref model.MemoryRef) (model.MemoryView, error) {
+	return s.openMemory(ctx, auth, ref, true)
+}
+
+// OpenRevisionForWrite preserves the historical input to existing request digests.
+func (s *Store) OpenRevisionForWrite(ctx context.Context, auth model.Auth, ref model.MemoryRef) (model.MemoryView, error) {
+	return s.openMemory(ctx, auth, ref, false)
+}
+
+func (s *Store) openMemory(ctx context.Context, auth model.Auth, ref model.MemoryRef, currentHome bool) (model.MemoryView, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var view model.MemoryView
@@ -349,6 +358,21 @@ func (s *Store) OpenMemory(ctx context.Context, auth model.Auth, ref model.Memor
 	}
 	if b.ID == "" { // erased body: never presented as a live empty belief
 		return model.MemoryView{Head: a.head, Freshness: model.FreshnessUnavailable, Reasons: []string{model.ReasonQuarantined}}, nil
+	}
+	if currentHome && b.Note != nil {
+		home, err := noteHomeContext(ctx, tx, b.ID)
+		if err != nil {
+			return model.MemoryView{}, err
+		}
+		b.HomeContexts = nil
+		if home != "" {
+			err = s.authorize(ctx, auth, b.SpaceID, policy.MemoryHistory, home)
+			if err == nil {
+				b.HomeContexts = []string{home}
+			} else if !errors.Is(err, model.ErrDenied) {
+				return model.MemoryView{}, err
+			}
+		}
 	}
 	view.Belief = &b
 	rows, err := tx.QueryContext(ctx, "SELECT DISTINCT correction_id FROM correction_targets WHERE belief_id=? ORDER BY correction_id", ref.ID)

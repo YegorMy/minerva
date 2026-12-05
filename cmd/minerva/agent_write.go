@@ -71,6 +71,15 @@ func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readReque
 		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {
 			result, err = svc.CorrectTaskTransitionSource(ctx, writer(p.SessionID, p.SpaceID), p)
 		}
+	case "tag.edit":
+		var p model.TagEdit
+		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {
+			if p.SessionID == "" && req.Agent == "" {
+				err = model.InvalidField("supply session_id or use a named agent")
+				break
+			}
+			result, err = svc.EditTag(ctx, writer(p.SessionID, p.SpaceID), p)
+		}
 	case "area.move":
 		var p model.AreaMove
 		if err = decodeReadRequest(bytes.NewReader(req.Params), &p); err == nil {

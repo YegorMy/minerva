@@ -3,7 +3,7 @@ package migrations
 
 import _ "embed"
 
-const Version = 36
+const Version = 37
 
 //go:embed 001_initial.sql
 var Initial string
@@ -120,4 +120,7 @@ var areaGraph string
 //go:embed 036_item_placements.sql
 var itemPlacements string
 
-var Ordered = []string{Initial, occurrenceOrder, contexts, index, beliefs, extractionJobs, extractionStage, extractionOutcomes, extractionApply, jobPlan, workspace, captureSets, beliefScanIndex, syncInputs, sourceHistory, sessionArrival, syncFileChecks, syncCursor, evidenceReuse, evidenceChanges, heap, heapTerms, heapSizes, ownerContexts, ownerMarks, contextNotes, taskTags, taskLinks, projectNotes, taskTransitions, memoryCards, memoPins, evidenceCoordinates, evidenceManifestBuckets, areaGraph, itemPlacements}
+//go:embed 037_space_tags.sql
+var spaceTags string
+
+var Ordered = []string{Initial, occurrenceOrder, contexts, index, beliefs, extractionJobs, extractionStage, extractionOutcomes, extractionApply, jobPlan, workspace, captureSets, beliefScanIndex, syncInputs, sourceHistory, sessionArrival, syncFileChecks, syncCursor, evidenceReuse, evidenceChanges, heap, heapTerms, heapSizes, ownerContexts, ownerMarks, contextNotes, taskTags, taskLinks, projectNotes, taskTransitions, memoryCards, memoPins, evidenceCoordinates, evidenceManifestBuckets, areaGraph, itemPlacements, spaceTags}

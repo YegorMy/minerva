@@ -42,6 +42,8 @@ func TestMCPInvalidArgumentRules(t *testing.T) {
 		{"context_overview", model.ContextOverviewRequest{SpaceID: space, ContextID: "c", Name: "n", TagID: "tag", Provider: "claude"}, "session_id"},
 		{"context_find", model.ContextLookup{SpaceID: space, ID: "c", Name: "n"}, "name"},
 		{"context_find", model.ContextLookup{SpaceID: space, Cursor: "page", AfterID: "area"}, "without selectors or after_id"},
+		{"tag_edit", model.TagEdit{SpaceID: space, SessionID: "s", Kind: "area", ID: "x", Tag: "rust", Op: "invalid", RequestID: "r", Source: &model.TaskSourceChoice{Kind: "self"}}, "op must"},
+		{"tag_find", model.TagFind{SpaceID: space}, "exactly one"},
 		{"area_move", model.AreaMove{SpaceID: space, SessionID: "s", ID: "note", Kind: "note", ToAreaID: "area", RequestID: "move", ExpectedPlacementVersion: new(int64(-1)), Source: &model.TaskSourceChoice{Kind: "self"}}, "expected_placement_version"},
 		{"area_tree", model.AreaTreeRequest{SpaceID: space}, "area_id"},
 		{"area_tree", model.AreaTreeRequest{SpaceID: space, AreaID: "area", View: "all"}, "neighbors or items"},

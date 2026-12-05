@@ -26,7 +26,11 @@ func BenchmarkAreaNavigationUnderImport(b *testing.B) {
 }
 
 func benchmarkAreaReads(b *testing.B, notes int) {
-	for _, method := range []string{"area_tree", "context_find"} {
+	methods := []string{"area_tree", "context_find"}
+	if notes > 0 {
+		methods = append(methods, "items")
+	}
+	for _, method := range methods {
 		b.Run(method, func(b *testing.B) {
 			ctx := b.Context()
 			env := &evEnv{data: filepath.Join(b.TempDir(), "data")}
@@ -71,9 +75,19 @@ func benchmarkAreaReads(b *testing.B, notes int) {
 				if err != nil {
 					b.Fatal(err)
 				}
+				home := child.ID
+				if method == "items" {
+					home = root.ID
+				}
+				if method == "area_tree" {
+					_, err := seed.EditTag(ctx, writer, model.TagEdit{SpaceID: "personal", Kind: "area", ID: child.ID, Op: "tag", Tag: "rust", RequestID: "tag-" + name, Source: &model.TaskSourceChoice{Kind: "self"}})
+					if err != nil {
+						b.Fatal(err)
+					}
+				}
 				for j := range notes {
 					label := fmt.Sprintf("Решение %d, %s", j, name)
-					_, err := seed.WriteAgentNote(ctx, writer, model.AgentNoteWrite{Action: "create", ContextID: child.ID, SpaceID: "personal", SessionID: "bench", RequestID: label, RecordKind: "decision", Statement: label, Citations: citations})
+					_, err := seed.WriteAgentNote(ctx, writer, model.AgentNoteWrite{Action: "create", ContextID: home, SpaceID: "personal", SessionID: "bench", RequestID: label, RecordKind: "decision", Statement: label, Citations: citations})
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -132,8 +146,13 @@ func benchmarkAreaReads(b *testing.B, notes int) {
 			read := func() {
 				if method == "area_tree" {
 					page, err := window.AreaTree(ctx, model.AreaTreeRequest{SpaceID: "personal", AreaID: root.ID})
-					if err != nil || len(page.Children) != 12 || page.Children[0].OpenTasks != 1 || page.Children[0].Notes != notes {
+					if err != nil || len(page.Children) != 12 || page.Children[0].OpenTasks != 1 || page.Children[0].Notes != notes || !slices.Contains(page.Children[0].Tags, "rust") || len([]rune(page.Block)) > 3000 {
 						b.Fatalf("area_tree: %v, %d rows", err, len(page.Children))
+					}
+				} else if method == "items" {
+					page, err := window.AreaTree(ctx, model.AreaTreeRequest{SpaceID: "personal", AreaID: root.ID, View: "items"})
+					if err != nil || len(page.Items) != 12 || page.NextCursor == "" || page.Items[0].Placement.Version != 1 {
+						b.Fatalf("items: %v, %d rows", err, len(page.Items))
 					}
 				} else {
 					page, err := window.FindOwnerContexts(ctx, model.ContextLookup{SpaceID: "personal"})

@@ -273,6 +273,16 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest, 
 			return nil, err
 		}
 		return svc.ContextOverview(ctx, who, p)
+	case "tag.find":
+		var p model.TagFind
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		who, err := reader(p.SpaceID)
+		if err != nil {
+			return nil, err
+		}
+		return svc.FindTags(ctx, who, p)
 	case "area.tree":
 		var p model.AreaTreeRequest
 		if err := decode(&p); err != nil {

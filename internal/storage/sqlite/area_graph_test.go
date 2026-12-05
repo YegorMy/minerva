@@ -62,7 +62,7 @@ func (f *areaFixture) refused(r model.ContextWrite, want error) {
 
 func TestAreaGraphMigrationAndReplay(t *testing.T) {
 	f := areas(t)
-	if _, err := f.s.db.Exec(migrationFixture(t, "areas_v34.sql") + `INSERT INTO owner_contexts VALUES ('root','a','Root','',NULL),('redirect','a','Former','','root');
+	if _, err := f.s.db.Exec(migrationFixture(t, "tags_v36.sql") + migrationFixture(t, "areas_v34.sql") + `INSERT INTO owner_contexts VALUES ('root','a','Root','',NULL),('redirect','a','Former','','root');
  INSERT INTO owner_context_names VALUES ('a','root','Root','root'),('a','former','Former','root');`); err != nil {
 		t.Fatal(err)
 	}
