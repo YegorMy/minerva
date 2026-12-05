@@ -216,7 +216,11 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest, 
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
-		return svc.ListTasks(ctx, auth, p)
+		who, err := reader(p.SpaceID)
+		if err != nil {
+			return nil, err
+		}
+		return svc.ListTasks(ctx, who, p)
 	case "task.history":
 		var p model.TaskHistoryRequest
 		if err := decode(&p); err != nil {
@@ -264,7 +268,11 @@ func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest, 
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
-		return svc.ContextOverview(ctx, auth, p)
+		who, err := reader(p.SpaceID)
+		if err != nil {
+			return nil, err
+		}
+		return svc.ContextOverview(ctx, who, p)
 	case "area.tree":
 		var p model.AreaTreeRequest
 		if err := decode(&p); err != nil {

@@ -295,7 +295,15 @@ func (v *areaView) lookup(ctx context.Context, reader string, r model.ContextLoo
 	if limit == 0 {
 		limit = 12
 	}
-	if r.Name == "" && r.AfterID == "" && (len(ids) > limit || r.Cursor != "") {
+	start := 0
+	if r.AfterID != "" {
+		i := slices.Index(ids, r.AfterID)
+		if i < 0 {
+			return out, model.InvalidField("refresh context_find before continuing with after_id")
+		}
+		start = i + 1
+	}
+	if r.Name == "" && (len(ids)-start > limit || r.Cursor != "") {
 		// Every visible path is determined by primary parents and reachable
 		// roots. Hash these once instead of expanding every path of a deep DAG.
 		summaries := make([]model.OwnerContext, 0, len(ids))
@@ -312,23 +320,22 @@ func (v *areaView) lookup(ctx context.Context, reader string, r model.ContextLoo
 		cursor := r.Cursor
 		r.Cursor = ""
 		r.Limit = limit
-		start, prefix, err := areaPage(reader, r, summaries, cursor, len(ids))
+		r.AfterID = ""
+		offset, prefix, err := areaPage(reader, r, summaries, cursor, len(ids))
 		if err != nil {
 			return out, err
 		}
-		out.NextCursor = areaContinuation(prefix, start+limit, len(ids))
-		ids = ids[start:]
-	}
-	if r.AfterID != "" {
-		i := slices.Index(ids, r.AfterID)
-		if i < 0 {
-			return out, model.InvalidField("refresh context_find before continuing with after_id")
+		if cursor != "" {
+			start = offset
 		}
-		ids = ids[i+1:]
+		out.NextCursor = areaContinuation(prefix, start+limit, len(ids))
 	}
+	ids = ids[start:]
 	if len(ids) > limit {
 		ids = ids[:limit]
-		out.NextAfter = ids[limit-1]
+		if r.Name != "" {
+			out.NextAfter = ids[limit-1]
+		}
 	}
 	for _, id := range ids {
 		out.Candidates = append(out.Candidates, v.info(id))

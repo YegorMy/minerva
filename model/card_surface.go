@@ -8,6 +8,7 @@ type SurfaceCardsRequest struct {
 	SpaceID        string   `json:"space_id"`
 	ConversationID string   `json:"conversation_id"`
 	Text           string   `json:"text"`
+	ContextIDs     []string `json:"context_ids,omitempty"`
 	Context        string   `json:"context,omitempty"`
 	Seeds          []string `json:"seeds,omitempty"`
 	Exclude        []string `json:"exclude,omitempty"`
@@ -16,6 +17,9 @@ type SurfaceCardsRequest struct {
 }
 
 func (r SurfaceCardsRequest) Validate() error {
+	if r.Context != "" && r.ContextIDs != nil {
+		return InvalidField("choose context_ids or the legacy context name")
+	}
 	if r.SpaceID == "" || r.ConversationID == "" || len(r.Text) > 4096 || !utf8.ValidString(r.Text) ||
 		len(r.Seeds) > 10 || len(r.Exclude) > 100 || r.MaxItems < 0 || r.MaxBytes < 0 {
 		return ErrInvalid

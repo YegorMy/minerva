@@ -1,6 +1,7 @@
 package model
 
 type TaskListRequest struct {
+	ContextID    string `json:"context_id,omitempty"`
 	SelfAssigned bool   `json:"self_assigned,omitempty"`
 	Limit        int    `json:"limit,omitempty"`
 	SpaceID      string `json:"space_id"`

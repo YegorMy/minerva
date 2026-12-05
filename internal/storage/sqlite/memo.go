@@ -14,53 +14,94 @@ import (
 
 func (s *Store) ReadMemo(ctx context.Context, auth model.Auth, r model.MemoRequest) (model.MemoResult, error) {
 	var out model.MemoResult
-	lookup := model.ContextLookup{SpaceID: r.SpaceID, Name: r.ContextName}
-	if err := lookup.Validate(); err != nil {
+	if err := r.Validate(); err != nil {
 		return out, err
-	}
-	if r.Budget < 0 {
-		return out, model.InvalidField("the configured memo token budget must be nonnegative")
 	}
 	if err := s.authorize(ctx, auth, r.SpaceID, policy.MemoryHistory, ""); err != nil {
 		return out, err
 	}
 	err := s.readerSnapshot(ctx, func(tx querier) error {
 		var err error
-		out.Global, err = s.memoSection(ctx, tx, auth, r.SpaceID, "", r.Budget, true)
-		if err != nil || r.ContextName == "" {
-			return err
-		}
-		var id, name string
-		err = graphRows(ctx, tx, `SELECT c.id,c.name FROM owner_context_names n JOIN owner_contexts c ON c.id=n.context_id
- WHERE n.space_id=? AND n.normalized=?`, []any{r.SpaceID, model.NormalizeContextName(r.ContextName)}, func(row *sql.Rows) error {
-			var candidate, label string
-			if err := row.Scan(&candidate, &label); err != nil {
+		if r.View != "outline" {
+			out.Global, err = s.memoSection(ctx, tx, auth, r.SpaceID, "", r.Budget, true)
+			if err != nil {
 				return err
 			}
-			if s.authorize(ctx, auth, r.SpaceID, policy.MemoryHistory, candidate) != nil {
-				return ctx.Err()
-			}
-			if id != "" {
-				return model.ErrAmbiguousArea
-			}
-			id, name = candidate, label
-			return nil
-		})
-		if err != nil || id == "" {
-			return err
 		}
-		project, err := s.memoSection(ctx, tx, auth, r.SpaceID, id, r.Budget, true)
+		if r.ContextID == "" && r.ContextName == "" && r.Path == nil {
+			return nil
+		}
+		var v *areaView
+		if r.View != "" || r.Path != nil {
+			g, err := readAreaGraph(ctx, tx, r.SpaceID)
+			if err != nil {
+				return err
+			}
+			v, err = s.viewAreas(ctx, g, auth, r.SpaceID)
+			if err != nil {
+				return err
+			}
+		}
+		id := ""
+		switch {
+		case r.Path != nil:
+			id, err = v.follow(ctx, *r.Path)
+		case r.ContextID != "":
+			id, err = s.authorizedOwnerContext(ctx, tx, auth, r.SpaceID, r.ContextID, policy.MemoryHistory)
+		default:
+			id, err = s.memoIDByName(ctx, tx, auth, r.SpaceID, r.ContextName)
+		}
 		if err != nil {
 			return err
 		}
-		project.Name = name
-		out.Context = &project
+		if id == "" {
+			if r.View != "" || r.Path != nil {
+				return model.ErrNotFound
+			}
+			return nil // Legacy name lookup includes the global memo on a miss.
+		}
+		if r.View != "outline" {
+			section, err := s.memoSection(ctx, tx, auth, r.SpaceID, id, r.Budget, true)
+			if err != nil {
+				return err
+			}
+			if err := tx.QueryRowContext(ctx, "SELECT name FROM owner_contexts WHERE space_id=? AND id=?", r.SpaceID, id).Scan(&section.Name); err != nil {
+				return err
+			}
+			out.Context = &section
+		}
+		if r.View != "" {
+			return s.readMemoOutline(ctx, tx, auth, r, v, id, &out)
+		}
 		return nil
 	})
 	if err != nil {
 		return model.MemoResult{}, err
 	}
 	return out, nil
+}
+
+func (s *Store) memoIDByName(ctx context.Context, tx querier, auth model.Auth, space, name string) (string, error) {
+	var id string
+	err := graphRows(ctx, tx, "SELECT context_id FROM owner_context_names WHERE space_id=? AND normalized=?", []any{space, model.NormalizeContextName(name)}, func(row *sql.Rows) error {
+		var candidate string
+		if err := row.Scan(&candidate); err != nil {
+			return err
+		}
+		err := s.authorize(ctx, auth, space, policy.MemoryHistory, candidate)
+		if errors.Is(err, model.ErrDenied) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if id != "" {
+			return model.ErrAmbiguousArea
+		}
+		id = candidate
+		return nil
+	})
+	return id, err
 }
 
 func (s *ReadStore) ReadMemo(ctx context.Context, auth model.Auth, r model.MemoRequest) (model.MemoResult, error) {

@@ -180,6 +180,9 @@ func TestAreaGraphDiamondAndVisibility(t *testing.T) {
 	seen := map[string]bool{}
 	for {
 		page := f.find(catalog)
+		if page.NextAfter != "" {
+			t.Fatal("catalog returned legacy name cursor")
+		}
 		for _, row := range page.Candidates {
 			if seen[row.ID] {
 				t.Fatal("duplicate in diamond catalog", row.ID)
@@ -190,6 +193,10 @@ func TestAreaGraphDiamondAndVisibility(t *testing.T) {
 		if catalog.Cursor == "" {
 			break
 		}
+	}
+	memo, err := f.s.ReadMemo(f.ctx, owner, model.MemoRequest{SpaceID: "a", ContextID: leaf, View: "window"})
+	if err != nil || len(memo.SurfaceContextIDs) != 61 || memo.SurfaceContextIDs[0] != leaf || memo.SurfaceContextIDs[60] != root {
+		t.Fatal(memo, err)
 	}
 	if len(seen) != 61 {
 		t.Fatal(len(seen))
@@ -345,5 +352,62 @@ func TestAreaCatalogAndNeighborPages(t *testing.T) {
 	cat.SpaceID = "a"
 	if _, err := f.s.FindOwnerContexts(f.ctx, owner, cat); err != model.ErrAreaCursor {
 		t.Fatal(err)
+	}
+}
+
+func TestAreaPageSurvivesHiddenParentAndChildEdits(t *testing.T) {
+	f := areas(t)
+	visibleRoot := f.area("Группа")
+	center := f.area("Проект", visibleRoot)
+	privateParent := f.area("Скрытый родитель")
+	privateChild := f.area("Скрытый ребёнок")
+	pub := f.area("Публичный", center)
+	f.area("Ещё один", center)
+	f.reopenGate(policy.GateFunc(func(_ context.Context, r policy.Request) error {
+		if r.Auth.Principal == "reader" && (r.ObjectID == privateParent || r.ObjectID == privateChild) {
+			return model.ErrDenied
+		}
+		return nil
+	}))
+	auth := model.Auth{Principal: "reader", Spaces: []string{"a"}}
+	req := model.AreaTreeRequest{SpaceID: "a", AreaID: center, Limit: 2}
+	page := func(cursor string) model.AreaTreeResult {
+		t.Helper()
+		r := req
+		r.Cursor = cursor
+		v, err := f.s.AreaTree(f.ctx, auth, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	first := page("")
+	if first.NextCursor == "" || !strings.Contains(first.Block, "Области вокруг „Проект“") {
+		t.Fatal(first)
+	}
+	second := page(first.NextCursor)
+	f.edit(f.request("link", center, "", privateParent))
+	f.edit(f.request("link", privateChild, "", center))
+	f.edit(f.request("rename", privateParent, "Тайный", ""))
+	f.edit(f.request("rename", privateChild, "Личный", ""))
+	if !reflect.DeepEqual(page(""), first) || !reflect.DeepEqual(page(first.NextCursor), second) {
+		t.Fatal("hidden edges changed visible rows or cursor")
+	}
+	f.edit(f.request("rename", pub, "Общий", ""))
+	req.Cursor = first.NextCursor
+	if _, err := f.s.AreaTree(f.ctx, auth, req); !errors.Is(err, model.ErrAreaCursor) {
+		t.Fatal(err)
+	}
+}
+
+func TestMemoOutlineOpensPathTooLongForOnePage(t *testing.T) {
+	path := make([]string, 20)
+	for i := range path {
+		path[i] = strings.Repeat("a", 220)
+	}
+	e := model.MemoHeading{MemoHead: model.MemoHead{ContextID: "visible", NoteID: "pin", Revision: 1}, Name: "Лист", Path: path, Title: "Первая строка"}
+	got := outlinePage([]model.MemoHeading{e}, 0, "cursor", nil)
+	if len(got.Entries) != 1 || got.NextCursor != "" || !strings.Contains(got.Block, "Лист · context_id=visible") || strings.Contains(got.Block, "path=") || utf8.RuneCountInString(got.Block) > 3000 {
+		t.Fatal(got)
 	}
 }

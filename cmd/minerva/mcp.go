@@ -59,11 +59,9 @@ func newMCPServer(owner mcpOwner, space string) *mcp.Server {
 				SpaceID: in.SpaceID, Query: in.Query, Scope: in.Scope, MaxItems: in.MaxItems, MaxTokens: in.MaxTokens, Strategy: model.StrategyRerankV1,
 			}, Quotes: true})
 		})
-	addMemoryTool(s, space, "memory_memo", "Read pinned notes with revision and source, newest first. Supply context_name for the project memo alongside the global memo. Tokens are local estimates; each memo has its own soft budget.", func(ctx context.Context, in struct {
-		SpaceID     string `json:"space_id"`
-		ContextName string `json:"context_name,omitempty"`
-	}) (any, error) {
-		return owner.call(ctx, "memo.read", model.MemoRequest{SpaceID: in.SpaceID, ContextName: in.ContextName, Budget: owner.pinBudget})
+	addMemoryTool(s, space, "memory_memo", "Read full global and selected pinned notes. Select an area by context_id, context_name or path (array of literal names from a root). Use view=outline for ancestors' first lines; pass next_cursor as cursor with the same area. The window view also includes full memos, revision heads and surface_context_ids. Pin budgets are configured at startup.", func(ctx context.Context, r model.MemoRequest) (any, error) {
+		r.Budget = owner.pinBudget
+		return owner.call(ctx, "memo.read", r)
 	})
 	addAgentWriteTool(s, owner, space, "memory_note", "Pin a non-task note with pinned=true; omit context_id on create for a global pin. When editing an existing record, omit context_id to keep its home context. On update, omit pinned to preserve or set false to unpin. To pin words from the current owner turn, pass source={kind:owner_turn,quote:exact words} with --turn-file and omit citations. Reword a pinned note without citations to keep its sources, or supply new citations to replace them. Read memory_memo for current refs. Create or update a context note, or complete, cancel, retire or reopen a task. Tasks are commitment or plan with an explicit assignee: self (explicitly take this task under your configured name), owner, agent:NAME (a cited assignment), other:NAME, or agent (historical unnamed assignee). For task creation and status changes, choose transition_source.kind=owner_turn for the owner's message in the active harness turn, assistant_turn for your final reply in that turn, or ref with the exact event_id and revision from search. Give a reason when closing, reopening, or using assistant_turn. For assistant_turn, omit the source quotation. Each write needs a request_id. With --turn-file omit session_id to use the bound conversation. Standalone, supply session_id. Give exact quotations for other sourced records. "+model.TaskFieldRule(model.ErrTransitionSourceAction)+" Due is an optional local YYYY-MM-DD date. Set urgent only when explicitly requested by the owner. On create or update, tag_ids lists task tags from the home context. Omit urgent or tag_ids on update to keep it, or send false or [] to clear it. On update, related_add and related_remove link tasks by ID across projects in the same space.", owner.writeNote)
 	addAgentWriteTool(s, owner, space, "task_tag_edit", "Create or rename a project task tag. Create one when the owner asks or when a category clearly recurs in the project. Pass context_id and name. For rename, also pass the tag id. An optional description explains the category.", func(ctx context.Context, in model.TaskTagWrite) (any, error) {
@@ -74,7 +72,7 @@ func newMCPServer(owner mcpOwner, space string) *mcp.Server {
 	addMemoryTool(s, space, "conversation_tag_list", "Find visible conversations carrying a tag in one project. Supply context_id and either tag_id or tag_name. Pages default to 30 conversations (maximum 100). Pass next_after as after to continue.", ownerRead[model.TaggedConversationRequest](owner, "conversation_tag.list"))
 	addMemoryTool(s, space, "task_history", "Read a task's current status and status transitions, including the decision location and evidence when available. Pass task_id. Reads newest first, with limit default 30 (maximum 100). Pass the returned next_before as before for the next page.", ownerRead[model.TaskHistoryRequest](owner, "task.history"))
 	addTaskHistoryTools(s, space, owner)
-	addMemoryTool(s, space, "task_list", "List open tasks across all contexts in this space. For the owner’s urgent tasks use urgent=true and assignee=owner. Filter by tag_name to find tasks with that project tag name across contexts. Related tasks include their project and whether they are closed. Set assignee=self for tasks you explicitly took, or agent:NAME for all tasks assigned to that name. Filters combine. Read up to 50 tasks by default or set limit up to 200. The total counts all visible matches and truncated shows when more matched.", func(ctx context.Context, q model.TaskListRequest) (any, error) {
+	addMemoryTool(s, space, "task_list", "List open tasks in this space. Supply context_id to count and list tasks directly in that area. For the owner’s urgent tasks use urgent=true and assignee=owner. Filter by tag_name to find tasks with that project tag name across contexts. Related tasks include their project and whether they are closed. Set assignee=self for tasks you explicitly took, or agent:NAME for all tasks assigned to that name. Filters combine. Read up to 50 tasks by default or set limit up to 200. The total counts all visible matches and truncated shows when more matched.", func(ctx context.Context, q model.TaskListRequest) (any, error) {
 		if q.Assignee == "self" {
 			if owner.agent == "" {
 				return nil, model.ErrNamedAgent
@@ -126,6 +124,9 @@ func defaultStringField(schema *jsonschema.Schema, name, value string) {
 
 func addMemoryTool[T any](s *mcp.Server, space, name, description string, call func(context.Context, T) (any, error)) {
 	schema := spaceInputSchema[T](space)
+	if name == "memory_memo" {
+		delete(schema.Properties, "budget")
+	}
 	if name == "context_overview" {
 		limit := schema.Properties["limit"]
 		limit.Minimum, limit.Maximum = new(0.0), new(float64(model.MaxContextOverviewLimit))

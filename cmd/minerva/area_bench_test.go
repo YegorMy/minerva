@@ -20,6 +20,12 @@ import (
 // Each method gets a freshly opened owner with 128 children, one open task
 // per child, and a real Aluna JSONL import on the same store.
 func BenchmarkAreaNavigationUnderImport(b *testing.B) {
+	for _, notes := range []int{0, 24} {
+		b.Run(fmt.Sprintf("%d_notes", notes), func(b *testing.B) { benchmarkAreaReads(b, notes) })
+	}
+}
+
+func benchmarkAreaReads(b *testing.B, notes int) {
 	for _, method := range []string{"area_tree", "context_find"} {
 		b.Run(method, func(b *testing.B) {
 			ctx := b.Context()
@@ -45,6 +51,12 @@ func BenchmarkAreaNavigationUnderImport(b *testing.B) {
 				b.Fatal("fixture source", err)
 			}
 			source := model.TaskSourceChoice{Kind: model.TaskSourceRef, Ref: &page.Results[0].Ref}
+			around, err := seed.SourceAround(ctx, writer, model.SourceAroundRequest{Ref: *source.Ref})
+			if err != nil || len(around.Items) == 0 || len(around.Items[0].Parts) == 0 {
+				b.Fatal("fixture citation", err)
+			}
+			part := around.Items[0].Parts[0]
+			citations := []model.NoteCitation{{Span: part.Ref, Quote: part.Text}}
 			root, err := seed.WriteOwnerContext(ctx, writer, model.ContextWrite{Action: "create", Name: "Центр", SpaceID: "personal"})
 			if err != nil {
 				b.Fatal(err)
@@ -58,6 +70,13 @@ func BenchmarkAreaNavigationUnderImport(b *testing.B) {
 				_, err = seed.WriteAgentNote(ctx, writer, model.AgentNoteWrite{Action: "create", ContextID: child.ID, SpaceID: "personal", SessionID: "bench", RequestID: name, RecordKind: "plan", Assignee: "self", Statement: "Проверить " + name, TransitionSource: &source})
 				if err != nil {
 					b.Fatal(err)
+				}
+				for j := range notes {
+					label := fmt.Sprintf("Решение %d, %s", j, name)
+					_, err := seed.WriteAgentNote(ctx, writer, model.AgentNoteWrite{Action: "create", ContextID: child.ID, SpaceID: "personal", SessionID: "bench", RequestID: label, RecordKind: "decision", Statement: label, Citations: citations})
+					if err != nil {
+						b.Fatal(err)
+					}
 				}
 			}
 			if err := seed.Close(); err != nil {
@@ -113,7 +132,7 @@ func BenchmarkAreaNavigationUnderImport(b *testing.B) {
 			read := func() {
 				if method == "area_tree" {
 					page, err := window.AreaTree(ctx, model.AreaTreeRequest{SpaceID: "personal", AreaID: root.ID})
-					if err != nil || len(page.Children) != 12 || page.Children[0].OpenTasks != 1 {
+					if err != nil || len(page.Children) != 12 || page.Children[0].OpenTasks != 1 || page.Children[0].Notes != notes {
 						b.Fatalf("area_tree: %v, %d rows", err, len(page.Children))
 					}
 				} else {

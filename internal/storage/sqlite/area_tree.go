@@ -205,11 +205,15 @@ func (s *Store) areaNeighbors(ctx context.Context, q querier, auth model.Auth, r
 			rows = append(rows, children[i])
 		}
 	}
-	start, prefix, err := treePage(auth.Principal, r, rows, len(rows))
+	var name string
+	if err := q.QueryRowContext(ctx, "SELECT name FROM owner_contexts WHERE id=?", out.AreaID).Scan(&name); err != nil {
+		return err
+	}
+	start, prefix, err := treePage(auth.Principal, r, []any{name, rows}, len(rows))
 	if err != nil {
 		return err
 	}
-	renderAreaPage(out, rows, start, r.Limit, prefix)
+	renderAreaPage(out, rows, start, r.Limit, prefix, name)
 	return nil
 }
 
@@ -217,10 +221,10 @@ const areaBlockTokens = 1000
 
 // The two directions share one interleaved cursor. Charge the Russian headings
 // and the actual continuation against the same 3-runes-per-token memo estimate.
-func renderAreaPage(out *model.AreaTreeResult, rows []*areaRelation, start, limit int, prefix string) {
+func renderAreaPage(out *model.AreaTreeResult, rows []*areaRelation, start, limit int, prefix, name string) {
 	var parents, children []string
 	block := func(next string) string {
-		lines := []string{"Области", "Родители"}
+		lines := []string{"Области вокруг „" + name + "“", "Родители"}
 		if len(parents) == 0 {
 			lines = append(lines, "• На этой странице нет.")
 		} else {

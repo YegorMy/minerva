@@ -341,6 +341,12 @@ func (x *surfaceRun) candidates(r model.SurfaceCardsRequest) {
 			x.seeds[id] = .6
 		}
 	}
+	for _, id := range r.ContextIDs {
+		canonical := x.g.contextIDs[id]
+		if canonical != "" && x.allowed(policy.MemoryHistory, id, x.contextOK) && x.contextVisible(canonical) {
+			x.seeds[canonical] = .4
+		}
+	}
 	var contextSeed string
 	for _, id := range x.g.contextNames[model.NormalizeContextName(r.Context)] {
 		if !x.contextVisible(id) {

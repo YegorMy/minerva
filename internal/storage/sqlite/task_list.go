@@ -127,6 +127,14 @@ func (s *Store) ListTasks(ctx context.Context, auth model.Auth, r model.TaskList
 	defer tx.Rollback()
 	where := " AND br.record_kind IN ('commitment','plan')"
 	var args []any
+	if r.ContextID != "" {
+		id, err := s.authorizedOwnerContext(ctx, tx, auth, r.SpaceID, r.ContextID, policy.MemoryHistory)
+		if err != nil {
+			return out, err
+		}
+		where += " AND project.id=?"
+		args = append(args, id)
+	}
 	if r.Urgent != nil {
 		where += " AND " + urgencySQL + "=?"
 		args = append(args, *r.Urgent)
