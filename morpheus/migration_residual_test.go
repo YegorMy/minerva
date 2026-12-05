@@ -28,7 +28,7 @@ func TestSolP24NewMigrationMustNotEraseUnknownDenominator(t *testing.T) {
 	}
 	// Exactly the schema/data shape before 010: no job-plan table, all other
 	// durable rows (including the full observed source plan and first apply) kept.
-	for _, fixture := range []string{"cards_v30.sql", "evidence_reuse_v18.sql", "capture_sets_v11.sql"} {
+	for _, fixture := range []string{"areas_v34.sql", "cards_v30.sql", "evidence_reuse_v18.sql", "capture_sets_v11.sql"} {
 		script, err := os.ReadFile(filepath.Join("..", "migrations", "testdata", fixture))
 		if err != nil {
 			t.Fatal(err)

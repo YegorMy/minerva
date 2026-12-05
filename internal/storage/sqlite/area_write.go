@@ -31,6 +31,21 @@ func (s *Store) WriteOwnerContext(ctx context.Context, auth model.Auth, r model.
 	}
 	err = s.txn(ctx, "context.edit", func(q querier) error {
 		c := wctx{s: s, tx: q, auth: auth, space: r.SpaceID}
+		if r.RequestID != "" {
+			var saved string
+			var response []byte
+			err := q.QueryRowContext(ctx, "SELECT digest,response FROM area_changes WHERE space_id=? AND author=? AND request_id=?", r.SpaceID, auth.Principal, r.RequestID).Scan(&saved, &response)
+			if err == nil {
+				if saved != digest {
+					return model.ErrRequestReused
+				}
+				if err = json.Unmarshal(response, &out); err != nil {
+					return err
+				}
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
 		// Each input ID must remain writable on a retry as well as on the first call.
 		resolve := func(id string) (string, error) {
 			return s.authorizedOwnerContext(ctx, q, auth, r.SpaceID, id, policy.MemoryWrite)
@@ -51,30 +66,16 @@ func (s *Store) WriteOwnerContext(ctx context.Context, auth model.Auth, r model.
 			}
 			r.ParentIDs[i] = parent
 		}
-		if r.RequestID != "" {
-			var saved string
-			var response []byte
-			err := q.QueryRowContext(ctx, "SELECT digest,response FROM area_changes WHERE space_id=? AND author=? AND request_id=?", r.SpaceID, auth.Principal, r.RequestID).Scan(&saved, &response)
-			if err == nil {
-				if saved != digest {
-					return model.ErrRequestReused
+		if out.Receipt != nil {
+			for _, id := range append(slices.Clone(out.ParentIDs), out.ID) {
+				if _, e := s.authorizedOwnerContext(ctx, q, auth, r.SpaceID, id, policy.MemoryHistory); e != nil {
+					return e
 				}
-				if err = json.Unmarshal(response, &out); err != nil {
-					return err
-				}
-				for _, id := range append(slices.Clone(out.ParentIDs), out.ID) {
-					if _, err = s.authorizedOwnerContext(ctx, q, auth, r.SpaceID, id, policy.MemoryHistory); err != nil {
-						return err
-					}
-				}
-				if r.Source.Ref != nil {
-					return s.authorize(ctx, auth, r.SpaceID, policy.SourceRead, r.Source.Ref.EventID)
-				}
-				return nil
 			}
-			if !errors.Is(err, sql.ErrNoRows) {
-				return err
+			if r.Source.Ref != nil {
+				return s.authorize(ctx, auth, r.SpaceID, policy.SourceRead, r.Source.Ref.EventID)
 			}
+			return nil
 		}
 		source := model.TaskSourceChoice{Kind: "self"}
 		if r.Source != nil {

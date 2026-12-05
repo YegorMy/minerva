@@ -87,6 +87,7 @@ func TestAreaGraphMigrationAndReplay(t *testing.T) {
 		t.Fatalf("receipt changed: %+v versus %+v", first, replay)
 	}
 	req.Name = "Other"
+	req.ParentIDs = []string{"missing-parent"}
 	f.refused(req, model.ErrRequestReused)
 }
 
