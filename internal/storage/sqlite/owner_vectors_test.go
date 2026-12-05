@@ -164,10 +164,21 @@ func TestOwnerVectorSlotParity(t *testing.T) {
 	}
 	await(m.ID, "delta", 1)
 	compare(m.ID, 20)
+	f.s.mu.Lock()
+	before := f.s.ownerRAM.ready
+	zVector := &before.rows[before.index[z.ID]].vector[0]
+	f.s.mu.Unlock()
 	if _, err := f.s.DeleteArtifact(f.ctx, owner, "xy"); err != nil {
 		t.Fatal(err)
 	}
 	await(m.ID, "full", 1)
+	f.s.mu.Lock()
+	after := f.s.ownerRAM.ready
+	reused := after == before && &after.rows[after.index[z.ID]].vector[0] == zVector
+	f.s.mu.Unlock()
+	if !reused {
+		t.Fatal("purge allocated a second matrix for surviving rows")
+	}
 	compare(m.ID, 20)
 }
 

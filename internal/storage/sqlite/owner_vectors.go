@@ -124,8 +124,10 @@ func (s *Store) RunEvidenceVectorCache(ctx context.Context, space string, logf f
 				matrix = nil
 				return nil
 			}
-			if reset || matrix == nil || matrix.profile != ep.ID {
+			if matrix == nil || matrix.profile != ep.ID {
 				matrix = &ownerMatrix{profile: ep.ID, index: map[string]int{}, dirty: map[string]map[string]bool{}}
+			} else if reset {
+				clear(matrix.dirty) // Reconcile the same backing vectors against the full slot.
 			}
 			for slot, keys := range pending {
 				if d := matrix.dirty[slot]; d != nil {
@@ -162,7 +164,10 @@ func (s *Store) RunEvidenceVectorCache(ctx context.Context, space string, logf f
 		}
 		var retry <-chan time.Time
 		if err != nil {
-			matrix = nil // partial reconcile cannot be published or used for a later delta
+			if matrix != nil {
+				// A partial reconcile is never served. Retry its rows against the full slot.
+				clear(matrix.dirty)
+			}
 			if !errors.Is(err, model.ErrNotFound) {
 				if logf != nil {
 					logf("vector_ram stage=retry generation=%s elapsed_ms=%d err=%v", gen, time.Since(start).Milliseconds(), err)
