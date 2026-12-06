@@ -25,12 +25,14 @@ go run ./cmd/minerva --data ./data search --space demo --query "local project no
 For a new Apple Silicon Mac, follow the [standalone installation guide](install/INSTALL.md)
 to install the local models, build Minerva, and start the owner at login.
 
-From the Claude Code project that should have access to this store, register the
-product binary with absolute paths:
+To use the same store across your Claude Code projects, register the binary
+once with absolute paths.
 
 ```sh
-claude mcp add --transport stdio --scope project minerva -- /absolute/path/to/minerva --data /absolute/path/to/store mcp --stdio --space personal --agent claude --pin-budget 2000
+claude mcp add --scope user --transport stdio minerva -- /absolute/path/to/minerva --data /absolute/path/to/store mcp --stdio --space personal --agent claude --pin-budget 2000
 ```
+
+For access in a single project, run the command from that project with `--scope project`.
 
 For Codex, register the same store with a separate agent identity:
 
@@ -131,8 +133,9 @@ one tag ID or name within the selected project.
 
 ### Restore the memory pointer after Claude Code compacts
 
-In a project where the MCP server is registered as `minerva`, add this entry
-to the `hooks.SessionStart` array in `.claude/settings.local.json`. Keep any
+For the user-scoped `minerva` registration, add this entry to the
+`hooks.SessionStart` array in `~/.claude/settings.json` (or
+`$CLAUDE_CONFIG_DIR/settings.json` if configured). Keep any
 existing hooks and add this entry once. Set the binary path and use the exact
 space and origin of the Claude Code import.
 
@@ -143,7 +146,7 @@ space and origin of the Claude Code import.
       "matcher": "startup|compact",
       "hooks": [{
         "type": "command",
-        "command": "'/absolute/path/to/minerva' --data '/absolute/path/to/store' compact-hook --space owner --origin mac"
+        "command": "'/absolute/path/to/minerva' --data '/absolute/path/to/store' compact-hook --space personal --origin local"
       }]
     }]
   }

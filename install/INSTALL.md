@@ -59,16 +59,16 @@ launchctl bootout "gui/$(id -u)/org.minerva.standalone.owner"
 
 ## Connect the clients
 
-The installer prints commands with the paths you supplied. Use the command for each installed client. Run the Claude command from the intended project. The project-scoped registration writes to its `.mcp.json`, which will contain local paths. Check an existing registration before changing it.
+The installer prints commands with the paths you supplied. Use the command for each installed client. Run the Claude command once from any directory. Claude Code saves the registration in your user configuration (`~/.claude.json` by default), so the same store is available in all your projects. If you previously registered Minerva for a single project, its entry is in that project's `.mcp.json`.
 
 ```sh
-claude mcp add --scope project --transport stdio minerva -- "$prefix/bin/minerva" --data "$data" mcp --stdio --space personal --agent claude
+claude mcp add --scope user --transport stdio minerva -- "$prefix/bin/minerva" --data "$data" mcp --stdio --space personal --agent claude
 codex mcp add minerva -- "$prefix/bin/minerva" --data "$data" mcp --stdio --space personal --agent codex
 ```
 
-Open a **new Codex thread** after registration. For a session-scoped lookup pass provider `codex`, origin `local` and the value of `CODEX_THREAD_ID` from that thread's shell. Open a new Claude Code session and approve the project's MCP server if prompted.
+Open a **new Codex thread** after registration. For a session-scoped lookup pass provider `codex`, origin `local` and the value of `CODEX_THREAD_ID` from that thread's shell. In Claude Code, open a new session in any project.
 
-For Claude's compact hook, merge the entry below into the project's `.claude/settings.local.json` under `hooks.SessionStart`, keeping the other entries. Generate it with your actual paths, then add it once. On startup and after context compaction it asks the owner about the current Claude session. Full recovery of earlier messages requires importing that conversation with the same space and origin.
+For Claude's compact hook, generate the entry below with your actual paths. Add it once to the `hooks.SessionStart` array in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` if configured), keeping existing entries. On startup and after context compaction it asks the owner about the current Claude session. Full recovery of earlier messages requires importing that conversation with the same space and origin.
 
 ```sh
 /usr/bin/python3 - "$prefix/bin/minerva" "$data" <<'PY'
@@ -84,4 +84,4 @@ The installer prints a short memory workflow for agents. To append it once to bo
 
 The installer waits for HTTP 204 from the owner's private `/ready` socket. In a new client session call `source_search` with `{"text":"project","limit":1}` to check the MCP connection and literal search. An empty store returns an empty result. After importing the bundled synthetic `testdata/demo` and publishing both indexes, call `search` with `{"query":"local project note"}`. Check for `coverage.rerank.status = ok` and open a hit's cited message with `source_around`. If the owner is ready but semantic search has missing coverage, inspect `$prefix/owner.log` for index publication and check the two model IDs served on the configured port.
 
-To uninstall, boot out your chosen label and remove its plist. Remove the chosen client's MCP registration and the Claude hook entry if installed. Keep the store directory to retain your conversations and notes.
+To uninstall, boot out your chosen label and remove its plist. For Claude Code, run `claude mcp remove --scope user minerva` and remove the Minerva hook entry from your user settings if installed. For Codex, run `codex mcp remove minerva` if registered. Keep the store directory to retain your conversations and notes.

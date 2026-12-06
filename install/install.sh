@@ -70,7 +70,7 @@ echo "Install $plist (start=$start). Owner arguments:"
 printf ' %q' "${owner_args[@]}"; printf '\n'
 for client in claude codex; do
     case $client in
-        claude) command=(claude mcp add --scope project --transport stdio minerva --) ;;
+        claude) command=(claude mcp add --scope user --transport stdio minerva --) ;;
         codex) command=(codex mcp add minerva --) ;;
     esac
     printf '%q ' "${command[@]}" "$binary" --data "$data" mcp --stdio --space personal --agent "$client"; printf '\n'
