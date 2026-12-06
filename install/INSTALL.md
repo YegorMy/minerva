@@ -1,0 +1,87 @@
+# Standalone Minerva on an Apple Silicon Mac
+
+Use this guide from the checked-out `minerva/` module in a logged-in macOS user account. It installs one private store and a login service (the *owner*). Claude Code and Codex connect to that same store. The models run on the Mac. The only downloads are software and model files.
+
+## Prepare the machine and models
+
+1. Check `uname -sm` for `Darwin arm64` and `sw_vers -productVersion` for macOS 15 or later. Install the Apple command-line tools (`xcode-select --install` if needed), Go 1.26 or newer, and jq. Check `go version`, `/usr/bin/python3 --version` and `jq --version`. Homebrew users can install Go and jq with `brew install go jq`.
+2. Install the **0.7.2** release of oMLX. Minerva's reranker and embedding profiles were audited against this release. The macOS app can serve the models across logins. For a terminal-only setup the commands below install the tagged source into a dedicated Python 3.12 environment (`brew install python@3.12` provides that interpreter). [oMLX 0.7.2 release](https://github.com/jundot/omlx/releases/tag/v0.7.2) · [Upstream setup](https://github.com/jundot/omlx/blob/v0.7.2/README.md#install)
+
+   ```sh
+   tools_dir="$HOME/.local/share/minerva-tools"
+   python3.12 -m venv "$tools_dir/venv"
+   "$tools_dir/venv/bin/python" -m pip install 'omlx @ git+https://github.com/jundot/omlx.git@v0.7.2' huggingface_hub
+   ```
+
+3. Download these exact revisions into the directory oMLX scans. Use `hf` from the environment above, or an existing Hugging Face CLI if using the app. The second repository is the audited MLX conversion of BAAI/bge-reranker-v2-m3. The leaf directory names below are the model IDs served to Minerva. [Embedding checkpoint](https://huggingface.co/mlx-community/bge-m3-mlx-fp16/tree/a37eddded9a6a1273a87fb8b0da0d1cdbd98aeec) · [Reranker checkpoint](https://huggingface.co/flaglow/BAAI-bge-reranker-v2-m3-mlx-fp16/tree/a8ecc6ca754ba536838a57583dc09c63f287b049)
+
+   ```sh
+   models="$HOME/.omlx/models"
+   mkdir -p "$models"
+   hf="${tools_dir:-$HOME/.local/share/minerva-tools}/venv/bin/hf"  # or hf=hf for the app
+   "$hf" download mlx-community/bge-m3-mlx-fp16 --revision a37eddded9a6a1273a87fb8b0da0d1cdbd98aeec --local-dir "$models/bge-m3-mlx-fp16"
+   "$hf" download flaglow/BAAI-bge-reranker-v2-m3-mlx-fp16 --revision a8ecc6ca754ba536838a57583dc09c63f287b049 --local-dir "$models/BAAI-bge-reranker-v2-m3-mlx-fp16"
+   ```
+
+4. In the app select that model directory, bind to `127.0.0.1` on port `8000` and start the server. With the terminal setup, run the following in a separate terminal and keep it open. The installer checks the version via `/openapi.json` and both advertised IDs via `/v1/models`. These checks use a loopback server with local inference access.
+
+   ```sh
+   "$HOME/.local/share/minerva-tools/venv/bin/omlx" serve --model-dir "$HOME/.omlx/models" --host 127.0.0.1 --port 8000
+   ```
+
+## Install the owner
+
+```sh
+prefix="$HOME/.local/share/minerva"
+data="$prefix/store"
+./install/install.sh --dry-run --prefix "$prefix" --data "$data"
+./install/install.sh --prefix "$prefix" --data "$data"
+```
+
+This builds `$prefix/bin/minerva`, creates the store directory, copies the pinned embedding and reranking settings with the local port, and installs `~/Library/LaunchAgents/org.minerva.standalone.owner.plist`. The service uses the Mac's IANA time zone, starts at login, and writes to `$prefix/owner.log`. Pass `--port NUMBER` for another oMLX loopback port. Repeating the same installation keeps an already running job. `--no-start` prepares files for a later launch. `--label org.minerva.standalone.demo` selects a separate service for a separate store and prefix.
+
+A fresh installation starts empty. To continuously import a client's history, **select it explicitly** with `--import-claude`, `--import-codex`, or both on the install command. This reads all main sessions in that client's projects/sessions directory, including older conversations, into space `personal` with origin `local`. The client directory must exist. The owner polls every minute and checks the search indexes up to once every five minutes. Set `CLAUDE_CONFIG_DIR` or `CODEX_HOME` to select a different client root. With history import off, adding selected files and building indices are explicit operations while the store is idle. See [Quick start](../README.md#quick-start).
+
+For a first demo with real search results, use the two bundled synthetic messages. Run from the module directory and keep these `prefix` and `data` values for the client commands below.
+
+```sh
+prefix="$HOME/.local/share/minerva-demo"
+data="$prefix/store"
+CLAUDE_CONFIG_DIR="$PWD/testdata/demo" ./install/install.sh --import-claude \
+  --label org.minerva.standalone.demo --prefix "$prefix" --data "$data"
+```
+
+To change import flags, port, or binary later, boot out this installation's job, then repeat the full install command with your chosen flags. For the default label:
+
+```sh
+launchctl bootout "gui/$(id -u)/org.minerva.standalone.owner"
+```
+
+## Connect the clients
+
+The installer prints commands with the paths you supplied. Use the command for each installed client. Run the Claude command from the intended project. The project-scoped registration writes to its `.mcp.json`, which will contain local paths. Check an existing registration before changing it.
+
+```sh
+claude mcp add --scope project --transport stdio minerva -- "$prefix/bin/minerva" --data "$data" mcp --stdio --space personal --agent claude
+codex mcp add minerva -- "$prefix/bin/minerva" --data "$data" mcp --stdio --space personal --agent codex
+```
+
+Open a **new Codex thread** after registration. For a session-scoped lookup pass provider `codex`, origin `local` and the value of `CODEX_THREAD_ID` from that thread's shell. Open a new Claude Code session and approve the project's MCP server if prompted.
+
+For Claude's compact hook, merge the entry below into the project's `.claude/settings.local.json` under `hooks.SessionStart`, keeping the other entries. Generate it with your actual paths, then add it once. On startup and after context compaction it asks the owner about the current Claude session. Full recovery of earlier messages requires importing that conversation with the same space and origin.
+
+```sh
+/usr/bin/python3 - "$prefix/bin/minerva" "$data" <<'PY'
+import json, shlex, sys
+cmd = shlex.join([sys.argv[1], "--data", sys.argv[2], "compact-hook", "--space", "personal", "--origin", "local"])
+print(json.dumps({"matcher":"startup|compact", "hooks":[{"type":"command", "command":cmd}]}, indent=2))
+PY
+```
+
+The installer prints a short memory workflow for agents. To append it once to both clients' global instruction files, pass `--write-instructions`. By default you can copy it into the selected project's instructions yourself. Outside a harness the agent calls the tools to retrieve relevant quotes.
+
+## Verify the install
+
+The installer waits for HTTP 204 from the owner's private `/ready` socket. In a new client session call `source_search` with `{"text":"project","limit":1}` to check the MCP connection and literal search. An empty store returns an empty result. After importing the bundled synthetic `testdata/demo` and publishing both indexes, call `search` with `{"query":"local project note"}`. Check for `coverage.rerank.status = ok` and open a hit's cited message with `source_around`. If the owner is ready but semantic search has missing coverage, inspect `$prefix/owner.log` for index publication and check the two model IDs served on the configured port.
+
+To uninstall, boot out your chosen label and remove its plist. Remove the chosen client's MCP registration and the Claude hook entry if installed. Keep the store directory to retain your conversations and notes.

@@ -22,19 +22,34 @@ go run ./cmd/minerva --data ./data search --space demo --query "local project no
 
 ### Connect an agent to a running owner
 
+For a new Apple Silicon Mac, follow the [standalone installation guide](install/INSTALL.md)
+to install the local models, build Minerva, and start the owner at login.
+
 From the Claude Code project that should have access to this store, register the
 product binary with absolute paths:
 
 ```sh
-claude mcp add --transport stdio --scope project minerva -- /absolute/path/to/minerva --data /absolute/path/to/store mcp --stdio --space personal --pin-budget 2000
+claude mcp add --transport stdio --scope project minerva -- /absolute/path/to/minerva --data /absolute/path/to/store mcp --stdio --space personal --agent claude --pin-budget 2000
 ```
+
+For Codex, register the same store with a separate agent identity:
+
+```sh
+codex mcp add minerva -- /absolute/path/to/minerva --data /absolute/path/to/store mcp --stdio --space personal --agent codex
+```
+
+Open a **new Codex thread** to see the tools. For tools that ask for your
+native session ID, read `CODEX_THREAD_ID` in that thread's shell. When looking
+up imported history, use provider `codex` and the origin used for the import
+(`local` with the installer). In a standalone client the agent calls `search`
+to bring quotes into the conversation itself.
 
 The client starts the MCP process. Each tool call connects to the running
 `minerva owner` for that store using its private Unix socket. The server exposes
 the local owner's memory tools to the client, including context catalog edits. The owner's embedding and reranker
 configuration applies to semantic searches.
 
-Add `--agent aluna` (or another stable local name) to the MCP launch command.
+Keep each client's `--agent` name stable so it can find its own tasks across sessions.
 With `--turn-file`, omit `session_id` on write tools to use the conversation named by the host. An explicit ID must match. Supply the original arguments when retrying a previously accepted note or card. Standalone clients follow each tool’s session ID requirements.
 
 A pinned `memory_note` can cite the current owner message with `source: {"kind":"owner_turn","quote":"exact words"}` when the harness supplies `--turn-file`. The owner can catch up that conversation from its configured Aluna journal directory.
