@@ -26,7 +26,7 @@ func (*Adapter) ID() string { return "claude" }
 func relevant(p string) bool {
 	return strings.HasSuffix(strings.ToLower(p), ".jsonl")
 }
-func (*Adapter) Version() string { return "3" }
+func (*Adapter) Version() string { return "4" }
 
 func (a *Adapter) Inspect(ctx context.Context, s source.Snapshot) (source.Manifest, error) {
 	m := source.Manifest{Adapter: "claude", Version: a.Version(), TextCoverage: &model.TextCoverage{}, Warnings: []source.Diagnostic{}}
@@ -370,6 +370,9 @@ func messageParts(x map[string]json.RawMessage, file string, raw []byte) (string
 	} else {
 		parts = append(parts, model.Part{Kind: "opaque", Raw: append(json.RawMessage(nil), raw...)})
 	}
+	if prompt, ok := queuedHumanPrompt(x); ok {
+		role, kind, parts = "user", "user", []model.Part{{Kind: "text", Text: prompt}}
+	}
 
 	reason := ""
 	var side, meta bool
@@ -388,4 +391,29 @@ func messageParts(x map[string]json.RawMessage, file string, raw []byte) (string
 	}
 	parts, coverage := agenttext.Normalize("claude", parts, role, reason, meta)
 	return role, kind, parts, coverage
+}
+
+// queuedHumanPrompt returns the text of a message the human typed during a
+// running turn; Claude Code stores it as a queued_command attachment.
+func queuedHumanPrompt(x map[string]json.RawMessage) (string, bool) {
+	var typ string
+	_ = json.Unmarshal(x["type"], &typ)
+	if typ != "attachment" {
+		return "", false
+	}
+	var att struct {
+		Type      string `json:"type"`
+		Prompt    string `json:"prompt"`
+		HumanTurn bool   `json:"humanTurn"`
+		Origin    struct {
+			Kind string `json:"kind"`
+		} `json:"origin"`
+	}
+	if json.Unmarshal(x["attachment"], &att) != nil {
+		return "", false
+	}
+	if att.Type != "queued_command" || att.Origin.Kind != "human" || !att.HumanTurn || att.Prompt == "" {
+		return "", false
+	}
+	return att.Prompt, true
 }
