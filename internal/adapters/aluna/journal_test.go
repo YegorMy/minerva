@@ -66,6 +66,8 @@ func TestJournalKindFromOpeningRow(t *testing.T) {
 	}{
 		{"unknown opening kind", []string{future}, "unknown_conversation_kind", 1},
 		{"unknown repeated kind", []string{side, future}, "unknown_conversation_kind", 2},
+		{"null opening kind", []string{`,"conversation_kind":null`}, "unknown_conversation_kind", 1},
+		{"null repeated kind", []string{side, `,"conversation_kind":null`}, "unknown_conversation_kind", 2},
 		{"side kept by bare repeat", []string{side, ""}, "side_owner", 3},
 		{"main kept by bare repeat", []string{"", ""}, "", 0},
 		{"main kept by side repeat", []string{"", side}, "", 0},

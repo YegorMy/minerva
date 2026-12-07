@@ -223,12 +223,14 @@ func (st *stream) Next(ctx context.Context) (source.Record, error) {
 		if role == "system" && row.Kind == "conversation_start" {
 			var meta struct {
 				Format, CWD string
-				Kind        *string `json:"conversation_kind"`
+				Kind        json.RawMessage `json:"conversation_kind"`
 			}
 			if json.Unmarshal(row.Data, &meta) != nil || meta.Format != (Adapter{}).Version() {
 				return source.Record{}, &RecordError{Code: "unsupported_format", Line: n}
 			}
-			if meta.Kind != nil && *meta.Kind != "side" {
+			// A missing key is the main journal; a present key must be exactly "side".
+			var kind string
+			if meta.Kind != nil && (json.Unmarshal(meta.Kind, &kind) != nil || kind != "side") {
 				return source.Record{}, &RecordError{Code: "unknown_conversation_kind", Line: n}
 			}
 			st.state.Workspace = source.WorkspaceOf(meta.CWD)
