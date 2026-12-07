@@ -193,7 +193,7 @@ func (st *stream) Next(ctx context.Context) (source.Record, error) {
 				return source.Record{}, &RecordError{Code: "invalid_agent_kind", Line: n}
 			}
 			var data struct{ Author *model.Author }
-			if json.Unmarshal(row.Data, &data) != nil || data.Author == nil || data.Author.Participant == "" || data.Author.Engine == "" || data.Author.Model == "" {
+			if json.Unmarshal(row.Data, &data) != nil || data.Author == nil || strings.TrimSpace(data.Author.Participant) == "" || strings.TrimSpace(data.Author.Engine) == "" || strings.TrimSpace(data.Author.Model) == "" {
 				return source.Record{}, &RecordError{Code: "missing_author", Line: n}
 			}
 			role, kind, author = "assistant", "text", data.Author
@@ -223,13 +223,20 @@ func (st *stream) Next(ctx context.Context) (source.Record, error) {
 		if role == "system" && row.Kind == "conversation_start" {
 			var meta struct {
 				Format, CWD string
-				Kind        string `json:"conversation_kind"`
+				Kind        *string `json:"conversation_kind"`
 			}
 			if json.Unmarshal(row.Data, &meta) != nil || meta.Format != (Adapter{}).Version() {
 				return source.Record{}, &RecordError{Code: "unsupported_format", Line: n}
 			}
+			if meta.Kind != nil && *meta.Kind != "side" {
+				return source.Record{}, &RecordError{Code: "unknown_conversation_kind", Line: n}
+			}
 			st.state.Workspace = source.WorkspaceOf(meta.CWD)
-			st.state.Side = meta.Kind == "side"
+			// Only the journal's opening row sets its kind: nothing precedes it in
+			// the parent chain, which the saved position carries across continuation.
+			if st.state.Previous == "" {
+				st.state.Side = meta.Kind != nil
+			}
 		}
 		key := SessionKey(row.ConversationID)
 		event := source.Event{Key: row.EventID, ConversationKey: key, ParentKey: st.state.Previous, Ordinal: int64(n), Role: role, Kind: kind, OccurredAt: &at, SourceTime: source.RecordTime(&at), Parts: parts, Author: author, Raw: raw}

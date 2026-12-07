@@ -21,6 +21,7 @@ func TestJournalRejectsInvalidVoices(t *testing.T) {
 	for _, tt := range []struct{ name, role, kind, data, code string }{
 		{"agent without author", "agent", "message", ``, "missing_author"},
 		{"agent with empty author", "agent", "message", `,"data":{"author":{}}`, "missing_author"},
+		{"agent with blank participant", "agent", "message", `,"data":{"author":{"participant":"   ","engine":"codex","model":"gpt-6.2-sol"}}`, "missing_author"},
 		{"agent without model", "agent", "message", `,"data":{"author":{"participant":"critic","engine":"codex"}}`, "missing_author"},
 		{"agent other kind", "agent", "tool_call", full, "invalid_agent_kind"},
 		{"owner in side journal", "owner", "message", ``, "side_owner"},
@@ -45,6 +46,66 @@ func TestJournalRejectsInvalidVoices(t *testing.T) {
 			var re *RecordError
 			if err == io.EOF || !errors.As(err, &re) || re.Code != tt.code || re.Line != 2 || strings.Contains(err.Error(), "privateecho") {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// The opening conversation_start fixes the journal's kind; a repeated header
+// keeps it, and an unknown kind is refused wherever it appears.
+func TestJournalKindFromOpeningRow(t *testing.T) {
+	const id = "20261207-101510-c3d4"
+	start := `{"conversation_id":"` + id + `","event_id":"e%06d","role":"system","kind":"conversation_start","time":"2026-12-07T10:15:10Z","data":{"format":"aluna-journal/1","cwd":"/tmp/demo"%s}}`
+	owner := `{"conversation_id":"` + id + `","event_id":"e%06d","turn_id":"t0001","role":"owner","kind":"message","time":"2026-12-07T10:15:11Z","text":"privateecho"}`
+	side, future := `,"conversation_kind":"side"`, `,"conversation_kind":"future"`
+	for _, tt := range []struct {
+		name  string
+		kinds []string
+		code  string
+		line  int
+	}{
+		{"unknown opening kind", []string{future}, "unknown_conversation_kind", 1},
+		{"unknown repeated kind", []string{side, future}, "unknown_conversation_kind", 2},
+		{"side kept by bare repeat", []string{side, ""}, "side_owner", 3},
+		{"main kept by bare repeat", []string{"", ""}, "", 0},
+		{"main kept by side repeat", []string{"", side}, "", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var text string
+			for i, k := range tt.kinds {
+				text += fmt.Sprintf(start, i+1, k) + "\n"
+			}
+			text += fmt.Sprintf(owner, len(tt.kinds)+1) + "\n"
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, id+".jsonl"), []byte(text), 0600); err != nil {
+				t.Fatal(err)
+			}
+			st, err := New().Open(context.Background(), source.Snapshot{Root: root, Fingerprint: "x", Files: []source.File{{Path: id + ".jsonl"}}}, source.Checkpoint{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			var users int
+			for {
+				var r source.Record
+				r, err = st.Next(context.Background())
+				if err != nil {
+					break
+				}
+				if r.Event != nil && r.Event.Role == "user" {
+					users++
+				}
+			}
+			if tt.code == "" {
+				pos, perr := st.(source.JSONLStream).JSONLPosition()
+				if err != io.EOF || users != 1 || perr != nil || strings.Contains(string(pos.State), "Side") {
+					t.Fatal(err, users, perr, string(pos.State))
+				}
+				return
+			}
+			var re *RecordError
+			if users != 0 || !errors.As(err, &re) || re.Code != tt.code || re.Line != tt.line || strings.Contains(err.Error(), "privateecho") {
+				t.Fatal(users, err)
 			}
 		})
 	}

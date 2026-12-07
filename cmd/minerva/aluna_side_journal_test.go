@@ -148,3 +148,41 @@ func alunaVoices(t *testing.T, e *evEnv) string {
 	}
 	return b.String()
 }
+
+// A bare repeated conversation_start does not turn a side journal into a main
+// one: the owner row after it is refused both in a full import and in a tail
+// appended after a saved cursor.
+func TestAlunaSideJournalRepeatedStart(t *testing.T) {
+	head := strings.SplitAfter(alunaSideSample, "\n")[0] +
+		`{"conversation_id":"20261207-101510-c3d4","event_id":"e000002","turn_id":"","role":"system","kind":"conversation_start","time":"2026-12-07T10:15:11.000Z","data":{"format":"aluna-journal/1","cwd":"/tmp/demo"}}` + "\n"
+	owner := `{"conversation_id":"20261207-101510-c3d4","event_id":"e000003","turn_id":"t0001","role":"owner","kind":"message","time":"2026-12-07T10:15:12.000Z","text":"privateecho"}` + "\n"
+	path := func(dir string) string { return filepath.Join(dir, alunaSideID+".jsonl") }
+	refused := func(e *evEnv, dir string, cmd ...string) {
+		t.Helper()
+		out, errOut, err := e.run(append(cmd, "--provider", "aluna", "--path", dir, "--origin", "mac", "--space", "personal", "--progress", "never")...)
+		if err == nil || !strings.Contains(err.Error()+errOut, "side_owner at line 3") || strings.Contains(out+errOut+err.Error(), "privateecho") {
+			t.Fatal(cmd, out, errOut, err)
+		}
+	}
+
+	fullDir := t.TempDir()
+	if err := os.WriteFile(path(fullDir), []byte(head+owner), 0600); err != nil {
+		t.Fatal(err)
+	}
+	refused(newEvEnv(t), fullDir, "import")
+
+	tail := newEvEnv(t)
+	tailDir := t.TempDir()
+	if err := os.WriteFile(path(tailDir), []byte(head), 0600); err != nil {
+		t.Fatal(err)
+	}
+	raw, _, err := tail.run("sync", "once", "--provider", "aluna", "--path", tailDir, "--origin", "mac", "--space", "personal", "--progress", "never")
+	var r model.ImportReceipt
+	if err != nil || json.Unmarshal([]byte(raw), &r) != nil || r.Created != 2 {
+		t.Fatal(err, raw)
+	}
+	if err := os.WriteFile(path(tailDir), []byte(head+owner), 0600); err != nil {
+		t.Fatal(err)
+	}
+	refused(tail, tailDir, "sync", "once")
+}
