@@ -127,5 +127,6 @@ type Span struct {
 	OccurredAt *time.Time        `json:"occurred_at,omitempty"`
 	SourceTime *model.SourceTime `json:"source_time,omitempty"`
 	Role       string            `json:"role,omitempty"`
+	Author     *model.Author     `json:"author,omitempty"`
 	Text       string            `json:"text,omitempty"`
 }

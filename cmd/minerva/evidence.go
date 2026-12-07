@@ -272,7 +272,7 @@ func searchEvidence(ctx context.Context, svc *minerva.Service, auth model.Auth, 
 			}
 			s := searchSpan{SpanRef: sp, OccurredAt: q.OccurredAt, SourceTime: q.SourceTime}
 			if quotes {
-				s.Role, s.Text = q.Role, q.Text
+				s.Role, s.Author, s.Text = q.Role, q.Author, q.Text
 			}
 			hit.Spans = append(hit.Spans, s)
 		}

@@ -314,6 +314,7 @@ type SpanQuote struct {
 	Ref        SpanRef    `json:"ref"`
 	Text       string     `json:"text"`
 	Role       string     `json:"role"`
+	Author     *Author    `json:"author,omitempty"`
 	OccurredAt *time.Time `json:"occurred_at,omitempty"`
 	// SourceTime is the time the source states when it is not an instant (day, not_after).
 	SourceTime     *SourceTime `json:"source_time,omitempty"`

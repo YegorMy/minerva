@@ -372,6 +372,45 @@ func TestOpenSpanCarriesSourceTime(t *testing.T) {
 	}
 }
 
+func TestOpenSpanCarriesAuthor(t *testing.T) {
+	f := newFx(t)
+	art := app.Artifact{ID: "side", SpaceID: "a", Digest: hexSHA("d-side"), Blob: hexSHA("a") + "/" + hexSHA("side")}
+	run, err := f.s.BeginImport(f.ctx, owner, "a", "fix", "o", "side", []app.Artifact{art})
+	if err != nil {
+		t.Fatal(err)
+	}
+	critic := &model.Author{Participant: "critic", Engine: "codex", Model: "gpt-6.2-sol"}
+	events := []model.Event{
+		{ID: "signed", Role: "assistant", Author: critic, Parts: []model.Part{{Kind: "text", Text: "needle signed"}}},
+		{ID: "plain", ParentID: "signed", Role: "assistant", Parts: []model.Part{{Kind: "text", Text: "needle plain"}}},
+	}
+	for i := range events {
+		e := &events[i]
+		e.ConversationID, e.ExternalID, e.Kind, e.Ordinal = "side", e.ID, "message", int64(i)
+		e.ArtifactID, e.Locator, e.Raw = "side", e.ID, []byte(`{}`)
+	}
+	batch := app.Batch{Conversations: []model.Conversation{{ID: "side", SpaceID: "a", Provider: "fix", Origin: "o", ExternalID: "side", ActiveLeafEventID: "plain"}}, Events: events}
+	if _, err = f.s.CommitBatch(f.ctx, owner, run, "a", batch); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.s.FinishImport(f.ctx, owner, run, "a", "completed", 0); err != nil {
+		t.Fatal(err)
+	}
+	open := func(event, text string) model.SpanQuote {
+		q, err := f.s.OpenSpan(f.ctx, owner, model.SpanRef{EventID: event, Revision: 1, PartIndex: 0, Start: 0, End: len(text)})
+		if err != nil {
+			t.Fatal(event, err)
+		}
+		return q
+	}
+	if q := open("signed", "needle signed"); q.Author == nil || *q.Author != *critic {
+		t.Fatalf("the span lost its author: %+v", q.Author)
+	}
+	if q := open("plain", "needle plain"); q.Author != nil {
+		t.Fatalf("a message without an author got one: %+v", q.Author)
+	}
+}
+
 func TestSourceSearchChronologicalOrder(t *testing.T) {
 	f := navFixture(t)
 	for _, tc := range []struct {
