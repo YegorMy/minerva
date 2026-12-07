@@ -234,7 +234,7 @@ func (s *Service) importSnapshot(ctx context.Context, w storage.ImportWriter, au
 			if e.ParentKey != "" {
 				parent = EventID(space, provider, origin, e.ConversationKey, e.ParentKey)
 			}
-			batch.Events = append(batch.Events, model.Event{ID: EventID(space, provider, origin, e.ConversationKey, e.Key), ConversationID: ConversationID(space, provider, origin, e.ConversationKey), ExternalID: e.Key, ParentID: parent, Ordinal: e.Ordinal, Role: e.Role, Kind: e.Kind, OccurredAt: e.OccurredAt, SourceTime: e.SourceTime, Parts: e.Parts, Raw: e.Raw, ArtifactID: artifact, Locator: r.File + "#" + r.Locator})
+			batch.Events = append(batch.Events, model.Event{ID: EventID(space, provider, origin, e.ConversationKey, e.Key), ConversationID: ConversationID(space, provider, origin, e.ConversationKey), ExternalID: e.Key, ParentID: parent, Ordinal: e.Ordinal, Role: e.Role, Kind: e.Kind, OccurredAt: e.OccurredAt, SourceTime: e.SourceTime, Parts: e.Parts, Author: e.Author, Raw: e.Raw, ArtifactID: artifact, Locator: r.File + "#" + r.Locator})
 			batchBytes += size
 		}
 		if len(batch.Events)+len(batch.Conversations) >= 100 {

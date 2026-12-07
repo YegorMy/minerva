@@ -43,10 +43,11 @@ type journalRecord struct {
 }
 
 // A retained byte segment continues the same parent chain, working directory,
-// and physical line numbers as the complete journal.
+// conversation kind, and physical line numbers as the complete journal.
 type position struct {
 	Previous  string
 	Workspace *model.Workspace
+	Side      bool `json:",omitempty"`
 }
 type stream struct {
 	reportWarnings bool
@@ -184,11 +185,27 @@ func (st *stream) Next(ctx context.Context) (source.Record, error) {
 		}
 		role, kind := row.Role, row.Kind
 		var parts []model.Part
+		var author *model.Author
 		switch row.Role {
+		case "agent":
+			// A side-conversation participant speaks only through message rows with a full author.
+			if row.Kind != "message" {
+				return source.Record{}, &RecordError{Code: "invalid_agent_kind", Line: n}
+			}
+			var data struct{ Author *model.Author }
+			if json.Unmarshal(row.Data, &data) != nil || data.Author == nil || data.Author.Participant == "" || data.Author.Engine == "" || data.Author.Model == "" {
+				return source.Record{}, &RecordError{Code: "missing_author", Line: n}
+			}
+			role, kind, author = "assistant", "text", data.Author
+			parts = []model.Part{{Kind: "text", Text: row.Text}}
 		case "owner", "aluna":
 			if row.Kind == "message" {
 				if row.Role == "owner" && row.TurnID == "" {
 					return source.Record{}, &RecordError{Code: "missing_turn", Line: n}
+				}
+				// Nothing in a side conversation is the owner's own words.
+				if row.Role == "owner" && st.state.Side {
+					return source.Record{}, &RecordError{Code: "side_owner", Line: n}
 				}
 				role = "user"
 				if row.Role == "aluna" {
@@ -204,14 +221,18 @@ func (st *stream) Next(ctx context.Context) (source.Record, error) {
 			return source.Record{}, &RecordError{Code: "invalid_role", Line: n}
 		}
 		if role == "system" && row.Kind == "conversation_start" {
-			var meta struct{ Format, CWD string }
+			var meta struct {
+				Format, CWD string
+				Kind        string `json:"conversation_kind"`
+			}
 			if json.Unmarshal(row.Data, &meta) != nil || meta.Format != (Adapter{}).Version() {
 				return source.Record{}, &RecordError{Code: "unsupported_format", Line: n}
 			}
 			st.state.Workspace = source.WorkspaceOf(meta.CWD)
+			st.state.Side = meta.Kind == "side"
 		}
 		key := SessionKey(row.ConversationID)
-		event := source.Event{Key: row.EventID, ConversationKey: key, ParentKey: st.state.Previous, Ordinal: int64(n), Role: role, Kind: kind, OccurredAt: &at, SourceTime: source.RecordTime(&at), Parts: parts, Raw: raw}
+		event := source.Event{Key: row.EventID, ConversationKey: key, ParentKey: st.state.Previous, Ordinal: int64(n), Role: role, Kind: kind, OccurredAt: &at, SourceTime: source.RecordTime(&at), Parts: parts, Author: author, Raw: raw}
 		st.pending = source.Record{Event: &event, File: file, Locator: loc}
 		st.state.Previous = row.EventID
 		return source.Record{File: file, Locator: loc, Conversation: &source.Conversation{Key: key, Title: row.ConversationID, Workspace: st.state.Workspace, ActiveLeafKey: row.EventID}}, nil

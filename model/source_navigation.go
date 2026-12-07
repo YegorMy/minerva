@@ -177,6 +177,7 @@ type SourceMessage struct {
 	Parts          []SourceText `json:"parts"`
 	TotalParts     int          `json:"total_parts"`
 	Truncated      bool         `json:"truncated,omitempty"`
+	Author         *Author      `json:"author,omitempty"`
 }
 
 type SourcePage struct {

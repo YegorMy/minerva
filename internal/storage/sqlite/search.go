@@ -180,6 +180,7 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 			}
 		}
 		h.Excerpt = text
+		h.Author = e.Author
 		h.Representation = "canonical_text"
 		if h.Span != nil {
 			h.Representation = "canonical_span"

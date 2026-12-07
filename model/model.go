@@ -87,9 +87,17 @@ type Event struct {
 	SourceTime *SourceTime     `json:"source_time,omitempty"`
 	RecordedAt time.Time       `json:"recorded_at"`
 	Parts      []Part          `json:"parts"`
+	Author     *Author         `json:"author,omitempty"`
 	Raw        json.RawMessage `json:"raw,omitempty"`
 	ArtifactID string          `json:"artifact_id"`
 	Locator    string          `json:"locator"`
+}
+
+// Author names the voice of an agent message in an Aluna side conversation.
+type Author struct {
+	Participant string `json:"participant"`
+	Engine      string `json:"engine"`
+	Model       string `json:"model"`
 }
 
 type SourceRef struct {
@@ -138,6 +146,7 @@ type Hit struct {
 	OccurredAt     *time.Time  `json:"occurred_at,omitempty"`
 	SourceTime     *SourceTime `json:"source_time,omitempty"`
 	Span           *SpanRef    `json:"span,omitempty"`
+	Author         *Author     `json:"author,omitempty"`
 }
 
 type SearchPage struct {

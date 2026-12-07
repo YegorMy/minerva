@@ -176,6 +176,9 @@ func TestAllHelpPathsAreSideEffectFree(t *testing.T) {
 				if (name == "source search" || name == "source timeline") && (!strings.Contains(out.String(), "YYYY-MM-DD") || !strings.Contains(out.String(), "--time-zone")) {
 					t.Fatal("missing source calendar help")
 				}
+				if (name == "source search" || name == "source around") && !strings.Contains(out.String(), "author {participant, engine, model}") {
+					t.Fatal("missing agent author help")
+				}
 				if name == "source timeline" || name == "source around" {
 					for _, word := range []string{"branch_back", "before_boundary"} {
 						if !strings.Contains(out.String(), word) {

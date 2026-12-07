@@ -102,6 +102,7 @@ type Event struct {
 	OccurredAt      *time.Time
 	SourceTime      *model.SourceTime
 	Parts           []model.Part
+	Author          *model.Author
 	Raw             json.RawMessage
 }
 

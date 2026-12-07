@@ -330,7 +330,7 @@ func appendSourceMessage(page *model.SourcePage, e model.Event, remaining *int) 
 }
 
 func sourceMessage(e model.Event) model.SourceMessage {
-	return model.SourceMessage{Ref: model.SourceRef{EventID: e.ID, Revision: e.Revision}, ConversationID: e.ConversationID, Role: e.Role, Kind: e.Kind, OccurredAt: e.OccurredAt, SourceTime: e.SourceTime, Parts: []model.SourceText{}, TotalParts: len(e.Parts)}
+	return model.SourceMessage{Ref: model.SourceRef{EventID: e.ID, Revision: e.Revision}, ConversationID: e.ConversationID, Role: e.Role, Kind: e.Kind, OccurredAt: e.OccurredAt, SourceTime: e.SourceTime, Parts: []model.SourceText{}, TotalParts: len(e.Parts), Author: e.Author}
 }
 
 func sourceText(e model.Event, part, start, end int) model.SourceText {
