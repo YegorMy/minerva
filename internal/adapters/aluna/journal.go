@@ -43,11 +43,14 @@ type journalRecord struct {
 }
 
 // A retained byte segment continues the same parent chain, working directory,
-// conversation kind, and physical line numbers as the complete journal.
+// conversation kind, parent conversation, and physical line numbers as the
+// complete journal.
 type position struct {
 	Previous  string
 	Workspace *model.Workspace
 	Side      bool `json:",omitempty"`
+	// Parent is the session key of the conversation a side journal was opened from.
+	Parent string `json:",omitempty"`
 }
 type stream struct {
 	reportWarnings bool
@@ -224,6 +227,9 @@ func (st *stream) Next(ctx context.Context) (source.Record, error) {
 			var meta struct {
 				Format, CWD string
 				Kind        json.RawMessage `json:"conversation_kind"`
+				Parent      struct {
+					ConversationID string `json:"conversation_id"`
+				}
 			}
 			if json.Unmarshal(row.Data, &meta) != nil || meta.Format != (Adapter{}).Version() {
 				return source.Record{}, &RecordError{Code: "unsupported_format", Line: n}
@@ -238,12 +244,18 @@ func (st *stream) Next(ctx context.Context) (source.Record, error) {
 			// the parent chain, which the saved position carries across continuation.
 			if st.state.Previous == "" {
 				st.state.Side = meta.Kind != nil
+				if st.state.Side {
+					if strings.TrimSpace(meta.Parent.ConversationID) == "" {
+						return source.Record{}, &RecordError{Code: "missing_parent", Line: n}
+					}
+					st.state.Parent = SessionKey(meta.Parent.ConversationID)
+				}
 			}
 		}
 		key := SessionKey(row.ConversationID)
 		event := source.Event{Key: row.EventID, ConversationKey: key, ParentKey: st.state.Previous, Ordinal: int64(n), Role: role, Kind: kind, OccurredAt: &at, SourceTime: source.RecordTime(&at), Parts: parts, Author: author, Raw: raw}
 		st.pending = source.Record{Event: &event, File: file, Locator: loc}
 		st.state.Previous = row.EventID
-		return source.Record{File: file, Locator: loc, Conversation: &source.Conversation{Key: key, Title: row.ConversationID, Workspace: st.state.Workspace, ActiveLeafKey: row.EventID}}, nil
+		return source.Record{File: file, Locator: loc, Conversation: &source.Conversation{Key: key, Title: row.ConversationID, ParentKey: st.state.Parent, Workspace: st.state.Workspace, ActiveLeafKey: row.EventID}}, nil
 	}
 }

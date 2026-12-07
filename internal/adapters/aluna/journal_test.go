@@ -15,7 +15,7 @@ import (
 
 func TestJournalRejectsInvalidVoices(t *testing.T) {
 	const id = "20261207-101510-c3d4"
-	start := `{"conversation_id":"` + id + `","event_id":"e000001","role":"system","kind":"conversation_start","time":"2026-12-07T10:15:10Z","data":{"format":"aluna-journal/1","cwd":"/tmp/demo","conversation_kind":"side"}}`
+	start := `{"conversation_id":"` + id + `","event_id":"e000001","role":"system","kind":"conversation_start","time":"2026-12-07T10:15:10Z","data":{"format":"aluna-journal/1","cwd":"/tmp/demo","conversation_kind":"side","parent":{"conversation_id":"20261207-101500-a1b2","turn_id":"t0001"}}}`
 	row := `{"conversation_id":"` + id + `","event_id":"e000002","turn_id":"t0001","role":"%s","kind":"%s","time":"2026-12-07T10:15:11Z","text":"privateecho"%s}`
 	full := `,"data":{"author":{"participant":"critic","engine":"codex","model":"gpt-6.2-sol"}}`
 	for _, tt := range []struct{ name, role, kind, data, code string }{
@@ -57,7 +57,7 @@ func TestJournalKindFromOpeningRow(t *testing.T) {
 	const id = "20261207-101510-c3d4"
 	start := `{"conversation_id":"` + id + `","event_id":"e%06d","role":"system","kind":"conversation_start","time":"2026-12-07T10:15:10Z","data":{"format":"aluna-journal/1","cwd":"/tmp/demo"%s}}`
 	owner := `{"conversation_id":"` + id + `","event_id":"e%06d","turn_id":"t0001","role":"owner","kind":"message","time":"2026-12-07T10:15:11Z","text":"privateecho"}`
-	side, future := `,"conversation_kind":"side"`, `,"conversation_kind":"future"`
+	side, future := `,"conversation_kind":"side","parent":{"conversation_id":"20261207-101500-a1b2"}`, `,"conversation_kind":"future"`
 	for _, tt := range []struct {
 		name  string
 		kinds []string
@@ -108,6 +108,34 @@ func TestJournalKindFromOpeningRow(t *testing.T) {
 			var re *RecordError
 			if users != 0 || !errors.As(err, &re) || re.Code != tt.code || re.Line != tt.line || strings.Contains(err.Error(), "privateecho") {
 				t.Fatal(users, err)
+			}
+		})
+	}
+}
+
+// A side journal's opening row must name its parent conversation; the refusal
+// names only the code and the line.
+func TestJournalSideNeedsParent(t *testing.T) {
+	const id = "20261207-101510-c3d4"
+	start := `{"conversation_id":"` + id + `","event_id":"e000001","role":"system","kind":"conversation_start","time":"2026-12-07T10:15:10Z","data":{"format":"aluna-journal/1","cwd":"/tmp/privateecho","conversation_kind":"side"%s}}`
+	for _, tt := range []struct{ name, parent string }{
+		{"no parent", ``},
+		{"empty parent id", `,"parent":{"conversation_id":"","turn_id":"t0001"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, id+".jsonl"), []byte(fmt.Sprintf(start, tt.parent)+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			st, err := New().Open(context.Background(), source.Snapshot{Root: root, Fingerprint: "x", Files: []source.File{{Path: id + ".jsonl"}}}, source.Checkpoint{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			_, err = st.Next(context.Background())
+			var re *RecordError
+			if !errors.As(err, &re) || re.Code != "missing_parent" || re.Line != 1 || strings.Contains(err.Error(), "privateecho") {
+				t.Fatal(err)
 			}
 		})
 	}

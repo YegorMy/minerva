@@ -1,6 +1,8 @@
 package main
 
 import (
+	"aluna/minerva/internal/adapters/aluna"
+	"aluna/minerva/internal/app"
 	"aluna/minerva/internal/storage/blobfs"
 	"aluna/minerva/internal/storage/sqlite"
 	"aluna/minerva/model"
@@ -185,4 +187,65 @@ func TestAlunaSideJournalRepeatedStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused(tail, tailDir, "sync", "once")
+}
+
+// A side journal names its parent conversation: the link holds when the side
+// journal is imported before its parent, after the parent arrives, and after a
+// tail continued from the saved cursor; the main journal has no parent.
+func TestAlunaSideJournalParent(t *testing.T) {
+	e := newEvEnv(t)
+	dir := t.TempDir()
+	write := func(id, text string) {
+		t.Helper()
+		f, err := os.OpenFile(filepath.Join(dir, id+".jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.WriteString(text)
+		if closeErr := f.Close(); err != nil || closeErr != nil {
+			t.Fatal(err, closeErr)
+		}
+	}
+	sync := func() model.ImportReceipt {
+		t.Helper()
+		raw, _, err := e.run("sync", "once", "--provider", "aluna", "--path", dir, "--origin", "mac", "--space", "personal", "--progress", "never")
+		var r model.ImportReceipt
+		if err != nil || json.Unmarshal([]byte(raw), &r) != nil {
+			t.Fatal(err, raw)
+		}
+		return r
+	}
+	id := func(conv string) string {
+		return app.ConversationID("personal", "aluna", "mac", aluna.SessionKey(conv))
+	}
+	parentOf := func(conv string) string {
+		t.Helper()
+		blobs, err := blobfs.New(filepath.Join(e.data, "blobs"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo, err := sqlite.Open(t.Context(), e.data, blobs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer repo.Close()
+		c, err := repo.OpenConversation(t.Context(), model.Auth{Principal: "owner", Owner: true}, id(conv))
+		if err != nil {
+			t.Fatal(conv, err)
+		}
+		return c.ParentID
+	}
+	lines := strings.SplitAfter(alunaSideSample, "\n")
+	write(alunaSideID, strings.Join(lines[:4], ""))
+	if r := sync(); r.Created != 4 || parentOf(alunaSideID) != id(alunaMainID) {
+		t.Fatal(r, parentOf(alunaSideID))
+	}
+	write(alunaMainID, alunaMainSample)
+	if r := sync(); r.Created != 4 || parentOf(alunaSideID) != id(alunaMainID) || parentOf(alunaMainID) != "" {
+		t.Fatal(r, parentOf(alunaSideID), parentOf(alunaMainID))
+	}
+	write(alunaSideID, strings.Join(lines[4:], ""))
+	if r := sync(); r.Created != 4 || r.Files.Appended != 1 || parentOf(alunaSideID) != id(alunaMainID) {
+		t.Fatal(r, parentOf(alunaSideID))
+	}
 }
