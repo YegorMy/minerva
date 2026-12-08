@@ -140,3 +140,97 @@ func TestJournalSideNeedsParent(t *testing.T) {
 		})
 	}
 }
+
+// A side conversation's answer carries its author like a side agent's does;
+// the main journal's aluna message reads with no author at all.
+func TestJournalSideAluna(t *testing.T) {
+	const id = "20261207-101510-c3d4"
+	start := `{"conversation_id":"` + id + `","event_id":"e000001","role":"system","kind":"conversation_start","time":"2026-12-07T10:15:10Z","data":{"format":"aluna-journal/1","cwd":"/tmp/demo"%s}}`
+	side := `,"conversation_kind":"side","parent":{"conversation_id":"20261207-101500-a1b2"}`
+	row := `{"conversation_id":"` + id + `","event_id":"e000002","turn_id":"t0001","role":"aluna","kind":"message","time":"2026-12-07T10:15:11Z","text":"privateecho"%s}`
+	full := `{"author":{"participant":"aluna","engine":"claude","model":"claude-haiku-5-5"}}`
+	for _, tt := range []struct {
+		name, head, data string
+		code             string
+		author           bool
+	}{
+		{"side without author", side, ``, "missing_author", false},
+		{"side with empty author", side, `,"data":{"author":{}}`, "missing_author", false},
+		{"side with blank participant", side, `,"data":{"author":{"participant":" ","engine":"claude","model":"claude-haiku-5-5"}}`, "missing_author", false},
+		{"side without model", side, `,"data":{"author":{"participant":"aluna","engine":"claude"}}`, "missing_author", false},
+		{"side with author", side, `,"data":` + full, "", true},
+		{"side partial with author", side, `,"data":{"partial":true,"author":{"participant":"aluna","engine":"claude","model":"claude-haiku-5-5"}}`, "", true},
+		{"main without author", ``, ``, "", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			text := fmt.Sprintf(start, tt.head) + "\n" + fmt.Sprintf(row, tt.data) + "\n"
+			if err := os.WriteFile(filepath.Join(root, id+".jsonl"), []byte(text), 0600); err != nil {
+				t.Fatal(err)
+			}
+			st, err := New().Open(context.Background(), source.Snapshot{Root: root, Fingerprint: "x", Files: []source.File{{Path: id + ".jsonl"}}}, source.Checkpoint{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			var got *source.Event
+			for {
+				var r source.Record
+				r, err = st.Next(context.Background())
+				if err != nil {
+					break
+				}
+				if r.Event != nil && r.Event.Key == "e000002" {
+					got = r.Event
+				}
+			}
+			if tt.code != "" {
+				var re *RecordError
+				if got != nil || !errors.As(err, &re) || re.Code != tt.code || re.Line != 2 || strings.Contains(err.Error(), "privateecho") {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err != io.EOF || got == nil || got.Role != "assistant" || (got.Author != nil) != tt.author {
+				t.Fatal(err, got)
+			}
+			if tt.author && (got.Author.Participant != "aluna" || got.Author.Model != "claude-haiku-5-5") {
+				t.Fatal(got.Author)
+			}
+		})
+	}
+}
+
+// Old side journals wrote the agent role for their answers; both voices of
+// such a journal still read with their authors.
+func TestJournalSideAgentRowsKeepAuthor(t *testing.T) {
+	const id = "20261207-101510-c3d4"
+	text := `{"conversation_id":"` + id + `","event_id":"e000001","role":"system","kind":"conversation_start","time":"2026-12-07T10:15:10Z","data":{"format":"aluna-journal/1","cwd":"/tmp/demo","conversation_kind":"side","parent":{"conversation_id":"20261207-101500-a1b2"}}}` + "\n" +
+		`{"conversation_id":"` + id + `","event_id":"e000002","turn_id":"t0001","role":"agent","kind":"message","time":"2026-12-07T10:15:11Z","text":"privateecho","data":{"author":{"participant":"critic","engine":"codex","model":"gpt-6.2-sol"}}}` + "\n" +
+		`{"conversation_id":"` + id + `","event_id":"e000003","turn_id":"t0001","role":"aluna","kind":"message","time":"2026-12-07T10:15:12Z","text":"privateecho","data":{"author":{"participant":"aluna","engine":"claude","model":"claude-haiku-5-5"}}}` + "\n"
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, id+".jsonl"), []byte(text), 0600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := New().Open(context.Background(), source.Snapshot{Root: root, Fingerprint: "x", Files: []source.File{{Path: id + ".jsonl"}}}, source.Checkpoint{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	authors := map[string]string{}
+	for {
+		r, err := st.Next(context.Background())
+		if err != nil {
+			if err != io.EOF {
+				t.Fatal(err)
+			}
+			break
+		}
+		if r.Event != nil && r.Event.Author != nil {
+			authors[r.Event.Key] = r.Event.Author.Participant
+		}
+	}
+	if authors["e000002"] != "critic" || authors["e000003"] != "aluna" {
+		t.Fatal(authors)
+	}
+}

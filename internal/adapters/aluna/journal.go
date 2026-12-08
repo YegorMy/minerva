@@ -23,6 +23,16 @@ func (Adapter) ID() string        { return "aluna" }
 func (Adapter) Version() string   { return "aluna-journal/1" }
 func SessionKey(id string) string { return "aluna:session:" + id }
 
+// sideAuthor reads the author a side-conversation row must carry; a row without
+// a complete author is refused.
+func sideAuthor(data json.RawMessage) (*model.Author, bool) {
+	var d struct{ Author *model.Author }
+	if json.Unmarshal(data, &d) != nil || d.Author == nil || strings.TrimSpace(d.Author.Participant) == "" || strings.TrimSpace(d.Author.Engine) == "" || strings.TrimSpace(d.Author.Model) == "" {
+		return nil, false
+	}
+	return d.Author, true
+}
+
 // RecordError identifies a rejected journal row without exposing its contents.
 type RecordError struct {
 	Code string
@@ -195,11 +205,11 @@ func (st *stream) Next(ctx context.Context) (source.Record, error) {
 			if row.Kind != "message" {
 				return source.Record{}, &RecordError{Code: "invalid_agent_kind", Line: n}
 			}
-			var data struct{ Author *model.Author }
-			if json.Unmarshal(row.Data, &data) != nil || data.Author == nil || strings.TrimSpace(data.Author.Participant) == "" || strings.TrimSpace(data.Author.Engine) == "" || strings.TrimSpace(data.Author.Model) == "" {
+			a, ok := sideAuthor(row.Data)
+			if !ok {
 				return source.Record{}, &RecordError{Code: "missing_author", Line: n}
 			}
-			role, kind, author = "assistant", "text", data.Author
+			role, kind, author = "assistant", "text", a
 			parts = []model.Part{{Kind: "text", Text: row.Text}}
 		case "owner", "aluna":
 			if row.Kind == "message" {
@@ -209,6 +219,14 @@ func (st *stream) Next(ctx context.Context) (source.Record, error) {
 				// Nothing in a side conversation is the owner's own words.
 				if row.Role == "owner" && st.state.Side {
 					return source.Record{}, &RecordError{Code: "side_owner", Line: n}
+				}
+				// A side conversation's answer names its author, as a side agent's does.
+				if row.Role == "aluna" && st.state.Side {
+					a, ok := sideAuthor(row.Data)
+					if !ok {
+						return source.Record{}, &RecordError{Code: "missing_author", Line: n}
+					}
+					author = a
 				}
 				role = "user"
 				if row.Role == "aluna" {

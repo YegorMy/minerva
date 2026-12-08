@@ -249,3 +249,40 @@ func TestAlunaSideJournalParent(t *testing.T) {
 		t.Fatal(r, parentOf(alunaSideID))
 	}
 }
+
+// A side conversation's own answer is searchable with its author, as a side
+// agent's message is.
+func TestAlunaSideAnswerAuthor(t *testing.T) {
+	e := newEvEnv(t)
+	dir := t.TempDir()
+	side := `{"conversation_id":"20261207-101510-c3d4","event_id":"e000001","turn_id":"","role":"system","kind":"conversation_start","time":"2026-12-07T10:15:10.000Z","data":{"format":"aluna-journal/1","cwd":"/tmp/demo","conversation_kind":"side","parent":{"conversation_id":"20261207-101500-a1b2","turn_id":"t0001"}}}
+{"conversation_id":"20261207-101510-c3d4","event_id":"e000002","turn_id":"t0001","role":"aluna","kind":"message","time":"2026-12-07T10:15:20.000Z","text":"Ответ ребёнка снова.","data":{"author":{"participant":"aluna","engine":"claude","model":"claude-haiku-5-5"}}}
+`
+	if err := os.WriteFile(filepath.Join(dir, "20261207-101510-c3d4.jsonl"), []byte(side), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.run("import", "--provider", "aluna", "--path", dir, "--origin", "mac", "--space", "personal", "--progress", "never"); err != nil {
+		t.Fatal(err)
+	}
+	blobs, err := blobfs.New(filepath.Join(e.data, "blobs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := sqlite.Open(t.Context(), e.data, blobs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	auth := model.Auth{Principal: "owner", Owner: true}
+	page, err := repo.Search(t.Context(), auth, model.SearchQuery{SpaceID: "personal", Provider: "aluna", Text: "снова", Tier: "short"})
+	if err != nil || len(page.Results) != 1 || page.Results[0].Role != "assistant" {
+		t.Fatal(page, err)
+	}
+	j, err := json.Marshal(page.Results[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(j), `"participant":"aluna"`) || !strings.Contains(string(j), `"model":"claude-haiku-5-5"`) {
+		t.Fatal(string(j))
+	}
+}
