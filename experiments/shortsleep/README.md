@@ -19,7 +19,7 @@ Switch it off again by setting `short_sleep = false`, or simply do not run `run`
     python3 shortsleep.py run --config ~/.config/aluna/short-sleep.toml --prepared <output_dir>/prepared-XXXXXXXXXX --max-usd 0.50
     python3 shortsleep.py run --config ~/.config/aluna/short-sleep.toml --prepared <output_dir>/prepared-XXXXXXXXXX --max-usd 0.50 \
         --segments s001,s003 --max-output-tokens 16384       # subset, one larger output limit (see below)
-    python3 -I -m unittest discover -s . -p 'test_shortsleep.py'      # synthetic only, no network
+    python3 -I -m unittest discover -s . -p 'test_*.py'      # synthetic only, no network (both suites)
 
 `prepare` (local, no key, no network) reads Minerva SQLite with `mode=ro` (+ `query_only`), takes only the listed main
 conversations and finished London days, and writes under `output_dir/prepared-<digest>/`:
@@ -60,7 +60,8 @@ Same stand, same commands, same limits, flag, usage booking and reserve protocol
 unknown area → turn skipped and counted (`area_unknown`). For each fragment it builds the owner's open `commitment`/`plan` tasks of that one area
 as they stood **before the fragment's first message**: latest revision (statement, assignee, due), latest transition
 (`created`/`reopened`) and latest `kind=task` placement, each read separately by normalised `recorded_at`. No transition → `no_transition`,
-no placement → `placement_unknown`: not sent, counted per segment (`tasks_included`, `tasks_skipped`). The list counts toward `segment_chars`;
+no placement → `placement_unknown`: not sent, counted per segment (`tasks_included`, `tasks_skipped`). Standalone `bel_<32 lowercase hex>` and `pnote_<32 lowercase hex>` references inside a task's free text are shown as `[task]` and `[note]` (no lookup,
+no other text changed; local ids are never sent). The list counts toward `segment_chars`;
 a turn that does not fit with it is `oversize_with_memory` (never cut). Models see `T<n> | owner | status | due | text` and `m<N>` messages only.
 `plan.json` keeps the local `T<n>` → task id / revision map, `parts` of owner messages, and the mode and schema hash; `run` refuses a set made for the other
 probe, rule or schema. One Messages call per segment with `output_config={"format":{"type":"json_schema",...}}` (constant schema in

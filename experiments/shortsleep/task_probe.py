@@ -3,15 +3,18 @@
 Pure functions, no network, no writes. The prototypes built here are local dictionaries; nothing in this stand ever calls
 memory_note (or any memory write)."""
 import json
+import re
 from datetime import datetime, timezone
 
 RULE = """You re-read a finished part of a conversation between an owner and an assistant named Aluna, and propose changes to the OWNER's tasks.
 You see the owner's tasks that were open just before this part (T1, T2, ...) and the messages (m1, m2, ...). Rules:
-- Propose a change only when a message from the OWNER directly and unambiguously says it: a task is done (complete), a task is dropped (cancel), or a new task is promised by the owner (create).
-- A message from Aluna alone never changes a task. Not enough: Aluna's report that it is done, a promise or intention, a postponement, a partly done task, a due date that has passed, "check it and close it".
+- Propose a change only when a message from the OWNER directly and unambiguously says it: a task is done (complete), a task is dropped (cancel), or a new task is to be recorded (create). A create needs the owner's own accepted future obligation, or the owner asking that a task be written down for himself; a plain wish, or a request that Aluna or an agent do something, is not enough for create.
+- A promise by the owner to do a task later is not a ground for complete or cancel.
+- A message from Aluna alone never changes a task. Not enough: Aluna's report that it is done, her own promise or intention, a postponement, a partly done task, a due date that has passed, "check it and close it".
 - Cancelling is not completing. Moving a due date does not finish a task.
 - Tasks given to an agent or to Aluna are not the owner's tasks: do not create them. Do not create a task for something that is already done or already in the list.
 - op: create | complete | cancel. For create: task is 0 and statement says what is still to be done. For complete or cancel: task is the number from the list (1 for T1) and statement is "".
+- A number the owner says refers to a list in the conversation, not to T: match it by meaning, and if it is ambiguous or missing, skip it and do not guess.
 - msg is the number of the owner's message; quote is copied exactly, character for character, from ONE paragraph of that message; reason is a short ground.
 - An empty list is a normal answer. You have no tools and no other context. Do not guess."""
 
@@ -104,8 +107,15 @@ def task_snapshot(db, space, area, at):
 def render_tasks(tasks):
     if not tasks:
         return "Open tasks of the owner before this part: none."
-    lines = [f"T{t['n']} | owner | {t['status']} | due {t['due'] or '-'} | {t['statement']}" for t in tasks]
+    # free-text references to other records are replaced by plain markers; nothing is looked up
+    lines = [f"T{t['n']} | owner | {t['status']} | due {t['due'] or '-'} | {plain_refs(t['statement'])}" for t in tasks]
     return "Open tasks of the owner before this part:\n" + "\n".join(lines)
+
+
+def plain_refs(text):
+    """Standalone task and note references (bel_/pnote_ + 32 lowercase hex) -> [task] / [note]."""
+    text = re.sub(r"\bbel_[0-9a-f]{32}\b", "[task]", text)
+    return re.sub(r"\bpnote_[0-9a-f]{32}\b", "[note]", text)
 
 
 def task_map(tasks):  # local only: short number -> real id, revision, and the area it was read for

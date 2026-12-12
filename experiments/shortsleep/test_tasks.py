@@ -11,6 +11,8 @@ TC = "20261207-100000-tttt"
 DAY = "2026-12-07"
 MASHA = "Позвоню маме завтра утром."          # Cyrillic: byte offsets differ from character offsets
 MILK = "Молоко я купил, закрываем это дело."
+BEL = "0123456789abcdef0123456789abcdef"   # synthetic task reference, 32 lowercase hex
+NOTE = "fedcba9876543210fedcba9876543210"  # synthetic note reference
 
 
 def add_tasks(path):
@@ -79,6 +81,8 @@ def add_tasks(path):
     belief("b7", "commitment", [("quarantined", Z, "")], [(1, "created", "2026-12-05T10:00:00.000000000Z")], [("ctx_a", "2026-12-05 10:00:00")], quarantined=1)
     belief("b8", "commitment", [("baseline only", Z, "")], [(1, "created", "2026-12-10T10:00:00.000000000Z")], [("ctx_a", "2026-12-05 10:00:00")])
     belief("b9", "commitment", [("born later", "2026-12-08T10:00:00Z", "")], [(1, "created", "2026-12-08T10:00:00.000000000Z")], [("ctx_a", "2026-12-08 10:00:00")])
+    belief("c1", "commitment", [(f"Отправить файл bel_{BEL} и заметку pnote_{NOTE} Маше", Z, "")],
+           [(1, "created", "2026-12-05T10:00:00.000000000Z")], [("ctx_a", "2026-12-05 10:00:00")])  # sorts after b2: T3
     db.commit()
     db.close()
 
@@ -102,16 +106,19 @@ class Tasks(base.Base):
         a, b = plan["segments"]
         self.assertEqual((a["area"], b["area"]), ("ctx_a", "ctx_b"))
         self.assertEqual(est["skipped"], {"area_unknown": 1})  # the explicit reset leaves no known area
-        self.assertEqual(est["tasks_included"], {"s001": 2, "s002": 1})
+        self.assertEqual(est["tasks_included"], {"s001": 3, "s002": 1})
         self.assertEqual(a["tasks_skipped"], {"no_transition": 1, "placement_unknown": 1})  # b8 / b5, counted in each segment
         self.assertEqual(est["tasks_skipped"], {"no_transition": 2, "placement_unknown": 2})
         # historical state: b1 still open under its old text, b2 on its latest revision before T, in its old home
         self.assertIn("T1 | owner | created | due - | Купить молоко", a["prompt"])
         self.assertIn("T2 | owner | created | due 2026-12-10 | Позвонить маме про дачу", a["prompt"])
+        self.assertIn("T3 | owner | created | due - | Отправить файл [task] и заметку [note] Маше", a["prompt"])
+        self.assertNotIn(BEL, a["prompt"] + b["prompt"])  # standalone references never reach the model
+        self.assertNotIn(NOTE, a["prompt"] + b["prompt"])
         self.assertIn("T1 | owner | created | due - | Отчёт", b["prompt"])
         for gone in ("FUTURE-TEXT", "agent job", "no home", "done", "quarantined", "baseline", "born later"):
             self.assertNotIn(gone, a["prompt"] + b["prompt"])
-        self.assertEqual({k: v["id"] for k, v in a["tasks"].items()}, {"T1": "b1", "T2": "b2"})
+        self.assertEqual({k: v["id"] for k, v in a["tasks"].items()}, {"T1": "b1", "T2": "b2", "T3": "c1"})
         self.assertEqual(a["tasks"]["T2"]["revision"], 2)
         # the model sees every owner message and only the last Aluna reply; no ids, versions, history, schema keys
         self.assertEqual([m["author"] for m in a["messages"]], ["owner", "aluna"])
