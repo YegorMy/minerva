@@ -11,12 +11,14 @@ from importlib import util
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import task_probe as tp
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]  # <repo>/minerva/experiments/shortsleep -> <repo>
 FORMAT = "shortsleep/1"
 MIN_SCHEMA = 31  # card_revisions
 KEYS = {"short_sleep", "model", "max_usd", "minerva_db", "space", "timezone", "conversations", "days",
-        "segment_chars", "max_output_tokens", "output_dir"}
+        "segment_chars", "max_output_tokens", "output_dir", "probe"}
 SETTING_KEYS = ("model", "space", "timezone", "conversations", "days", "segment_chars", "max_output_tokens")
 KINDS = ("person", "event")
 END_KINDS = ("turn_completed", "turn_interrupted", "turn_failed")
@@ -56,7 +58,7 @@ def load_config(path):
     if bad:
         raise SystemExit(f"unknown settings keys: {', '.join(bad)}")
     c = {"short_sleep": False, "model": "claude-haiku-5-5", "max_usd": 0.0, "space": "owner", "timezone": "Europe/London",
-         "segment_chars": 24000, "max_output_tokens": 2000, "conversations": [], "days": []}
+         "segment_chars": 24000, "max_output_tokens": 2000, "conversations": [], "days": [], "probe": "cards"}
     c.update(raw)
     for k in ("minerva_db", "output_dir"):
         if not c.get(k):
@@ -66,6 +68,8 @@ def load_config(path):
         raise SystemExit("settings: conversations and days must be non-empty explicit lists")
     if c["model"] != "claude-haiku-5-5":
         raise SystemExit("settings: only claude-haiku-5-5 is supported in this probe")
+    if c["probe"] not in ("cards", "tasks"):
+        raise SystemExit('settings: probe must be "cards" or "tasks"')
     if not isinstance(c["short_sleep"], bool):
         raise SystemExit("settings: short_sleep must be true or false")
     out = Path(c["output_dir"]).resolve()
@@ -236,10 +240,11 @@ def prepare(cfg, bench, today=None):
         if date.fromisoformat(d) >= today:
             raise SystemExit(f"day {d} is not finished yet in {cfg['timezone']}")
     db = open_ro(cfg["minerva_db"])
+    tasks_mode = cfg.get("probe", "cards") == "tasks"
     segments, skipped, state = [], {}, {}
     per_day = {d: 0 for d in cfg["days"]}  # turns really packed into segments
     try:
-        for d in cfg["days"]:
+        for d in cfg["days"] if not tasks_mode else []:
             state[d] = card_state(db, cfg["space"], day_bounds(d, tz)[1])
         for jid in cfg["conversations"]:  # one conversation at a time
             cid, status, events = conversation_events(db, cfg["space"], jid)
@@ -254,6 +259,12 @@ def prepare(cfg, bench, today=None):
                     skipped.setdefault(why, []).append(jid)
                 else:
                     by_day.setdefault(day, []).append(t)
+            if tasks_mode:
+                areas = tp.areas_by_event(events)
+                by_id = {e["id"]: e for e in events}
+                for d in cfg["days"]:
+                    pack_tasks(db, cfg, bench, tz, jid, d, by_day.get(d, []), areas, by_id, segments, skipped, per_day)
+                continue
             for d in cfg["days"]:
                 cur, size = [], 0
                 for t in by_day.get(d, []):
@@ -271,19 +282,90 @@ def prepare(cfg, bench, today=None):
                     segments.append(make_segment(bench, cfg, tz, jid, d, len(segments) + 1, cur))
     finally:
         db.close()
-    plan = {"format": FORMAT, **{k: cfg[k] for k in SETTING_KEYS}, "rule_sha256": hashlib.sha256(RULE.encode()).hexdigest(),
+    plan = {"format": FORMAT, **{k: cfg[k] for k in SETTING_KEYS}, "rule_sha256": rule_sha(cfg),
             "segments": segments, "skipped": {k: len(v) for k, v in skipped.items()}, "skipped_ids": skipped}
+    if tasks_mode:  # a cards plan keeps its old shape and digest; a tasks plan names its mode and schema
+        plan["probe"], plan["schema_sha256"] = "tasks", hashlib.sha256(tp.SCHEMA_TEXT.encode()).hexdigest()
     plan["digest"] = hashlib.sha256(json.dumps({k: plan[k] for k in plan if k != "skipped_ids"}, sort_keys=True).encode()).hexdigest()
     est = {"conversations": len(cfg["conversations"]), "turns_per_day": per_day, "segments": len(segments), "calls": len(segments),
            "chars": sum(s["chars"] for s in segments), "in_tokens_reserve": sum(s["in_tokens_reserve"] for s in segments),
            "output_tokens_max": len(segments) * cfg["max_output_tokens"], "usd_reserve": sum(s["usd_reserve"] for s in segments),
            "skipped": plan["skipped"], "state": {d: ("unknown" if not s["known"] else len(s["cards"])) for d, s in state.items()},
            "note": "token and USD figures are local reserves (UTF-8 bytes plus a fixed margin, ownerbench tariffs at the highest tier); not billed amounts, not a guarantee"}
+    if tasks_mode:
+        est["probe"] = "tasks"
+        est["tasks_included"] = {s["id"]: s["tasks_included"] for s in segments}
+        est["tasks_skipped"] = {k: sum(s["tasks_skipped"].get(k, 0) for s in segments) for k in sorted({k for s in segments for k in s["tasks_skipped"]})}
+        est["schema_bytes"] = len(tp.SCHEMA_TEXT.encode("utf-8"))
     out = Path(cfg["output_dir"]) / f"prepared-{plan['digest'][:10]}"
     out.mkdir(parents=True, exist_ok=True, mode=0o700)
     for name, obj in (("plan.json", plan), ("state.json", state), ("estimate.json", est)):
         write_private(out / name, obj)
     return out, est
+
+
+def rule_sha(cfg):
+    return hashlib.sha256((tp.RULE if cfg.get("probe", "cards") == "tasks" else RULE).encode()).hexdigest()
+
+
+def pack_tasks(db, cfg, bench, tz, jid, day, turns, areas, by_id, segments, skipped, per_day):
+    """Tasks mode: one day of one conversation -> segments of whole turns, split where the conversation's area changes.
+    The memory list (tasks open before the fragment's first message) counts toward segment_chars; a turn that does not
+    fit with it is skipped and counted, never cut."""
+    limit = cfg["segment_chars"]
+    cur, size, area, memory = [], 0, None, None
+
+    def flush():
+        nonlocal cur
+        if cur:
+            segments.append(make_task_segment(bench, cfg, tz, jid, day, len(segments) + 1, cur, area, memory))
+        cur = []
+
+    for t in turns:
+        last = [m for m in t["msgs"] if m["author"] == "aluna"][-1]  # every owner message, only Aluna's last reply
+        msgs = []
+        for m in t["msgs"]:
+            if m["author"] == "owner":  # the stored text parts, by index, for the exact byte span later
+                parts = by_id[m["event_id"]]["body"].get("parts", [])
+                m = dict(m, parts=[{"index": i, "text": p.get("text", "")} for i, p in enumerate(parts) if p.get("kind") == "text"])
+            if m["author"] == "owner" or m["event_id"] == last["event_id"]:
+                msgs.append(m)
+        a = areas.get(msgs[0]["event_id"])
+        if a is None:
+            skipped.setdefault("area_unknown", []).append(f"{jid}/{t['id']}")
+            continue
+        n = sum(len(m["text"]) + 60 for m in msgs)
+        if n > limit:
+            skipped.setdefault("oversize_turn", []).append(f"{jid}/{t['id']}")
+            continue
+        if cur and (a != area or size + n > limit):
+            flush()
+        if not cur:
+            area, memory = a, tp.task_snapshot(db, cfg["space"], a, tp.norm_time(msgs[0]["time"]))
+            size = len(tp.render_tasks(memory[0])) + 20
+            if size + n > limit:
+                skipped.setdefault("oversize_with_memory", []).append(f"{jid}/{t['id']}")
+                continue
+        cur.append((t, msgs))
+        size += n
+        per_day[day] += 1
+    flush()
+
+
+def make_task_segment(bench, cfg, tz, jid, day, n, turns, area, memory):
+    tasks, why = memory
+    msgs, k = [], 0
+    for t, ms in turns:
+        for m in ms:
+            k += 1
+            m = dict(m, n=k, chars=len(m["text"]))
+            msgs.append(m)
+    prompt = tp.render_tasks(tasks) + "\n\n" + render(msgs, tz)
+    in_reserve = len((tp.RULE + tp.SCHEMA_TEXT + prompt).encode("utf-8")) + WRAP_TOKENS  # the schema is sent too
+    return {"id": f"s{n:03d}", "conversation": jid, "day": day, "turns": [t["id"] for t, _ in turns], "area": area,
+            "messages": msgs, "tasks": tp.task_map(tasks), "tasks_included": len(tasks), "tasks_skipped": why,
+            "prompt": prompt, "chars": len(prompt), "in_tokens_reserve": in_reserve,
+            "usd_reserve": reserve_usd(bench, cfg["model"], in_reserve, cfg["max_output_tokens"])}
 
 
 def make_segment(bench, cfg, tz, jid, day, n, turns):
@@ -312,9 +394,10 @@ class AnthropicTransport:  # the only place that touches the network; tests use 
         import anthropic  # lazy: prepare and off-runs never need it
         self.client = anthropic.Anthropic(api_key=os.environ["MINERVA_ANTHROPIC_API_KEY"], max_retries=0)
 
-    def call(self, model, system, user, max_tokens):
+    def call(self, model, system, user, max_tokens, schema=None):
+        extra = {"output_config": {"format": {"type": "json_schema", "schema": schema}}} if schema else {}
         msg = self.client.messages.create(model=model, max_tokens=max_tokens, system=system,
-                                          messages=[{"role": "user", "content": user}])
+                                          messages=[{"role": "user", "content": user}], **extra)
         g = lambda k: getattr(msg.usage, k, 0) or 0
         usage = {"input": g("input_tokens"), "output": g("output_tokens"),
                  "cache_read": g("cache_read_input_tokens"), "cache_write": g("cache_creation_input_tokens")}
@@ -384,8 +467,11 @@ def run(cfg, prepared, max_usd_arg, bench, transport=None, segments=None, max_ou
     body = {k: plan[k] for k in plan if k not in ("skipped_ids", "digest")}
     if plan["digest"] != hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest():
         raise SystemExit("prepared set was modified; run prepare again")
-    if plan["rule_sha256"] != hashlib.sha256(RULE.encode()).hexdigest():
-        raise SystemExit("prepared set was made with another rule; run prepare again")
+    tasks_mode = cfg.get("probe", "cards") == "tasks"
+    if plan.get("probe", "cards") != cfg.get("probe", "cards"):
+        raise SystemExit("prepared set was made for another probe; run prepare again")
+    if plan["rule_sha256"] != rule_sha(cfg) or (tasks_mode and plan["schema_sha256"] != hashlib.sha256(tp.SCHEMA_TEXT.encode()).hexdigest()):
+        raise SystemExit("prepared set was made with another rule or schema; run prepare again")
     for k in SETTING_KEYS:  # the selection itself: conversations, days, space, timezone, segmenting, output size
         if plan[k] != cfg[k]:
             raise SystemExit(f"prepared set does not match the setting {k}; run prepare again")
@@ -415,7 +501,10 @@ def run(cfg, prepared, max_usd_arg, bench, transport=None, segments=None, max_ou
         row = {"segment": seg["id"], "day": seg["day"], "conversation": seg["conversation"], "status": "ok"}
         ledger.append(row)
         try:  # one attempt only, no automatic retry
-            text, usage, stop = transport.call(cfg["model"], RULE, seg["prompt"], mt)
+            if tasks_mode:
+                text, usage, stop = transport.call(cfg["model"], tp.RULE, seg["prompt"], mt, schema=tp.SCHEMA)
+            else:
+                text, usage, stop = transport.call(cfg["model"], RULE, seg["prompt"], mt)
         except Exception as e:
             spent += reserve  # unknown usage: book the reserve and stop
             row.update(status="call_failed", error=type(e).__name__, cost_usd=reserve)
@@ -429,6 +518,11 @@ def run(cfg, prepared, max_usd_arg, bench, transport=None, segments=None, max_ou
         os.chmod(out / "answers.jsonl", 0o600)
         if stop == "max_tokens":
             row["status"] = "truncated_output"  # answer cut at the limit: do not trust a partial JSON
+            continue
+        if tasks_mode:
+            status = check_tasks(text, stop, seg, proposals)
+            if status:
+                row["status"] = status
             continue
         by_n = {m["n"]: m for m in seg["messages"]}
         try:
@@ -445,6 +539,23 @@ def run(cfg, prepared, max_usd_arg, bench, transport=None, segments=None, max_ou
     write_private(out / "report.json", report)
     write_private(out / "ledger.json", ledger)
     return out, report
+
+
+def check_tasks(text, stop, seg, proposals):
+    """Tasks mode answer -> proposals (with errors and a local prototype). Returns a failure status or None.
+    A refusal, a cut, or text that is not exactly the schema's JSON is a failure, never an empty list."""
+    if stop == "refusal":
+        return "refused"
+    try:
+        items = tp.parse_strict(text)
+    except ValueError:
+        return "parse_error"
+    results = [tp.check(p, seg) for p in items]
+    tp.mark_conflicts(results)
+    for p, (errs, proto) in zip(items, results):
+        proposals.append({"segment": seg["id"], "day": seg["day"], "conversation": seg["conversation"], "proposal": p,
+                          "errors": errs, "note": "", "prototype": proto})
+    return None
 
 
 def sources_of(p, seg):  # local reconciliation only: exact event + revision per quote
@@ -465,7 +576,7 @@ def build_report(plan, jobs, ledger, proposals, spent, seconds, stopped, cfg, to
     for p in proposals:
         for e in p["errors"] or ["valid"]:
             errs[e] = errs.get(e, 0) + 1
-    return {"format": FORMAT, "model": cfg["model"], "source_digest": plan["digest"],
+    rep = {"format": FORMAT, "model": cfg["model"], "source_digest": plan["digest"],
             "selected_segments": [s["id"] for s, _, _ in jobs], "max_output_tokens": jobs[0][2], "reserve_usd_total": round(total, 6),
             "segments_prepared": len(jobs), "segments_sent": len(ledger),
             "segments_not_sent": len(jobs) - len(ledger), "stopped": stopped, "segment_status": status,
@@ -474,6 +585,11 @@ def build_report(plan, jobs, ledger, proposals, spent, seconds, stopped, cfg, to
             "only_aluna_quotes": sum(1 for p in proposals if p["note"]),
             "tokens": tot, "cost_usd_estimated": round(spent, 6), "limit_usd": cfg["max_usd"], "seconds": round(seconds, 2),
             "skipped_in_prepare": plan["skipped"], "note": "costs are estimates from ownerbench tariffs; meaning is judged by hand, outside this tool"}
+    if cfg.get("probe", "cards") == "tasks":
+        rep["probe"] = "tasks"
+        rep["prototypes"] = sum(1 for p in proposals if p["prototype"])
+        rep["tasks_included"] = {s["id"]: s["tasks_included"] for s, _, _ in jobs}
+    return rep
 
 
 def main(argv=None):

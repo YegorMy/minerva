@@ -50,6 +50,28 @@ budget is checked again before every call and booked at the reserve on failure. 
 The prepared set is not rewritten. `report.json` adds `source_digest`, `selected_segments`, `max_output_tokens` and
 `reserve_usd_total`; there are no automatic retries.
 
+## Task-transition probe (`probe = "tasks"`, PRD §5.1)
+
+Same stand, same commands, same limits, flag, usage booking and reserve protocol; set `probe = "tasks"` in the settings file (default
+`cards`; the cards plan and digest are unchanged). Read-only, local prototypes only: nothing here writes or calls memory.
+`prepare` takes the same chats, days and finished turns, keeps **every owner message and only Aluna's last reply** of a turn
+(uncut), and splits a day where the conversation's area changes. The area is read from the already loaded system rows
+(`area_select` / `window_start` with `raw.data.context_id`, an explicit empty `context_id` resets; as the harness `leftArea`);
+unknown area → turn skipped and counted (`area_unknown`). For each fragment it builds the owner's open `commitment`/`plan` tasks of that one area
+as they stood **before the fragment's first message**: latest revision (statement, assignee, due), latest transition
+(`created`/`reopened`) and latest `kind=task` placement, each read separately by normalised `recorded_at`. No transition → `no_transition`,
+no placement → `placement_unknown`: not sent, counted per segment (`tasks_included`, `tasks_skipped`). The list counts toward `segment_chars`;
+a turn that does not fit with it is `oversize_with_memory` (never cut). Models see `T<n> | owner | status | due | text` and `m<N>` messages only.
+`plan.json` keeps the local `T<n>` → task id / revision map, `parts` of owner messages, and the mode and schema hash; `run` refuses a set made for the other
+probe, rule or schema. One Messages call per segment with `output_config={"format":{"type":"json_schema",...}}` (constant schema in
+`task_probe.py`), no tools, no cache, no retries. The reserve includes the schema bytes.
+
+Answers must be exactly the schema's JSON: cut (`truncated_output`), `refusal` (`refused`), not-JSON or fenced JSON (`parse_error`) are failures, never an empty list.
+Each proposal is checked locally (shape, task number, owner message, quote exactly inside ONE text part): reasons are counted in `error_counts`.
+Two proposals on one task are both `same_task_conflict`. A valid one gets a `prototype` in `proposals.json`: the arguments
+`memory_note` would take (`complete`/`cancel` + `id`/`expected_revision`, or `create` + `context_id`/`statement`/`record_kind=commitment`/`assignee=owner`)
+with `transition_source` `ref` + `quote` + UTF-8 byte `span`; no `session_id`/`request_id`, never called. Comparing with real transitions is manual.
+
 ## What is selected and what is not
 
 - Source: events of the explicitly listed main conversations: provider `aluna`, `external_id` = `aluna:session:<id>`, in the chosen
