@@ -19,7 +19,8 @@ Switch it off again by setting `short_sleep = false`, or simply do not run `run`
     python3 shortsleep.py run --config ~/.config/aluna/short-sleep.toml --prepared <output_dir>/prepared-XXXXXXXXXX --max-usd 0.50
     python3 shortsleep.py run --config ~/.config/aluna/short-sleep.toml --prepared <output_dir>/prepared-XXXXXXXXXX --max-usd 0.50 \
         --segments s001,s003 --max-output-tokens 16384       # subset, one larger output limit (see below)
-    python3 -I -m unittest discover -s . -p 'test_*.py'      # synthetic only, no network (both suites)
+    python3 shortsleep.py variant --config CONFIG --prepared <output_dir>/prepared-SOURCE --windows s006:23-26,s007:13-16 [--owner-only]
+    python3 -I -m unittest discover -s . -p 'test*.py'       # synthetic only, no network
 
 `prepare` (local, no key, no network) reads Minerva SQLite with `mode=ro` (+ `query_only`), takes only the listed main
 conversations and finished London days, and writes under `output_dir/prepared-<digest>/`:
@@ -73,6 +74,30 @@ Two proposals on one task are both `same_task_conflict`. A valid one gets a `pro
 `memory_note` would take (`complete`/`cancel` + `id`/`expected_revision`, or `create` + `context_id`/`statement`/`record_kind=commitment`/`assignee=owner`)
 with `transition_source` `ref` + `quote` + UTF-8 byte `span`; no `session_id`/`request_id`, never called. Comparing with real transitions is manual.
 
+## Comparison input: `variant` (tasks probe only)
+
+Compare one model or rule on different slices, or several models on the same input, without touching the source plan:
+
+    python3 shortsleep.py variant --config cmp.toml --prepared <output_dir>/prepared-SOURCE --windows s006:23-26,s007:13-16,s008
+    python3 shortsleep.py run --config cmp.toml --prepared <output_dir>/prepared-NEW --max-usd 0.50
+
+`variant` is local (no key, no network, no database, works with `short_sleep = false`). The source must be an unmodified tasks plan
+(digest, schema hash, and `space`, `timezone`, `conversations`, `days`, `segment_chars`, `max_output_tokens` equal to `--config`). `model`
+and the rule come from `--config`: `model` is `claude-haiku-5-5`, `claude-sonnet-5-5` or `gpt-6-luna` (cards: Haiku only), and optional
+`task_rule_file = "/abs/rule.txt"` is the exact UTF-8 system rule (else the built-in one; it also applies to plain `prepare`).
+`--windows`: `sID` is a whole segment, `sID:A-B` the messages m**A** to m**B** (1-based, inclusive) of that source segment; they must start and end
+on whole turns; windows must not repeat or overlap; any list problem is refused. Each window becomes a segment `v001`, `v002`… (in the order
+given) that records its source id and window. The task block before the dialogue is copied byte for byte from the source segment (it is the
+state before the original fragment, not recomputed); m numbers and `T` numbers stay as in the source. A whole segment gives the identical prompt.
+`--owner-only` drops Aluna's replies (original numbering kept) for a diagnostic "already recorded" comparison.
+The new `prepared-<digest>/plan.json` binds the source digest, windows, owner-only flag, model, rule and schema hashes; `estimate.json` and the
+console show the recomputed reserve before anything is sent. Then the ordinary `run` (same config) applies the same checks, limit, one call per segment,
+no retry; `report.json` adds `variant`. `gpt-6-luna` is refused if a prompt reserve is above 272000 tokens.
+
+`gpt-6-luna` runs through the OpenAI Responses API (`POST /v1/responses`, one attempt, 600 s timeout, `store=false`, `reasoning.effort=medium`,
+explicit prompt-cache mode without breakpoints, strict JSON schema) with `OPENAI_API_KEY` read only by a real `run`. Cached and cache-write
+tokens are taken as parts of `input_tokens`. A refusal, `max_output_tokens` cut or an unfinished response is a failure; a transport error books the reserve and stops.
+
 ## What is selected and what is not
 
 - Source: events of the explicitly listed main conversations: provider `aluna`, `external_id` = `aluna:session:<id>`, in the chosen
@@ -103,7 +128,7 @@ Whether a proposal is right, and the independent marking of what should have bee
 
 ## Limits
 
-Not a service; one operator, one machine. Haiku 5.5 only. Costs are estimates from ownerbench tariffs (highest tier assumed for the reserve).
+Not a service; one operator, one machine. Cards: Haiku 5.5 only. Costs are estimates from ownerbench tariffs (highest tier assumed for the reserve).
 Verbatim check is exact (no whitespace normalisation). Boundary state uses `recorded_at` of card revisions, which is the best the schema offers;
 merges and evidence verification after the boundary are not reconstructed. Tests cover synthetic data only; the first live dry run is the
 `prepare` command above on your own settings file.

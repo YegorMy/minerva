@@ -5,7 +5,7 @@ Not a product and not a background process. Two manual commands (see README.md):
   run      explicit, gated: send the prepared segments to Anthropic Messages, verify quotes, write private results.
 Nothing is ever written to memory. Console output has counts only, never message text, answers or secrets.
 """
-import argparse, hashlib, json, os, re, sqlite3, sys, time, tomllib
+import argparse, hashlib, json, os, re, sqlite3, sys, time, tomllib, urllib.request
 from datetime import date, datetime, timedelta, timezone
 from importlib import util
 from pathlib import Path
@@ -18,11 +18,15 @@ REPO = HERE.parents[2]  # <repo>/minerva/experiments/shortsleep -> <repo>
 FORMAT = "shortsleep/1"
 MIN_SCHEMA = 31  # card_revisions
 KEYS = {"short_sleep", "model", "max_usd", "minerva_db", "space", "timezone", "conversations", "days",
-        "segment_chars", "max_output_tokens", "output_dir", "probe"}
+        "segment_chars", "max_output_tokens", "output_dir", "probe", "task_rule_file"}
 SETTING_KEYS = ("model", "space", "timezone", "conversations", "days", "segment_chars", "max_output_tokens")
 KINDS = ("person", "event")
 END_KINDS = ("turn_completed", "turn_interrupted", "turn_failed")
 AUTO_KINDS = ("wake", "engine_turn")  # the engine or a wake began the turn: Aluna speaks unasked
+TASK_MODELS = ("claude-haiku-5-5", "claude-sonnet-5-5", "gpt-6-luna")  # tasks probe; cards stays Haiku only
+LUNA = "gpt-6-luna"
+LUNA_MAX_INPUT = 272000  # above this prompt size gpt-6-luna has another price: refused, not sent
+OPENAI_URL = "https://api.openai.com/v1/responses"
 WRAP_TOKENS = 200  # margin for Messages framing on top of the UTF-8 byte count; a guess, not a measurement
 
 RULE = """You re-read finished parts of conversations between an owner and an assistant named Aluna.
@@ -58,7 +62,7 @@ def load_config(path):
     if bad:
         raise SystemExit(f"unknown settings keys: {', '.join(bad)}")
     c = {"short_sleep": False, "model": "claude-haiku-5-5", "max_usd": 0.0, "space": "owner", "timezone": "Europe/London",
-         "segment_chars": 24000, "max_output_tokens": 2000, "conversations": [], "days": [], "probe": "cards"}
+         "segment_chars": 24000, "max_output_tokens": 2000, "conversations": [], "days": [], "probe": "cards", "task_rule_file": ""}
     c.update(raw)
     for k in ("minerva_db", "output_dir"):
         if not c.get(k):
@@ -66,10 +70,14 @@ def load_config(path):
         c[k] = str(Path(c[k]).expanduser())
     if not c["conversations"] or not c["days"]:
         raise SystemExit("settings: conversations and days must be non-empty explicit lists")
-    if c["model"] != "claude-haiku-5-5":
-        raise SystemExit("settings: only claude-haiku-5-5 is supported in this probe")
     if c["probe"] not in ("cards", "tasks"):
         raise SystemExit('settings: probe must be "cards" or "tasks"')
+    if c["model"] not in (TASK_MODELS if c["probe"] == "tasks" else TASK_MODELS[:1]):
+        raise SystemExit(f"settings: model not supported for probe {c['probe']}: cards = {TASK_MODELS[0]}, tasks = {', '.join(TASK_MODELS)}")
+    if c["task_rule_file"]:
+        if c["probe"] != "tasks":
+            raise SystemExit('settings: task_rule_file needs probe = "tasks"')
+        c["task_rule_file"] = str(Path(c["task_rule_file"]).expanduser())
     if not isinstance(c["short_sleep"], bool):
         raise SystemExit("settings: short_sleep must be true or false")
     out = Path(c["output_dir"]).resolve()
@@ -286,7 +294,7 @@ def prepare(cfg, bench, today=None):
             "segments": segments, "skipped": {k: len(v) for k, v in skipped.items()}, "skipped_ids": skipped}
     if tasks_mode:  # a cards plan keeps its old shape and digest; a tasks plan names its mode and schema
         plan["probe"], plan["schema_sha256"] = "tasks", hashlib.sha256(tp.SCHEMA_TEXT.encode()).hexdigest()
-    plan["digest"] = hashlib.sha256(json.dumps({k: plan[k] for k in plan if k != "skipped_ids"}, sort_keys=True).encode()).hexdigest()
+    plan["digest"] = plan_digest(plan)
     est = {"conversations": len(cfg["conversations"]), "turns_per_day": per_day, "segments": len(segments), "calls": len(segments),
            "chars": sum(s["chars"] for s in segments), "in_tokens_reserve": sum(s["in_tokens_reserve"] for s in segments),
            "output_tokens_max": len(segments) * cfg["max_output_tokens"], "usd_reserve": sum(s["usd_reserve"] for s in segments),
@@ -304,8 +312,25 @@ def prepare(cfg, bench, today=None):
     return out, est
 
 
+def plan_digest(plan):
+    return hashlib.sha256(json.dumps({k: plan[k] for k in plan if k not in ("skipped_ids", "digest")}, sort_keys=True).encode()).hexdigest()
+
+
+def task_rule(cfg):  # the tasks system rule: the file's exact UTF-8 text, else the built-in one
+    f = cfg.get("task_rule_file")
+    if not f:
+        return tp.RULE
+    try:
+        text = Path(f).read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise SystemExit("task_rule_file: cannot read it as UTF-8 text")
+    if not text.strip():
+        raise SystemExit("task_rule_file: the file is empty")
+    return text
+
+
 def rule_sha(cfg):
-    return hashlib.sha256((tp.RULE if cfg.get("probe", "cards") == "tasks" else RULE).encode()).hexdigest()
+    return hashlib.sha256((task_rule(cfg) if cfg.get("probe", "cards") == "tasks" else RULE).encode()).hexdigest()
 
 
 def pack_tasks(db, cfg, bench, tz, jid, day, turns, areas, by_id, segments, skipped, per_day):
@@ -361,7 +386,7 @@ def make_task_segment(bench, cfg, tz, jid, day, n, turns, area, memory):
             m = dict(m, n=k, chars=len(m["text"]))
             msgs.append(m)
     prompt = tp.render_tasks(tasks) + "\n\n" + render(msgs, tz)
-    in_reserve = len((tp.RULE + tp.SCHEMA_TEXT + prompt).encode("utf-8")) + WRAP_TOKENS  # the schema is sent too
+    in_reserve = len((task_rule(cfg) + tp.SCHEMA_TEXT + prompt).encode("utf-8")) + WRAP_TOKENS  # the schema is sent too
     return {"id": f"s{n:03d}", "conversation": jid, "day": day, "turns": [t["id"] for t, _ in turns], "area": area,
             "messages": msgs, "tasks": tp.task_map(tasks), "tasks_included": len(tasks), "tasks_skipped": why,
             "prompt": prompt, "chars": len(prompt), "in_tokens_reserve": in_reserve,
@@ -402,6 +427,34 @@ class AnthropicTransport:  # the only place that touches the network; tests use 
         usage = {"input": g("input_tokens"), "output": g("output_tokens"),
                  "cache_read": g("cache_read_input_tokens"), "cache_write": g("cache_creation_input_tokens")}
         return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text"), usage, msg.stop_reason
+
+
+class OpenAITransport:  # gpt-6-luna, Responses API: exactly one POST, no retry; same call() as AnthropicTransport
+    def __init__(self):
+        self.key = os.environ["OPENAI_API_KEY"]
+
+    def call(self, model, system, user, max_tokens, schema=None):
+        body = {"model": model, "instructions": system, "input": user, "max_output_tokens": max_tokens, "store": False,
+                "reasoning": {"effort": "medium"}, "prompt_cache_options": {"mode": "explicit"},
+                "text": {"format": {"type": "json_schema", "name": "task_proposals", "strict": True, "schema": schema}}}
+        req = urllib.request.Request(OPENAI_URL, data=json.dumps(body).encode("utf-8"), method="POST",
+                                     headers={"Authorization": "Bearer " + self.key, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=600) as resp:  # errors propagate; run books the reserve and records only the type
+            r = json.loads(resp.read())
+        u = r.get("usage") or {}
+        d = u.get("input_tokens_details") or {}
+        cached, written = d.get("cached_tokens") or 0, d.get("cache_write_tokens") or 0
+        usage = {"input": max((u.get("input_tokens") or 0) - cached - written, 0), "output": u.get("output_tokens") or 0,
+                 "cache_read": cached, "cache_write": written}  # cached and written tokens are parts of input_tokens
+        parts = [c for o in r.get("output") or [] if o.get("type") == "message" for c in o.get("content") or []]
+        text = "".join(c.get("text", "") for c in parts if c.get("type") == "output_text")
+        if any(c.get("type") == "refusal" for c in parts):
+            return "", usage, "refusal"
+        if r.get("status") == "incomplete" and (r.get("incomplete_details") or {}).get("reason") == "max_output_tokens":
+            return text, usage, "max_tokens"
+        if r.get("status") != "completed":
+            raise RuntimeError("response not completed")
+        return text, usage, "end_turn"
 
 
 def gate(cfg, max_usd_arg):
@@ -459,14 +512,18 @@ def select_segments(plan, bench, model, ids, max_output_tokens):
             for s in plan["segments"] if s["id"] in wanted]
 
 
+def load_plan(prepared):
+    plan = json.loads((Path(prepared) / "plan.json").read_text())
+    if plan["digest"] != plan_digest(plan):
+        raise SystemExit("prepared set was modified; run prepare again")
+    return plan
+
+
 def run(cfg, prepared, max_usd_arg, bench, transport=None, segments=None, max_output_tokens=None):
     if (segments is None) != (max_output_tokens is None):
         raise SystemExit("--segments and --max-output-tokens must be given together or not at all")
     gate(cfg, max_usd_arg)
-    plan = json.loads((Path(prepared) / "plan.json").read_text())
-    body = {k: plan[k] for k in plan if k not in ("skipped_ids", "digest")}
-    if plan["digest"] != hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest():
-        raise SystemExit("prepared set was modified; run prepare again")
+    plan = load_plan(prepared)
     tasks_mode = cfg.get("probe", "cards") == "tasks"
     if plan.get("probe", "cards") != cfg.get("probe", "cards"):
         raise SystemExit("prepared set was made for another probe; run prepare again")
@@ -484,10 +541,12 @@ def run(cfg, prepared, max_usd_arg, bench, transport=None, segments=None, max_ou
         raise SystemExit(f"reserve ${total:.4f} exceeds the agreed limit ${cfg['max_usd']}; nothing was sent")
     if not jobs:
         raise SystemExit("prepared set has no segments; nothing to send")
+    check_luna_size(cfg, [s for s, _, _ in jobs])
     if transport is None:
-        if not os.environ.get("MINERVA_ANTHROPIC_API_KEY"):
-            raise SystemExit("MINERVA_ANTHROPIC_API_KEY is not set")
-        transport = AnthropicTransport()
+        key = "OPENAI_API_KEY" if cfg["model"] == LUNA else "MINERVA_ANTHROPIC_API_KEY"
+        if not os.environ.get(key):
+            raise SystemExit(f"{key} is not set")
+        transport = OpenAITransport() if cfg["model"] == LUNA else AnthropicTransport()
     out = Path(cfg["output_dir"]) / f"run-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{plan['digest'][:6]}"
     out.mkdir(parents=True, exist_ok=False, mode=0o700)
     spent, proposals, ledger = 0.0, [], []  # ledger: one row per attempted segment, final status and cost
@@ -502,7 +561,7 @@ def run(cfg, prepared, max_usd_arg, bench, transport=None, segments=None, max_ou
         ledger.append(row)
         try:  # one attempt only, no automatic retry
             if tasks_mode:
-                text, usage, stop = transport.call(cfg["model"], tp.RULE, seg["prompt"], mt, schema=tp.SCHEMA)
+                text, usage, stop = transport.call(cfg["model"], task_rule(cfg), seg["prompt"], mt, schema=tp.SCHEMA)
             else:
                 text, usage, stop = transport.call(cfg["model"], RULE, seg["prompt"], mt)
         except Exception as e:
@@ -539,6 +598,81 @@ def run(cfg, prepared, max_usd_arg, bench, transport=None, segments=None, max_ou
     write_private(out / "report.json", report)
     write_private(out / "ledger.json", ledger)
     return out, report
+
+
+def check_luna_size(cfg, segs):
+    if cfg["model"] == LUNA and any(s["in_tokens_reserve"] > LUNA_MAX_INPUT for s in segs):
+        raise SystemExit(f"{LUNA}: a prompt reserve is above {LUNA_MAX_INPUT} tokens (another price); nothing was sent")
+
+
+def parse_windows(plan, text):
+    """'s006:23-26,s007:13-16' or 's006' -> [(source segment, first m, last m)] in the order given. Refuses anything unclear."""
+    by_id = {s["id"]: s for s in plan["segments"]}
+    picks = []
+    for item in text.split(","):
+        m = re.fullmatch(r"(s\d+)(?::(\d+)-(\d+))?", item)
+        if not m or m[1] not in by_id:
+            raise SystemExit("--windows: expected known ids like s006 or s006:23-26, comma-separated")
+        seg = by_id[m[1]]
+        first, last = (int(m[2]), int(m[3])) if m[2] else (seg["messages"][0]["n"], seg["messages"][-1]["n"])
+        starts = {t[0]["n"] for t in turn_groups(seg)}
+        ends = {t[-1]["n"] for t in turn_groups(seg)}
+        if first not in starts or last not in ends or first > last:
+            raise SystemExit(f"--windows: {item} does not start and end on whole turns of the segment")
+        picks.append((seg, first, last))
+    spans = sorted((s["id"], a, b) for s, a, b in picks)
+    for (i1, _, b1), (i2, a2, _) in zip(spans, spans[1:]):
+        if i1 == i2 and a2 <= b1:
+            raise SystemExit("--windows: windows repeat or overlap")
+    return picks
+
+
+def turn_groups(seg):
+    groups = {}
+    for m in seg["messages"]:
+        groups.setdefault(m["turn_id"], []).append(m)
+    return list(groups.values())
+
+
+def variant(cfg, bench, prepared, windows, owner_only=False):
+    """Local, no key, no network: a new prepared set from windows of an existing tasks plan, with this config's model and rule.
+    Each window keeps the source segment's task block byte for byte and the original m numbers."""
+    if cfg["probe"] != "tasks":
+        raise SystemExit('variant needs probe = "tasks" in the settings')
+    plan = load_plan(prepared)
+    if plan.get("probe") != "tasks" or plan["schema_sha256"] != hashlib.sha256(tp.SCHEMA_TEXT.encode()).hexdigest():
+        raise SystemExit("source is not a tasks plan with this schema")
+    for k in SETTING_KEYS:
+        if k != "model" and plan[k] != cfg[k]:
+            raise SystemExit(f"source does not match the setting {k}")
+    tz, rule, segments = ZoneInfo(cfg["timezone"]), task_rule(cfg), []
+    for seg, first, last in parse_windows(plan, windows):
+        whole = render(seg["messages"], tz)
+        if not seg["prompt"].endswith(whole):
+            raise SystemExit("source segment prompt is not its task block plus rendered messages")
+        keep = [m for m in seg["messages"] if first <= m["n"] <= last and not (owner_only and m["author"] == "aluna")]
+        prompt = seg["prompt"][:len(seg["prompt"]) - len(whole)] + render(keep, tz)
+        in_reserve = len((rule + tp.SCHEMA_TEXT + prompt).encode("utf-8")) + WRAP_TOKENS
+        segments.append(dict(seg, id=f"v{len(segments) + 1:03d}", source_segment=seg["id"], window=[first, last], messages=keep,
+                             turns=[t for t in seg["turns"] if t in {m["turn_id"] for m in keep}], prompt=prompt, chars=len(prompt),
+                             in_tokens_reserve=in_reserve, usd_reserve=reserve_usd(bench, cfg["model"], in_reserve, cfg["max_output_tokens"])))
+    check_luna_size(cfg, segments)
+    new = {"format": FORMAT, **{k: cfg[k] for k in SETTING_KEYS}, "rule_sha256": rule_sha(cfg), "segments": segments,
+           "skipped": {}, "probe": "tasks", "schema_sha256": plan["schema_sha256"],
+           "variant": {"source_digest": plan["digest"], "owner_only": owner_only,
+                       "windows": [{"id": s["id"], "source": s["source_segment"], "window": s["window"]} for s in segments]}}
+    new["digest"] = plan_digest(new)
+    est = {"probe": "tasks", "model": cfg["model"], "source_digest": plan["digest"], "owner_only": owner_only,
+           "segments": len(segments), "calls": len(segments), "chars": sum(s["chars"] for s in segments),
+           "in_tokens_reserve": sum(s["in_tokens_reserve"] for s in segments), "output_tokens_max": len(segments) * cfg["max_output_tokens"],
+           "usd_reserve": sum(s["usd_reserve"] for s in segments),
+           "windows": [{**w, "messages": len(s["messages"]), "usd_reserve": s["usd_reserve"]} for w, s in zip(new["variant"]["windows"], segments)],
+           "note": "token and USD figures are local reserves (UTF-8 bytes plus a fixed margin, ownerbench tariffs at the highest tier); not billed amounts, not a guarantee"}
+    out = Path(cfg["output_dir"]) / f"prepared-{new['digest'][:10]}"
+    out.mkdir(parents=True, exist_ok=True, mode=0o700)
+    write_private(out / "plan.json", new)
+    write_private(out / "estimate.json", est)
+    return out, est
 
 
 def check_tasks(text, stop, seg, proposals):
@@ -585,6 +719,8 @@ def build_report(plan, jobs, ledger, proposals, spent, seconds, stopped, cfg, to
             "only_aluna_quotes": sum(1 for p in proposals if p["note"]),
             "tokens": tot, "cost_usd_estimated": round(spent, 6), "limit_usd": cfg["max_usd"], "seconds": round(seconds, 2),
             "skipped_in_prepare": plan["skipped"], "note": "costs are estimates from ownerbench tariffs; meaning is judged by hand, outside this tool"}
+    if plan.get("variant"):
+        rep["variant"] = plan["variant"]  # source digest, windows and owner_only of this comparison input
     if cfg.get("probe", "cards") == "tasks":
         rep["probe"] = "tasks"
         rep["prototypes"] = sum(1 for p in proposals if p["prototype"])
@@ -597,6 +733,11 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     p1 = sub.add_parser("prepare", help="local: select, segment, estimate; no key, no network")
     p1.add_argument("--config", required=True)
+    p3 = sub.add_parser("variant", help="local: windows of a tasks plan with this config's model and rule -> a new prepared set; no key, no network")
+    p3.add_argument("--config", required=True)
+    p3.add_argument("--prepared", required=True, help="source tasks plan directory")
+    p3.add_argument("--windows", required=True, help="s006:23-26,s007:13-16 (whole turns, original m numbers) or s006 for a whole segment")
+    p3.add_argument("--owner-only", action="store_true", help="drop Aluna's replies, keep original numbering (diagnostic)")
     p2 = sub.add_parser("run", help="gated: send a prepared set to Anthropic (needs short_sleep=true, --max-usd, key)")
     p2.add_argument("--config", required=True)
     p2.add_argument("--prepared", required=True)
@@ -608,11 +749,14 @@ def main(argv=None):
     if a.cmd == "prepare":
         out, est = prepare(cfg, bench)
         print(f"prepared: {out}")
+    elif a.cmd == "variant":
+        out, est = variant(cfg, bench, a.prepared, a.windows, a.owner_only)
+        print(f"prepared: {out}")
     else:
         segs = a.segments.split(",") if a.segments is not None else None
         out, est = run(cfg, a.prepared, a.max_usd, bench, segments=segs, max_output_tokens=a.max_output_tokens)
         print(f"results: {out}")
-    print(json.dumps(est if a.cmd == "prepare" else {k: est[k] for k in ("segments_sent", "proposals", "proposals_valid", "proposals_invalid",
+    print(json.dumps(est if a.cmd != "run" else {k: est[k] for k in ("segments_sent", "proposals", "proposals_valid", "proposals_invalid",
                                                                          "cost_usd_estimated", "stopped")}, sort_keys=True))
     return 0
 
