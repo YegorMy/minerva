@@ -17,7 +17,11 @@ FORMAT = "shortsleep/1"
 MIN_SCHEMA = 31  # card_revisions
 KEYS = {"short_sleep", "model", "max_usd", "minerva_db", "space", "timezone", "conversations", "days",
         "segment_chars", "max_output_tokens", "output_dir"}
+SETTING_KEYS = ("model", "space", "timezone", "conversations", "days", "segment_chars", "max_output_tokens")
 KINDS = ("person", "event")
+END_KINDS = ("turn_completed", "turn_interrupted", "turn_failed")
+AUTO_KINDS = ("wake", "engine_turn")  # the engine or a wake began the turn: Aluna speaks unasked
+WRAP_TOKENS = 200  # margin for Messages framing on top of the UTF-8 byte count; a guess, not a measurement
 
 RULE = """You re-read finished parts of conversations between an owner and an assistant named Aluna.
 Propose changes to memory cards about PEOPLE and EVENTS only. Rules:
@@ -25,6 +29,7 @@ Propose changes to memory cards about PEOPLE and EVENTS only. Rules:
 - An offer or idea is not an agreement. A date in the past is not proof the event happened. Do not state an outcome nobody reported.
 - Never propose a card because a name is merely mentioned or frequent. Zero proposals is a normal answer.
 - Every proposal needs verbatim quotes copied exactly from the messages, each tagged with the message number [m<N>]. Note who said it.
+- Aluna's own words never confirm an event or a stable fact about a person; those need the owner's words.
 - You see no cards, no tools and no other context. If a reference such as "her" is unclear, do not guess; skip it.
 Answer with one JSON object and nothing else:
 {"proposals":[{"kind":"person"|"event","subject":"name or title","change":"what changed or became known, one or two sentences","occurred":"date text as written or null","quotes":[{"msg":<N>,"text":"verbatim"}]}]}"""
@@ -38,7 +43,7 @@ def load_bench():
     return m
 
 
-def upper_usd(bench, model, in_tokens, out_tokens):  # worst case: highest tier, input billed at the dearest rate
+def reserve_usd(bench, model, in_tokens, out_tokens):  # reserve: highest tier, input billed at the dearest rate
     p_in, p_out, _, p_write = bench.prices(model)
     return in_tokens * max(p_in, p_write) + out_tokens * p_out
 
@@ -95,26 +100,33 @@ def day_bounds(day, tz):  # [start, end) of a local day as UTC instants
 
 
 def conversation_events(db, space, journal_id):
-    """-> (conversation internal id or None, events). An event: dict(id, revision, ordinal, body, raw, deleted)."""
-    row = db.execute("SELECT id,parent_id,deleted FROM conversations WHERE space_id=? AND external_id IN (?,?)",
-                     (space, journal_id, "aluna:session:" + journal_id)).fetchone()
+    """-> (conversation id or None, status, events). status "ok", or why the whole conversation is left out.
+    An event: dict(id, revision, raw, body). A deleted event has lost its revision rows, so its turn boundary is
+    gone: the conversation is excluded rather than sending a fragment of a turn."""
+    row = db.execute("SELECT id,parent_id,deleted FROM conversations WHERE space_id=? AND provider='aluna' AND external_id=?",
+                     (space, "aluna:session:" + journal_id)).fetchone()
     if row is None:
         return None, "absent", []
     cid, parent, deleted = row
-    if parent or deleted:
-        return cid, "side" if parent else "deleted", []
+    if parent:
+        return cid, "side", []
+    if deleted:
+        return cid, "deleted", []
     out = []
-    for eid, rev, dele, body, raw, tomb in db.execute(
-            """SELECT e.id,e.current_revision,e.deleted,r.body,r.raw,
-               EXISTS(SELECT 1 FROM tombstones t WHERE t.kind='event' AND t.id=e.id)
-               FROM events e JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
-               WHERE e.conversation_id=? ORDER BY e.id""", (cid,)):
+    # tool and memory rows are filtered in SQL: their content is never read here
+    for eid, rev, rrev, raw, body in db.execute(
+            """SELECT e.id,e.current_revision,r.revision,r.raw,r.body
+               FROM events e LEFT JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
+               WHERE e.conversation_id=? AND (r.revision IS NULL
+                 OR json_extract(CAST(r.raw AS TEXT),'$.role') IN ('owner','aluna','system','agent'))
+               ORDER BY e.id""", (cid,)):
+        if rrev is None:
+            return cid, "deleted_event", []
         try:
-            b, r = json.loads(body), json.loads(bytes(raw))
+            out.append({"id": eid, "revision": rev, "raw": json.loads(raw), "body": json.loads(body)})
         except ValueError:
-            b, r = None, None
-        out.append({"id": eid, "revision": rev, "deleted": bool(dele or tomb), "body": b, "raw": r})
-    out.sort(key=lambda e: (e["raw"] or {}).get("event_id", ""))  # journal order: e000001, e000002 ...
+            return cid, "unreadable_event", []
+    out.sort(key=lambda e: e["raw"].get("event_id", ""))  # journal order: e000001, e000002 ...
     return cid, "ok", out
 
 
@@ -123,29 +135,30 @@ def message_text(e):
     return "\n".join(parts)
 
 
-def conversation_turns(events):
-    """Group journal events by turn. -> (completed turns, skipped reasons list). Only whole, clean turns qualify."""
-    turns, skipped, order = {}, [], []
+def conversation_turns(events, tz):
+    """-> [(local day, turn or None, skip reason or None)] in journal order.
+    An owner turn starts with the owner's message and has no wake or engine_turn row. It qualifies only if it ends with
+    turn_completed and has the owner's message, Aluna's reply and visible text. Any other turn is autonomous and counted
+    apart. The day is the local day of the turn's end, or of its last visible row when it never ended."""
+    turns, order = {}, []
     for e in events:
         r = e["raw"]
-        if r is None or e["body"] is None:
-            skipped.append("unreadable_event")
-            continue
         tid = r.get("turn_id") or ""
         if not tid:
             continue
         if tid not in turns:
-            turns[tid] = {"id": tid, "msgs": [], "end": None, "bad": set()}
+            turns[tid] = {"msgs": [], "end": None, "auto": False, "bad": set(), "seen": []}
             order.append(tid)
         t = turns[tid]
-        if e["deleted"]:
-            t["bad"].add("deleted_event")
-            continue
+        when = parse_time(r["time"])
+        t["seen"].append(when)
         role, kind = r.get("role"), r.get("kind")
-        if role == "system" and kind in ("turn_completed", "turn_interrupted", "turn_failed"):
-            t["end"] = (kind, r.get("time"))
+        if role == "system" and kind in END_KINDS:
+            t["end"] = (kind, when)
+        elif role == "system" and kind in AUTO_KINDS:
+            t["auto"] = True
         elif role == "agent":
-            t["bad"].add("side_message")
+            t["bad"].add("agent_message")
         elif role in ("owner", "aluna") and kind == "message":
             if (r.get("data") or {}).get("partial"):
                 t["bad"].add("partial_message")
@@ -155,20 +168,29 @@ def conversation_turns(events):
                 t["msgs"].append({"event_id": e["id"], "revision": e["revision"], "turn_id": tid,
                                   "author": "owner" if role == "owner" else "aluna",
                                   "time": r.get("time"), "text": message_text(e)})
-    done = []
+    out = []
     for tid in order:
         t = turns[tid]
-        if t["end"] is None:
-            skipped.append("no_turn_end")
+        when = t["end"][1] if t["end"] else max(t["seen"])
+        day = when.astimezone(tz).date().isoformat()
+        owner = [m for m in t["msgs"] if m["author"] == "owner"]
+        if t["auto"] or not owner:
+            reason = "autonomous_turn"
+        elif t["end"] is None:
+            reason = "no_turn_end"
         elif t["end"][0] != "turn_completed":
-            skipped.append(t["end"][0])
+            reason = t["end"][0]
         elif t["bad"]:
-            skipped.extend(sorted(t["bad"]))
-        elif not t["msgs"] or any(not m["text"].strip() for m in t["msgs"]):
-            skipped.append("no_visible_text")
+            reason = sorted(t["bad"])[0]
+        elif not any(m["author"] == "aluna" for m in t["msgs"]):
+            reason = "no_aluna_reply"
+        elif any(not m["text"].strip() for m in t["msgs"]):
+            reason = "no_visible_text"
         else:
-            done.append({"id": tid, "msgs": t["msgs"], "end_time": t["end"][1]})
-    return done, skipped
+            out.append((day, {"id": tid, "msgs": t["msgs"]}, None))
+            continue
+        out.append((day, None, reason))
+    return out
 
 
 def card_state(db, space, boundary):
@@ -214,7 +236,8 @@ def prepare(cfg, bench, today=None):
         if date.fromisoformat(d) >= today:
             raise SystemExit(f"day {d} is not finished yet in {cfg['timezone']}")
     db = open_ro(cfg["minerva_db"])
-    segments, skipped, state, per_day = [], {}, {}, {}
+    segments, skipped, state = [], {}, {}
+    per_day = {d: 0 for d in cfg["days"]}  # turns really packed into segments
     try:
         for d in cfg["days"]:
             state[d] = card_state(db, cfg["space"], day_bounds(d, tz)[1])
@@ -223,41 +246,39 @@ def prepare(cfg, bench, today=None):
             if status != "ok":
                 skipped.setdefault(f"conversation_{status}", []).append(jid)
                 continue
-            turns, why = conversation_turns(events)
-            for w in why:
-                skipped.setdefault(w, []).append(jid)
             by_day = {}
-            for t in turns:
-                by_day.setdefault(parse_time(t["end_time"]).astimezone(tz).date().isoformat(), []).append(t)
+            for day, t, why in conversation_turns(events, tz):
+                if day not in cfg["days"]:  # only the chosen days are counted
+                    continue
+                if why:
+                    skipped.setdefault(why, []).append(jid)
+                else:
+                    by_day.setdefault(day, []).append(t)
             for d in cfg["days"]:
                 cur, size = [], 0
-                def flush():
-                    if cur:
-                        segments.append(make_segment(bench, cfg, tz, jid, d, len(segments) + 1, cur))
                 for t in by_day.get(d, []):
                     n = sum(len(m["text"]) + 60 for m in t["msgs"])
                     if n > cfg["segment_chars"]:
                         skipped.setdefault("oversize_turn", []).append(f"{jid}/{t['id']}")  # never cut a turn
                         continue
                     if cur and size + n > cfg["segment_chars"]:
-                        flush()
+                        segments.append(make_segment(bench, cfg, tz, jid, d, len(segments) + 1, cur))
                         cur, size = [], 0
                     cur.append(t)
                     size += n
-                flush()
-                per_day[d] = per_day.get(d, 0) + len(by_day.get(d, []))
+                    per_day[d] += 1
+                if cur:
+                    segments.append(make_segment(bench, cfg, tz, jid, d, len(segments) + 1, cur))
     finally:
         db.close()
-    plan = {"format": FORMAT, "model": cfg["model"], "space": cfg["space"], "timezone": cfg["timezone"],
-            "days": cfg["days"], "conversations": cfg["conversations"], "max_output_tokens": cfg["max_output_tokens"],
-            "rule_sha256": hashlib.sha256(RULE.encode()).hexdigest(), "segments": segments,
-            "skipped": {k: len(v) for k, v in skipped.items()}, "skipped_ids": skipped}
+    plan = {"format": FORMAT, **{k: cfg[k] for k in SETTING_KEYS}, "rule_sha256": hashlib.sha256(RULE.encode()).hexdigest(),
+            "segments": segments, "skipped": {k: len(v) for k, v in skipped.items()}, "skipped_ids": skipped}
     plan["digest"] = hashlib.sha256(json.dumps({k: plan[k] for k in plan if k != "skipped_ids"}, sort_keys=True).encode()).hexdigest()
     est = {"conversations": len(cfg["conversations"]), "turns_per_day": per_day, "segments": len(segments), "calls": len(segments),
-           "chars": sum(s["chars"] for s in segments), "input_tokens_upper": sum(s["in_tokens_upper"] for s in segments),
-           "output_tokens_upper": len(segments) * cfg["max_output_tokens"], "usd_upper": round(sum(s["usd_upper"] for s in segments), 6),
+           "chars": sum(s["chars"] for s in segments), "in_tokens_reserve": sum(s["in_tokens_reserve"] for s in segments),
+           "output_tokens_max": len(segments) * cfg["max_output_tokens"], "usd_reserve": sum(s["usd_reserve"] for s in segments),
            "skipped": plan["skipped"], "state": {d: ("unknown" if not s["known"] else len(s["cards"])) for d, s in state.items()},
-           "note": "USD figures are estimated upper bounds from ownerbench tariffs, not billed amounts"}
+           "note": "token and USD figures are local reserves (UTF-8 bytes plus a fixed margin, ownerbench tariffs at the highest tier); not billed amounts, not a guarantee"}
     out = Path(cfg["output_dir"]) / f"prepared-{plan['digest'][:10]}"
     out.mkdir(parents=True, exist_ok=True, mode=0o700)
     for name, obj in (("plan.json", plan), ("state.json", state), ("estimate.json", est)):
@@ -272,10 +293,11 @@ def make_segment(bench, cfg, tz, jid, day, n, turns):
             k += 1
             msgs.append(dict(m, n=k, chars=len(m["text"])))
     prompt = render(msgs, tz)
-    in_upper = (len(RULE) + len(prompt)) // 2 + 1  # chars/2 over-estimates tokens, as in ownerbench
+    # a UTF-8 byte is never more than one token of a byte-level tokenizer, so the bytes bound the text; WRAP_TOKENS is assumed
+    in_reserve = len((RULE + prompt).encode("utf-8")) + WRAP_TOKENS
     return {"id": f"s{n:03d}", "conversation": jid, "day": day, "turns": [t["id"] for t in turns], "messages": msgs,
-            "prompt": prompt, "chars": len(prompt), "in_tokens_upper": in_upper,
-            "usd_upper": upper_usd(bench, cfg["model"], in_upper, cfg["max_output_tokens"])}
+            "prompt": prompt, "chars": len(prompt), "in_tokens_reserve": in_reserve,
+            "usd_reserve": reserve_usd(bench, cfg["model"], in_reserve, cfg["max_output_tokens"])}
 
 
 def write_private(path, obj):
@@ -345,11 +367,14 @@ def run(cfg, prepared, max_usd_arg, bench, transport=None):
     body = {k: plan[k] for k in plan if k not in ("skipped_ids", "digest")}
     if plan["digest"] != hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest():
         raise SystemExit("prepared set was modified; run prepare again")
-    if plan["model"] != cfg["model"] or plan["rule_sha256"] != hashlib.sha256(RULE.encode()).hexdigest():
-        raise SystemExit("prepared set does not match settings/rule; run prepare again")
-    total = sum(s["usd_upper"] for s in plan["segments"])
+    if plan["rule_sha256"] != hashlib.sha256(RULE.encode()).hexdigest():
+        raise SystemExit("prepared set was made with another rule; run prepare again")
+    for k in SETTING_KEYS:  # the selection itself: conversations, days, space, timezone, segmenting, output size
+        if plan[k] != cfg[k]:
+            raise SystemExit(f"prepared set does not match the setting {k}; run prepare again")
+    total = sum(s["usd_reserve"] for s in plan["segments"])
     if total > cfg["max_usd"]:
-        raise SystemExit(f"upper estimate ${total:.4f} exceeds the agreed limit ${cfg['max_usd']}; nothing was sent")
+        raise SystemExit(f"reserve ${total:.4f} exceeds the agreed limit ${cfg['max_usd']}; nothing was sent")
     if not plan["segments"]:
         raise SystemExit("prepared set has no segments; nothing to send")
     if transport is None:
@@ -358,45 +383,43 @@ def run(cfg, prepared, max_usd_arg, bench, transport=None):
         transport = AnthropicTransport()
     out = Path(cfg["output_dir"]) / f"run-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{plan['digest'][:6]}"
     out.mkdir(parents=True, exist_ok=False, mode=0o700)
-    spent, ledger, proposals, seg_rows = 0.0, [], [], []
+    spent, proposals, ledger = 0.0, [], []  # ledger: one row per attempted segment, final status and cost
     stopped = None
     t0 = time.time()
     for seg in plan["segments"]:
-        if spent + seg["usd_upper"] > cfg["max_usd"]:
+        if spent + seg["usd_reserve"] > cfg["max_usd"]:
             stopped = "limit"
             break
         t1 = time.time()
         row = {"segment": seg["id"], "day": seg["day"], "conversation": seg["conversation"], "status": "ok"}
+        ledger.append(row)
         try:  # one attempt only, no automatic retry
             text, usage, stop = transport.call(cfg["model"], RULE, seg["prompt"], plan["max_output_tokens"])
         except Exception as e:
-            spent += seg["usd_upper"]  # unknown usage: book the upper bound and stop
-            row.update(status="call_failed", error=type(e).__name__, cost_usd=seg["usd_upper"])
-            seg_rows.append(row)
+            spent += seg["usd_reserve"]  # unknown usage: book the reserve and stop
+            row.update(status="call_failed", error=type(e).__name__, cost_usd=seg["usd_reserve"])
             stopped = "call_failed"
             break
         cost = bench.cost_of(usage, cfg["model"])
         spent += cost
         row.update(usage=usage, cost_usd=cost, stop_reason=stop, seconds=round(time.time() - t1, 2))
-        ledger.append(dict(row))
         with open(out / "answers.jsonl", "a") as f:  # raw answer text: private file, never printed
             f.write(json.dumps({"segment": seg["id"], "text": text}, ensure_ascii=False) + "\n")
         os.chmod(out / "answers.jsonl", 0o600)
         if stop == "max_tokens":
             row["status"] = "truncated_output"  # answer cut at the limit: do not trust a partial JSON
-        else:
-            try:
-                for p in parse_answer(text):
-                    errs = verify(p, seg)
-                    only_aluna = (not errs and p["kind"] == "person" and
-                                  all({m["n"]: m for m in seg["messages"]}[q["msg"]]["author"] == "aluna" for q in p["quotes"]))
-                    proposals.append({"segment": seg["id"], "day": seg["day"], "conversation": seg["conversation"],
-                                      "proposal": p, "errors": errs, "note": "only_aluna_quotes" if only_aluna else "",
-                                      "sources": sources_of(p, seg) if not errs else []})
-            except (ValueError, KeyError, TypeError):
-                row["status"] = "parse_error"
-        seg_rows.append(row)
-    report = build_report(plan, seg_rows, proposals, spent, time.time() - t0, stopped, cfg)
+            continue
+        by_n = {m["n"]: m for m in seg["messages"]}
+        try:
+            for p in parse_answer(text):
+                errs = verify(p, seg)
+                only_aluna = not errs and all(by_n[q["msg"]]["author"] == "aluna" for q in p["quotes"])
+                proposals.append({"segment": seg["id"], "day": seg["day"], "conversation": seg["conversation"],
+                                  "proposal": p, "errors": errs, "note": "only_aluna_quotes" if only_aluna else "",
+                                  "sources": sources_of(p, seg) if not errs else []})
+        except (ValueError, KeyError, TypeError):
+            row["status"] = "parse_error"
+    report = build_report(plan, ledger, proposals, spent, time.time() - t0, stopped, cfg)
     write_private(out / "proposals.json", proposals)
     write_private(out / "report.json", report)
     write_private(out / "ledger.json", ledger)
@@ -409,20 +432,20 @@ def sources_of(p, seg):  # local reconciliation only: exact event + revision per
              "turn_id": by_n[q["msg"]]["turn_id"], "author": by_n[q["msg"]]["author"]} for q in p["quotes"]]
 
 
-def build_report(plan, seg_rows, proposals, spent, seconds, stopped, cfg):
+def build_report(plan, ledger, proposals, spent, seconds, stopped, cfg):
     tot = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
-    for r in seg_rows:
+    for r in ledger:
         for k, v in r.get("usage", {}).items():
             tot[k] += v
     status = {}
-    for r in seg_rows:
+    for r in ledger:
         status[r["status"]] = status.get(r["status"], 0) + 1
     errs = {}
     for p in proposals:
         for e in p["errors"] or ["valid"]:
             errs[e] = errs.get(e, 0) + 1
-    return {"format": FORMAT, "model": cfg["model"], "segments_prepared": len(plan["segments"]), "segments_sent": len(seg_rows),
-            "segments_not_sent": len(plan["segments"]) - len(seg_rows), "stopped": stopped, "segment_status": status,
+    return {"format": FORMAT, "model": cfg["model"], "segments_prepared": len(plan["segments"]), "segments_sent": len(ledger),
+            "segments_not_sent": len(plan["segments"]) - len(ledger), "stopped": stopped, "segment_status": status,
             "proposals": len(proposals), "proposals_valid": sum(1 for p in proposals if not p["errors"]),
             "proposals_invalid": sum(1 for p in proposals if p["errors"]), "error_counts": errs,
             "only_aluna_quotes": sum(1 for p in proposals if p["note"]),

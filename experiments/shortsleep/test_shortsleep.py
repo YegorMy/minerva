@@ -8,6 +8,7 @@ import shortsleep as ss
 MIG = Path(__file__).resolve().parents[2] / "migrations"
 CONV = "20261206-100000-aaaa"
 SIDE = "20261206-110000-bbbb"
+GONE = "20261206-120000-cccc"
 DAY = "2026-12-07"
 
 
@@ -47,7 +48,13 @@ def build_db(path):
     turn(4, "UNFINISHED-SECRET", "x", end=None)
     turn(5, "INTERRUPTED-SECRET", "x", end="turn_interrupted")
     turn(6, "PARTIAL-SECRET", "cut", adata={"partial": True})
-    turn(7, "DELETED-SECRET", "gone", deleted=1)
+    ev("c1", CONV, "e000081", "t0008", "system", "wake", "2026-12-07T10:00:00.000Z")  # Aluna answers unasked
+    ev("c1", CONV, "e000082", "t0008", "aluna", "message", "2026-12-07T10:00:00.000Z", "AUTONOMOUS-SECRET")
+    ev("c1", CONV, "e000083", "t0008", "system", "turn_completed", "2026-12-07T10:01:00.000Z")
+    turn(9, "Next week talk about Ivan.", "Fine.", start="2026-12-08T10:00:00.000Z", end="turn_interrupted")
+    # a deleted event: the deletion left no revision row behind
+    db.execute("INSERT INTO conversations(id,space_id,provider,origin,external_id,title,parent_id) VALUES('c3','owner','aluna','x','aluna:session:%s','t','')" % GONE)
+    db.execute("INSERT INTO events(id,conversation_id,current_revision,deleted) VALUES('evt_gone','c3',1,1)")
     ev("c2", SIDE, "e000011", "t0001", "agent", "message", "2026-12-07T09:30:00.000Z", "SIDE-SECRET",
        data={"author": {"participant": "p", "engine": "e", "model": "m"}})
     ev("c2", SIDE, "e000013", "t0001", "system", "turn_completed", "2026-12-07T09:31:00.000Z")
@@ -93,16 +100,19 @@ class Base(unittest.TestCase):
 
 class Prepare(Base):
     def test_selection_and_skips(self):
-        out, est = self.prep(conversations=[CONV, SIDE, "20260101-000000-zzzz"])
+        out, est = self.prep(conversations=[CONV, SIDE, GONE, "20260101-000000-zzzz"])
         plan = json.loads((out / "plan.json").read_text())
         text = (out / "plan.json").read_text()
         self.assertEqual(est["segments"], 1)
-        self.assertEqual(est["turns_per_day"][DAY], 2)  # t0001, t0002; t0003 ends next day
-        for secret in ("UNFINISHED-SECRET", "INTERRUPTED-SECRET", "PARTIAL-SECRET", "DELETED-SECRET", "SIDE-SECRET", "Petya", "FUTURE"):
+        self.assertEqual(est["turns_per_day"][DAY], 2)  # t0001, t0002; t0003 ends next day, t0009 is not chosen
+        for secret in ("UNFINISHED-SECRET", "INTERRUPTED-SECRET", "PARTIAL-SECRET", "DELETED-SECRET", "SIDE-SECRET",
+                       "AUTONOMOUS-SECRET", "Petya", "Ivan", "FUTURE"):
             self.assertNotIn(secret, text)
         sk = plan["skipped"]
-        for k in ("no_turn_end", "turn_interrupted", "partial_message", "deleted_event", "conversation_side", "conversation_absent"):
+        for k in ("no_turn_end", "turn_interrupted", "partial_message", "autonomous_turn", "conversation_side",
+                  "conversation_absent", "conversation_deleted_event"):
             self.assertEqual(sk.get(k), 1, k)
+        self.assertEqual(self.prep(conversations=[CONV], days=["2026-12-08"])[1]["skipped"]["turn_interrupted"], 1)  # its own end day
         seg = plan["segments"][0]
         self.assertEqual([m["author"] for m in seg["messages"]], ["owner", "aluna", "owner", "aluna"])
         self.assertEqual([m["n"] for m in seg["messages"]], [1, 2, 3, 4])
@@ -110,7 +120,8 @@ class Prepare(Base):
         self.assertEqual(seg["messages"][0]["revision"], 1)
         self.assertIn("2026-12-07 09:00", seg["prompt"])
         self.assertNotIn("evt_", seg["prompt"])  # provider sees local numbers only
-        self.assertGreater(est["usd_upper"], 0)
+        self.assertGreater(est["usd_reserve"], 0)
+        self.assertGreaterEqual(seg["in_tokens_reserve"], len((ss.RULE + seg["prompt"]).encode()))  # UTF-8 bytes are the reserve
 
     def test_state_at_boundary_and_unknown(self):
         out, est = self.prep(days=["2026-12-06", DAY, "2026-12-08"])
@@ -122,7 +133,7 @@ class Prepare(Base):
         self.assertEqual(cards[0]["revision"], 1)  # not the later revision
         self.assertEqual(cards[0]["evidence"]["cev_1"]["ref"], {"event_id": "evt_1", "revision": 1})
         self.assertEqual({c["id"]: c["revision"] for c in st["2026-12-08"]["cards"]}, {"card_m": 2, "card_e": 1})
-        self.assertEqual(est["state"][ "2026-12-06"], "unknown")
+        self.assertEqual(est["state"]["2026-12-06"], "unknown")
         self.assertNotIn("leads club", (out / "plan.json").read_text())  # card text never goes to the provider input
 
     def test_split_by_whole_turns_and_oversize(self):
@@ -132,6 +143,7 @@ class Prepare(Base):
         out, est = self.prep(segment_chars=100)
         self.assertEqual(est["segments"], 0)
         self.assertEqual(est["skipped"]["oversize_turn"], 2)  # reported, never silently cut
+        self.assertEqual(est["turns_per_day"][DAY], 0)  # oversize turns are not packed, so not counted as packed
 
     def test_reader_is_read_only_and_db_untouched(self):
         before = hashlib.sha256(Path(self.db).read_bytes()).hexdigest()
@@ -235,7 +247,7 @@ class Run(Base):
             with self.assertRaises(SystemExit):
                 go()
             self.assertEqual(fake.calls, [])
-        out, est, fake, go = self.go([], usd=est["usd_upper"] / 2)  # estimate above the agreed limit
+        out, est, fake, go = self.go([], usd=est["usd_reserve"] / 2)  # estimate above the agreed limit
         with self.assertRaises(SystemExit):
             go()
         self.assertEqual(fake.calls, [])
@@ -246,6 +258,13 @@ class Run(Base):
         with patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit) as e:
             ss.run(cfg, out, 1.0, self.bench)
         self.assertIn("MINERVA_ANTHROPIC_API_KEY", str(e.exception))
+
+    def test_changed_settings_refused_before_network(self):
+        out, est, fake, go = self.go([])  # prepared for DAY only
+        cfg = self.cfg(short_sleep=True, max_usd=1.0, days=["2026-12-08"])  # the selection changed since prepare
+        with self.assertRaises(SystemExit):
+            ss.run(cfg, out, 1.0, self.bench, transport=fake)
+        self.assertEqual(fake.calls, [])
 
     def test_tampered_prepared_set_refused(self):
         out, est, fake, go = self.go([])
@@ -265,6 +284,7 @@ class Run(Base):
             prop(1, "Masha", kind="task"),                              # not a people/event proposal
             {"kind": "event", "subject": "Meeting", "change": "x", "quotes": []},  # no quotes
             prop(3, "The meeting moved to Sunday.", kind="event"),     # valid event
+            prop(4, "Okay, Sunday.", kind="event"),                    # event backed only by Aluna's words
         ]})
         out, est, fake, go = self.go(["```json\n" + answer + "\n```"])
         res, rep = go()
@@ -273,14 +293,14 @@ class Run(Base):
         self.assertEqual((model, mt), ("claude-haiku-5-5", 2000))
         self.assertNotIn("evt_", user)
         self.assertNotIn("leads club (old)", user + system)  # no card text to the provider
-        self.assertEqual(rep["proposals"], 7)
-        self.assertEqual(rep["proposals_valid"], 3)
+        self.assertEqual(rep["proposals"], 8)
+        self.assertEqual(rep["proposals_valid"], 4)
         self.assertEqual(rep["proposals_invalid"], 4)
         self.assertEqual(rep["error_counts"]["quote_not_verbatim"], 1)
         self.assertEqual(rep["error_counts"]["bad_msg_ref"], 1)
         self.assertEqual(rep["error_counts"]["kind"], 1)
         self.assertEqual(rep["error_counts"]["no_quotes"], 1)
-        self.assertEqual(rep["only_aluna_quotes"], 1)
+        self.assertEqual(rep["only_aluna_quotes"], 2)  # a person and an event, both only Aluna's words
         want = self.bench.cost_of({"input": 1000, "output": 100, "cache_read": 0, "cache_write": 0}, "claude-haiku-5-5")
         self.assertAlmostEqual(rep["cost_usd_estimated"], want, places=9)
         self.assertEqual(rep["tokens"]["input"], 1000)
@@ -296,6 +316,8 @@ class Run(Base):
         res, rep = go()
         self.assertEqual(rep["segment_status"], {"parse_error": 1, "truncated_output": 1})
         self.assertEqual(rep["proposals"], 0)  # an empty list is normal, a failure is visible beside it
+        ledger = json.loads((res / "ledger.json").read_text())
+        self.assertEqual([r["status"] for r in ledger], ["parse_error", "truncated_output"])  # final status, one row each
 
     def test_no_retry_and_stop_on_failure(self):
         out, est, fake, go = self.go([RuntimeError("503"), "{}"], segment_chars=200)
@@ -304,13 +326,14 @@ class Run(Base):
         self.assertEqual(rep["stopped"], "call_failed")
         self.assertEqual(rep["segments_not_sent"], 1)
         self.assertEqual(rep["segment_status"], {"call_failed": 1})
-        self.assertGreater(rep["cost_usd_estimated"], 0)  # unknown usage is booked at the upper bound
+        self.assertGreater(rep["cost_usd_estimated"], 0)  # unknown usage is booked at the reserve
+        self.assertEqual([r["status"] for r in json.loads((res / "ledger.json").read_text())], ["call_failed"])
 
     def test_budget_checked_before_each_send(self):
         cfg = self.cfg(short_sleep=True, segment_chars=200)
         out, est = ss.prepare(cfg, self.bench, today=ss.date(2026, 12, 12))
         segs = json.loads((out / "plan.json").read_text())["segments"]
-        limit = sum(s["usd_upper"] for s in segs)
+        limit = sum(s["usd_reserve"] for s in segs)
         cfg["max_usd"] = limit
         # the first call really costs more than reserved is impossible; emulate a transport that over-reports usage
         fake = Fake(["{\"proposals\":[]}", "{\"proposals\":[]}"])

@@ -23,24 +23,34 @@ Switch it off again by setting `short_sleep = false`, or simply do not run `run`
 conversations and finished London days, and writes under `output_dir/prepared-<digest>/`:
 `plan.json` (segments, exactly what the provider would receive, plus local-number → event/revision map), `state.json`
 (card state at each day boundary and its sources with revision numbers, for your local reconciliation, never sent),
-`estimate.json` (segments = calls, chars, input/output token upper bounds, USD upper bound, skipped counts).
+`estimate.json` (segments = calls, chars, input-token and USD **reserves**, skipped counts). Reserves are local: UTF-8 bytes of
+rule + prompt plus a fixed 200-token margin, priced at the highest tier. They are not billed amounts and not a guarantee.
 Console shows counts only.
 
 `run` requires all of: `short_sleep = true`; `max_usd > 0` in settings **and** `--max-usd` equal to it; the prepared set's
-total USD upper estimate ≤ that limit (else nothing is sent); `MINERVA_ANTHROPIC_API_KEY` in the environment of that run
-(no other key is read). One Messages call per segment, no tools, no retries (client `max_retries=0`); before each send
-spent + that call's upper bound must fit the limit; actual usage is booked via `cost_of`; a failed call books its upper
-bound and stops the run. Output `output_dir/run-*/`: `answers.jsonl` (raw model text), `proposals.json`, `report.json`, `ledger.json`, all mode 0600.
+total USD reserve ≤ that limit (else nothing is sent); the prepared set made with the current settings (`model`,
+`conversations`, `days`, `space`, `timezone`, `segment_chars`, `max_output_tokens`), else refused before any network call
+and `prepare` must be run again; `MINERVA_ANTHROPIC_API_KEY` in the environment of that run (no other key is read).
+One Messages call per segment, no tools, no retries (client `max_retries=0`); before each send spent + that call's reserve
+must fit the limit; actual usage is booked via `cost_of`; a failed call books its reserve and stops the run.
+Output `output_dir/run-*/`: `answers.jsonl` (raw model text), `proposals.json`, `report.json`, `ledger.json` (one row per
+attempted segment with its final status and cost), all mode 0600.
 
 ## What is selected and what is not
 
-- Source: events of the explicitly listed main conversations (`external_id` = `aluna:session:<id>` or `<id>`) in the chosen space (default `owner`);
-  side conversations (non-empty `parent_id`) are refused and counted. Text is `event_revisions.body` parts; `turn_id`, role, kind and `partial`
-  come from the stored journal line (`raw`). `lexical_text`/FTS is never read.
-- A turn qualifies only if it has `system/turn_completed`, no deleted/tombstoned event, no `partial` Aluna text, no side/agent row,
-  only first revisions, and visible text. Interrupted, failed, unfinished, partial, deleted, revised and over-long turns are **counted by reason**
-  (`estimate.json` → `skipped`); a turn longer than `segment_chars` is reported as `oversize_turn`, never cut.
-- Day = London date of the turn's end. Segments are whole turns in journal order, one conversation at a time. Days must already be finished.
+- Source: events of the explicitly listed main conversations: provider `aluna`, `external_id` = `aluna:session:<id>`, in the chosen
+  space (default `owner`). Side conversations (non-empty `parent_id`) are refused and counted. Only owner, aluna, system and agent rows are read;
+  tool and memory rows are filtered in SQL and never read. Text is `event_revisions.body` parts; `turn_id`, role, kind and `partial` come
+  from the stored journal line (`raw`). `lexical_text`/FTS is never read.
+- A deleted event has lost its revision rows, so its turn boundary cannot be restored: the whole conversation is refused as
+  `conversation_deleted_event`, never sent as a fragment.
+- An owner turn starts with the owner's message, has no `wake` or `engine_turn` row, and qualifies only if it ends with `turn_completed`,
+  has Aluna's reply and visible text, and has no partial, agent or revised rows. Any turn the owner did not start (wake, engine turn) is
+  `autonomous_turn`: counted apart, never sent. Other rejected turns are counted by reason (`estimate.json` → `skipped`).
+  A turn longer than `segment_chars` is reported as `oversize_turn`, never cut.
+- Skip counts cover only the chosen days. A turn's day is the London date of its end; an unfinished turn takes the day of its last visible row.
+  `turns_per_day` counts only turns packed into segments.
+- Segments are whole turns in journal order, one conversation at a time. Days must already be finished.
 - Provider input: rule №5 text + messages as `<<mN | London time | owner|aluna>>`. No card text, ids, tools, memory or earlier answers.
 - State at boundary: latest published `card_revisions` row per person/event card with `recorded_at` before the end of the day; no card history
   before the boundary → `known: false` (unknown, not "empty"). Cards later merged are marked `merged_later`.
@@ -49,13 +59,14 @@ bound and stops the run. Output `output_dir/run-*/`: `answers.jsonl` (raw model 
 
 Each proposal (people/events only) must carry verbatim quotes tagged with a segment message number. The stand checks kind, schema,
 that the message exists and that each quote is an exact substring of it; failures stay in `proposals.json` with `errors` and are counted in
-`report.json` (`error_counts`). Proposals backed only by Aluna's own words are flagged `only_aluna_quotes`. Output cut at the token limit
+`report.json` (`error_counts`). Proposals (person or event) backed only by Aluna's own words are flagged `only_aluna_quotes`: her words
+do not confirm an event or a stable fact about a person, which needs the owner's words (the rule says so). Output cut at the token limit
 (`truncated_output`), unparsable answers (`parse_error`) and failed calls are counted as segment statuses; an empty proposal list is normal.
 Whether a proposal is right, and the independent marking of what should have been saved, is your manual work outside this tool.
 
 ## Limits
 
-Not a service; one operator, one machine. Haiku 5.5 only. Costs are estimates from ownerbench tariffs (highest tier assumed for the upper bound).
+Not a service; one operator, one machine. Haiku 5.5 only. Costs are estimates from ownerbench tariffs (highest tier assumed for the reserve).
 Verbatim check is exact (no whitespace normalisation). Boundary state uses `recorded_at` of card revisions, which is the best the schema offers;
 merges and evidence verification after the boundary are not reconstructed. Tests cover synthetic data only; the first live dry run is the
 `prepare` command above on your own settings file.

@@ -6,7 +6,7 @@ max_usd = 0.0                # agreed positive limit for `run`; must equal --max
 minerva_db = "/path/to/minerva.db"          # opened read-only (mode=ro)
 space = "owner"
 timezone = "Europe/London"
-conversations = ["20261206-131259-531d"]    # explicit allowed MAIN aluna conversation ids (journal ids)
+conversations = ["20261206-101010-demo"]    # explicit allowed MAIN aluna conversation ids (journal ids)
 days = ["2026-12-13"]                       # finished local days (Europe/London), chosen before looking
 segment_chars = 24000        # prompt size limit per call; a turn is never cut
 max_output_tokens = 2000
