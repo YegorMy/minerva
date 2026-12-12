@@ -99,3 +99,7 @@ embedder; it checks contracts only and reports no retrieval-quality metrics).
 
 The destination must not exist. See [`testdata/eval/m0a/README.md`](../testdata/eval/m0a/README.md) for the fixture
 format, limits and what the report does and does not measure.
+
+## Short-sleep probe
+
+[`shortsleep/`](shortsleep/README.md): experimental stand (not a product). A cheap model re-reads finished days of listed Aluna conversations and proposes person/event card changes; read-only on Minerva, switchable (`short_sleep=false` by default), results private, nothing written to memory.

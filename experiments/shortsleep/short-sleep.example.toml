@@ -1,0 +1,13 @@
+# Sample for ~/.config/aluna/short-sleep.toml. Copy it yourself; the tool never creates or reads it on its own.
+# This is NOT the harness config.toml (the harness rejects unknown keys). Pass the file with --config.
+short_sleep = false          # model run switch. false: `prepare` works, `run` refuses and touches no key/network
+model = "claude-haiku-5-5"   # only this model is supported
+max_usd = 0.0                # agreed positive limit for `run`; must equal --max-usd on the command
+minerva_db = "/path/to/minerva.db"          # opened read-only (mode=ro)
+space = "owner"
+timezone = "Europe/London"
+conversations = ["20261206-131259-531d"]    # explicit allowed MAIN aluna conversation ids (journal ids)
+days = ["2026-12-13"]                       # finished local days (Europe/London), chosen before looking
+segment_chars = 24000        # prompt size limit per call; a turn is never cut
+max_output_tokens = 2000
+output_dir = "/path/outside/repo/short-sleep-out"   # private results; must be outside the repo and the Minerva data dir
