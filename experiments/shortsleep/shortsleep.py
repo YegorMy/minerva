@@ -361,7 +361,24 @@ def verify(p, seg):
     return sorted(set(errs))
 
 
-def run(cfg, prepared, max_usd_arg, bench, transport=None):
+def select_segments(plan, bench, model, ids, max_output_tokens):
+    """Chosen segments in original order, each with its reserve at the new output limit. Refuses before any send."""
+    if max_output_tokens <= 0:
+        raise SystemExit("--max-output-tokens must be a positive integer")
+    if not ids or not all(ids) or len(set(ids)) != len(ids):
+        raise SystemExit("--segments: give one or more distinct segment ids, comma-separated")
+    known = {s["id"] for s in plan["segments"]}
+    unknown = sorted(set(ids) - known)
+    if unknown:
+        raise SystemExit(f"--segments: unknown segment id(s): {', '.join(unknown)}")
+    wanted = set(ids)
+    return [(s, reserve_usd(bench, model, s["in_tokens_reserve"], max_output_tokens), max_output_tokens)
+            for s in plan["segments"] if s["id"] in wanted]
+
+
+def run(cfg, prepared, max_usd_arg, bench, transport=None, segments=None, max_output_tokens=None):
+    if (segments is None) != (max_output_tokens is None):
+        raise SystemExit("--segments and --max-output-tokens must be given together or not at all")
     gate(cfg, max_usd_arg)
     plan = json.loads((Path(prepared) / "plan.json").read_text())
     body = {k: plan[k] for k in plan if k not in ("skipped_ids", "digest")}
@@ -372,10 +389,14 @@ def run(cfg, prepared, max_usd_arg, bench, transport=None):
     for k in SETTING_KEYS:  # the selection itself: conversations, days, space, timezone, segmenting, output size
         if plan[k] != cfg[k]:
             raise SystemExit(f"prepared set does not match the setting {k}; run prepare again")
-    total = sum(s["usd_reserve"] for s in plan["segments"])
+    if segments is None:
+        jobs = [(s, s["usd_reserve"], plan["max_output_tokens"]) for s in plan["segments"]]
+    else:
+        jobs = select_segments(plan, bench, cfg["model"], segments, max_output_tokens)
+    total = sum(reserve for _, reserve, _ in jobs)
     if total > cfg["max_usd"]:
         raise SystemExit(f"reserve ${total:.4f} exceeds the agreed limit ${cfg['max_usd']}; nothing was sent")
-    if not plan["segments"]:
+    if not jobs:
         raise SystemExit("prepared set has no segments; nothing to send")
     if transport is None:
         if not os.environ.get("MINERVA_ANTHROPIC_API_KEY"):
@@ -386,18 +407,18 @@ def run(cfg, prepared, max_usd_arg, bench, transport=None):
     spent, proposals, ledger = 0.0, [], []  # ledger: one row per attempted segment, final status and cost
     stopped = None
     t0 = time.time()
-    for seg in plan["segments"]:
-        if spent + seg["usd_reserve"] > cfg["max_usd"]:
+    for seg, reserve, mt in jobs:
+        if spent + reserve > cfg["max_usd"]:
             stopped = "limit"
             break
         t1 = time.time()
         row = {"segment": seg["id"], "day": seg["day"], "conversation": seg["conversation"], "status": "ok"}
         ledger.append(row)
         try:  # one attempt only, no automatic retry
-            text, usage, stop = transport.call(cfg["model"], RULE, seg["prompt"], plan["max_output_tokens"])
+            text, usage, stop = transport.call(cfg["model"], RULE, seg["prompt"], mt)
         except Exception as e:
-            spent += seg["usd_reserve"]  # unknown usage: book the reserve and stop
-            row.update(status="call_failed", error=type(e).__name__, cost_usd=seg["usd_reserve"])
+            spent += reserve  # unknown usage: book the reserve and stop
+            row.update(status="call_failed", error=type(e).__name__, cost_usd=reserve)
             stopped = "call_failed"
             break
         cost = bench.cost_of(usage, cfg["model"])
@@ -419,7 +440,7 @@ def run(cfg, prepared, max_usd_arg, bench, transport=None):
                                   "sources": sources_of(p, seg) if not errs else []})
         except (ValueError, KeyError, TypeError):
             row["status"] = "parse_error"
-    report = build_report(plan, ledger, proposals, spent, time.time() - t0, stopped, cfg)
+    report = build_report(plan, jobs, ledger, proposals, spent, time.time() - t0, stopped, cfg, total)
     write_private(out / "proposals.json", proposals)
     write_private(out / "report.json", report)
     write_private(out / "ledger.json", ledger)
@@ -432,7 +453,7 @@ def sources_of(p, seg):  # local reconciliation only: exact event + revision per
              "turn_id": by_n[q["msg"]]["turn_id"], "author": by_n[q["msg"]]["author"]} for q in p["quotes"]]
 
 
-def build_report(plan, ledger, proposals, spent, seconds, stopped, cfg):
+def build_report(plan, jobs, ledger, proposals, spent, seconds, stopped, cfg, total):
     tot = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
     for r in ledger:
         for k, v in r.get("usage", {}).items():
@@ -444,8 +465,10 @@ def build_report(plan, ledger, proposals, spent, seconds, stopped, cfg):
     for p in proposals:
         for e in p["errors"] or ["valid"]:
             errs[e] = errs.get(e, 0) + 1
-    return {"format": FORMAT, "model": cfg["model"], "segments_prepared": len(plan["segments"]), "segments_sent": len(ledger),
-            "segments_not_sent": len(plan["segments"]) - len(ledger), "stopped": stopped, "segment_status": status,
+    return {"format": FORMAT, "model": cfg["model"], "source_digest": plan["digest"],
+            "selected_segments": [s["id"] for s, _, _ in jobs], "max_output_tokens": jobs[0][2], "reserve_usd_total": round(total, 6),
+            "segments_prepared": len(jobs), "segments_sent": len(ledger),
+            "segments_not_sent": len(jobs) - len(ledger), "stopped": stopped, "segment_status": status,
             "proposals": len(proposals), "proposals_valid": sum(1 for p in proposals if not p["errors"]),
             "proposals_invalid": sum(1 for p in proposals if p["errors"]), "error_counts": errs,
             "only_aluna_quotes": sum(1 for p in proposals if p["note"]),
@@ -462,13 +485,16 @@ def main(argv=None):
     p2.add_argument("--config", required=True)
     p2.add_argument("--prepared", required=True)
     p2.add_argument("--max-usd", type=float, required=True)
+    p2.add_argument("--segments", help="send only these prepared segment ids, comma-separated (needs --max-output-tokens)")
+    p2.add_argument("--max-output-tokens", type=int, help="output limit for the selected segments (needs --segments)")
     a = ap.parse_args(argv)
     cfg, bench = load_config(a.config), load_bench()
     if a.cmd == "prepare":
         out, est = prepare(cfg, bench)
         print(f"prepared: {out}")
     else:
-        out, est = run(cfg, a.prepared, a.max_usd, bench)
+        segs = a.segments.split(",") if a.segments is not None else None
+        out, est = run(cfg, a.prepared, a.max_usd, bench, segments=segs, max_output_tokens=a.max_output_tokens)
         print(f"results: {out}")
     print(json.dumps(est if a.cmd == "prepare" else {k: est[k] for k in ("segments_sent", "proposals", "proposals_valid", "proposals_invalid",
                                                                          "cost_usd_estimated", "stopped")}, sort_keys=True))

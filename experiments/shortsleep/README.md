@@ -17,6 +17,8 @@ Switch it off again by setting `short_sleep = false`, or simply do not run `run`
 
     python3 shortsleep.py prepare --config ~/.config/aluna/short-sleep.toml
     python3 shortsleep.py run --config ~/.config/aluna/short-sleep.toml --prepared <output_dir>/prepared-XXXXXXXXXX --max-usd 0.50
+    python3 shortsleep.py run --config ~/.config/aluna/short-sleep.toml --prepared <output_dir>/prepared-XXXXXXXXXX --max-usd 0.50 \
+        --segments s001,s003 --max-output-tokens 16384       # subset, one larger output limit (see below)
     python3 -I -m unittest discover -s . -p 'test_shortsleep.py'      # synthetic only, no network
 
 `prepare` (local, no key, no network) reads Minerva SQLite with `mode=ro` (+ `query_only`), takes only the listed main
@@ -35,6 +37,18 @@ One Messages call per segment, no tools, no retries (client `max_retries=0`); be
 must fit the limit; actual usage is booked via `cost_of`; a failed call books its reserve and stops the run.
 Output `output_dir/run-*/`: `answers.jsonl` (raw model text), `proposals.json`, `report.json`, `ledger.json` (one row per
 attempted segment with its final status and cost), all mode 0600.
+
+### Subset run with a larger output limit
+
+`--segments s001,s003 --max-output-tokens 16384` (both or neither) sends only the named segments, each once, in the
+order of the prepared set, with the output limit given here. Use it to re-ask a few segments that were cut at the limit.
+Before anything else `run` checks the prepared set exactly as above (digest, rule, all setting keys, including the
+config's `max_output_tokens`, which must still match the prepared set). Then it selects the ids; an empty list, a
+duplicate, an unknown id or a limit that is not positive is refused with nothing sent. Each chosen segment's reserve is
+recalculated with the same local estimate at the new limit; the sum of those reserves must fit `--max-usd`, and the
+budget is checked again before every call and booked at the reserve on failure. The prompt and rule are unchanged.
+The prepared set is not rewritten. `report.json` adds `source_digest`, `selected_segments`, `max_output_tokens` and
+`reserve_usd_total`; there are no automatic retries.
 
 ## What is selected and what is not
 

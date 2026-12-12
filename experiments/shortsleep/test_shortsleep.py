@@ -344,5 +344,64 @@ class Run(Base):
         self.assertEqual(rep["stopped"], "limit")
 
 
+class Subset(Base):
+    """run --segments/--max-output-tokens: chosen segments only, new output limit, same prompt and rule."""
+    def setup_run(self, usd=1.0, answers=(), **kw):
+        cfg = self.cfg(short_sleep=True, max_usd=usd, segment_chars=200, **kw)  # two segments: s001 = t0001, s002 = t0002
+        out, est = ss.prepare(cfg, self.bench, today=ss.date(2026, 12, 12))
+        return cfg, out, est, Fake(list(answers))
+
+    def test_only_selected_sent_with_new_limit(self):
+        cfg, out, est, fake = self.setup_run(answers=[json.dumps({"proposals": []})])
+        before = (out / "plan.json").read_bytes()
+        plan = json.loads(before)
+        res, rep = ss.run(cfg, out, 1.0, self.bench, transport=fake, segments=["s002"], max_output_tokens=16384)
+        self.assertEqual(len(fake.calls), 1)
+        model, system, user, mt = fake.calls[0]
+        self.assertEqual((system, user, mt), (ss.RULE, plan["segments"][1]["prompt"], 16384))
+        self.assertEqual([r["segment"] for r in json.loads((res / "ledger.json").read_text())], ["s002"])
+        seg = plan["segments"][1]
+        self.assertAlmostEqual(rep["reserve_usd_total"], ss.reserve_usd(self.bench, cfg["model"], seg["in_tokens_reserve"], 16384), delta=1e-6)
+        self.assertEqual((rep["selected_segments"], rep["max_output_tokens"], rep["source_digest"], rep["segments_prepared"]),
+                         (["s002"], 16384, plan["digest"], 1))
+        self.assertEqual(before, (out / "plan.json").read_bytes())  # the prepared set is never rewritten
+
+    def test_bad_selection_refused_before_any_call(self):
+        cases = [(["s009"], 16384), ([], 16384), (["s001", "s001"], 16384), ([""], 16384),
+                 (["s001"], 0), (["s001"], -1), (None, 16384), (["s001"], None)]
+        for ids, mt in cases:
+            cfg, out, est, fake = self.setup_run()
+            with self.subTest(ids=ids, mt=mt), self.assertRaises(SystemExit):
+                ss.run(cfg, out, 1.0, self.bench, transport=fake, segments=ids, max_output_tokens=mt)
+            self.assertEqual(fake.calls, [])
+
+    def test_new_reserve_over_budget_sends_nothing(self):
+        cfg, out, est, fake = self.setup_run()
+        cfg["max_usd"] = est["usd_reserve"]  # the budget of the old 2000-token estimate for both segments
+        with self.assertRaises(SystemExit):
+            ss.run(cfg, out, cfg["max_usd"], self.bench, transport=fake, segments=["s001", "s002"], max_output_tokens=16384)
+        self.assertEqual(fake.calls, [])
+
+    def test_old_plan_checks_still_apply(self):
+        cfg, out, est, fake = self.setup_run()
+        cfg["max_output_tokens"] = 3000  # the config's old max_output_tokens no longer matches the prepared set
+        with self.assertRaises(SystemExit):
+            ss.run(cfg, out, 1.0, self.bench, transport=fake, segments=["s002"], max_output_tokens=16384)
+        self.assertEqual(fake.calls, [])
+        cfg, out, est, fake = self.setup_run()
+        p = json.loads((out / "plan.json").read_text())
+        p["segments"][1]["prompt"] += " extra"
+        (out / "plan.json").write_text(json.dumps(p))
+        with self.assertRaises(SystemExit):
+            ss.run(cfg, out, 1.0, self.bench, transport=fake, segments=["s002"], max_output_tokens=16384)
+        self.assertEqual(fake.calls, [])
+
+    def test_failed_call_books_new_reserve(self):
+        cfg, out, est, fake = self.setup_run(answers=[RuntimeError("503")])
+        res, rep = ss.run(cfg, out, 1.0, self.bench, transport=fake, segments=["s002"], max_output_tokens=16384)
+        self.assertEqual(rep["stopped"], "call_failed")
+        self.assertAlmostEqual(rep["cost_usd_estimated"], rep["reserve_usd_total"], delta=1e-6)
+
+
 if __name__ == "__main__":
     unittest.main()
