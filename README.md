@@ -90,6 +90,9 @@ words and tier filters. `memory_status` locates the last observed compact marker
 for a conversation. `source_timeline` with `order=session_back` and
 `scope.conversation_id` reads the general arrival feed. Use `order=branch_back`
 to follow the selected branch or continue from a saved message reference.
+With `--turn-file`, `source_timeline` also accepts `current_conversation=true` instead
+of `scope` to read the bound conversation; then the server instructions point to it
+rather than `memory_status`, which does not apply to an Aluna window change.
 
 Use `heap_node_list` at level 4 to browse broad topics, then `heap_node_open`
 to see child topics and message examples. Pass an example's `ref` to

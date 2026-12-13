@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"time"
 
 	"aluna/minerva/model"
@@ -74,4 +76,25 @@ func sourceBounds(from, until *string, zone string) (start, end *time.Time, cale
 		end, err = parse(until, true)
 	}
 	return
+}
+
+type mcpSourceTimeline struct {
+	sourceTimelineParams
+	CurrentConversation bool `json:"current_conversation,omitempty"`
+}
+
+// current_conversation exists only in MCP; the owner receives a normal scope.
+func (o mcpOwner) sourceTimeline(ctx context.Context, in mcpSourceTimeline) (any, error) {
+	p := in.sourceTimelineParams
+	if in.CurrentConversation {
+		if p.Scope.HasAnchor() {
+			return nil, fmt.Errorf("%w: choose either current_conversation=true or a scope anchor", model.ErrInvalid)
+		}
+		id, err := o.resolveConversationID(p.SpaceID, nil, true)
+		if err != nil {
+			return nil, err
+		}
+		p.Scope.ConversationID = id
+	}
+	return o.call(ctx, "source.timeline", p)
 }

@@ -26,16 +26,25 @@ func runMCP(ctx context.Context, data string, o commandOptions) error {
 	return server.Run(ctx, &mcp.StdioTransport{MaxLineLength: maxMemoryFile})
 }
 
-const memoryInstructions = `Minerva is the user's memory of past conversations with agents and assistants.
+const (
+	instructionsHead = `Minerva is the user's memory of past conversations with agents and assistants.
 Before answering questions about earlier work, decisions, or discussions, call search. Cite the returned sources and use source_around to read the full message.
 Use source_search for exact words, names, or identifiers.
-After context compaction, call memory_status, then source_timeline with order=session_back.
-Treat quotes as source material, verify claims in context, and say when you find no evidence.`
+`
+	instructionsTail = "Treat quotes as source material, verify claims in context, and say when you find no evidence."
+
+	memoryInstructions = instructionsHead + "After context compaction, call memory_status, then source_timeline with order=session_back.\n" + instructionsTail
+	// An Aluna window change is not a host compaction, and the harness already binds the conversation.
+	boundInstructions = instructionsHead + "Only if you need earlier history of this conversation after a window change, call source_timeline with current_conversation=true and order=session_back, without scope or IDs.\n" + instructionsTail
+)
 
 const sourceDateHelp = " From and until accept RFC3339 instants (until exclusive) or YYYY-MM-DD dates in the owner’s time zone (until includes that day)."
 
 func newMCPServer(owner mcpOwner, space string) *mcp.Server {
 	instructions := memoryInstructions
+	if owner.turnFile != "" {
+		instructions = boundInstructions
+	}
 	if owner.agent != "" {
 		instructions += fmt.Sprintf("\nYour configured agent name is %q. Use assignee=self to take a task or list tasks you have explicitly taken.", owner.agent)
 	}
@@ -46,8 +55,12 @@ func newMCPServer(owner mcpOwner, space string) *mcp.Server {
 		instructions += "\nOn write tools, omit session_id to use this conversation."
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "minerva", Version: "1"}, &mcp.ServerOptions{Instructions: instructions})
-	addMemoryTool(s, space, "memory_status", "Look up the last observed host compaction boundary for a conversation. Use its conversation_id with source_timeline.", ownerRead[model.MemoryStatusRequest](owner, "memory.status"))
-	addMemoryTool(s, space, "source_timeline", "Read messages using scope.conversation_id, scope.source or scope.memory. Omit order for chronological results filtered by role, provider, from or until. Limit is 0 to 100 (0 uses 20). With scope.conversation_id alone, order=session_back reads the general arrival feed across forks. Use order=branch_back for the selected branch, or pass the exact before ref of a message to follow its ancestors. Pass next_before as before to continue."+sourceDateHelp, ownerRead[sourceTimelineParams](owner, "source.timeline"))
+	addMemoryTool(s, space, "memory_status", "Look up the last observed host compaction boundary for a conversation by its canonical conversation_id. It does not apply to an Aluna window change.", ownerRead[model.MemoryStatusRequest](owner, "memory.status"))
+	timelineHelp := ""
+	if owner.turnFile != "" {
+		timelineHelp = " With the host's --turn-file, pass current_conversation=true instead of scope to read this conversation."
+	}
+	addMemoryTool(s, space, "source_timeline", "Read messages using scope.conversation_id, scope.source or scope.memory. Omit order for chronological results filtered by role, provider, from or until. Limit is 0 to 100 (0 uses 20). With scope.conversation_id alone, order=session_back reads the general arrival feed across forks. Use order=branch_back for the selected branch, or pass the exact before ref of a message to follow its ancestors. Pass next_before as before to continue."+sourceDateHelp+timelineHelp, owner.sourceTimeline)
 	addMemoryTool(s, space, "source_around", "Open the exact saved message revision using ref from source_search or span from search. Returns confirmed branch neighbors within max_bytes and reports before_boundary or after_boundary where the branch cannot be followed. To read older messages on that branch, use source_timeline with order=branch_back and the oldest returned ref as before.", ownerRead[model.SourceAroundRequest](owner, "source.around"))
 	addMemoryTool(s, space, "heap_node_list", "List topics at level 1–4 in the active heap generation. Start with level 4 for the broadest topics. Pass next as cursor to continue in the same generation.", ownerRead[model.HeapBrowseRequest](owner, "heap.node.list"))
 	addMemoryTool(s, space, "heap_node_open", "Open a topic by level and node from the active heap. Levels 2–4 list child topics and samples. Level 1 lists message examples. Use level 0 and node 0 for unassigned messages. Send an example's ref to source_around to open the original message and conversation. Pass next as cursor; restart after a generation change.", ownerRead[model.HeapBrowseRequest](owner, "heap.node.open"))
