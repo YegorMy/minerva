@@ -95,7 +95,9 @@ func (s *Store) queryLexical(ctx context.Context, auth model.Auth, space, gen, q
 			return page, err
 		}
 		scoped, values := scopedDocuments("p.doc_rowid", space, gen, *scope, conversations)
-		filter = " AND f.rowid IN (" + scoped + ")"
+		// Unary + keeps the scope list a plain filter: without it SQLite pushes it into
+		// FTS5 and re-runs MATCH once per scoped rowid (seconds on large indexes).
+		filter = " AND +f.rowid IN (" + scoped + ")"
 		args = append(args, values...)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
