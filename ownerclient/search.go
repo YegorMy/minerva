@@ -70,6 +70,12 @@ func (c *Client) SearchEvidence(ctx context.Context, req model.SearchEvidenceReq
 	}{req, true})
 }
 
+// SourceAround reads the message of a span, or of a source revision, with its
+// neighbours on the branch: the standard source_around of Minerva.
+func (c *Client) SourceAround(ctx context.Context, req model.SourceAroundRequest) (model.SourcePage, error) {
+	return call[model.SourcePage](ctx, c, "/read", "source.around", req)
+}
+
 func call[T any](ctx context.Context, c *Client, path, method string, params any) (T, error) {
 	var zero T
 	raw, err := json.Marshal(params)
