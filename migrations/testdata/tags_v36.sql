@@ -1,3 +1,5 @@
+DROP TRIGGER journal_turn_revision;
+DROP TABLE journal_turn_events;
 DROP VIEW space_tag_members;
 DROP TRIGGER task_tag_dictionary_insert;
 DROP TRIGGER task_tag_dictionary_rename;
