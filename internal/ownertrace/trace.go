@@ -12,9 +12,11 @@ import (
 type traceKey struct{}
 type pollLoggerKey struct{}
 
-// Stage transitions and final reporting belong to the calling goroutine.
-// Lock accounting is updated under the measured Store mutex.
+// Stage transitions and final reporting belong to the calling goroutine. A
+// concurrent branch reports its own wall time through Branch. mu guards the
+// totals both may touch.
 type Trace struct {
+	mu           sync.Mutex
 	start, since time.Time
 	stage        string
 	elapsed      map[string]time.Duration
@@ -38,8 +40,25 @@ func StartSearch(ctx context.Context) (context.Context, *Trace) {
 func (t *Trace) Stage(name string) {
 	if t != nil {
 		now := time.Now()
+		t.mu.Lock()
 		t.elapsed[t.stage] += now.Sub(t.since)
 		t.stage, t.since = name, now
+		t.mu.Unlock()
+	}
+}
+
+// Branch times a stage that runs beside the calling goroutine's stages; the
+// returned func records its wall time. Branch time is not part of any Stage.
+func (t *Trace) Branch(name string) func() {
+	if t == nil {
+		return func() {}
+	}
+	start := time.Now()
+	return func() {
+		d := time.Since(start)
+		t.mu.Lock()
+		t.elapsed[name] += d
+		t.mu.Unlock()
 	}
 }
 
@@ -60,20 +79,27 @@ func (t *Trace) Lock(mu *sync.Mutex) func() {
 	before := time.Now()
 	mu.Lock()
 	acquired := time.Now()
+	t.mu.Lock()
 	t.wait += acquired.Sub(before)
+	t.mu.Unlock()
 	return func() {
-		t.held += time.Since(acquired)
+		held := time.Since(acquired)
+		t.mu.Lock()
+		t.held += held
+		t.mu.Unlock()
 		mu.Unlock()
 	}
 }
 
 func (t *Trace) SearchDone(logger *log.Logger, id, status string) {
 	end := time.Now()
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.elapsed[t.stage] += end.Sub(t.since)
-	logger.Printf("search recall_id=%s start=%s end=%s total_ms=%d status=%s stage=%s prepare_ms=%d query_embed_ms=%d dense_ms=%d lexical_ms=%d filter_ms=%d rerank_ms=%d rerank_http_calls=%d final_quotes_ms=%d mu_wait_ms=%d",
+	logger.Printf("search recall_id=%s start=%s end=%s total_ms=%d status=%s stage=%s prepare_ms=%d query_embed_ms=%d dense_ms=%d lexical_ms=%d filter_ms=%d rerank_ms=%d rerank_http_calls=%d final_quotes_ms=%d mu_wait_ms=%d lexical_wait_ms=%d",
 		id, utc(t.start), utc(end), end.Sub(t.start).Milliseconds(), status, t.stage, t.elapsed["prepare"].Milliseconds(),
 		t.elapsed["query_embed"].Milliseconds(), t.elapsed["dense"].Milliseconds(), t.elapsed["lexical"].Milliseconds(),
-		t.elapsed["filter"].Milliseconds(), t.elapsed["rerank"].Milliseconds(), t.calls, t.elapsed["final_quotes"].Milliseconds(), t.wait.Milliseconds())
+		t.elapsed["filter"].Milliseconds(), t.elapsed["rerank"].Milliseconds(), t.calls, t.elapsed["final_quotes"].Milliseconds(), t.wait.Milliseconds(), t.elapsed["lexical_wait"].Milliseconds())
 }
 
 func utc(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }

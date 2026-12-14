@@ -109,6 +109,20 @@ func addDrop(c *model.RerankCoverage, reason string) {
 	}
 }
 
+func (e *Engine) lexicalCandidates(ctx context.Context, auth model.Auth, req model.SearchEvidenceRequest, k int, r route) (model.QueryPage, error) {
+	q, err := r.projector.evidenceLexicalQuery(req.Query)
+	if err != nil {
+		return model.QueryPage{}, err
+	}
+	if q == "" {
+		return model.QueryPage{Exhausted: true}, nil
+	}
+	if req.Scope != nil {
+		return e.store.QueryScopedLexical(ctx, auth, req.SpaceID, r.gen.ID, q, k, *req.Scope)
+	}
+	return e.store.QueryLexical(ctx, auth, req.SpaceID, r.gen.ID, q, k)
+}
+
 func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.SearchEvidenceRequest, out model.SearchEvidenceResult) (model.SearchEvidenceResult, error) {
 	out.Coverage.Strategy = req.Strategy
 	z := int64(0)
@@ -215,6 +229,26 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 		}
 	}
 	pool := map[string]*candidate{}
+	// Lexical candidates do not depend on the query vector, so the hybrid
+	// strategy reads them while the vector branch embeds and scans. The result
+	// is held until the vector branch is merged, keeping the pool order fixed.
+	var lexPage model.QueryPage
+	var lexErr error
+	lexDone := make(chan struct{})
+	lexCtx, stopLex := context.WithCancel(ctx)
+	defer func() {
+		stopLex()
+		<-lexDone
+	}()
+	if lex.status.Status == model.RouteStatusDisabled {
+		close(lexDone)
+	} else {
+		go func(lex route) {
+			defer close(lexDone)
+			defer ownertrace.From(ctx).Branch("lexical")()
+			lexPage, lexErr = e.lexicalCandidates(lexCtx, auth, req, p.LexicalTopK, lex)
+		}(lex)
+	}
 	for _, r := range []*route{&vec, &lex} {
 		if r.status.Status == model.RouteStatusDisabled {
 			continue
@@ -235,19 +269,10 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 				}
 			}
 		} else {
-			ownertrace.From(ctx).Stage("lexical")
 			k = p.LexicalTopK
-			var q string
-			q, queryErr = r.projector.evidenceLexicalQuery(req.Query)
-			if queryErr == nil && q != "" {
-				if req.Scope != nil {
-					page, queryErr = e.store.QueryScopedLexical(ctx, auth, req.SpaceID, r.gen.ID, q, k, *req.Scope)
-				} else {
-					page, queryErr = e.store.QueryLexical(ctx, auth, req.SpaceID, r.gen.ID, q, k)
-				}
-			} else if queryErr == nil {
-				page.Exhausted = true
-			}
+			ownertrace.From(ctx).Stage("lexical_wait")
+			<-lexDone
+			page, queryErr = lexPage, lexErr
 		}
 		if ctx.Err() != nil {
 			return out, ctx.Err()
