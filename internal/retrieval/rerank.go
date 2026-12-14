@@ -243,11 +243,11 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 	if lex.status.Status == model.RouteStatusDisabled {
 		close(lexDone)
 	} else {
-		go func() {
+		go func(lex route) {
 			defer close(lexDone)
 			defer ownertrace.From(ctx).Branch("lexical")()
 			lexPage, lexErr = e.lexicalCandidates(lexCtx, auth, req, p.LexicalTopK, lex)
-		}()
+		}(lex)
 	}
 	for _, r := range []*route{&vec, &lex} {
 		if r.status.Status == model.RouteStatusDisabled {
