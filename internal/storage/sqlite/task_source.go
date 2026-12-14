@@ -15,17 +15,6 @@ type taskJournalRecord struct {
 	TurnID string `json:"turn_id"`
 	Role   string `json:"role"`
 	Kind   string `json:"kind"`
-	Data   struct {
-		Partial bool `json:"partial"`
-	} `json:"data"`
-}
-
-func (r taskJournalRecord) endsTurn() bool {
-	return r.Role == "system" && (r.Kind == "turn_completed" || r.Kind == "turn_interrupted" || r.Kind == "turn_failed")
-}
-
-func (r taskJournalRecord) assistantMessage() bool {
-	return r.Role == "aluna" && r.Kind == "message" && !r.Data.Partial
 }
 
 func taskJournalEventID(j *model.TaskJournalSource) string {
@@ -96,11 +85,10 @@ func resolveTaskJournalSource(ctx context.Context, q querier, source *model.Task
 	}
 
 	// Keep the last complete message before the first end marker for this turn.
-	rows, err := q.QueryContext(ctx, `SELECT e.id,r.revision,r.raw FROM session_event_order o
-		JOIN events e ON e.id=o.event_id JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
-		WHERE o.conversation_id=? AND e.deleted=0 AND
-		(CASE WHEN json_valid(CAST(r.raw AS TEXT)) THEN CAST(r.raw AS TEXT) ELSE '{}' END)->>'$.turn_id'=?
-		ORDER BY o.ordinal`, conversationID, j.TurnID)
+	rows, err := q.QueryContext(ctx, `SELECT x.event_id,x.revision,x.ends FROM journal_turn_events x
+		JOIN events e ON e.id=x.event_id AND e.current_revision=x.revision AND e.deleted=0
+		JOIN session_event_order o ON o.event_id=e.id
+		WHERE x.conversation_id=? AND x.turn_id=? ORDER BY o.ordinal`, conversationID, j.TurnID)
 	if err != nil {
 		return "", err
 	}
@@ -108,25 +96,20 @@ func resolveTaskJournalSource(ctx context.Context, q querier, source *model.Task
 	var last model.SourceRef
 	for rows.Next() {
 		var ref model.SourceRef
-		var raw []byte
-		if err := rows.Scan(&ref.EventID, &ref.Revision, &raw); err != nil {
+		var ends bool
+		if err := rows.Scan(&ref.EventID, &ref.Revision, &ends); err != nil {
 			return "", err
 		}
-		var row taskJournalRecord
-		if json.Unmarshal(raw, &row) != nil {
+		if !ends {
+			last = ref
 			continue
 		}
-		switch {
-		case row.endsTurn():
-			if last.EventID == "" {
-				return model.TaskSourceUnconfirmed, nil
-			}
-			source.Ref = &last
-			taskJournalRecord{Role: "aluna"}.identify(source, writer)
-			return model.TaskSourceVerified, nil
-		case row.assistantMessage():
-			last = ref
+		if last.EventID == "" {
+			return model.TaskSourceUnconfirmed, nil
 		}
+		source.Ref = &last
+		taskJournalRecord{Role: "aluna"}.identify(source, writer)
+		return model.TaskSourceVerified, nil
 	}
 	return model.TaskSourcePending, rows.Err()
 }

@@ -135,3 +135,98 @@ func TestSideChildAssistantTurnResolves(t *testing.T) {
 		t.Fatal(state, source.Ref)
 	}
 }
+
+// The turn index follows imports, revision changes, deletion and migration of a
+// store written before it existed, and ignores other providers.
+func TestJournalTurnIndexFollowsRevisionsAndMigration(t *testing.T) {
+	f := newFx(t)
+	key := model.TaskConversationKey{SpaceID: "a", Provider: "aluna", Origin: "mac", ExternalID: "aluna:session:idx"}
+	conversation := taskConversationID(key)
+	id := func(n int) string { return app.EventID("a", "aluna", "mac", key.ExternalID, fmt.Sprintf("e%06d", n)) }
+	run := 0
+	commit := func(provider string, rows map[int]string) {
+		t.Helper()
+		run++
+		name := fmt.Sprintf("idx%d", run)
+		artifact := app.Artifact{ID: name, SpaceID: "a", Digest: hexSHA(name), Blob: hexSHA(name + "-blob")}
+		r, err := f.s.BeginImport(f.ctx, owner, "a", provider, "mac", name, []app.Artifact{artifact})
+		if err != nil {
+			t.Fatal(err)
+		}
+		conv := conversation
+		if provider != "aluna" {
+			conv = "other-" + conversation
+		}
+		batch := app.Batch{Conversations: []model.Conversation{{ID: conv, SpaceID: "a", Provider: provider, Origin: "mac", ExternalID: key.ExternalID}}}
+		for n := 1; n <= 5; n++ {
+			if raw, ok := rows[n]; ok {
+				external := fmt.Sprintf("e%06d", n)
+				batch.Events = append(batch.Events, model.Event{
+					ID: app.EventID("a", provider, "mac", key.ExternalID, external), ConversationID: conv,
+					ExternalID: external, ArtifactID: artifact.ID, Ordinal: int64(n), Locator: external, Raw: []byte(raw),
+				})
+			}
+		}
+		if _, err := f.s.CommitBatch(f.ctx, owner, r, "a", batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resolve := func(turn string) (string, model.TaskSourceState) {
+		t.Helper()
+		source := &model.TaskTransitionSource{TaskSourceChoice: model.TaskSourceChoice{Kind: model.TaskSourceAssistantTurn}, Journal: &model.TaskJournalSource{Conversation: key, TurnID: turn}}
+		state, err := resolveTaskJournalSource(f.ctx, f.s.db, source, "agent:aluna")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if source.Ref == nil {
+			return "", state
+		}
+		return source.Ref.EventID, state
+	}
+	msg := `{"role":"aluna","kind":"message","turn_id":"t1"}`
+	end := `{"role":"system","kind":"turn_completed","turn_id":"t1"}`
+	commit("aluna", map[int]string{1: `{"role":"owner","kind":"message","turn_id":"t1"}`, 2: `{"role":"aluna","kind":"message","turn_id":"t1","data":{"partial":true}}`, 3: `{"role":"aluna","kind":"message","turn_id":"t2"}`})
+	if _, s := resolve("t1"); s != model.TaskSourcePending {
+		t.Fatal(s)
+	}
+	commit("other", map[int]string{1: msg, 2: end})
+	if n := count(t, f.s, "SELECT count(*) FROM journal_turn_events WHERE conversation_id LIKE 'other-%'"); n != 0 {
+		t.Fatal("other provider indexed", n)
+	}
+	check := func(want string, state model.TaskSourceState) {
+		t.Helper()
+		if got, s := resolve("t1"); got != want || s != state {
+			t.Fatal(got, s, want, state)
+		}
+	}
+	// The complete message arrives before the end marker, then a later revision of the end.
+	commit("aluna", map[int]string{4: msg, 5: end})
+	check(id(4), model.TaskSourceVerified)
+	// Changing the turn of the answer, then its role, leaves only a partial before the end.
+	commit("aluna", map[int]string{4: `{"role":"aluna","kind":"message","turn_id":"t9"}`})
+	check("", model.TaskSourceUnconfirmed)
+	commit("aluna", map[int]string{4: msg})
+	check(id(4), model.TaskSourceVerified)
+	commit("aluna", map[int]string{4: `{"role":"owner","kind":"message","turn_id":"t1"}`})
+	check("", model.TaskSourceUnconfirmed)
+	commit("aluna", map[int]string{4: msg})
+	// A deleted answer drops out; a store from before 038 is filled from its current revisions only.
+	if n := count(t, f.s, "SELECT count(*) FROM journal_turn_events"); n != 3 {
+		t.Fatal("one row per live indexed event, got", n)
+	}
+	if _, err := f.s.db.Exec(`DROP TRIGGER journal_turn_revision; DROP TABLE journal_turn_events; PRAGMA user_version=37;`); err != nil {
+		t.Fatal(err)
+	}
+	f.reopen()
+	check(id(4), model.TaskSourceVerified)
+	if n := count(t, f.s, "SELECT count(*) FROM journal_turn_events"); n != 3 {
+		t.Fatal("backfill rows", n)
+	}
+	if _, err := f.s.db.Exec(`UPDATE events SET deleted=1 WHERE id=?; DELETE FROM occurrences WHERE event_id=?; DELETE FROM event_revisions WHERE event_id=?`, id(4), id(4), id(4)); err != nil {
+		t.Fatal(err)
+	}
+	check("", model.TaskSourceUnconfirmed)
+	if n := count(t, f.s, "SELECT count(*) FROM journal_turn_events WHERE event_id=?", id(4)); n != 0 {
+		t.Fatal("revision delete left index row", n)
+	}
+}
