@@ -23,7 +23,7 @@ func (s *Store) SourceTimeline(ctx context.Context, auth model.Auth, r model.Sou
 	if err := s.authorize(ctx, auth, r.SpaceID, policy.SourceSearch, ""); err != nil {
 		return page, err
 	}
-	conversations, err := s.sourceScope(ctx, auth, r.SpaceID, r.Scope)
+	conversations, err := s.sourceScope(ctx, s.db, auth, r.SpaceID, r.Scope)
 	if err != nil {
 		return page, err
 	}

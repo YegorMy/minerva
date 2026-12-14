@@ -26,7 +26,7 @@ func (s *Store) memoryStatus(ctx context.Context, auth model.Auth, r model.Memor
 	if err := s.ready(); err != nil {
 		return model.MemoryStatus{}, err
 	}
-	if _, err := s.sourceScope(ctx, auth, r.SpaceID, model.SourceScope{ConversationID: r.ConversationID}); err != nil {
+	if _, err := s.sourceScope(ctx, s.db, auth, r.SpaceID, model.SourceScope{ConversationID: r.ConversationID}); err != nil {
 		return model.MemoryStatus{}, err
 	}
 	var provider, origin, external, selected string

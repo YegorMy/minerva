@@ -89,7 +89,7 @@ func (s *Store) Search(ctx context.Context, auth model.Auth, q model.SearchQuery
 	if err != nil {
 		return page, err
 	}
-	conversations, err := s.sourceScope(ctx, auth, q.SpaceID, q.Scope)
+	conversations, err := s.sourceScope(ctx, s.db, auth, q.SpaceID, q.Scope)
 	if err != nil {
 		return page, err
 	}

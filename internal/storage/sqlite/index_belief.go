@@ -121,7 +121,7 @@ func (s *Store) putBeliefDocument(ctx context.Context, tx *sql.Tx, auth model.Au
 
 // indexHits preserves raw ranks, but a belief target may only leave storage after R1.
 // Freshness and requested status are assessed by Recall, not by index projections.
-func (s *Store) indexHits(ctx context.Context, tx *sql.Tx, auth model.Auth, space string, kind model.GenerationKind, ids []int64) ([]model.DocHit, error) {
+func (s *Store) indexHits(ctx context.Context, tx querier, auth model.Auth, space string, kind model.GenerationKind, ids []int64) ([]model.DocHit, error) {
 	if !beliefIndexKind(kind) {
 		return spansOf(ctx, tx, ids)
 	}

@@ -14,9 +14,9 @@ import (
 
 // eventState reads the access-relevant state of an event. Deletion is the union
 // of the event flag, the conversation flag and an event tombstone.
-func (s *Store) eventState(ctx context.Context, eventID string) (space string, current int64, deleted bool, err error) {
+func (s *Store) eventState(ctx context.Context, q querier, eventID string) (space string, current int64, deleted bool, err error) {
 	var d, cd, tomb int
-	err = s.db.QueryRowContext(ctx, `SELECT c.space_id,e.current_revision,e.deleted,c.deleted,
+	err = q.QueryRowContext(ctx, `SELECT c.space_id,e.current_revision,e.deleted,c.deleted,
  (SELECT count(*) FROM tombstones t WHERE t.kind='event' AND t.id=e.id)
  FROM events e JOIN conversations c ON c.id=e.conversation_id WHERE e.id=?`, eventID).Scan(&space, &current, &d, &cd, &tomb)
 	return space, current, d != 0 || cd != 0 || tomb != 0, err
@@ -24,8 +24,8 @@ func (s *Store) eventState(ctx context.Context, eventID string) (space string, c
 
 // checkEvent applies existence, access and current-deletion checks in an order
 // that does not reveal content: unknown events look denied to non-owners.
-func (s *Store) checkEvent(ctx context.Context, auth model.Auth, eventID string) (space string, current int64, err error) {
-	space, current, deleted, err := s.eventState(ctx, eventID)
+func (s *Store) checkEvent(ctx context.Context, q querier, auth model.Auth, eventID string) (space string, current int64, err error) {
+	space, current, deleted, err := s.eventState(ctx, q, eventID)
 	if errors.Is(err, sql.ErrNoRows) {
 		if !auth.Owner {
 			return "", 0, model.ErrDenied
@@ -44,45 +44,48 @@ func (s *Store) checkEvent(ctx context.Context, auth model.Auth, eventID string)
 	return space, current, nil
 }
 
-func (s *Store) OpenSpan(ctx context.Context, auth model.Auth, ref model.SpanRef) (model.SpanQuote, error) {
-	defer s.lockPrimary(ctx)()
-	if err := s.ready(); err != nil {
-		return model.SpanQuote{}, err
-	}
-	if ref.EventID == "" {
-		return model.SpanQuote{}, model.ErrInvalid
-	}
-	if _, _, err := s.checkEvent(ctx, auth, ref.EventID); err != nil {
-		return model.SpanQuote{}, err
-	}
-	if err := ref.ValidateShape(); err != nil {
-		return model.SpanQuote{}, err
-	}
-	var body []byte
-	err := s.db.QueryRowContext(ctx, "SELECT body FROM event_revisions WHERE event_id=? AND revision=?", ref.EventID, ref.Revision).Scan(&body)
-	if errors.Is(err, sql.ErrNoRows) {
-		return model.SpanQuote{}, model.ErrInvalid
-	}
+func (s *Store) OpenSpan(ctx context.Context, auth model.Auth, ref model.SpanRef) (out model.SpanQuote, err error) {
+	err = s.readerSnapshot(ctx, func(c querier) error {
+		if ref.EventID == "" {
+			return model.ErrInvalid
+		}
+		if _, _, err := s.checkEvent(ctx, c, auth, ref.EventID); err != nil {
+			return err
+		}
+		if err := ref.ValidateShape(); err != nil {
+			return err
+		}
+		var body []byte
+		err := c.QueryRowContext(ctx, "SELECT body FROM event_revisions WHERE event_id=? AND revision=?", ref.EventID, ref.Revision).Scan(&body)
+		if errors.Is(err, sql.ErrNoRows) {
+			return model.ErrInvalid
+		}
+		if err != nil {
+			return err
+		}
+		var e model.Event
+		if err := json.Unmarshal(body, &e); err != nil {
+			return err
+		}
+		text, err := ref.Extract(e.Parts)
+		if err != nil {
+			return err
+		}
+		q := model.SpanQuote{Ref: ref, Text: text, Role: e.Role, Author: e.Author, OccurredAt: e.OccurredAt, SourceTime: e.SourceTime, ConversationID: e.ConversationID}
+		err = c.QueryRowContext(ctx, "SELECT id FROM contexts WHERE id=?", app.ConversationContextID(e.ConversationID)).Scan(&q.ContextID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if q.Workspace, err = conversationWorkspace(ctx, c, e.ConversationID); err != nil {
+			return err
+		}
+		out = q
+		return nil
+	})
 	if err != nil {
 		return model.SpanQuote{}, err
 	}
-	var e model.Event
-	if err := json.Unmarshal(body, &e); err != nil {
-		return model.SpanQuote{}, err
-	}
-	text, err := ref.Extract(e.Parts)
-	if err != nil {
-		return model.SpanQuote{}, err
-	}
-	q := model.SpanQuote{Ref: ref, Text: text, Role: e.Role, Author: e.Author, OccurredAt: e.OccurredAt, SourceTime: e.SourceTime, ConversationID: e.ConversationID}
-	err = s.db.QueryRowContext(ctx, "SELECT id FROM contexts WHERE id=?", app.ConversationContextID(e.ConversationID)).Scan(&q.ContextID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return model.SpanQuote{}, err
-	}
-	if q.Workspace, err = conversationWorkspace(ctx, s.db, e.ConversationID); err != nil {
-		return model.SpanQuote{}, err
-	}
-	return q, nil
+	return out, nil
 }
 
 func (s *Store) EventHead(ctx context.Context, auth model.Auth, eventID string) (model.EventRef, error) {
@@ -91,7 +94,7 @@ func (s *Store) EventHead(ctx context.Context, auth model.Auth, eventID string) 
 	if err := s.ready(); err != nil {
 		return model.EventRef{}, err
 	}
-	_, current, err := s.checkEvent(ctx, auth, eventID)
+	_, current, err := s.checkEvent(ctx, s.db, auth, eventID)
 	if err != nil {
 		return model.EventRef{}, err
 	}
@@ -138,7 +141,7 @@ func (s *Store) LookupOccurrence(ctx context.Context, auth model.Auth, sel model
 	var visible []model.SourceRef
 	var denied error
 	for _, r := range found {
-		space, _, _, err := s.eventState(ctx, r.EventID)
+		space, _, _, err := s.eventState(ctx, s.db, r.EventID)
 		if err != nil {
 			return model.SourceRef{}, err
 		}
@@ -152,7 +155,7 @@ func (s *Store) LookupOccurrence(ctx context.Context, auth model.Auth, sel model
 	case len(visible) > 1:
 		return model.SourceRef{}, model.ErrAmbiguous
 	case len(visible) == 1:
-		if _, _, err := s.checkEvent(ctx, auth, visible[0].EventID); err != nil {
+		if _, _, err := s.checkEvent(ctx, s.db, auth, visible[0].EventID); err != nil {
 			return model.SourceRef{}, err
 		}
 		return visible[0], nil
@@ -268,32 +271,35 @@ func (s *Store) readContext(ctx context.Context, id string) (model.Context, erro
 	return c, err
 }
 
-func (s *Store) OpenConversation(ctx context.Context, auth model.Auth, id string) (model.Conversation, error) {
-	defer s.lockPrimary(ctx)()
-	if err := s.ready(); err != nil {
-		return model.Conversation{}, err
-	}
-	var c model.Conversation
-	var deleted int
-	err := s.db.QueryRowContext(ctx, "SELECT id,space_id,provider,origin,external_id,title,parent_id,active_leaf_event_id,deleted FROM conversations WHERE id=?", id).
-		Scan(&c.ID, &c.SpaceID, &c.Provider, &c.Origin, &c.ExternalID, &c.Title, &c.ParentID, &c.ActiveLeafEventID, &deleted)
-	if errors.Is(err, sql.ErrNoRows) {
-		if !auth.Owner {
-			return model.Conversation{}, model.ErrDenied
+func (s *Store) OpenConversation(ctx context.Context, auth model.Auth, id string) (out model.Conversation, err error) {
+	err = s.readerSnapshot(ctx, func(q querier) error {
+		var c model.Conversation
+		var deleted int
+		err := q.QueryRowContext(ctx, "SELECT id,space_id,provider,origin,external_id,title,parent_id,active_leaf_event_id,deleted FROM conversations WHERE id=?", id).
+			Scan(&c.ID, &c.SpaceID, &c.Provider, &c.Origin, &c.ExternalID, &c.Title, &c.ParentID, &c.ActiveLeafEventID, &deleted)
+		if errors.Is(err, sql.ErrNoRows) {
+			if !auth.Owner {
+				return model.ErrDenied
+			}
+			return model.ErrNotFound
 		}
-		return model.Conversation{}, model.ErrNotFound
-	}
+		if err != nil {
+			return err
+		}
+		if err := s.authorize(ctx, auth, c.SpaceID, policy.SourceRead, id); err != nil {
+			return err
+		}
+		if deleted != 0 {
+			return model.ErrDeleted
+		}
+		if c.Workspace, err = conversationWorkspace(ctx, q, id); err != nil {
+			return err
+		}
+		out = c
+		return nil
+	})
 	if err != nil {
 		return model.Conversation{}, err
 	}
-	if err := s.authorize(ctx, auth, c.SpaceID, policy.SourceRead, id); err != nil {
-		return model.Conversation{}, err
-	}
-	if deleted != 0 {
-		return model.Conversation{}, model.ErrDeleted
-	}
-	if c.Workspace, err = conversationWorkspace(ctx, s.db, id); err != nil {
-		return model.Conversation{}, err
-	}
-	return c, nil
+	return out, nil
 }

@@ -27,7 +27,7 @@ func (s *Store) sessionPage(ctx context.Context, auth model.Auth, r model.Source
 	query := sessionPageSQL
 	args := []any{r.Scope.ConversationID}
 	if ref := r.Before; ref != nil {
-		space, head, err := s.checkEvent(ctx, auth, ref.EventID)
+		space, head, err := s.checkEvent(ctx, s.db, auth, ref.EventID)
 		if err != nil {
 			return page, err
 		}

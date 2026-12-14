@@ -17,15 +17,15 @@ import (
 	sqliteDriver "modernc.org/sqlite"
 )
 
-// Called under Store.mu. Resolve provenance without materializing its quotes.
+// Reads only through q (a snapshot or the primary connection). Resolve provenance without materializing its quotes.
 // An unusable anchor is an error, never an unscoped search.
-func (s *Store) sourceScope(ctx context.Context, auth model.Auth, space string, scope model.SourceScope) ([]string, error) {
+func (s *Store) sourceScope(ctx context.Context, q querier, auth model.Auth, space string, scope model.SourceScope) ([]string, error) {
 	if err := scope.Validate(); err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}
 	conversation := func(id string) error {
-		c, err := loadConvRow(ctx, s.db, id)
+		c, err := loadConvRow(ctx, q, id)
 		if err != nil {
 			if err == model.ErrNotFound {
 				return missingFor(auth)
@@ -45,7 +45,7 @@ func (s *Store) sourceScope(ctx context.Context, auth model.Auth, space string, 
 		return nil
 	}
 	event := func(id string, revision int64) error {
-		sp, current, err := s.checkEvent(ctx, auth, id)
+		sp, current, err := s.checkEvent(ctx, q, auth, id)
 		if err != nil {
 			return err
 		}
@@ -56,7 +56,7 @@ func (s *Store) sourceScope(ctx context.Context, auth model.Auth, space string, 
 			return model.ErrConflict
 		}
 		var conv string
-		if err := s.db.QueryRowContext(ctx, "SELECT conversation_id FROM events WHERE id=?", id).Scan(&conv); err != nil {
+		if err := q.QueryRowContext(ctx, "SELECT conversation_id FROM events WHERE id=?", id).Scan(&conv); err != nil {
 			return err
 		}
 		return conversation(conv)
@@ -72,14 +72,14 @@ func (s *Store) sourceScope(ctx context.Context, auth model.Auth, space string, 
 		}
 	}
 	if scope.Memory != nil {
-		a, err := s.protectRef(ctx, s.db, auth, *scope.Memory, space)
+		a, err := s.protectRef(ctx, q, auth, *scope.Memory, space)
 		if err != nil {
 			return nil, err
 		}
 		if a.blocked() {
 			return nil, model.ErrConflict
 		}
-		plan, err := buildEvidencePlan(ctx, s.db, *scope.Memory, model.MaxEvidenceDepth)
+		plan, err := buildEvidencePlan(ctx, q, *scope.Memory, model.MaxEvidenceDepth)
 		if err != nil {
 			return nil, err
 		}
@@ -275,7 +275,7 @@ func sourceTimeSQL(from, until *time.Time, loc *time.Location) (string, string, 
 }
 
 func (s *Store) navigationEvent(ctx context.Context, auth model.Auth, ref model.SourceRef) (model.Event, error) {
-	_, head, err := s.checkEvent(ctx, auth, ref.EventID)
+	_, head, err := s.checkEvent(ctx, s.db, auth, ref.EventID)
 	if err != nil {
 		return model.Event{}, err
 	}

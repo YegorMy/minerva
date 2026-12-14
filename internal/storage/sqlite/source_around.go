@@ -22,7 +22,7 @@ func (s *Store) SourceAround(ctx context.Context, auth model.Auth, r model.Sourc
 	if r.Span != nil {
 		ref = model.SourceRef{EventID: r.Span.EventID, Revision: r.Span.Revision}
 	}
-	if _, _, err := s.checkEvent(ctx, auth, ref.EventID); err != nil {
+	if _, _, err := s.checkEvent(ctx, s.db, auth, ref.EventID); err != nil {
 		if errors.Is(err, model.ErrNotFound) {
 			return page, model.ErrSourceAnchorMissing
 		}

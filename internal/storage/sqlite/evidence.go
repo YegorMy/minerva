@@ -331,50 +331,53 @@ func (w importWriter) FinishImport(ctx context.Context, auth model.Auth, run, sp
 	return err
 }
 
-func (s *Store) OpenEvent(ctx context.Context, auth model.Auth, ref model.SourceRef) (model.Event, error) {
-	defer s.lockPrimary(ctx)()
-	if err := s.ready(); err != nil {
-		return model.Event{}, err
-	}
-	var space string
-	var deleted int
-	var current int64
-	err := s.db.QueryRowContext(ctx, "SELECT c.space_id,e.deleted,e.current_revision FROM events e JOIN conversations c ON c.id=e.conversation_id WHERE e.id=?", ref.EventID).Scan(&space, &deleted, &current)
-	if errors.Is(err, sql.ErrNoRows) {
-		if !auth.Owner {
-			return model.Event{}, model.ErrDenied
+func (s *Store) OpenEvent(ctx context.Context, auth model.Auth, ref model.SourceRef) (ev model.Event, err error) {
+	err = s.readerSnapshot(ctx, func(c querier) error {
+		var space string
+		var deleted int
+		var current int64
+		err := c.QueryRowContext(ctx, "SELECT c.space_id,e.deleted,e.current_revision FROM events e JOIN conversations c ON c.id=e.conversation_id WHERE e.id=?", ref.EventID).Scan(&space, &deleted, &current)
+		if errors.Is(err, sql.ErrNoRows) {
+			if !auth.Owner {
+				return model.ErrDenied
+			}
+			return model.ErrNotFound
 		}
-		return model.Event{}, model.ErrNotFound
-	}
+		if err != nil {
+			return err
+		}
+		if err := s.authorize(ctx, auth, space, policy.SourceRead, ref.EventID); err != nil {
+			return err
+		}
+		if deleted != 0 {
+			return model.ErrDeleted
+		}
+		if ref.Revision == 0 {
+			ref.Revision = current
+		}
+		if ref.Revision < 1 {
+			return model.ErrInvalid
+		}
+		var body, raw, partRaw []byte
+		var artifact string
+		err = c.QueryRowContext(ctx, "SELECT body,raw,part_raw,artifact_id FROM event_revisions WHERE event_id=? AND revision=?", ref.EventID, ref.Revision).Scan(&body, &raw, &partRaw, &artifact)
+		if errors.Is(err, sql.ErrNoRows) {
+			return model.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		var locator string
+		if err := c.QueryRowContext(ctx, "SELECT locator FROM occurrences WHERE event_id=? AND revision=? AND artifact_id=? ORDER BY locator LIMIT 1", ref.EventID, ref.Revision, artifact).Scan(&locator); err != nil {
+			return err
+		}
+		ev, err = decodeEvent(body, raw, partRaw, ref.Revision, artifact, locator)
+		return err
+	})
 	if err != nil {
 		return model.Event{}, err
 	}
-	if err := s.authorize(ctx, auth, space, policy.SourceRead, ref.EventID); err != nil {
-		return model.Event{}, err
-	}
-	if deleted != 0 {
-		return model.Event{}, model.ErrDeleted
-	}
-	if ref.Revision == 0 {
-		ref.Revision = current
-	}
-	if ref.Revision < 1 {
-		return model.Event{}, model.ErrInvalid
-	}
-	var body, raw, partRaw []byte
-	var artifact string
-	err = s.db.QueryRowContext(ctx, "SELECT body,raw,part_raw,artifact_id FROM event_revisions WHERE event_id=? AND revision=?", ref.EventID, ref.Revision).Scan(&body, &raw, &partRaw, &artifact)
-	if errors.Is(err, sql.ErrNoRows) {
-		return model.Event{}, model.ErrNotFound
-	}
-	if err != nil {
-		return model.Event{}, err
-	}
-	var locator string
-	if err := s.db.QueryRowContext(ctx, "SELECT locator FROM occurrences WHERE event_id=? AND revision=? AND artifact_id=? ORDER BY locator LIMIT 1", ref.EventID, ref.Revision, artifact).Scan(&locator); err != nil {
-		return model.Event{}, err
-	}
-	return decodeEvent(body, raw, partRaw, ref.Revision, artifact, locator)
+	return ev, nil
 }
 
 func workspaceJSON(w *model.Workspace) string {

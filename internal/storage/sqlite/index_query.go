@@ -83,68 +83,65 @@ func (s *Store) queryLexical(ctx context.Context, auth model.Auth, space, gen, q
 		words[i] = "\"" + strings.ReplaceAll(w, "\"", "\"\"") + "\""
 	}
 	match := strings.Join(words, " OR ")
-	defer s.lockPrimary(ctx)()
-	if err := s.readAuth(ctx, auth, space, gen); err != nil {
-		return page, err
-	}
-	filter := ""
-	args := []any{match}
-	if scope != nil {
-		conversations, err := s.sourceScope(ctx, auth, space, *scope)
+	err := s.readerSnapshot(ctx, func(tx querier) error {
+		if err := s.readAuth(ctx, auth, space, gen); err != nil {
+			return err
+		}
+		filter := ""
+		args := []any{match}
+		if scope != nil {
+			conversations, err := s.sourceScope(ctx, tx, auth, space, *scope)
+			if err != nil {
+				return err
+			}
+			scoped, values := scopedDocuments("p.doc_rowid", space, gen, *scope, conversations)
+			// Unary + keeps the scope list a plain filter: without it SQLite pushes it into
+			// FTS5 and re-runs MATCH once per scoped rowid (seconds on large indexes).
+			filter = " AND +f.rowid IN (" + scoped + ")"
+			args = append(args, values...)
+		}
+		m, err := s.queryGen(ctx, tx, space, gen, model.GenerationLexical)
 		if err != nil {
-			return page, err
+			return err
 		}
-		scoped, values := scopedDocuments("p.doc_rowid", space, gen, *scope, conversations)
-		// Unary + keeps the scope list a plain filter: without it SQLite pushes it into
-		// FTS5 and re-runs MATCH once per scoped rowid (seconds on large indexes).
-		filter = " AND +f.rowid IN (" + scoped + ")"
-		args = append(args, values...)
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return page, err
-	}
-	defer tx.Rollback()
-	m, err := s.queryGen(ctx, tx, space, gen, model.GenerationLexical)
-	if err != nil {
-		return page, err
-	}
-	// Each generation has its own FTS table: scope and BM25 statistics are the generation's alone.
-	if scope != nil && m.Kind != model.GenerationLexical {
-		return page, model.ErrInvalid
-	}
-	table := ftsTable(gen)
-	querySQL := "SELECT f.rowid FROM " + table + " f WHERE " + table + " MATCH ?" + filter + " ORDER BY f.rank,f.rowid LIMIT ?"
-	if evidenceSlot(gen) != gen {
-		// A full build inserts chunks in canonical span order. Delta inserts arrive
-		// later, so physical rowid no longer reproduces its equal-rank ordering.
-		querySQL = "SELECT f.rowid FROM " + table + " f JOIN index_document_spans p ON p.doc_rowid=f.rowid WHERE " + table + " MATCH ?" + filter + " ORDER BY f.rank," + spanOrder + " LIMIT ?"
-	}
-	rows, err := tx.QueryContext(ctx, querySQL, append(args, k)...)
-	if err != nil {
-		return page, err
-	}
-	var ids []int64
-	for rows.Next() {
-		var r int64
-		if err := rows.Scan(&r); err != nil {
-			rows.Close()
-			return page, err
+		// Each generation has its own FTS table: scope and BM25 statistics are the generation's alone.
+		if scope != nil && m.Kind != model.GenerationLexical {
+			return model.ErrInvalid
 		}
-		ids = append(ids, r)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return page, err
-	}
-	page.Hits, err = s.indexHits(ctx, tx, auth, space, m.Kind, ids)
-	if err != nil {
-		return page, err
-	}
-	page.Examined = len(ids)
-	page.Exhausted = len(ids) < k
-	return page, nil
+		table := ftsTable(gen)
+		querySQL := "SELECT f.rowid FROM " + table + " f WHERE " + table + " MATCH ?" + filter + " ORDER BY f.rank,f.rowid LIMIT ?"
+		if evidenceSlot(gen) != gen {
+			// A full build inserts chunks in canonical span order. Delta inserts arrive
+			// later, so physical rowid no longer reproduces its equal-rank ordering.
+			querySQL = "SELECT f.rowid FROM " + table + " f JOIN index_document_spans p ON p.doc_rowid=f.rowid WHERE " + table + " MATCH ?" + filter + " ORDER BY f.rank," + spanOrder + " LIMIT ?"
+		}
+		rows, err := tx.QueryContext(ctx, querySQL, append(args, k)...)
+		if err != nil {
+			return err
+		}
+		var ids []int64
+		for rows.Next() {
+			var r int64
+			if err := rows.Scan(&r); err != nil {
+				rows.Close()
+				return err
+			}
+			ids = append(ids, r)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		page.Hits, err = s.indexHits(ctx, tx, auth, space, m.Kind, ids)
+		if err != nil {
+			return err
+		}
+		page.Examined = len(ids)
+		page.Exhausted = len(ids) < k
+		return nil
+	})
+	return page, err
 }
 
 func (s *Store) QueryVectors(ctx context.Context, auth model.Auth, space, gen string, vec []float32, k int) (model.QueryPage, error) {
@@ -170,7 +167,7 @@ func (s *Store) queryVectors(ctx context.Context, auth model.Auth, space, gen st
 	var conversations []string
 	if scope != nil {
 		var err error
-		conversations, err = s.sourceScope(ctx, auth, space, *scope)
+		conversations, err = s.sourceScope(ctx, s.db, auth, space, *scope)
 		if err != nil {
 			return page, err
 		}

@@ -247,7 +247,7 @@ func (s *Store) HeapPath(ctx context.Context, auth model.Auth, r model.HeapPathR
 	if err != nil {
 		return out, err
 	}
-	space, head, err := s.checkEvent(ctx, auth, r.Source.EventID)
+	space, head, err := s.checkEvent(ctx, s.db, auth, r.Source.EventID)
 	if err != nil {
 		return out, err
 	}

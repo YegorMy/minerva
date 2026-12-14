@@ -148,11 +148,12 @@ func (s *Store) putProfile(ctx context.Context, auth model.Auth, table, id strin
 }
 
 func (s *Store) openProfile(ctx context.Context, auth model.Auth, space, table, id string, out any) error {
-	defer s.lockPrimary(ctx)()
-	if err := s.readAuth(ctx, auth, space, id); err != nil {
-		return err
-	}
-	return loadProfile(ctx, s.db, table, id, out)
+	return s.readerSnapshot(ctx, func(q querier) error {
+		if err := s.readAuth(ctx, auth, space, id); err != nil {
+			return err
+		}
+		return loadProfile(ctx, q, table, id, out)
+	})
 }
 
 func loadProfile(ctx context.Context, q querier, table, id string, out any) error {
@@ -313,28 +314,40 @@ func (s *Store) BeginGeneration(ctx context.Context, auth model.Auth, space stri
 	return m, nil
 }
 
-func (s *Store) ActiveGeneration(ctx context.Context, auth model.Auth, space string, kind model.GenerationKind) (model.GenerationManifest, error) {
-	defer s.lockPrimary(ctx)()
-	if err := s.readAuth(ctx, auth, space, ""); err != nil {
-		return model.GenerationManifest{}, err
-	}
-	return scanGen(s.db.QueryRowContext(ctx, "SELECT "+genCols+" FROM generations WHERE id=(SELECT generation_id FROM active_generations WHERE space_id=? AND kind=?)", space, string(kind)))
+func (s *Store) ActiveGeneration(ctx context.Context, auth model.Auth, space string, kind model.GenerationKind) (m model.GenerationManifest, err error) {
+	err = s.readerSnapshot(ctx, func(q querier) error {
+		if err := s.readAuth(ctx, auth, space, ""); err != nil {
+			return err
+		}
+		var err error
+		m, err = scanGen(q.QueryRowContext(ctx, "SELECT "+genCols+" FROM generations WHERE id=(SELECT generation_id FROM active_generations WHERE space_id=? AND kind=?)", space, string(kind)))
+		return err
+	})
+	return m, err
 }
 
-func (s *Store) OpenGeneration(ctx context.Context, auth model.Auth, space, gen string) (model.GenerationManifest, error) {
-	defer s.lockPrimary(ctx)()
-	if err := s.readAuth(ctx, auth, space, gen); err != nil {
-		return model.GenerationManifest{}, err
-	}
-	return loadGen(ctx, s.db, space, gen)
+func (s *Store) OpenGeneration(ctx context.Context, auth model.Auth, space, gen string) (m model.GenerationManifest, err error) {
+	err = s.readerSnapshot(ctx, func(q querier) error {
+		if err := s.readAuth(ctx, auth, space, gen); err != nil {
+			return err
+		}
+		var err error
+		m, err = loadGen(ctx, q, space, gen)
+		return err
+	})
+	return m, err
 }
 
-func (s *Store) Watermarks(ctx context.Context, auth model.Auth, space string) (int64, int64, error) {
-	defer s.lockPrimary(ctx)()
-	if err := s.readAuth(ctx, auth, space, ""); err != nil {
-		return 0, 0, err
-	}
-	return readWatermarks(ctx, s.db)
+func (s *Store) Watermarks(ctx context.Context, auth model.Auth, space string) (corpus, control int64, err error) {
+	err = s.readerSnapshot(ctx, func(q querier) error {
+		if err := s.readAuth(ctx, auth, space, ""); err != nil {
+			return err
+		}
+		var err error
+		corpus, control, err = readWatermarks(ctx, q)
+		return err
+	})
+	return corpus, control, err
 }
 
 func (s *Store) FailGeneration(ctx context.Context, auth model.Auth, space, gen, reason string) error {
@@ -731,40 +744,40 @@ func (c *supportCache) text(ctx context.Context, q querier, space string, sp mod
 }
 
 func (s *Store) FilterCurrent(ctx context.Context, auth model.Auth, space string, spans []model.SpanRef) ([]bool, error) {
-	defer s.lockPrimary(ctx)()
-	if err := s.readAuth(ctx, auth, space, ""); err != nil {
-		return nil, err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	out := make([]bool, len(spans))
+	err := s.readerSnapshot(ctx, func(tx querier) error {
+		if err := s.readAuth(ctx, auth, space, ""); err != nil {
+			return err
+		}
+		allowed := map[string]bool{}
+		for i, sp := range spans {
+			ok, seen := allowed[sp.EventID]
+			if !seen {
+				switch err := s.authorize(ctx, auth, space, policy.SourceRead, sp.EventID); {
+				case err == nil:
+					ok = true
+				case errors.Is(err, model.ErrDenied):
+				default:
+					return err
+				}
+				allowed[sp.EventID] = ok
+			}
+			if !ok {
+				continue
+			}
+			_, err := validSupport(ctx, tx, space, sp)
+			switch {
+			case err == nil:
+				out[i] = true
+			case errors.Is(err, model.ErrNotFound), errors.Is(err, model.ErrDeleted), errors.Is(err, model.ErrConflict), errors.Is(err, model.ErrInvalid), errors.Is(err, sql.ErrNoRows):
+			default:
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	defer tx.Rollback()
-	out := make([]bool, len(spans))
-	allowed := map[string]bool{}
-	for i, sp := range spans {
-		ok, seen := allowed[sp.EventID]
-		if !seen {
-			switch err := s.authorize(ctx, auth, space, policy.SourceRead, sp.EventID); {
-			case err == nil:
-				ok = true
-			case errors.Is(err, model.ErrDenied):
-			default:
-				return nil, err
-			}
-			allowed[sp.EventID] = ok
-		}
-		if !ok {
-			continue
-		}
-		_, err := validSupport(ctx, tx, space, sp)
-		switch {
-		case err == nil:
-			out[i] = true
-		case errors.Is(err, model.ErrNotFound), errors.Is(err, model.ErrDeleted), errors.Is(err, model.ErrConflict), errors.Is(err, model.ErrInvalid), errors.Is(err, sql.ErrNoRows):
-		default:
-			return nil, err
-		}
 	}
 	return out, nil
 }

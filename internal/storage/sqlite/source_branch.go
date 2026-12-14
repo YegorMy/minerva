@@ -19,7 +19,7 @@ const maxSourceBranchDepth = 32768
 // revisions, use it only if the child's observations name a single one. For
 // the selected leaf, start at its head.
 func (s *Store) sourceBranchLink(ctx context.Context, auth model.Auth, conversation, id string, child model.SourceRef) (sourceBranchLink, string, error) {
-	_, head, err := s.checkEvent(ctx, auth, id)
+	_, head, err := s.checkEvent(ctx, s.db, auth, id)
 	if errors.Is(err, model.ErrNotFound) || errors.Is(err, model.ErrDenied) || errors.Is(err, model.ErrDeleted) {
 		return sourceBranchLink{}, "unavailable", nil
 	}
@@ -56,7 +56,7 @@ func (s *Store) sourceBranchBack(ctx context.Context, auth model.Auth, r model.S
 	var child model.SourceRef
 	var id string
 	if r.Before != nil {
-		if _, _, err := s.checkEvent(ctx, auth, r.Before.EventID); err != nil {
+		if _, _, err := s.checkEvent(ctx, s.db, auth, r.Before.EventID); err != nil {
 			return page, err
 		}
 		e, err := s.navigationRevision(ctx, *r.Before)
