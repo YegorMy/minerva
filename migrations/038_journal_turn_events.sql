@@ -22,12 +22,13 @@ WHEN EXISTS(SELECT 1 FROM events e JOIN conversations c ON c.id=e.conversation_i
 END;
 
 -- Only current revisions of live Aluna events can resolve a source.
+-- CROSS JOIN keeps the order conversations, events, revisions, so non-Aluna raw is never parsed.
 INSERT INTO journal_turn_events(event_id,revision,conversation_id,turn_id,ends)
 SELECT x.id,x.revision,x.conversation_id,x.doc->>'$.turn_id',x.doc->>'$.role'='system' FROM (
  SELECT e.id,r.revision,e.conversation_id,
   CASE WHEN json_valid(CAST(r.raw AS TEXT)) THEN CAST(r.raw AS TEXT) ELSE '{}' END AS doc
- FROM conversations c JOIN events e ON e.conversation_id=c.id AND e.deleted=0
- JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
+ FROM conversations c CROSS JOIN events e ON e.conversation_id=c.id AND e.deleted=0
+ CROSS JOIN event_revisions r ON r.event_id=e.id AND r.revision=e.current_revision
  WHERE c.provider='aluna') x
 WHERE json_type(x.doc,'$.turn_id')='text' AND (
  (x.doc->>'$.role'='system' AND x.doc->>'$.kind' IN ('turn_completed','turn_interrupted','turn_failed')) OR
