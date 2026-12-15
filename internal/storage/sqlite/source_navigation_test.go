@@ -349,6 +349,38 @@ func TestSourceAroundQuoteOpensMessageAndCenteredWindow(t *testing.T) {
 	}
 }
 
+// With Store.mu and the only primary connection held, SourceAround still answers from the reader pool.
+func TestSourceAroundReadsDoNotWaitForPrimaryWriter(t *testing.T) {
+	f := navFixture(t)
+	f.s.mu.Lock()
+	defer f.s.mu.Unlock()
+	tx, err := f.s.db.BeginTx(f.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	ctx, cancel := context.WithTimeout(f.ctx, 30*time.Second)
+	defer cancel()
+	type result struct {
+		page model.SourcePage
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		span := model.SpanRef{EventID: "chosen", Revision: 1, PartIndex: 0, Start: 7, End: 11}
+		p, err := f.s.SourceAround(ctx, owner, model.SourceAroundRequest{Span: &span, Before: 1})
+		done <- result{p, err}
+	}()
+	select {
+	case got := <-done:
+		if got.err != nil || !reflect.DeepEqual(messageIDs(got.page), []string{"root", "chosen"}) || got.page.Items[1].Parts[0].Text != "needle ёж selected" {
+			t.Fatalf("anchor and parent %v %+v", messageIDs(got.page), got.err)
+		}
+	case <-ctx.Done():
+		t.Fatal("SourceAround waited for the busy primary")
+	}
+}
+
 func TestOpenSpanCarriesSourceTime(t *testing.T) {
 	f := navFixture(t)
 	open := func(event, text string) model.SpanQuote {

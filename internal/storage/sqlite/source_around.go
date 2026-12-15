@@ -13,22 +13,31 @@ func (s *Store) SourceAround(ctx context.Context, auth model.Auth, r model.Sourc
 	if err := r.Validate(); err != nil {
 		return page, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.ready(); err != nil {
-		return page, err
-	}
+	out := page
+	err := s.readerSnapshot(ctx, func(q querier) error {
+		if err := s.ready(); err != nil {
+			return err
+		}
+		p, err := s.sourceAround(ctx, q, auth, r, page)
+		out = p
+		return err
+	})
+	return out, err
+}
+
+// sourceAround reads every row through q, one snapshot, and never touches the primary connection.
+func (s *Store) sourceAround(ctx context.Context, q querier, auth model.Auth, r model.SourceAroundRequest, page model.SourcePage) (model.SourcePage, error) {
 	ref := r.Ref
 	if r.Span != nil {
 		ref = model.SourceRef{EventID: r.Span.EventID, Revision: r.Span.Revision}
 	}
-	if _, _, err := s.checkEvent(ctx, s.db, auth, ref.EventID); err != nil {
+	if _, _, err := s.checkEvent(ctx, q, auth, ref.EventID); err != nil {
 		if errors.Is(err, model.ErrNotFound) {
 			return page, model.ErrSourceAnchorMissing
 		}
 		return page, err
 	}
-	anchor, err := s.navigationRevision(ctx, ref)
+	anchor, err := s.navigationRevision(ctx, q, ref)
 	if errors.Is(err, model.ErrNotFound) {
 		return page, model.ErrSourceAnchorMissing
 	}
@@ -40,7 +49,7 @@ func (s *Store) SourceAround(ctx context.Context, auth model.Auth, r model.Sourc
 			return page, model.ErrSourceSpan
 		}
 	}
-	conv, err := loadConvRow(ctx, s.db, anchor.ConversationID)
+	conv, err := loadConvRow(ctx, q, anchor.ConversationID)
 	if err != nil {
 		return page, err
 	}
@@ -57,7 +66,7 @@ func (s *Store) SourceAround(ctx context.Context, auth model.Auth, r model.Sourc
 			break
 		}
 		seen[id] = true
-		link, boundary, err := s.sourceBranchLink(ctx, auth, conv.ID, id, child)
+		link, boundary, err := s.sourceBranchLink(ctx, q, auth, conv.ID, id, child)
 		if err != nil {
 			return page, err
 		}
@@ -81,7 +90,7 @@ func (s *Store) SourceAround(ctx context.Context, auth model.Auth, r model.Sourc
 				break
 			}
 			seen[id] = true
-			link, boundary, err := s.sourceBranchLink(ctx, auth, conv.ID, id, child)
+			link, boundary, err := s.sourceBranchLink(ctx, q, auth, conv.ID, id, child)
 			if err != nil {
 				return page, err
 			}
@@ -140,7 +149,7 @@ func (s *Store) SourceAround(ctx context.Context, auth model.Auth, r model.Sourc
 			refs = append(refs, next[i])
 		}
 		for _, ref := range refs {
-			e, err := s.navigationRevision(ctx, ref)
+			e, err := s.navigationRevision(ctx, q, ref)
 			if err != nil {
 				return model.SourcePage{}, err
 			}
