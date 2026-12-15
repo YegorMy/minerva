@@ -8,14 +8,19 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sync"
 	"time"
 
+	"aluna/minerva/internal/ownertrace"
 	"aluna/minerva/model"
 )
 
 // Under Store.mu. A publish withdraws the matrix before the worker can edit it.
 // Queries for pins other than the visible generation keep using SQLite.
+// users counts searches walking a published matrix: they Add under mu while ready
+// is set, and the worker waits for them after withdrawing ready, before any edit.
 type ownerVectorCache struct {
+	users    sync.WaitGroup
 	space    string
 	cancel   context.CancelFunc
 	done     chan struct{}
@@ -112,6 +117,7 @@ func (s *Store) RunEvidenceVectorCache(ctx context.Context, space string, logf f
 			c.reset = false
 			c.ready = nil
 			s.mu.Unlock()
+			c.users.Wait() // searches walking the withdrawn matrix finish before the worker edits it
 			if err != nil {
 				return err
 			}
@@ -166,6 +172,10 @@ func (s *Store) RunEvidenceVectorCache(ctx context.Context, space string, logf f
 		if err != nil {
 			if matrix != nil {
 				// A partial reconcile is never served. Retry its rows against the full slot.
+				s.mu.Lock()
+				c.ready = nil
+				s.mu.Unlock()
+				c.users.Wait()
 				clear(matrix.dirty)
 			}
 			if !errors.Is(err, model.ErrNotFound) {
@@ -298,6 +308,38 @@ func (g *ownerMatrix) refresh(ctx context.Context, q querier, m model.Generation
 	return mode, read, nil
 }
 
+// holdOwnerMatrix returns the published matrix for exactly this generation and
+// profile, kept stable until the caller's c.users.Done.
+func (s *Store) holdOwnerMatrix(ctx context.Context, space, gen, profile string) (*ownerVectorCache, *ownerMatrix) {
+	defer s.lockPrimary(ctx)()
+	c := s.ownerRAM
+	if c == nil || c.ready == nil || c.space != space || c.ready.gen != gen || c.ready.profile != profile {
+		return nil, nil
+	}
+	c.users.Add(1)
+	return c, c.ready
+}
+
+// ownerNeighbors reports ok=false when no matrix applies or its rows disagree
+// with the caller's snapshot; the caller then uses SQL.
+func (s *Store) ownerNeighbors(ctx context.Context, q querier, space, gen, profile string, query []float32, k int, scope *model.SourceScope, conversations []string) (ids []int64, ok bool, err error) {
+	c, m := s.holdOwnerMatrix(ctx, space, gen, profile)
+	if m == nil {
+		return nil, false, nil
+	}
+	defer c.users.Done()
+	ids, err = m.neighbors(ctx, q, space, query, k, scope, conversations)
+	if errors.Is(err, model.ErrConflict) {
+		s.mu.Lock()
+		if c.ready == m {
+			c.invalidate(true)
+		}
+		s.mu.Unlock()
+		return nil, false, nil
+	}
+	return ids, true, err
+}
+
 func (g *ownerMatrix) neighbors(ctx context.Context, q querier, space string, query []float32, k int, scope *model.SourceScope, conversations []string) ([]int64, error) {
 	order := "d.rowid"
 	if evidenceSlot(g.gen) != g.gen {
@@ -320,6 +362,7 @@ func (g *ownerMatrix) neighbors(ctx context.Context, q querier, space string, qu
 		}
 		count = len(positions)
 	}
+	timed := ownertrace.From(ctx).Branch("owner_ram")
 	nearest, err := nearestCosine(ctx, query, k, count, func(i int) (int64, []float32, float64) {
 		pos := i
 		if scope != nil {
@@ -328,6 +371,7 @@ func (g *ownerMatrix) neighbors(ctx context.Context, q querier, space string, qu
 		v := &g.rows[pos]
 		return int64(i), v.vector, v.norm
 	})
+	timed()
 	if err != nil || len(nearest) == 0 {
 		return nil, err
 	}

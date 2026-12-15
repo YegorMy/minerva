@@ -24,7 +24,8 @@ import (
 )
 
 type Store struct {
-	readerDB     *sql.DB
+	readerDB     *sql.DB      // short WAL reads and the cache worker
+	scanDB       *sql.DB      // long lexical/dense candidate scans; nil without a writable owner
 	readerAccess sync.RWMutex // excludes deletion/quarantine and Close, independently of import
 
 	cardCacheMu sync.Mutex
@@ -136,11 +137,17 @@ func Open(ctx context.Context, root string, blobs app.BlobStore, gates ...policy
 		}
 		version++
 	}
-	s.readerDB, err = sql.Open("sqlite", u.String()+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)")
+	readerDSN := u.String() + "?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)"
+	s.readerDB, err = sql.Open("sqlite", readerDSN)
 	if err != nil {
 		return nil, err
 	}
 	s.readerDB.SetMaxOpenConns(4)
+	s.scanDB, err = sql.Open("sqlite", readerDSN)
+	if err != nil {
+		return nil, err
+	}
+	s.scanDB.SetMaxOpenConns(4)
 	s.cardWake = make(chan struct{}, 1)
 	if err = s.ensureContexts(ctx); err != nil {
 		return nil, err
@@ -255,6 +262,10 @@ func (s *Store) Close() error {
 	if s.readerDB != nil {
 		s.readerDB.Close()
 		s.readerDB = nil
+	}
+	if s.scanDB != nil {
+		s.scanDB.Close()
+		s.scanDB = nil
 	}
 	s.cardCache = nil
 	s.mu.Lock()
