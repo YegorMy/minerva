@@ -21,7 +21,8 @@ type Trace struct {
 	stage        string
 	elapsed      map[string]time.Duration
 	wait, held   time.Duration
-	calls        int64 // -1 means the adapter did not report a count
+	calls        int64  // -1 means the adapter did not report a count
+	dense        string // which source answered the dense search: ram or sql
 	logger       *log.Logger
 	index        string
 }
@@ -33,7 +34,7 @@ func From(ctx context.Context) *Trace {
 
 func StartSearch(ctx context.Context) (context.Context, *Trace) {
 	now := time.Now()
-	t := &Trace{start: now, since: now, stage: "prepare", elapsed: make(map[string]time.Duration)}
+	t := &Trace{start: now, since: now, stage: "prepare", elapsed: make(map[string]time.Duration), dense: "none"}
 	return context.WithValue(ctx, traceKey{}, t), t
 }
 
@@ -58,6 +59,15 @@ func (t *Trace) Branch(name string) func() {
 		d := time.Since(start)
 		t.mu.Lock()
 		t.elapsed[name] += d
+		t.mu.Unlock()
+	}
+}
+
+// DenseSource records whether the dense search ran on the owner's RAM matrix ("ram") or SQL ("sql").
+func (t *Trace) DenseSource(source string) {
+	if t != nil {
+		t.mu.Lock()
+		t.dense = source
 		t.mu.Unlock()
 	}
 }
@@ -96,10 +106,11 @@ func (t *Trace) SearchDone(logger *log.Logger, id, status string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.elapsed[t.stage] += end.Sub(t.since)
-	logger.Printf("search recall_id=%s start=%s end=%s total_ms=%d status=%s stage=%s prepare_ms=%d query_embed_ms=%d dense_ms=%d lexical_ms=%d filter_ms=%d rerank_ms=%d rerank_http_calls=%d final_quotes_ms=%d mu_wait_ms=%d lexical_wait_ms=%d",
+	logger.Printf("search recall_id=%s start=%s end=%s total_ms=%d status=%s stage=%s prepare_ms=%d query_embed_ms=%d dense_ms=%d lexical_ms=%d filter_ms=%d rerank_ms=%d rerank_http_calls=%d final_quotes_ms=%d mu_wait_ms=%d lexical_wait_ms=%d scan_wait_lexical_ms=%d scan_wait_dense_ms=%d owner_ram_ms=%d dense_source=%s",
 		id, utc(t.start), utc(end), end.Sub(t.start).Milliseconds(), status, t.stage, t.elapsed["prepare"].Milliseconds(),
 		t.elapsed["query_embed"].Milliseconds(), t.elapsed["dense"].Milliseconds(), t.elapsed["lexical"].Milliseconds(),
-		t.elapsed["filter"].Milliseconds(), t.elapsed["rerank"].Milliseconds(), t.calls, t.elapsed["final_quotes"].Milliseconds(), t.wait.Milliseconds(), t.elapsed["lexical_wait"].Milliseconds())
+		t.elapsed["filter"].Milliseconds(), t.elapsed["rerank"].Milliseconds(), t.calls, t.elapsed["final_quotes"].Milliseconds(), t.wait.Milliseconds(), t.elapsed["lexical_wait"].Milliseconds(),
+		t.elapsed["scan_wait_lexical"].Milliseconds(), t.elapsed["scan_wait_dense"].Milliseconds(), t.elapsed["owner_ram"].Milliseconds(), t.dense)
 }
 
 func utc(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }

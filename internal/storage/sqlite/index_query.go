@@ -2,10 +2,10 @@ package sqlite
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
+	"aluna/minerva/internal/ownertrace"
 	"aluna/minerva/model"
 	"aluna/minerva/storage"
 )
@@ -83,7 +83,7 @@ func (s *Store) queryLexical(ctx context.Context, auth model.Auth, space, gen, q
 		words[i] = "\"" + strings.ReplaceAll(w, "\"", "\"\"") + "\""
 	}
 	match := strings.Join(words, " OR ")
-	err := s.readerSnapshot(ctx, func(tx querier) error {
+	err := s.poolSnapshot(ctx, "lexical", func(tx querier, _ bool) error {
 		if err := s.readAuth(ctx, auth, space, gen); err != nil {
 			return err
 		}
@@ -160,65 +160,67 @@ func (s *Store) queryVectors(ctx context.Context, auth model.Auth, space, gen st
 	if k <= 0 || k > maxQueryK {
 		return page, fmt.Errorf("k out of range: %w", model.ErrInvalid)
 	}
-	defer s.lockPrimary(ctx)()
-	if err := s.readAuth(ctx, auth, space, gen); err != nil {
-		return page, err
-	}
-	var conversations []string
-	if scope != nil {
-		var err error
-		conversations, err = s.sourceScope(ctx, s.db, auth, space, *scope)
-		if err != nil {
-			return page, err
+	// One scan-pool snapshot covers scope, generation, profile, neighbors and hits.
+	// Without a pool (standalone reader) it runs under s.mu on the primary connection.
+	err := s.poolSnapshot(ctx, "dense", func(tx querier, pooled bool) error {
+		if err := s.readAuth(ctx, auth, space, gen); err != nil {
+			return err
 		}
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return page, err
-	}
-	defer tx.Rollback()
-	m, err := s.queryGen(ctx, tx, space, gen, model.GenerationVector)
-	if err != nil {
-		return page, err
-	}
-	var ep model.EmbeddingProfile
-	if err := loadProfile(ctx, tx, "embedding_profiles", m.EmbeddingProfileID, &ep); err != nil {
-		return page, err
-	}
-	if err := checkVector(ep, vec); err != nil {
-		return page, err
-	}
-	var ids []int64
-	usedRAM := false
-	if r := s.ownerRAM; r != nil && r.ready != nil && r.space == space && r.ready.gen == gen && r.ready.profile == ep.ID {
-		ids, err = r.ready.neighbors(ctx, tx, space, vec, k, scope, conversations)
-		if errors.Is(err, model.ErrConflict) {
-			r.invalidate(true)
-		} else {
-			usedRAM = true
-		}
-	}
-	if !usedRAM {
+		var conversations []string
 		if scope != nil {
-			if m.Kind != model.GenerationVector || ep.Metric != "cosine" {
-				return page, fmt.Errorf("scope requires source cosine generation: %w", model.ErrInvalid)
+			var err error
+			conversations, err = s.sourceScope(ctx, tx, auth, space, *scope)
+			if err != nil {
+				return err
 			}
-			ids, err = s.scopedVectorIDs(ctx, tx, space, m, ep, vec, k, *scope, conversations)
-		} else if s.vectorRAM != nil && ep.Metric == "cosine" {
-			ids, err = s.ramVectorIDs(ctx, tx, space, m, ep, vec, k)
-		} else {
-			ids, err = sqlVectorIDs(ctx, tx, gen, vec, k)
 		}
-	}
+		m, err := s.queryGen(ctx, tx, space, gen, model.GenerationVector)
+		if err != nil {
+			return err
+		}
+		var ep model.EmbeddingProfile
+		if err := loadProfile(ctx, tx, "embedding_profiles", m.EmbeddingProfileID, &ep); err != nil {
+			return err
+		}
+		if err := checkVector(ep, vec); err != nil {
+			return err
+		}
+		var ids []int64
+		usedRAM := false
+		if pooled {
+			ids, usedRAM, err = s.ownerNeighbors(ctx, tx, space, gen, ep.ID, vec, k, scope, conversations)
+		}
+		source := "sql"
+		if usedRAM {
+			source = "ram"
+		}
+		ownertrace.From(ctx).DenseSource(source)
+		if !usedRAM {
+			if scope != nil {
+				if m.Kind != model.GenerationVector || ep.Metric != "cosine" {
+					return fmt.Errorf("scope requires source cosine generation: %w", model.ErrInvalid)
+				}
+				ids, err = s.scopedVectorIDs(ctx, tx, space, m, ep, vec, k, *scope, conversations)
+			} else if s.vectorRAM != nil && ep.Metric == "cosine" {
+				ids, err = s.ramVectorIDs(ctx, tx, space, m, ep, vec, k)
+			} else {
+				ids, err = sqlVectorIDs(ctx, tx, gen, vec, k)
+			}
+		}
+		if err != nil {
+			return err
+		}
+		page.Hits, err = s.indexHits(ctx, tx, auth, space, m.Kind, ids)
+		if err != nil {
+			return err
+		}
+		page.Examined = len(ids)
+		page.Exhausted = len(ids) < k
+		return nil
+	})
 	if err != nil {
-		return page, err
+		return model.QueryPage{}, err
 	}
-	page.Hits, err = s.indexHits(ctx, tx, auth, space, m.Kind, ids)
-	if err != nil {
-		return page, err
-	}
-	page.Examined = len(ids)
-	page.Exhausted = len(ids) < k
 	return page, nil
 }
 

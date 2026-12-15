@@ -14,6 +14,7 @@ import (
 	"sort"
 	"time"
 
+	"aluna/minerva/internal/ownertrace"
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
 	"aluna/minerva/runner"
@@ -73,20 +74,36 @@ func (s *Store) txn(ctx context.Context, op string, fn func(c querier) error) er
 // deletion/quarantine and Close ordered with the entire read. Ordinary imports
 // and primary-connection searches can run throughout the snapshot.
 func (s *Store) readerSnapshot(ctx context.Context, read func(querier) error) error {
+	return s.poolSnapshot(ctx, "", func(q querier, _ bool) error { return read(q) })
+}
+
+// poolSnapshot runs a read in the scan pool for a non-empty scanKind (lexical,
+// dense), else in the short-read pool. pooled is false when there is no pool and
+// the read ran on the primary connection holding s.mu, which it must not retake.
+func (s *Store) poolSnapshot(ctx context.Context, scanKind string, read func(q querier, pooled bool) error) error {
 	s.readerAccess.RLock()
 	defer s.readerAccess.RUnlock()
 	if s.quarantined {
 		return model.ErrDenied
 	}
-	if s.readerDB == nil {
-		return s.snapshot(ctx, read) // standalone read-only handle, or closed store
+	db := s.readerDB
+	if scanKind != "" {
+		db = s.scanDB
 	}
-	tx, err := s.readerDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if db == nil {
+		return s.snapshot(ctx, func(q querier) error { return read(q, false) }) // standalone read-only handle, or closed store
+	}
+	done := func() {}
+	if scanKind != "" {
+		done = ownertrace.From(ctx).Branch("scan_wait_" + scanKind)
+	}
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	done()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	return read(tx)
+	return read(tx, true)
 }
 
 // snapshot runs fn in one read snapshot.
