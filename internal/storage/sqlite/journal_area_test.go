@@ -17,6 +17,7 @@ type areaJournal struct {
 	conv string
 	rows []string
 	runs int
+	text bool // give each row a text part, so that a search index can hold it
 }
 
 func newAreaJournal(t *testing.T, f *fx, name string) *areaJournal {
@@ -57,6 +58,9 @@ func (j *areaJournal) commit(from, to int) {
 			// The adapter's role is not the journal's: the segments must read the raw.
 			Role: "system", Kind: "x",
 		})
+		if j.text {
+			batch.Events[len(batch.Events)-1].Parts = []model.Part{{Kind: "text", Text: "row " + external}}
+		}
 	}
 	if _, err := j.f.s.CommitBatch(j.f.ctx, owner, run, "a", batch); err != nil {
 		j.t.Fatal(err)

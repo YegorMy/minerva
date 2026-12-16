@@ -211,7 +211,7 @@ func TestRAMTiesPinnedGenerationAndCancellation(t *testing.T) {
 		if err != nil || len(page.Hits) != 1 || page.Hits[0].DocID != want {
 			t.Fatalf("tie/pin %+v %v", page, err)
 		}
-		all, err := sqlVectorIDs(f.ctx, ram.db, g.ID, []float32{1, 0, 0}, 3)
+		all, err := sqlVectorIDs(f.ctx, ram.db, g.ID, []float32{1, 0, 0}, 3, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

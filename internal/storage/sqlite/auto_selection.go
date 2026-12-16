@@ -1,0 +1,162 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+
+	"aluna/minerva/model"
+	"aluna/minerva/policy"
+	"aluna/minerva/storage"
+)
+
+// AutoSelection decides, for one requested area, which source fragments an automatic quote may
+// come from (PRD "Одно правило принадлежности"). Areas, marks and segments are read now, in one
+// snapshot, so a change since the last query shows at once and no vector has to be rebuilt.
+func (s *Store) AutoSelection(ctx context.Context, auth model.Auth, space, contextID string) (*storage.AutoSelection, error) {
+	if space == "" || contextID == "" {
+		return nil, fmt.Errorf("space and area are required: %w", model.ErrInvalid)
+	}
+	var out *storage.AutoSelection
+	err := s.readerSnapshot(ctx, func(q querier) error {
+		// An unknown or unreadable area is an error, never an empty selection.
+		active, err := s.authorizedOwnerContext(ctx, q, auth, space, contextID, policy.MemoryHistory)
+		if err != nil {
+			return err
+		}
+		g, err := readAreaGraph(ctx, q, space)
+		if err != nil {
+			return err
+		}
+		v, err := s.viewAreas(ctx, g, auth, space)
+		if err != nil {
+			return err
+		}
+		if !v.visible[active] {
+			return model.ErrDenied
+		}
+		ids, err := v.memoAreas(ctx, active)
+		if err != nil {
+			return err
+		}
+		inside := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			inside[id] = true
+		}
+		raw, err := json.Marshal(ids)
+		if err != nil {
+			return err
+		}
+		// Segments hold the area as said; a merged area counts as its survivor.
+		var segments []storage.AutoSegment
+		err = graphRows(ctx, q, `SELECT s.conversation_id,s.first_ordinal,s.last_ordinal
+ FROM journal_area_segments s JOIN owner_contexts c ON c.space_id=? AND c.id=s.area_id
+ JOIN conversations v ON v.id=s.conversation_id AND v.space_id=? AND v.deleted=0
+ WHERE coalesce(c.merged_into,c.id) IN (SELECT value FROM json_each(?))`, []any{space, space, string(raw)}, func(row *sql.Rows) error {
+			var g storage.AutoSegment
+			if err := row.Scan(&g.Conversation, &g.First, &g.Last); err != nil {
+				return err
+			}
+			segments = append(segments, g)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		// Live head marks only. Every mark of an event revision (point) or of a conversation must
+		// lie inside the area, including marks of areas this reader cannot see.
+		type revision struct {
+			event string
+			rev   int64
+		}
+		points, conversations := map[revision]bool{}, map[string]bool{}
+		err = graphRows(ctx, q, "SELECT m.scope,m.conversation_id,m.event_id,m.event_revision,coalesce(c.merged_into,c.id),cv.provider"+markFrom+
+			"JOIN conversations cv ON cv.id=m.conversation_id WHERE m.space_id=? AND m.active=1 AND "+markIsHead+" AND "+markHasLiveEvidence,
+			[]any{space}, func(row *sql.Rows) error {
+				var scope, conversation, event, area, provider string
+				var rev int64
+				if err := row.Scan(&scope, &conversation, &event, &rev, &area, &provider); err != nil {
+					return err
+				}
+				switch {
+				case scope == "point":
+					k := revision{event, rev}
+					was, seen := points[k]
+					points[k] = (!seen || was) && inside[area]
+				case provider != "aluna": // a whole-conversation mark never says where an Aluna row was said
+					was, seen := conversations[conversation]
+					conversations[conversation] = (!seen || was) && inside[area]
+				}
+				return nil
+			})
+		if err != nil {
+			return err
+		}
+		var convs []string
+		for id, ok := range conversations {
+			if ok {
+				convs = append(convs, id)
+			}
+		}
+		var decisions []storage.AutoPoint
+		for k, ok := range points {
+			decisions = append(decisions, storage.AutoPoint{EventID: k.event, Revision: k.rev, Allow: ok})
+		}
+		out = storage.NewAutoSelection(active, segments, convs, decisions)
+		return nil
+	})
+	return out, err
+}
+
+// autoDocuments is the SQL subquery of the document rowids a selection admits in generation gen.
+// A point decision decides its event revision alone; the other rows come from the segments'
+// ordinals and the admitted conversations. It starts from the selection, never from the index.
+func autoDocuments(space, gen string, sel *storage.AutoSelection) (string, []any) {
+	segments := make([][3]any, len(sel.Segments))
+	for i, g := range sel.Segments {
+		segments[i] = [3]any{g.Conversation, g.First, g.Last}
+	}
+	points := make([][3]any, len(sel.Points))
+	for i, p := range sel.Points {
+		points[i] = [3]any{p.EventID, p.Revision, p.Allow}
+	}
+	conversations := sel.Conversations
+	if conversations == nil {
+		conversations = []string{}
+	}
+	js := func(v any) string { b, _ := json.Marshal(v); return string(b) }
+	slot := evidenceSlot(gen)
+	return `WITH decided AS MATERIALIZED (SELECT json_extract(value,'$[0]') event_id,json_extract(value,'$[1]') rev,json_extract(value,'$[2]') ok FROM json_each(?)),
+ listed AS MATERIALIZED (
+  SELECT o.event_id FROM json_each(?) g JOIN session_event_order o ON o.conversation_id=json_extract(g.value,'$[0]')
+   AND o.ordinal BETWEEN json_extract(g.value,'$[1]') AND json_extract(g.value,'$[2]')
+  UNION SELECT e.id FROM json_each(?) c JOIN events e ON e.conversation_id=c.value)
+ SELECT p.doc_rowid FROM listed l JOIN events e ON e.id=l.event_id AND e.deleted=0
+ JOIN conversations c ON c.id=e.conversation_id AND c.space_id=? AND c.deleted=0
+ CROSS JOIN index_document_spans p INDEXED BY index_document_spans_event ON p.event_id=e.id
+ JOIN index_documents d ON d.rowid=p.doc_rowid AND d.generation_id=?
+ WHERE NOT EXISTS (SELECT 1 FROM decided x WHERE x.event_id=p.event_id AND x.rev=p.revision)
+ UNION
+ SELECT p.doc_rowid FROM decided x JOIN events e ON e.id=x.event_id AND e.deleted=0
+ JOIN conversations c ON c.id=e.conversation_id AND c.space_id=? AND c.deleted=0
+ CROSS JOIN index_document_spans p INDEXED BY index_document_spans_event ON p.event_id=e.id AND p.revision=x.rev
+ JOIN index_documents d ON d.rowid=p.doc_rowid AND d.generation_id=?
+ WHERE x.ok=1`, []any{js(points), js(segments), js(conversations), space, slot, space, slot}
+}
+
+func (s *Store) QueryAutoLexical(ctx context.Context, auth model.Auth, space, gen, query string, k int, sel *storage.AutoSelection) (model.QueryPage, error) {
+	if sel == nil || sel.ContextID == "" {
+		return model.QueryPage{}, model.ErrInvalid
+	}
+	return s.queryLexical(ctx, auth, space, gen, query, k, nil, sel)
+}
+
+// QueryAutoVectors always asks SQL, also when an owner matrix is warm: the matrix learns the
+// selection in the next slice.
+func (s *Store) QueryAutoVectors(ctx context.Context, auth model.Auth, space, gen string, vec []float32, k int, sel *storage.AutoSelection) (model.QueryPage, error) {
+	if sel == nil || sel.ContextID == "" {
+		return model.QueryPage{}, model.ErrInvalid
+	}
+	return s.queryVectors(ctx, auth, space, gen, vec, k, nil, sel)
+}

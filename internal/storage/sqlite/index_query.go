@@ -60,17 +60,18 @@ func spansOf(ctx context.Context, q querier, rowids []int64) ([]model.DocHit, er
 }
 
 func (s *Store) QueryLexical(ctx context.Context, auth model.Auth, space, gen, query string, k int) (model.QueryPage, error) {
-	return s.queryLexical(ctx, auth, space, gen, query, k, nil)
+	return s.queryLexical(ctx, auth, space, gen, query, k, nil, nil)
 }
 
 func (s *Store) QueryScopedLexical(ctx context.Context, auth model.Auth, space, gen, query string, k int, scope model.SourceScope) (model.QueryPage, error) {
 	if err := scope.Validate(); err != nil || !scope.HasAnchor() {
 		return model.QueryPage{}, model.ErrInvalid
 	}
-	return s.queryLexical(ctx, auth, space, gen, query, k, &scope)
+	return s.queryLexical(ctx, auth, space, gen, query, k, &scope, nil)
 }
 
-func (s *Store) queryLexical(ctx context.Context, auth model.Auth, space, gen, query string, k int, scope *model.SourceScope) (model.QueryPage, error) {
+// auto, when set, restricts by the area selection instead of scope; the two are never both set.
+func (s *Store) queryLexical(ctx context.Context, auth model.Auth, space, gen, query string, k int, scope *model.SourceScope, auto *storage.AutoSelection) (model.QueryPage, error) {
 	var page model.QueryPage
 	if k <= 0 || k > maxQueryK {
 		return page, fmt.Errorf("k out of range: %w", model.ErrInvalid)
@@ -100,12 +101,17 @@ func (s *Store) queryLexical(ctx context.Context, auth model.Auth, space, gen, q
 			filter = " AND +f.rowid IN (" + scoped + ")"
 			args = append(args, values...)
 		}
+		if auto != nil {
+			selected, values := autoDocuments(space, gen, auto)
+			filter = " AND +f.rowid IN (" + selected + ")"
+			args = append(args, values...)
+		}
 		m, err := s.queryGen(ctx, tx, space, gen, model.GenerationLexical)
 		if err != nil {
 			return err
 		}
 		// Each generation has its own FTS table: scope and BM25 statistics are the generation's alone.
-		if scope != nil && m.Kind != model.GenerationLexical {
+		if (scope != nil || auto != nil) && m.Kind != model.GenerationLexical {
 			return model.ErrInvalid
 		}
 		table := ftsTable(gen)
@@ -145,17 +151,17 @@ func (s *Store) queryLexical(ctx context.Context, auth model.Auth, space, gen, q
 }
 
 func (s *Store) QueryVectors(ctx context.Context, auth model.Auth, space, gen string, vec []float32, k int) (model.QueryPage, error) {
-	return s.queryVectors(ctx, auth, space, gen, vec, k, nil)
+	return s.queryVectors(ctx, auth, space, gen, vec, k, nil, nil)
 }
 
 func (s *Store) QueryScopedVectors(ctx context.Context, auth model.Auth, space, gen string, vec []float32, k int, scope model.SourceScope) (model.QueryPage, error) {
 	if err := scope.Validate(); err != nil || !scope.HasAnchor() {
 		return model.QueryPage{}, model.ErrInvalid
 	}
-	return s.queryVectors(ctx, auth, space, gen, vec, k, &scope)
+	return s.queryVectors(ctx, auth, space, gen, vec, k, &scope, nil)
 }
 
-func (s *Store) queryVectors(ctx context.Context, auth model.Auth, space, gen string, vec []float32, k int, scope *model.SourceScope) (model.QueryPage, error) {
+func (s *Store) queryVectors(ctx context.Context, auth model.Auth, space, gen string, vec []float32, k int, scope *model.SourceScope, auto *storage.AutoSelection) (model.QueryPage, error) {
 	var page model.QueryPage
 	if k <= 0 || k > maxQueryK {
 		return page, fmt.Errorf("k out of range: %w", model.ErrInvalid)
@@ -187,7 +193,7 @@ func (s *Store) queryVectors(ctx context.Context, auth model.Auth, space, gen st
 		}
 		var ids []int64
 		usedRAM := false
-		if pooled {
+		if pooled && auto == nil {
 			ids, usedRAM, err = s.ownerNeighbors(ctx, tx, space, gen, ep.ID, vec, k, scope, conversations)
 		}
 		source := "sql"
@@ -196,7 +202,13 @@ func (s *Store) queryVectors(ctx context.Context, auth model.Auth, space, gen st
 		}
 		ownertrace.From(ctx).DenseSource(source)
 		if !usedRAM {
-			if scope != nil {
+			if auto != nil {
+				if ep.Metric != "cosine" {
+					return fmt.Errorf("auto selection requires a cosine generation: %w", model.ErrInvalid)
+				}
+				selected, values := autoDocuments(space, gen, auto)
+				ids, err = sqlVectorIDs(ctx, tx, gen, vec, k, " AND doc_rowid IN ("+selected+")", values)
+			} else if scope != nil {
 				if m.Kind != model.GenerationVector || ep.Metric != "cosine" {
 					return fmt.Errorf("scope requires source cosine generation: %w", model.ErrInvalid)
 				}
@@ -204,7 +216,7 @@ func (s *Store) queryVectors(ctx context.Context, auth model.Auth, space, gen st
 			} else if s.vectorRAM != nil && ep.Metric == "cosine" {
 				ids, err = s.ramVectorIDs(ctx, tx, space, m, ep, vec, k)
 			} else {
-				ids, err = sqlVectorIDs(ctx, tx, gen, vec, k)
+				ids, err = sqlVectorIDs(ctx, tx, gen, vec, k, "", nil)
 			}
 		}
 		if err != nil {
@@ -224,7 +236,8 @@ func (s *Store) queryVectors(ctx context.Context, auth model.Auth, space, gen st
 	return page, nil
 }
 
-func sqlVectorIDs(ctx context.Context, tx querier, gen string, vec []float32, k int) ([]int64, error) {
+// restrict, with its args, is added to the KNN constraints so vec0 picks k among the admitted rows.
+func sqlVectorIDs(ctx context.Context, tx querier, gen string, vec []float32, k int, restrict string, restrictArgs []any) ([]int64, error) {
 	// vec0 selects the k rows before the outer sort. Its pre-existing cutoff
 	// ambiguity for equal distances remains; order selected ties as in a full build.
 	from := "neighbors n"
@@ -233,7 +246,7 @@ func sqlVectorIDs(ctx context.Context, tx querier, gen string, vec []float32, k 
 		from += " JOIN index_document_spans p ON p.doc_rowid=n.doc_rowid"
 		order = "n.distance," + spanOrder
 	}
-	rows, err := tx.QueryContext(ctx, "WITH neighbors AS MATERIALIZED (SELECT doc_rowid,distance FROM "+vecTable(gen)+" WHERE embedding MATCH ? AND k=? ORDER BY distance) SELECT n.doc_rowid FROM "+from+" ORDER BY "+order, encodeVec(vec), k)
+	rows, err := tx.QueryContext(ctx, "WITH neighbors AS MATERIALIZED (SELECT doc_rowid,distance FROM "+vecTable(gen)+" WHERE embedding MATCH ? AND k=?"+restrict+" ORDER BY distance) SELECT n.doc_rowid FROM "+from+" ORDER BY "+order, append([]any{encodeVec(vec), k}, restrictArgs...)...)
 	if err != nil {
 		return nil, err
 	}
