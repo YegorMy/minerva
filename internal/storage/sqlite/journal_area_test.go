@@ -244,7 +244,7 @@ func TestJournalAreaMigrationAndNamesake(t *testing.T) {
 	byID.commit(1, 8)
 	down := func() {
 		t.Helper()
-		if _, err := f.s.db.Exec(`DROP TABLE journal_area_segments; DROP TABLE journal_area_marks; PRAGMA user_version=38;`); err != nil {
+		if _, err := f.s.db.Exec(`DROP TABLE journal_area_state; DROP TABLE journal_area_segments; DROP TABLE journal_area_marks; PRAGMA user_version=38;`); err != nil {
 			t.Fatal(err)
 		}
 		f.reopen()
@@ -291,4 +291,36 @@ func TestJournalAreaRevisionAndDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	j.want(n, "3-3:B")
+}
+
+// A journal brought in pieces, with the turns cut at the borders, gives the segments of one import,
+// and what was settled long ago is neither deleted nor changed again.
+func TestJournalAreaAppendContinuesFromSettledPoint(t *testing.T) {
+	f := bfx(t)
+	a, b := newArea(t, f, "A"), newArea(t, f, "B")
+	n := names(a, "A", b, "B")
+	rows := []string{ctxStart(a), in("t1"), out("t1"), end("t1"), ctxStart(b), in("t2"), out("t2"), end("t2"), in("t3"), out("t3"), end("t3")}
+	j := newAreaJournal(t, f, "append")
+	j.add(rows...)
+	j.commit(1, 4)
+	j.want(n, "2-3:A")
+	if _, err := f.s.db.Exec(`CREATE TRIGGER keep_old BEFORE DELETE ON journal_area_segments WHEN OLD.first_ordinal=2
+ BEGIN SELECT RAISE(ABORT,'closed segment deleted'); END;
+ CREATE TRIGGER keep_old_up BEFORE UPDATE ON journal_area_segments WHEN OLD.first_ordinal=2
+ BEGIN SELECT RAISE(ABORT,'closed segment rewritten'); END`); err != nil {
+		t.Fatal(err)
+	}
+	j.commit(5, 7) // the input of t2 has no end yet: a break, only its answer is B
+	j.want(n, "2-3:A 7-7:B")
+	j.commit(8, 9) // the end comes, and t3 has begun
+	j.want(n, "2-3:A 6-7:B")
+	j.commit(10, 10) // its answer, and the end is still to come
+	j.want(n, "2-3:A 6-7:B 10-10:B")
+	j.commit(11, 11) // the end joins the input and the answer to the segment before
+	j.want(n, "2-3:A 6-10:B")
+
+	whole := newAreaJournal(t, f, "append-whole")
+	whole.add(rows...)
+	whole.commit(1, 11)
+	whole.want(n, j.segments(n))
 }

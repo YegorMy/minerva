@@ -196,7 +196,11 @@ func (w importWriter) CommitBatch(ctx context.Context, auth model.Auth, run, spa
 		alunaConversations = make(map[string]struct{})
 	}
 	var vocab *cardLexicon
-	revised := map[string]struct{}{} // Aluna conversations whose area marks changed
+	type areaTouch struct {
+		past   bool     // a mark of the past was dropped or replaced
+		events []string // events with a new mark
+	}
+	touched := map[string]*areaTouch{} // Aluna conversations whose area marks changed
 	for _, e := range batch.Events {
 		if alunaConversations != nil {
 			alunaConversations[e.ConversationID] = struct{}{}
@@ -284,10 +288,19 @@ func (w importWriter) CommitBatch(ctx context.Context, auth model.Auth, run, spa
 				if err := indexCardJournal(ctx, tx, space, e); err != nil {
 					return r, err
 				}
-				if err := storeJournalMark(ctx, tx, space, e, current); err != nil {
+				stored, replaced, err := storeJournalMark(ctx, tx, space, e, current)
+				if err != nil {
 					return r, err
 				}
-				revised[e.ConversationID] = struct{}{}
+				if stored || replaced {
+					t := touched[e.ConversationID]
+					if t == nil {
+						t = &areaTouch{}
+						touched[e.ConversationID] = t
+					}
+					t.past = t.past || replaced
+					t.events = append(t.events, e.ID)
+				}
 			}
 			if err := indexEvent(ctx, tx, space, e, previousBody); err != nil {
 				return r, err
@@ -297,9 +310,21 @@ func (w importWriter) CommitBatch(ctx context.Context, auth model.Auth, run, spa
 			return r, err
 		}
 	}
-	// The order of the rows is known only now, after their occurrences.
-	for conversation := range revised {
-		if err := rebuildJournalAreas(ctx, tx, conversation); err != nil {
+	// The order of the rows is known only now, after their occurrences. New rows after the settled
+	// point go on from it; a change of the past folds the conversation again.
+	for conversation, t := range touched {
+		appended := false
+		if !t.past {
+			var err error
+			if appended, err = appendsJournalAreas(ctx, tx, conversation, t.events); err != nil {
+				return r, err
+			}
+		}
+		fold := rebuildJournalAreas
+		if appended {
+			fold = continueJournalAreas
+		}
+		if err := fold(ctx, tx, conversation); err != nil {
 			return r, err
 		}
 	}

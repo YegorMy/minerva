@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 
 	"aluna/minerva/model"
 )
@@ -113,16 +114,22 @@ func resolveOldArea(ctx context.Context, q querier, space, name string) (sql.Nul
 	return sql.NullString{String: ids[0], Valid: true}, nil
 }
 
-// storeJournalMark replaces the marks of an event by the one of its new revision.
-func storeJournalMark(ctx context.Context, q querier, space string, e model.Event, revision int64) error {
-	if _, err := q.ExecContext(ctx, "DELETE FROM journal_area_marks WHERE event_id=?", e.ID); err != nil {
-		return err
+// storeJournalMark replaces the marks of an event by the one of its new revision. It says whether
+// a mark was stored and whether an earlier one was dropped: a dropped one is a change of the past.
+func storeJournalMark(ctx context.Context, q querier, space string, e model.Event, revision int64) (stored, replaced bool, err error) {
+	res, err := q.ExecContext(ctx, "DELETE FROM journal_area_marks WHERE event_id=?", e.ID)
+	if err != nil {
+		return false, false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, false, err
 	}
 	m, ok := parseJournalMark(e.Raw)
 	if !ok {
-		return nil
+		return false, n > 0, nil
 	}
-	return insertJournalMark(ctx, q, space, e.ID, revision, e.ConversationID, m)
+	return true, n > 0, insertJournalMark(ctx, q, space, e.ID, revision, e.ConversationID, m)
 }
 
 func insertJournalMark(ctx context.Context, q querier, space, event string, revision int64, conversation string, m journalMark) error {
@@ -185,12 +192,55 @@ func backfillJournalAreas(ctx context.Context, q querier) error {
 	return nil
 }
 
-// rebuildJournalAreas folds the marks of one conversation into its segments.
+// areaState is where the fold of a conversation stood at its last settled point: a mark after
+// which no turn is open. Everything up to it is final, so the fold goes on from there.
+type areaState struct {
+	ordinal int64
+	cur     sql.NullString // the area in force; NULL unknown, "" none
+	later   *sql.NullString
+	seed    areaSegment // the segment the next row may join; area "" after a break
+}
+
+// rebuildJournalAreas folds the marks of one conversation from the start, for a change of its past.
 func rebuildJournalAreas(ctx context.Context, q querier, conversation string) error {
-	rows, err := q.QueryContext(ctx, `SELECT o.ordinal,m.op,m.turn_id,m.by,m.area_id FROM journal_area_marks m
- JOIN events e ON e.id=m.event_id AND e.current_revision=m.revision AND e.deleted=0
- JOIN session_event_order o ON o.event_id=e.id AND o.ordinal>0
- WHERE m.conversation_id=? ORDER BY o.ordinal,e.id`, conversation)
+	for _, table := range []string{"journal_area_segments", "journal_area_state"} {
+		if _, err := q.ExecContext(ctx, "DELETE FROM "+table+" WHERE conversation_id=?", conversation); err != nil {
+			return err
+		}
+	}
+	return continueJournalAreas(ctx, q, conversation)
+}
+
+// appendsJournalAreas says whether the rows of the events all come after the settled point.
+func appendsJournalAreas(ctx context.Context, q querier, conversation string, events []string) (bool, error) {
+	for _, id := range events {
+		var n int
+		if err := q.QueryRowContext(ctx, `SELECT count(*) FROM session_event_order o JOIN journal_area_state s ON s.conversation_id=o.conversation_id
+ WHERE o.event_id=? AND o.ordinal>0 AND o.ordinal<=s.ordinal`, id).Scan(&n); err != nil || n > 0 {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// continueJournalAreas folds the marks after the settled point of the conversation, which are read
+// in the order of session_event_page, and writes the segments from there. The segments before it are not touched.
+func continueJournalAreas(ctx context.Context, q querier, conversation string) error {
+	var st areaState
+	var laterSet bool
+	var laterArea sql.NullString
+	err := q.QueryRowContext(ctx, `SELECT ordinal,cur_area,later_set,later_area,seed_first,seed_last,seed_area
+ FROM journal_area_state WHERE conversation_id=?`, conversation).Scan(&st.ordinal, &st.cur, &laterSet, &laterArea, &st.seed.first, &st.seed.last, &st.seed.area)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if laterSet {
+		st.later = &laterArea
+	}
+	rows, err := q.QueryContext(ctx, `SELECT o.ordinal,m.op,m.turn_id,m.by,m.area_id FROM session_event_order o
+ CROSS JOIN events e ON e.id=o.event_id AND e.deleted=0
+ CROSS JOIN journal_area_marks m ON m.event_id=e.id AND m.revision=e.current_revision
+ WHERE o.conversation_id=? AND o.ordinal>? ORDER BY o.ordinal,e.id`, conversation, st.ordinal)
 	if err != nil {
 		return err
 	}
@@ -208,16 +258,29 @@ func rebuildJournalAreas(ctx context.Context, q querier, conversation string) er
 	if err != nil {
 		return err
 	}
-	if _, err := q.ExecContext(ctx, "DELETE FROM journal_area_segments WHERE conversation_id=?", conversation); err != nil {
+	segments, end := foldAreaSegments(marks, st)
+	// What lies after the settled point may still change: it is written again. The seed is the
+	// one older segment that may grow, and it is written only when it did.
+	if _, err := q.ExecContext(ctx, "DELETE FROM journal_area_segments WHERE conversation_id=? AND first_ordinal>?", conversation, st.ordinal); err != nil {
 		return err
 	}
-	for _, s := range foldAreaSegments(marks) {
-		if _, err := q.ExecContext(ctx, "INSERT INTO journal_area_segments(conversation_id,first_ordinal,last_ordinal,area_id) VALUES(?,?,?,?)",
+	for i, s := range segments {
+		if i == 0 && s == st.seed {
+			continue
+		}
+		if _, err := q.ExecContext(ctx, `INSERT INTO journal_area_segments(conversation_id,first_ordinal,last_ordinal,area_id) VALUES(?,?,?,?)
+ ON CONFLICT(conversation_id,first_ordinal) DO UPDATE SET last_ordinal=excluded.last_ordinal`,
 			conversation, s.first, s.last, s.area); err != nil {
 			return err
 		}
 	}
-	return nil
+	var later sql.NullString
+	if end.later != nil {
+		later = *end.later
+	}
+	_, err = q.ExecContext(ctx, `INSERT OR REPLACE INTO journal_area_state(conversation_id,ordinal,cur_area,later_set,later_area,seed_first,seed_last,seed_area)
+ VALUES(?,?,?,?,?,?,?,?)`, conversation, end.ordinal, end.cur, end.later != nil, later, end.seed.first, end.seed.last, end.seed.area)
+	return err
 }
 
 type areaFold struct {
@@ -236,7 +299,9 @@ type areaSegment struct {
 // of its record, in that of an open choice that follows it, or, once its turn has ended, in the
 // last choice Aluna made in that turn. A choice of the owner in the middle of a turn waits for the
 // next input. Rows with no known area break a segment; neighbours of one area join.
-func foldAreaSegments(marks []areaFold) []areaSegment {
+// It goes on from a settled state, with the marks after it, and gives the segments from the seed
+// on and the state at the last settled point of these marks (the given one if there is none).
+func foldAreaSegments(marks []areaFold, start areaState) ([]areaSegment, areaState) {
 	ended, picked := map[string]bool{}, map[string]sql.NullString{}
 	for _, m := range marks {
 		switch {
@@ -252,8 +317,7 @@ func foldAreaSegments(marks []areaFold) []areaSegment {
 		input   string // the turn of an owner input
 	}
 	var rows []said
-	var cur sql.NullString // unknown until the first choice
-	var later *sql.NullString
+	cur, later := start.cur, start.later // unknown until the first choice
 	open := map[string]bool{}
 	fresh := -1 // the owner input whose turn has not answered yet
 	begin := func(turn string) {
@@ -262,6 +326,7 @@ func foldAreaSegments(marks []areaFold) []areaSegment {
 		}
 		open[turn] = true
 	}
+	settled, kept := start, 0 // the state after the last mark with no open turn, and the rows before it
 	for _, m := range marks {
 		switch m.op {
 		case "in":
@@ -293,10 +358,19 @@ func foldAreaSegments(marks []areaFold) []areaSegment {
 				later = &m.area
 			}
 		}
+		if len(open) == 0 && fresh < 0 {
+			settled, kept = areaState{ordinal: m.ordinal, cur: cur, later: later}, len(rows)
+		}
 	}
 	var out []areaSegment
 	joined := "" // the area of the segment the next row may join
-	for _, r := range rows {
+	if start.seed.area != "" {
+		out, joined = []areaSegment{start.seed}, start.seed.area
+	}
+	for i, r := range rows {
+		if i == kept && joined != "" {
+			settled.seed = out[len(out)-1]
+		}
 		if r.input != "" {
 			if p, ok := picked[r.input]; ok {
 				r.area = p
@@ -314,5 +388,8 @@ func foldAreaSegments(marks []areaFold) []areaSegment {
 			out, joined = append(out, areaSegment{r.ordinal, r.ordinal, r.area.String}), r.area.String
 		}
 	}
-	return out
+	if kept == len(rows) && joined != "" {
+		settled.seed = out[len(out)-1]
+	}
+	return out, settled
 }

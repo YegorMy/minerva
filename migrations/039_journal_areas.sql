@@ -19,4 +19,13 @@ CREATE TABLE journal_area_segments (
  PRIMARY KEY(conversation_id,first_ordinal)
 ) WITHOUT ROWID;
 CREATE INDEX journal_area_segment_area ON journal_area_segments(area_id,conversation_id,first_ordinal,last_ordinal);
+-- journal_area_state is where the fold of a conversation can go on from: the last mark after which no
+-- turn is open. Segments up to it are final; a later import folds only the marks after it.
+--   cur_area, later_*: the area in force and the owner's choice that waits for the next input;
+--   seed_*: the last segment up to it, which the next row may join (seed_area '' after a break).
+CREATE TABLE journal_area_state (
+ conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+ ordinal INTEGER NOT NULL, cur_area TEXT, later_set INTEGER NOT NULL, later_area TEXT,
+ seed_first INTEGER NOT NULL, seed_last INTEGER NOT NULL, seed_area TEXT NOT NULL
+) WITHOUT ROWID;
 PRAGMA user_version=39;
