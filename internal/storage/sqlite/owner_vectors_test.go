@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"log"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"aluna/minerva/internal/ownertrace"
 	"aluna/minerva/model"
+	"aluna/minerva/storage"
 )
 
 // X and Y share their embedder input. The first slot holds two different vectors;
@@ -69,6 +71,39 @@ func TestOwnerVectorSlotParity(t *testing.T) {
 			}
 		}
 	}
+	// auto asks for the selection from the matrix and, with it withdrawn, from SQL: both must
+	// give want, and the trace must show the first came from the matrix.
+	auto := func(gen string, sel *storage.AutoSelection, want ...string) {
+		t.Helper()
+		var got [2][]string
+		for i := range got {
+			f.s.mu.Lock()
+			c := f.s.ownerRAM
+			ready := c.ready
+			if i == 1 {
+				c.ready = nil
+			}
+			f.s.mu.Unlock()
+			sctx, trace := ownertrace.StartSearch(f.ctx)
+			page, err := f.s.QueryAutoVectors(sctx, owner, "a", gen, []float32{0, 1, 0}, 20, sel)
+			var buf bytes.Buffer
+			trace.SearchDone(log.New(&buf, "", 0), "r", "ok")
+			f.s.mu.Lock()
+			c.ready = ready
+			f.s.mu.Unlock()
+			if source := []string{"ram", "sql"}[i]; err != nil || !strings.Contains(buf.String(), "dense_source="+source) {
+				t.Fatal(err, buf.String())
+			}
+			for _, h := range page.Hits {
+				got[i] = append(got[i], h.Spans[0].EventID)
+			}
+			slices.Sort(got[i])
+		}
+		if !slices.Equal(got[0], want) || !slices.Equal(got[1], want) {
+			t.Fatalf("ram %v sql %v want %v", got[0], got[1], want)
+		}
+	}
+	inConv := storage.NewAutoSelection("c", nil, []string{"conv-a"}, []storage.AutoPoint{{EventID: "a/y", Revision: 1}})
 	active := ""
 	seal := model.Seal{Documents: 2, Vectors: 2, ScanComplete: true, RetainSpare: true, EmbeddingInputPolicy: "test/1"}
 	var first string
@@ -102,6 +137,7 @@ func TestOwnerVectorSlotParity(t *testing.T) {
 		}
 		await(m.ID, mode, 2)
 		compare(m.ID, 20)
+		auto(m.ID, inConv, "a/x") // full and verify_slot loads both keep the coordinates
 		active = m.ID
 	}
 
@@ -141,7 +177,9 @@ func TestOwnerVectorSlotParity(t *testing.T) {
 	if err := f.s.PublishGeneration(f.ctx, owner, "a", m.ID, active, seal); err != nil {
 		t.Fatal(err)
 	}
-	await(m.ID, "delta", 2) // Y and Z; X stays in the same backing vector.
+	await(m.ID, "delta", 2)          // Y and Z; X stays in the same backing vector.
+	auto(m.ID, inConv, "a/x", "a/z") // Z arrived in a delta
+	auto(m.ID, storage.NewAutoSelection("c", nil, nil, []storage.AutoPoint{{EventID: "a/z", Revision: 1, Allow: true}}), "a/z")
 	compare(active, 20)
 	compare(m.ID, 20)
 	compare(m.ID, 1)

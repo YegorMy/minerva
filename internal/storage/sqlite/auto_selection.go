@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"sort"
 
 	"aluna/minerva/model"
 	"aluna/minerva/policy"
@@ -152,11 +153,57 @@ func (s *Store) QueryAutoLexical(ctx context.Context, auth model.Auth, space, ge
 	return s.queryLexical(ctx, auth, space, gen, query, k, nil, sel)
 }
 
-// QueryAutoVectors always asks SQL, also when an owner matrix is warm: the matrix learns the
-// selection in the next slice.
+// QueryAutoVectors takes the k nearest among the admitted fragments: from a warm owner matrix when
+// there is one, otherwise from vec0 with the same rule applied inside its KNN.
 func (s *Store) QueryAutoVectors(ctx context.Context, auth model.Auth, space, gen string, vec []float32, k int, sel *storage.AutoSelection) (model.QueryPage, error) {
 	if sel == nil || sel.ContextID == "" {
 		return model.QueryPage{}, model.ErrInvalid
 	}
 	return s.queryVectors(ctx, auth, space, gen, vec, k, nil, sel)
+}
+
+type autoRevision struct {
+	event    string
+	revision int64
+}
+
+// autoFilter is the selection as lookups built for one search, so a row costs a few map and
+// binary-search steps. It states the rule of autoDocuments for the rows of a warm matrix: a point
+// decision (yes or no) comes first, then an admitted conversation, then a journal segment.
+type autoFilter struct {
+	points        map[autoRevision]bool
+	conversations map[string]bool
+	segments      map[string][]storage.AutoSegment // sorted and joined by NewAutoSelection
+}
+
+func newAutoFilter(sel *storage.AutoSelection) *autoFilter {
+	f := &autoFilter{points: make(map[autoRevision]bool, len(sel.Points)), conversations: make(map[string]bool, len(sel.Conversations)), segments: map[string][]storage.AutoSegment{}}
+	for _, p := range sel.Points {
+		f.points[autoRevision{p.EventID, p.Revision}] = p.Allow
+	}
+	for _, c := range sel.Conversations {
+		f.conversations[c] = true
+	}
+	for _, g := range sel.Segments {
+		f.segments[g.Conversation] = append(f.segments[g.Conversation], g)
+	}
+	return f
+}
+
+func (f *autoFilter) admits(s ownerSource) bool {
+	if s.event == "" {
+		return false
+	}
+	if allow, decided := f.points[autoRevision{s.event, s.revision}]; decided {
+		return allow
+	}
+	if f.conversations[s.conversation] {
+		return true
+	}
+	if !s.ordered {
+		return false
+	}
+	segs := f.segments[s.conversation]
+	i := sort.Search(len(segs), func(i int) bool { return segs[i].Last >= s.ordinal })
+	return i < len(segs) && segs[i].First <= s.ordinal
 }

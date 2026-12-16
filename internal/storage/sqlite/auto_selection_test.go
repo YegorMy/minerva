@@ -1,13 +1,18 @@
 package sqlite
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"aluna/minerva/internal/app"
+	"aluna/minerva/internal/ownertrace"
 	"aluna/minerva/model"
 )
 
@@ -220,4 +225,82 @@ func TestAutoSelectionFollowsAreaGraph(t *testing.T) {
 	x.is(a, "j2 j6 j7")
 	x.is(b, "j2 j6 j7") // the merged area is its survivor
 	x.is(c, "j10 j11 j2 j3 j6 j7")
+}
+
+// With the owner matrix warm, the same selection is applied to its rows before the nearest are
+// taken, and a label change shows at the next search without a new generation.
+func TestAutoSelectionWarmMatrix(t *testing.T) {
+	f := areas(t)
+	a, b := f.area("A"), f.area("B")
+	c := f.area("C", a)
+	x := newAutoFx(t, f, twoAreaRows(a, b), 30)
+	var foreign []string
+	for i := range 30 {
+		foreign = append(foreign, fmt.Sprintf("f%02d", i))
+	}
+	ctx, cancel := context.WithCancel(x.ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); x.s.RunEvidenceVectorCache(ctx, "a", nil) }()
+	defer func() { cancel(); <-done }()
+	ready := func() *ownerMatrix {
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+			x.s.mu.Lock()
+			var m *ownerMatrix
+			if x.s.ownerRAM != nil {
+				m = x.s.ownerRAM.ready
+			}
+			x.s.mu.Unlock()
+			if m != nil && m.gen == x.vec.ID {
+				return m
+			}
+		}
+		t.Fatal("matrix never ready")
+		return nil
+	}
+	warm := ready()
+	// ram is what the matrix answers for the area; the trace proves it was the matrix.
+	ram := func(area string, k int) string {
+		t.Helper()
+		sel, err := x.s.AutoSelection(x.ctx, owner, "a", area)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sctx, trace := ownertrace.StartSearch(x.ctx)
+		page, err := x.s.QueryAutoVectors(sctx, owner, "a", x.vec.ID, []float32{1, 0, 0}, k, sel)
+		var buf bytes.Buffer
+		trace.SearchDone(log.New(&buf, "", 0), "r", "ok")
+		if err != nil || !strings.Contains(buf.String(), "dense_source=ram") {
+			t.Fatal(err, buf.String())
+		}
+		return x.labels(page)
+	}
+	is := func(area, want string) {
+		t.Helper()
+		if got := ram(area, 100); got != want || x.set(area) != want {
+			t.Fatalf("matrix %q, want %q (lexical and SQL: %q)", got, want, x.set(area))
+		}
+	}
+	if got := ram(a, 2); got != "j2 j3" { // 30 stronger foreign fragments are not candidates
+		t.Fatal(got)
+	}
+	is(a, "j2 j3")
+	is(b, "j6 j7")
+	x.mark(a, x.event(7), "point") // j7 was said in B; a point mark overrides
+	x.mark(b, x.event(3), "point")
+	is(a, "j2 j7")
+	is(b, "j3 j6")
+	// Two live marks of a non-Aluna conversation: a foreign one excludes it, a child holding both admits it.
+	x.mark(a, "a/e1", "conversation")
+	is(a, "e1 e2 "+strings.Join(foreign, " ")+" j2 j7")
+	x.mark(b, "a/e1", "conversation")
+	is(a, "j2 j7")
+	f.edit(f.request("link", c, "", b))
+	// The ordinary and foreign imports share one conversation, so the mark covers all of it.
+	is(c, "e1 e2 "+strings.Join(foreign, " ")+" j2 j3 j6 j7")
+	x.s.mu.Lock()
+	same := x.s.ownerRAM.ready == warm
+	x.s.mu.Unlock()
+	if !same {
+		t.Fatal("the matrix was rebuilt for a label change")
+	}
 }

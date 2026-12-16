@@ -191,10 +191,14 @@ func (s *Store) queryVectors(ctx context.Context, auth model.Auth, space, gen st
 		if err := checkVector(ep, vec); err != nil {
 			return err
 		}
+		// Like scope, an automatic selection speaks about source documents of a cosine generation.
+		if auto != nil && (m.Kind != model.GenerationVector || ep.Metric != "cosine") {
+			return fmt.Errorf("auto selection requires a source cosine generation: %w", model.ErrInvalid)
+		}
 		var ids []int64
 		usedRAM := false
-		if pooled && auto == nil {
-			ids, usedRAM, err = s.ownerNeighbors(ctx, tx, space, gen, ep.ID, vec, k, scope, conversations)
+		if pooled {
+			ids, usedRAM, err = s.ownerNeighbors(ctx, tx, space, gen, ep.ID, vec, k, scope, conversations, auto)
 		}
 		source := "sql"
 		if usedRAM {
@@ -203,9 +207,6 @@ func (s *Store) queryVectors(ctx context.Context, auth model.Auth, space, gen st
 		ownertrace.From(ctx).DenseSource(source)
 		if !usedRAM {
 			if auto != nil {
-				if ep.Metric != "cosine" {
-					return fmt.Errorf("auto selection requires a cosine generation: %w", model.ErrInvalid)
-				}
 				selected, values := autoDocuments(space, gen, auto)
 				ids, err = sqlVectorIDs(ctx, tx, gen, vec, k, " AND doc_rowid IN ("+selected+")", values)
 			} else if scope != nil {

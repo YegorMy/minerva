@@ -13,6 +13,7 @@ import (
 
 	"aluna/minerva/internal/ownertrace"
 	"aluna/minerva/model"
+	"aluna/minerva/storage"
 )
 
 // Under Store.mu. A publish withdraws the matrix before the worker can edit it.
@@ -67,6 +68,32 @@ type ownerVector struct {
 	key    string
 	vector []float32
 	norm   float64
+	source ownerSource
+}
+
+// ownerSource is where a row's text was said, never whether an automatic quote may use it:
+// labels and areas change without a new generation, so the decision is made per search.
+type ownerSource struct {
+	conversation, event string
+	revision, ordinal   int64
+	ordered             bool // a journal position exists; other sources have none
+}
+
+// sourceColumns are the nullable coordinates a row query selects beside its vector.
+type sourceColumns struct {
+	conversation, event sql.NullString
+	revision, ordinal   sql.NullInt64
+}
+
+const sourceSelect = "e.conversation_id,p.event_id,p.revision,o.ordinal"
+const sourceJoin = " LEFT JOIN index_document_spans p ON p.doc_rowid=d.rowid LEFT JOIN events e ON e.id=p.event_id LEFT JOIN session_event_order o ON o.event_id=e.id"
+
+func (c *sourceColumns) dest() []any {
+	return []any{&c.conversation, &c.event, &c.revision, &c.ordinal}
+}
+
+func (c sourceColumns) source() ownerSource {
+	return ownerSource{c.conversation.String, c.event.String, c.revision.Int64, c.ordinal.Int64, c.ordinal.Valid}
 }
 
 func scanValues[T string | int64](ctx context.Context, q querier, query string, args ...any) ([]T, error) {
@@ -220,19 +247,22 @@ func (g *ownerMatrix) refresh(ctx context.Context, q querier, m model.Generation
 			changed(key)
 		}
 	}
-	put := func(key string, raw []byte) error {
+	put := func(key string, raw []byte, source ownerSource) error {
 		read++
 		if err := decodeVector(raw, buffer, ep); err != nil {
 			return err
 		}
 		i, ok := g.index[key]
-		if ok && slices.EqualFunc(g.rows[i].vector, buffer, func(a, b float32) bool { return math.Float32bits(a) == math.Float32bits(b) }) {
-			return nil
+		if ok {
+			g.rows[i].source = source
+			if slices.EqualFunc(g.rows[i].vector, buffer, func(a, b float32) bool { return math.Float32bits(a) == math.Float32bits(b) }) {
+				return nil
+			}
 		}
 		if !ok {
 			i = len(g.rows)
 			g.index[key] = i
-			g.rows = append(g.rows, ownerVector{key: key, vector: make([]float32, len(buffer))})
+			g.rows = append(g.rows, ownerVector{key: key, vector: make([]float32, len(buffer)), source: source})
 		}
 		copy(g.rows[i].vector, buffer)
 		g.rows[i].norm = cosineNorm(buffer)
@@ -244,7 +274,8 @@ func (g *ownerMatrix) refresh(ctx context.Context, q querier, m model.Generation
 	if verified {
 		for key := range dirty {
 			var raw []byte
-			err := q.QueryRowContext(ctx, "SELECT v.embedding FROM index_documents d CROSS JOIN "+table+" v ON v.doc_rowid=d.rowid WHERE d.generation_id=? AND d.id=?", slot, key).Scan(&raw)
+			var src sourceColumns
+			err := q.QueryRowContext(ctx, "SELECT v.embedding,"+sourceSelect+" FROM index_documents d CROSS JOIN "+table+" v ON v.doc_rowid=d.rowid"+sourceJoin+" WHERE d.generation_id=? AND d.id=?", slot, key).Scan(append([]any{&raw}, src.dest()...)...)
 			if errors.Is(err, sql.ErrNoRows) {
 				remove(key)
 				continue
@@ -252,7 +283,7 @@ func (g *ownerMatrix) refresh(ctx context.Context, q querier, m model.Generation
 			if err != nil {
 				return mode, read, err
 			}
-			if err := put(key, raw); err != nil {
+			if err := put(key, raw, src.source()); err != nil {
 				return mode, read, err
 			}
 		}
@@ -265,7 +296,7 @@ func (g *ownerMatrix) refresh(ctx context.Context, q querier, m model.Generation
 			mode = "full"
 		}
 		seen := make([]bool, len(g.rows))
-		rows, err := q.QueryContext(ctx, "SELECT d.id,v.embedding FROM "+table+" v CROSS JOIN index_documents d ON d.rowid=v.doc_rowid WHERE d.generation_id=?", slot)
+		rows, err := q.QueryContext(ctx, "SELECT d.id,v.embedding,"+sourceSelect+" FROM "+table+" v CROSS JOIN index_documents d ON d.rowid=v.doc_rowid"+sourceJoin+" WHERE d.generation_id=?", slot)
 		if err != nil {
 			return mode, read, err
 		}
@@ -273,13 +304,14 @@ func (g *ownerMatrix) refresh(ctx context.Context, q querier, m model.Generation
 		for rows.Next() {
 			var key string
 			var raw sql.RawBytes
-			if err := rows.Scan(&key, &raw); err != nil {
+			var src sourceColumns
+			if err := rows.Scan(append([]any{&key, &raw}, src.dest()...)...); err != nil {
 				return mode, read, err
 			}
 			if i, ok := g.index[key]; ok && i < len(seen) {
 				seen[i] = true
 			}
-			if err := put(key, raw); err != nil {
+			if err := put(key, raw, src.source()); err != nil {
 				return mode, read, err
 			}
 		}
@@ -322,13 +354,13 @@ func (s *Store) holdOwnerMatrix(ctx context.Context, space, gen, profile string)
 
 // ownerNeighbors reports ok=false when no matrix applies or its rows disagree
 // with the caller's snapshot; the caller then uses SQL.
-func (s *Store) ownerNeighbors(ctx context.Context, q querier, space, gen, profile string, query []float32, k int, scope *model.SourceScope, conversations []string) (ids []int64, ok bool, err error) {
+func (s *Store) ownerNeighbors(ctx context.Context, q querier, space, gen, profile string, query []float32, k int, scope *model.SourceScope, conversations []string, auto *storage.AutoSelection) (ids []int64, ok bool, err error) {
 	c, m := s.holdOwnerMatrix(ctx, space, gen, profile)
 	if m == nil {
 		return nil, false, nil
 	}
 	defer c.users.Done()
-	ids, err = m.neighbors(ctx, q, space, query, k, scope, conversations)
+	ids, err = m.neighbors(ctx, q, space, query, k, scope, conversations, auto)
 	if errors.Is(err, model.ErrConflict) {
 		s.mu.Lock()
 		if c.ready == m {
@@ -340,7 +372,7 @@ func (s *Store) ownerNeighbors(ctx context.Context, q querier, space, gen, profi
 	return ids, true, err
 }
 
-func (g *ownerMatrix) neighbors(ctx context.Context, q querier, space string, query []float32, k int, scope *model.SourceScope, conversations []string) ([]int64, error) {
+func (g *ownerMatrix) neighbors(ctx context.Context, q querier, space string, query []float32, k int, scope *model.SourceScope, conversations []string, auto *storage.AutoSelection) ([]int64, error) {
 	order := "d.rowid"
 	if evidenceSlot(g.gen) != g.gen {
 		order = spanOrder
@@ -362,6 +394,10 @@ func (g *ownerMatrix) neighbors(ctx context.Context, q querier, space string, qu
 		}
 		count = len(positions)
 	}
+	var admits *autoFilter
+	if auto != nil {
+		admits = newAutoFilter(auto)
+	}
 	timed := ownertrace.From(ctx).Branch("owner_ram")
 	nearest, err := nearestCosine(ctx, query, k, count, func(i int) (int64, []float32, float64) {
 		pos := i
@@ -369,6 +405,9 @@ func (g *ownerMatrix) neighbors(ctx context.Context, q querier, space string, qu
 			pos = positions[i]
 		}
 		v := &g.rows[pos]
+		if admits != nil && !admits.admits(v.source) {
+			return int64(i), nil, 0
+		}
 		return int64(i), v.vector, v.norm
 	})
 	timed()
