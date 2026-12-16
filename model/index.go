@@ -366,6 +366,9 @@ type SearchEvidenceRequest struct {
 	Scope *SourceScope `json:"scope,omitempty"`
 	// Strategy selects the retrieval strategy; empty means StrategyAutoV1 (see EffectiveStrategy).
 	Strategy SearchStrategy `json:"strategy,omitempty"`
+	// AutoContextID is set only by automatic quote hints: candidates are limited, before each branch's
+	// top-k, to what the owner area may quote. It needs StrategyRerankV1 and no Scope.
+	AutoContextID string `json:"auto_context_id,omitempty"`
 }
 
 // RouteStatus is the state of one retrieval route; Status is ok|failed|unavailable|partial|lagging|disabled.

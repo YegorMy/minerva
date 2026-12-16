@@ -225,6 +225,9 @@ func (e *Engine) Search(ctx context.Context, auth model.Auth, req model.SearchEv
 	if req.Provider != "" || req.Role != "" {
 		return out, fmt.Errorf("unsupported_filter_m0b: %w", model.ErrInvalid)
 	}
+	if req.AutoContextID != "" && (strategy != model.StrategyRerankV1 || req.Scope != nil) {
+		return out, model.InvalidField("auto_context_id needs the rerank-v1 strategy and no scope")
+	}
 	if req.Scope != nil {
 		if err := req.Scope.Validate(); err != nil {
 			return out, err

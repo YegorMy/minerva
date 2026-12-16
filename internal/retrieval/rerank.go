@@ -109,7 +109,7 @@ func addDrop(c *model.RerankCoverage, reason string) {
 	}
 }
 
-func (e *Engine) lexicalCandidates(ctx context.Context, auth model.Auth, req model.SearchEvidenceRequest, k int, r route) (model.QueryPage, error) {
+func (e *Engine) lexicalCandidates(ctx context.Context, auth model.Auth, req model.SearchEvidenceRequest, k int, r route, sel *storage.AutoSelection) (model.QueryPage, error) {
 	q, err := r.projector.evidenceLexicalQuery(req.Query)
 	if err != nil {
 		return model.QueryPage{}, err
@@ -117,10 +117,20 @@ func (e *Engine) lexicalCandidates(ctx context.Context, auth model.Auth, req mod
 	if q == "" {
 		return model.QueryPage{Exhausted: true}, nil
 	}
+	if sel != nil {
+		return e.store.(storage.AutoQuoteStore).QueryAutoLexical(ctx, auth, req.SpaceID, r.gen.ID, q, k, sel)
+	}
 	if req.Scope != nil {
 		return e.store.QueryScopedLexical(ctx, auth, req.SpaceID, r.gen.ID, q, k, *req.Scope)
 	}
 	return e.store.QueryLexical(ctx, auth, req.SpaceID, r.gen.ID, q, k)
+}
+
+func selectionFingerprint(sel *storage.AutoSelection) string {
+	if sel == nil {
+		return ""
+	}
+	return sel.Fingerprint
 }
 
 func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.SearchEvidenceRequest, out model.SearchEvidenceResult) (model.SearchEvidenceResult, error) {
@@ -134,6 +144,17 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 	beforeCorpus, beforeControl, err := e.store.Watermarks(ctx, auth, req.SpaceID)
 	if err != nil {
 		return out, err
+	}
+	// An automatic quote query takes its selection once, before the branches and any early finish.
+	var sel *storage.AutoSelection
+	if req.AutoContextID != "" {
+		auto, ok := e.store.(storage.AutoQuoteStore)
+		if !ok {
+			return out, fmt.Errorf("automatic quote selection unsupported by this store: %w", model.ErrInvalid)
+		}
+		if sel, err = auto.AutoSelection(ctx, auth, req.SpaceID, req.AutoContextID); err != nil {
+			return out, err
+		}
 	}
 	cutReasons := []string{}
 	outputBudgetCut := false
@@ -176,7 +197,8 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 			Corpus, Control                       int64
 			Strategy                              model.SearchStrategy
 			Scope                                 *model.SourceScope `json:",omitempty"`
-		}{req.SpaceID, lex.status.GenerationID, vec.status.GenerationID, out.Coverage.SearchProfileID, beforeCorpus, beforeControl, req.Strategy, req.Scope})
+			Selection                             string             `json:",omitempty"`
+		}{req.SpaceID, lex.status.GenerationID, vec.status.GenerationID, out.Coverage.SearchProfileID, beforeCorpus, beforeControl, req.Strategy, req.Scope, selectionFingerprint(sel)})
 		out.Coverage.Snapshot = hashText(string(snapshot))
 		out.Limits.ItemsEmitted = len(out.Hits)
 		if len(cutReasons) > 0 {
@@ -246,7 +268,7 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 		go func(lex route) {
 			defer close(lexDone)
 			defer ownertrace.From(ctx).Branch("lexical")()
-			lexPage, lexErr = e.lexicalCandidates(lexCtx, auth, req, p.LexicalTopK, lex)
+			lexPage, lexErr = e.lexicalCandidates(lexCtx, auth, req, p.LexicalTopK, lex, sel)
 		}(lex)
 	}
 	for _, r := range []*route{&vec, &lex} {
@@ -262,7 +284,9 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 			v, queryErr = e.embedded(ctx, r.embedding, embed.KindQuery, []string{req.Query})
 			if queryErr == nil {
 				ownertrace.From(ctx).Stage("dense")
-				if req.Scope != nil {
+				if sel != nil {
+					page, queryErr = e.store.(storage.AutoQuoteStore).QueryAutoVectors(ctx, auth, req.SpaceID, r.gen.ID, v[0], k, sel)
+				} else if req.Scope != nil {
 					page, queryErr = e.store.QueryScopedVectors(ctx, auth, req.SpaceID, r.gen.ID, v[0], k, *req.Scope)
 				} else {
 					page, queryErr = e.store.QueryVectors(ctx, auth, req.SpaceID, r.gen.ID, v[0], k)

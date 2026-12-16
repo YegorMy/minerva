@@ -243,6 +243,15 @@ type BeliefWriter interface {
 	Revise(ctx context.Context, auth model.Auth, r model.ReviseRequest) (model.CorrectionReceipt, error)
 }
 
+// AutoQuoteStore is the narrow seam of automatic quotes: one selection per query, then both candidate
+// branches limited by it before their top-k. A store that lacks it cannot serve such a query; it is
+// never answered by a global search. *sqlite.Store implements this interface.
+type AutoQuoteStore interface {
+	AutoSelection(ctx context.Context, auth model.Auth, space, contextID string) (*AutoSelection, error)
+	QueryAutoLexical(ctx context.Context, auth model.Auth, space, gen, query string, k int, sel *AutoSelection) (model.QueryPage, error)
+	QueryAutoVectors(ctx context.Context, auth model.Auth, space, gen string, vec []float32, k int, sel *AutoSelection) (model.QueryPage, error)
+}
+
 // BeliefIndexSource feeds the belief index. It is separate from IndexStore.
 type BeliefIndexSource interface {
 	// ScanBeliefs reads one keyset batch of current heads of space (never quarantined) together
