@@ -42,11 +42,12 @@ type surfaceRun struct {
 	matches                     map[string][]graphAlias
 	groupMembers                map[string]map[string]bool
 	names                       map[string]float64
-	seeds                       map[string]float64
+	people                      map[string]bool // unambiguously named people
+	areas                       map[string]bool // allowed context IDs
 	exclude                     map[string]bool
+	admitted                    map[cardPath]bool // person -> event paths with both links
 	strength                    map[cardPath]cardStrength
 	explicitEvents              map[cardPath]map[string]bool
-	personContexts              map[string]map[string]map[string]graphBasis
 	result                      map[string]model.SurfaceCard
 }
 
@@ -174,47 +175,22 @@ func (x *surfaceRun) indexMentions() {
 		mass := x.groupMass(g)
 		for id := range members {
 			x.names[id] += mass
-			if x.seeds[id] == 0 {
+			if !x.people[id] {
 				continue
 			}
 			for other := range members {
-				if id == other || x.exclude[other] {
+				p := x.p("link", id, other)
+				if !x.admitted[p] {
 					continue
 				}
-				p := x.p("link", id, other)
 				v := x.strength[p]
 				v.mentions += mass
 				x.strength[p] = v
 			}
 		}
 	}
-	for _, m := range x.g.marked {
-		if !x.source(m.event) {
-			continue
-		}
-		contexts := map[string]bool{}
-		for _, mark := range m.marks {
-			if x.contextVisible(mark.ctx) && x.source(graphEvent{id: mark.anchor, conv: mark.conv}) {
-				contexts[mark.ctx] = true
-			}
-		}
-		for cid := range contexts {
-			if x.seeds[cid] == 0 {
-				continue
-			}
-			for id := range x.groupMembers[m.words] {
-				p := x.p("context", cid, id)
-				v := x.strength[p]
-				v.mentions += cardDecay(m.event.at, x.now, 60)
-				x.strength[p] = v
-			}
-		}
-	}
 }
 func (x *surfaceRun) explicit(p cardPath, e graphBasis) {
-	if x.seeds[p.From] == 0 || x.exclude[p.To] {
-		return
-	}
 	seen := x.explicitEvents[p]
 	if seen == nil {
 		seen = map[string]bool{}
@@ -229,76 +205,60 @@ func (x *surfaceRun) explicit(p cardPath, e graphBasis) {
 	// The human source of an explicit claim counts once even if the same
 	// message was independently matched by the mention index.
 	members := x.groupMembers[x.g.sourceWords[e.id]]
-	counted := members[p.From] && members[p.To]
-	if p.Kind == "context" && members[p.To] {
-		if m := x.g.marked[e.id]; m != nil {
-			for _, a := range m.marks {
-				if a.ctx == p.From && x.source(graphEvent{id: a.anchor, conv: a.conv}) {
-					counted = true
-					break
-				}
-			}
-		}
-	}
-	if e.human && !counted {
+	if e.human && !(members[p.From] && members[p.To]) {
 		v.mentions += cardDecay(e.at, x.now, 60)
 	}
 	x.strength[p] = v
 }
-func (x *surfaceRun) indexLinks() {
+
+// attestation is one readable human basis of a participant link.
+type attestation struct {
+	person, event string
+	e             graphBasis
+}
+
+// indexLinks admits a path from a named person to an event only when both a
+// participant link (stored on either card) and a context link into an allowed
+// area have a readable basis. Only admitted paths gain weight; the caller
+// counts the returned bases after mention groups are known.
+func (x *surfaceRun) indexLinks() []attestation {
+	var participants []attestation
+	inArea := map[string]bool{}
 	for id, c := range x.visible {
-		// Only shared source messages justify a person's derived event context.
-		type attestation struct {
-			id string
-			e  graphBasis
-		}
-		var people, contexts []attestation
 		for _, l := range c.body.Links {
-			dst := x.g.canonical(l.TargetID)
-			if l.Kind == "context" {
-				dst = x.g.contextIDs[l.TargetID]
-				if !x.contextVisible(dst) {
+			switch {
+			case l.Kind == "context" && c.Kind == "event":
+				if dst := x.g.contextIDs[l.TargetID]; x.areas[dst] && x.contextVisible(dst) && x.cited(l.Sources) {
+					inArea[id] = true
+				}
+			case l.Kind == "participant":
+				dst := x.g.canonical(l.TargetID)
+				if x.visible[dst] == nil {
 					continue
 				}
-			} else if dst == id || x.visible[dst] == nil {
-				continue
-			}
-			for _, b := range l.Sources {
-				e, ok := x.basis(b)
-				if !ok {
+				person, event := id, dst
+				if c.Kind == "event" {
+					person, event = dst, id
+				}
+				if !x.people[person] || x.visible[event].Kind != "event" || x.exclude[event] {
 					continue
 				}
-				if l.Kind == "context" {
-					x.explicit(x.p("context", dst, id), e)
-					contexts = append(contexts, attestation{dst, e})
-				} else {
-					x.explicit(x.p("link", id, dst), e)
-					x.explicit(x.p("link", dst, id), e)
-					if l.Kind == "participant" && c.Kind == "event" {
-						people = append(people, attestation{dst, e})
+				for _, b := range l.Sources {
+					if e, ok := x.basis(b); ok {
+						participants = append(participants, attestation{person, event, e})
 					}
 				}
 			}
 		}
-		if c.Kind != "event" {
-			continue
-		}
-		for _, a := range people {
-			for _, b := range contexts {
-				if a.e.id != b.e.id || a.e.revision != b.e.revision {
-					continue
-				}
-				if x.personContexts[a.id] == nil {
-					x.personContexts[a.id] = map[string]map[string]graphBasis{}
-				}
-				if x.personContexts[a.id][b.id] == nil {
-					x.personContexts[a.id][b.id] = map[string]graphBasis{}
-				}
-				x.personContexts[a.id][b.id][a.e.id] = a.e
-				x.explicit(x.p("context", b.id, a.id), a.e)
-			}
+	}
+	var admitted []attestation
+	for _, a := range participants {
+		if inArea[a.event] {
+			x.admitted[x.p("link", a.person, a.event)] = true
+			admitted = append(admitted, a)
 		}
 	}
+	return admitted
 }
 func (x *surfaceRun) consider(id string, weight float64, why model.SurfaceReason) {
 	if x.exclude[id] {
@@ -326,55 +286,48 @@ func (x *surfaceRun) candidates(r model.SurfaceCardsRequest) {
 		if !x.allowed(policy.MemoryHistory, id, x.cardOK) {
 			continue
 		}
-		id = x.g.canonical(id)
-		if x.visible[id] != nil {
+		if id = x.g.canonical(id); x.visible[id] != nil {
 			x.exclude[id] = true
-			x.seeds[id] = .6
-		}
-	}
-	for _, id := range r.Seeds {
-		if !x.allowed(policy.MemoryHistory, id, x.cardOK) {
-			continue
-		}
-		id = x.g.canonical(id)
-		if x.visible[id] != nil {
-			x.seeds[id] = .6
 		}
 	}
 	for _, id := range r.ContextIDs {
 		canonical := x.g.contextIDs[id]
 		if canonical != "" && x.allowed(policy.MemoryHistory, id, x.contextOK) && x.contextVisible(canonical) {
-			x.seeds[canonical] = .4
+			x.areas[canonical] = true
 		}
 	}
-	var contextSeed string
+	var legacy string
 	for _, id := range x.g.contextNames[model.NormalizeContextName(r.Context)] {
 		if !x.contextVisible(id) {
 			continue
 		}
-		if contextSeed != "" {
-			contextSeed = ""
+		if legacy != "" {
+			legacy = ""
 			break
 		}
-		contextSeed = id
+		legacy = id
 	}
-	if contextSeed != "" {
-		x.seeds[contextSeed] = .4
+	if legacy != "" {
+		x.areas[legacy] = true
 	}
 	x.g.lex.match(r.Text, func(k, form string) {
 		choices := x.named(k)
 		for _, a := range choices {
 			direct = append(direct, found{a, form, len(choices) > 1})
-			if len(choices) == 1 {
-				x.seeds[a.id] = 1
+			if len(choices) == 1 && x.visible[a.id].Kind == "person" {
+				x.people[a.id] = true
 			}
 		}
 	})
-	if len(x.seeds) == 0 && len(direct) == 0 {
+	if len(direct) == 0 {
 		return
 	}
+	admitted := x.indexLinks()
 	x.indexMentions()
-	x.indexLinks()
+	// Explicit bases run last: the mention groups they check must already be filled.
+	for _, a := range admitted {
+		x.explicit(x.p("link", a.person, a.event), a.e)
+	}
 	for _, d := range direct {
 		a := d.a
 		p := aliasCardPath(x.g.space, a.base, a.id)
@@ -400,7 +353,7 @@ func (x *surfaceRun) candidates(r model.SurfaceCardsRequest) {
 	bySeed := map[string][]neighbor{}
 	for p, v := range x.strength {
 		b, _ := v.weights()
-		if .8*x.seeds[p.From]*b/(1+b) >= .15 {
+		if .8*b/(1+b) >= .15 {
 			bySeed[p.From] = append(bySeed[p.From], neighbor{p, b})
 		}
 	}
@@ -416,42 +369,17 @@ func (x *surfaceRun) candidates(r model.SurfaceCardsRequest) {
 			v := x.strength[p]
 			v.reads = x.uses(p)
 			_, w := v.weights()
-			why := model.SurfaceReason{Kind: p.Kind, Path: p.id()}
-			if p.Kind == "link" {
-				why.Via, why.ViaTitle = p.From, x.visible[p.From].Title
-			}
-			x.consider(p.To, .8*x.seeds[p.From]*w/(1+w), why)
+			x.consider(p.To, .8*w/(1+w), model.SurfaceReason{Kind: "link", Path: p.id(), Via: p.From, ViaTitle: x.visible[p.From].Title})
 		}
 	}
 }
 func (x *surfaceRun) state(id string) string {
-	c := x.visible[id]
 	var state string
-	for _, l := range c.body.Lines {
+	for _, l := range x.visible[id].body.Lines {
 		if x.cited(l.Sources) {
 			state = l.Text
 			break
 		}
-	}
-	var best string
-	var top float64
-	for cid, sources := range x.personContexts[id] {
-		var b float64
-		for _, e := range sources {
-			b += 2 * cardDecay(e.at, x.now, 180)
-			if e.human {
-				b += cardDecay(e.at, x.now, 60)
-			}
-		}
-		if best == "" || b > top || b == top && cid < best {
-			best, top = cid, b
-		}
-	}
-	if best != "" {
-		if state != "" {
-			state += " · "
-		}
-		state += "контекст события: " + x.g.contextLabels[best]
 	}
 	return state
 }
@@ -513,7 +441,7 @@ func (s *Store) SurfaceCards(ctx context.Context, a model.Auth, r model.SurfaceC
 		if err != nil {
 			return err
 		}
-		x := surfaceRun{s: s, g: g, ctx: ctx, auth: a, now: now.Unix(), sourceOK: map[string]bool{}, cardOK: map[string]bool{}, contextOK: map[string]bool{}, visible: map[string]*graphCard{}, matches: map[string][]graphAlias{}, groupMembers: map[string]map[string]bool{}, names: map[string]float64{}, seeds: map[string]float64{}, exclude: map[string]bool{}, strength: map[cardPath]cardStrength{}, explicitEvents: map[cardPath]map[string]bool{}, personContexts: map[string]map[string]map[string]graphBasis{}, result: map[string]model.SurfaceCard{}}
+		x := surfaceRun{s: s, g: g, ctx: ctx, auth: a, now: now.Unix(), sourceOK: map[string]bool{}, cardOK: map[string]bool{}, contextOK: map[string]bool{}, visible: map[string]*graphCard{}, matches: map[string][]graphAlias{}, groupMembers: map[string]map[string]bool{}, names: map[string]float64{}, people: map[string]bool{}, areas: map[string]bool{}, exclude: map[string]bool{}, admitted: map[cardPath]bool{}, strength: map[cardPath]cardStrength{}, explicitEvents: map[cardPath]map[string]bool{}, result: map[string]model.SurfaceCard{}}
 		out = x.headers(r)
 		return ctx.Err()
 	})

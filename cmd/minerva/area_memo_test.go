@@ -172,7 +172,7 @@ func TestAreaOwnOverviewAndSurface(t *testing.T) {
 		t.Fatal(ov, err)
 	}
 	fromArea := func(ids []string) []model.SurfaceCard {
-		return g.surface("", func(r *model.SurfaceCardsRequest) { r.ContextIDs = ids })
+		return g.surface("Денис", func(r *model.SurfaceCardsRequest) { r.ContextIDs = ids })
 	}
 	base := fromArea([]string{g.projectID})
 	sameCards := func(got []model.SurfaceCard) bool {
@@ -180,8 +180,11 @@ func TestAreaOwnOverviewAndSurface(t *testing.T) {
 			return a.ID == b.ID && a.Why == b.Why && math.Abs(a.Weight-b.Weight) < 0.000001
 		})
 	}
-	if len(base) == 0 || !sameCards(fromArea(append(parents, g.projectID))) || len(fromArea([]string{other})) != 0 {
+	if len(base) != 2 || base[1].ID != g.event || !sameCards(fromArea(append(parents, g.projectID))) {
 		t.Fatal(base)
+	}
+	if got := fromArea([]string{other}); len(got) != 1 || got[0].ID != g.person {
+		t.Fatal(got)
 	}
 	for i := range 100 {
 		parents = append(parents, f.project(fmt.Sprintf("Пустая %d", i)))

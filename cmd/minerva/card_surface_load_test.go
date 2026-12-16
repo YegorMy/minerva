@@ -85,10 +85,10 @@ func TestCardSurfaceLatencyOnClone(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := []model.CardBasis{source}
-	w := model.CardWrite{SpaceID: space, SessionID: key, Action: "publish", Kind: "person", Sources: src, Links: []model.CardLink[model.CardBasis]{{Kind: "context", TargetID: project.ID, Sources: src}}}
+	w := model.CardWrite{SpaceID: space, SessionID: key, Action: "publish", Kind: "person", Sources: src}
 	amb := key + "namesake"
 	direct := key + "direct"
-	first := ""
+	first, directID := "", ""
 	for i := range 256 {
 		w.Title = fmt.Sprintf("%s person %d", key, i)
 		w.RequestID = w.Title
@@ -107,12 +107,27 @@ func TestCardSurfaceLatencyOnClone(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if i == 0 {
+			directID = rec.Card.ID
+		}
 		if i == 1 {
 			first = rec.Card.ID
 		}
 	}
-	queries := []string{"empty", "direct", "homonym", "context"}
-	req := []model.SurfaceCardsRequest{{}, {Text: direct}, {Text: amb}, {Context: key}}
+	// The direct person has more than 32 events in the area: three cards are returned.
+	const events = 40
+	w.Kind, w.Aliases, w.DistinctFrom = "event", nil, nil
+	w.EventStatus, w.Date = "happened", &model.CardDate{From: "2026-11-09", To: "2026-11-12", Precision: "day"}
+	for i := range events {
+		w.Title = fmt.Sprintf("%s event %d", key, i)
+		w.RequestID = w.Title
+		w.Links = []model.CardLink[model.CardBasis]{{Kind: "participant", TargetID: directID, Sources: src}, {Kind: "context", TargetID: project.ID, Sources: src}}
+		if _, err := svc.WriteCard(t.Context(), agent, model.CardMutation{CardWrite: w}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queries := []string{"empty", "direct", "homonym", "name+area"}
+	req := []model.SurfaceCardsRequest{{}, {Text: direct}, {Text: amb}, {Text: direct, ContextIDs: []string{project.ID}}}
 	var times [4][]float64
 	ctx, stop := context.WithTimeout(t.Context(), 120*time.Second)
 	defer stop()
@@ -154,7 +169,7 @@ func TestCardSurfaceLatencyOnClone(t *testing.T) {
 			searches.Add(1)
 		}
 	})
-	want := []int{0, 1, 2, 3}
+	want := []int{0, 1, 2, 3} // the last is the person plus two linked events
 	for i := 0; i < 400 || searches.Load() < 3 || imported.Load() == 0; i++ {
 		select {
 		case e := <-fail:
@@ -187,5 +202,5 @@ func TestCardSurfaceLatencyOnClone(t *testing.T) {
 			t.Errorf("%s exceeded 150 ms", label)
 		}
 	}
-	t.Logf("simultaneous imported events=%d completed searches=%d graph=%d cards; workloads=%s", imported.Load(), searches.Load(), 256, strings.Join(queries, ","))
+	t.Logf("simultaneous imported events=%d completed searches=%d graph=%d cards; workloads=%s", imported.Load(), searches.Load(), 256+events, strings.Join(queries, ","))
 }

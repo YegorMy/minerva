@@ -3,7 +3,9 @@ package model
 import "unicode/utf8"
 
 // SurfaceCardsRequest asks for card headers before an owner's conversation turn.
-// Seeds are recent conversation hits, while Exclude identifies cards already in the window.
+// Cards surface only by a direct name in Text. A named person may add events
+// linked to them inside ContextIDs (or the legacy Context name). Exclude hides
+// cards already in the window. Seeds are accepted for compatibility and ignored.
 type SurfaceCardsRequest struct {
 	SpaceID        string   `json:"space_id"`
 	ConversationID string   `json:"conversation_id"`

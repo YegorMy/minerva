@@ -50,15 +50,17 @@ func TestAreaGraphMCP(t *testing.T) {
 
 func TestAreaNameAmbiguityDoesNotSeedSurface(t *testing.T) {
 	g := newGraphFixture(t)
-	surfaced := func() int { return len(g.surface("", func(r *model.SurfaceCardsRequest) { r.Context = "graphs" })) }
-	if surfaced() == 0 {
-		t.Fatal("fixture context did not seed any card")
+	surfaced := func() int {
+		return len(g.surface("Денис", func(r *model.SurfaceCardsRequest) { r.Context = "graphs" }))
+	}
+	if surfaced() != 2 {
+		t.Fatal("fixture area did not bring the event")
 	}
 	parent := g.project("Unrelated")
 	var unrelated model.OwnerContext
 	g.call("context_edit", model.ContextWrite{SpaceID: "personal", Action: "create", Name: "Graphs", ParentIDs: []string{parent}, RequestID: "second-graphs", Source: &model.TaskSourceChoice{Kind: "self"}}, &unrelated)
-	if surfaced() != 0 {
-		t.Fatal("ambiguous context seeded a card")
+	if surfaced() != 1 {
+		t.Fatal("ambiguous area name brought the event")
 	}
 }
 
