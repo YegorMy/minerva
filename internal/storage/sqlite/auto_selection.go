@@ -112,7 +112,11 @@ func (s *Store) AutoSelection(ctx context.Context, auth model.Auth, space, conte
 
 // autoDocuments is the SQL subquery of the document rowids a selection admits in generation gen.
 // A point decision decides its event revision alone; the other rows come from the segments'
-// ordinals and the admitted conversations. It starts from the selection, never from the index.
+// ordinals and the admitted conversations. It starts from the selection, never from the index, and
+// reads the slot's documents from evidence_coordinates (the spans with their slot, kept by
+// triggers), so no index_documents row is touched. session_event_order holds live events only.
+// The branches are disjoint in effect and only feed an IN, so UNION ALL needs no sort or dedup.
+// CROSS JOIN pins the order: the planner otherwise scans the whole slot.
 func autoDocuments(space, gen string, sel *storage.AutoSelection) (string, []any) {
 	segments := make([][3]any, len(sel.Segments))
 	for i, g := range sel.Segments {
@@ -128,22 +132,24 @@ func autoDocuments(space, gen string, sel *storage.AutoSelection) (string, []any
 	}
 	js := func(v any) string { b, _ := json.Marshal(v); return string(b) }
 	slot := evidenceSlot(gen)
-	return `WITH decided AS MATERIALIZED (SELECT json_extract(value,'$[0]') event_id,json_extract(value,'$[1]') rev,json_extract(value,'$[2]') ok FROM json_each(?)),
- listed AS MATERIALIZED (
-  SELECT o.event_id FROM json_each(?) g JOIN session_event_order o ON o.conversation_id=json_extract(g.value,'$[0]')
-   AND o.ordinal BETWEEN json_extract(g.value,'$[1]') AND json_extract(g.value,'$[2]')
-  UNION SELECT e.id FROM json_each(?) c JOIN events e ON e.conversation_id=c.value)
- SELECT p.doc_rowid FROM listed l JOIN events e ON e.id=l.event_id AND e.deleted=0
- JOIN conversations c ON c.id=e.conversation_id AND c.space_id=? AND c.deleted=0
- CROSS JOIN index_document_spans p INDEXED BY index_document_spans_event ON p.event_id=e.id
- JOIN index_documents d ON d.rowid=p.doc_rowid AND d.generation_id=?
+	return `WITH decided AS MATERIALIZED (SELECT json_extract(value,'$[0]') event_id,json_extract(value,'$[1]') rev,json_extract(value,'$[2]') ok FROM json_each(?))
+ SELECT p.doc_rowid FROM json_each(?) g
+ CROSS JOIN conversations c ON c.id=json_extract(g.value,'$[0]') AND c.space_id=? AND c.deleted=0
+ CROSS JOIN session_event_order o ON o.conversation_id=c.id AND o.ordinal BETWEEN json_extract(g.value,'$[1]') AND json_extract(g.value,'$[2]')
+ CROSS JOIN evidence_coordinates p ON p.slot=? AND p.event_id=o.event_id
  WHERE NOT EXISTS (SELECT 1 FROM decided x WHERE x.event_id=p.event_id AND x.rev=p.revision)
- UNION
- SELECT p.doc_rowid FROM decided x JOIN events e ON e.id=x.event_id AND e.deleted=0
- JOIN conversations c ON c.id=e.conversation_id AND c.space_id=? AND c.deleted=0
- CROSS JOIN index_document_spans p INDEXED BY index_document_spans_event ON p.event_id=e.id AND p.revision=x.rev
- JOIN index_documents d ON d.rowid=p.doc_rowid AND d.generation_id=?
- WHERE x.ok=1`, []any{js(points), js(segments), js(conversations), space, slot, space, slot}
+ UNION ALL
+ SELECT p.doc_rowid FROM json_each(?) j
+ CROSS JOIN conversations c ON c.id=j.value AND c.space_id=? AND c.deleted=0
+ CROSS JOIN events e ON e.conversation_id=c.id AND e.deleted=0
+ CROSS JOIN evidence_coordinates p ON p.slot=? AND p.event_id=e.id
+ WHERE NOT EXISTS (SELECT 1 FROM decided x WHERE x.event_id=p.event_id AND x.rev=p.revision)
+ UNION ALL
+ SELECT p.doc_rowid FROM decided x
+ CROSS JOIN events e ON e.id=x.event_id AND e.deleted=0
+ CROSS JOIN conversations c ON c.id=e.conversation_id AND c.space_id=? AND c.deleted=0
+ CROSS JOIN evidence_coordinates p ON p.slot=? AND p.event_id=e.id AND p.revision=x.rev
+ WHERE x.ok=1`, []any{js(points), js(segments), space, slot, js(conversations), space, slot, space, slot}
 }
 
 func (s *Store) QueryAutoLexical(ctx context.Context, auth model.Auth, space, gen, query string, k int, sel *storage.AutoSelection) (model.QueryPage, error) {
