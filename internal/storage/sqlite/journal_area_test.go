@@ -324,3 +324,21 @@ func TestJournalAreaAppendContinuesFromSettledPoint(t *testing.T) {
 	whole.commit(1, 11)
 	whole.want(n, j.segments(n))
 }
+
+// A correction in the open tail of a turn moves its last answers to another area: the older
+// segment that joined them ends where the fold now says, with or without the end of the turn.
+func TestJournalAreaShortenOpenTail(t *testing.T) {
+	f := bfx(t)
+	a, b := newArea(t, f, "A"), newArea(t, f, "B")
+	n := names(a, "A", b, "B")
+	j := newAreaJournal(t, f, "shorten")
+	j.add(ctxStart(a), in("t1"), out("t1"), end("t1"), // 1-4
+		row("system", "wake", "t2", ""), row("system", "notice", "t2", ""), out("t2")) // 5-7: no end of t2 yet
+	j.commit(1, 7)
+	j.want(n, "2-7:A")
+	j.revise(6, pick("aluna", b, "t2")) // the notice was no mark; now Aluna has moved to B
+	j.want(n, "2-3:A 7-7:B")
+	j.add(end("t2")) // 8
+	j.commit(8, 8)
+	j.want(n, "2-3:A 7-7:B")
+}

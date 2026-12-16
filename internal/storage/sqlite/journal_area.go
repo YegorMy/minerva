@@ -260,16 +260,15 @@ func continueJournalAreas(ctx context.Context, q querier, conversation string) e
 	}
 	segments, end := foldAreaSegments(marks, st)
 	// What lies after the settled point may still change: it is written again. The seed is the
-	// one older segment that may grow, and it is written only when it did.
+	// one older segment that may grow or shrink; the upsert compares it with the stored end and
+	// leaves a segment that did not change alone.
 	if _, err := q.ExecContext(ctx, "DELETE FROM journal_area_segments WHERE conversation_id=? AND first_ordinal>?", conversation, st.ordinal); err != nil {
 		return err
 	}
-	for i, s := range segments {
-		if i == 0 && s == st.seed {
-			continue
-		}
+	for _, s := range segments {
 		if _, err := q.ExecContext(ctx, `INSERT INTO journal_area_segments(conversation_id,first_ordinal,last_ordinal,area_id) VALUES(?,?,?,?)
- ON CONFLICT(conversation_id,first_ordinal) DO UPDATE SET last_ordinal=excluded.last_ordinal`,
+ ON CONFLICT(conversation_id,first_ordinal) DO UPDATE SET last_ordinal=excluded.last_ordinal
+ WHERE journal_area_segments.last_ordinal<>excluded.last_ordinal`,
 			conversation, s.first, s.last, s.area); err != nil {
 			return err
 		}
