@@ -22,8 +22,19 @@ go run ./cmd/minerva --data ./data search --space demo --query "local project no
 
 ### Connect an agent to a running owner
 
-For a new Apple Silicon Mac, follow the [standalone installation guide](install/INSTALL.md)
-to install the local models, build Minerva, and start the owner at login.
+For a new Apple Silicon Mac, one command sets up both local models, the owner at
+login, a real search check and the Claude Code and Codex connections. It is safe
+to repeat and keeps an existing store (details and prerequisites in the
+[standalone installation guide](install/INSTALL.md)):
+
+```sh
+go run ./cmd/minerva init --dry-run
+go run ./cmd/minerva init
+# existing store with data but no search indexes (reranker_unconfigured):
+go run ./cmd/minerva --data /absolute/path/to/store init
+```
+
+The manual steps follow for other setups.
 
 To use the same store across your Claude Code projects, register the binary
 once with absolute paths.

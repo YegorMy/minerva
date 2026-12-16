@@ -59,6 +59,10 @@ type commandOptions struct {
 	batchDir                                                           string
 	batchRequests, batchBytes                                          int
 	batchTokens                                                        int64
+	// init
+	prefix, modelDir, label string
+	port                    int
+	dryRun                  bool
 }
 
 // commandFlags is shared by parsing and help generation. Flags are defined once.
@@ -72,6 +76,14 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 		f.StringVar(&o.rerankConfig, "rerank-config", "", "loopback oMLX reranker JSON, at most 64 KiB; scores the query and candidate texts")
 	}
 	switch name {
+	case "init":
+		f.BoolVar(&o.dryRun, "dry-run", false, "print the plan only: no checks, network, files, services or client commands")
+		f.StringVar(&o.prefix, "prefix", "", "absolute installation directory (default ~/.local/share/minerva)")
+		f.IntVar(&o.port, "port", 8000, "loopback port of oMLX")
+		f.StringVar(&o.label, "label", "org.minerva.standalone.owner", "owner LaunchAgent label, org.minerva.standalone.NAME")
+		f.StringVar(&o.space, "space", "personal", "memory namespace for the clients, the checks and index preparation")
+		f.StringVar(&o.modelDir, "model-dir", "", "absolute directory oMLX scans for models (default ~/.omlx/models)")
+		f.StringVar(&o.progress, "progress", "auto", "steps on stderr: auto or never")
 	case "heap build", "heap status":
 		f.StringVar(&o.space, "space", "", "memory namespace (required)")
 		if name == "heap build" {
@@ -237,6 +249,11 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	}
 	if err := validate(name, o); err != nil {
 		return err
+	}
+	if name == "init" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runInit(ctx, out, errOut, *data, o)
 	}
 	if name == "compact-hook" {
 		return runCompactHook(os.Stdin, out, o.space, o.origin, *data)

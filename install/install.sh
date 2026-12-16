@@ -7,6 +7,7 @@ usage() {
 Usage: install/install.sh [--dry-run] [--prefix DIR] [--data DIR]
        [--label org.minerva.standalone.NAME] [--port PORT] [--no-start]
        [--import-claude] [--import-codex] [--write-instructions]
+       [--binary FILE] [--owner-arg ARG]...
 
 Build Minerva, check local oMLX, and install a per-user launch agent.
 Defaults: ~/.local/share/minerva, PREFIX/store, org.minerva.standalone.owner,
@@ -14,6 +15,8 @@ oMLX on 127.0.0.1:8000. Use absolute paths. --no-start prepares files only.
 --dry-run prints the plan without writes, network requests or service changes.
 Each import flag reads all main sessions of that client at startup and on polls.
 --write-instructions appends the printed snippet once to each client's instructions.
+--binary FILE installs a copy of that executable instead of running go build.
+--owner-arg ARG appends one extra argument to the owner command (repeatable).
 For model downloads, MCP registration and the Claude compact hook see INSTALL.md.
 HELP
 }
@@ -24,6 +27,8 @@ data=''
 label=org.minerva.standalone.owner
 port=8000
 dry=0 start=1 instructions=0 import_claude=0 import_codex=0
+binary_src=''
+extra=()
 while (($#)); do
     case "$1" in
         --help|-h) usage; exit 0 ;;
@@ -32,12 +37,17 @@ while (($#)); do
         --import-claude) import_claude=1 ;;
         --import-codex) import_codex=1 ;;
         --write-instructions) instructions=1 ;;
-        --prefix|--data|--port|--label)
+        --prefix|--data|--port|--label|--binary)
             [[ -n ${2:-} && $2 != --* ]] || die "missing value for $1"
             case "$1" in
                 --prefix) prefix=$2 ;; --data) data=$2 ;;
                 --port) port=$2 ;; --label) label=$2 ;;
+                --binary) binary_src=$2 ;;
             esac
+            shift ;;
+        --owner-arg)
+            (($# >= 2)) || die "missing value for $1"
+            extra+=("$2")
             shift ;;
         *) die "unknown option: $1 (see --help)" ;;
     esac
@@ -46,6 +56,7 @@ done
 
 data=${data:-"$prefix/store"}
 [[ $prefix == /* && $data == /* ]] || die 'prefix and data must be absolute paths'
+[[ -z $binary_src || $binary_src == /* ]] || die '--binary must be an absolute path'
 [[ $label =~ ^org\.minerva\.standalone\.[A-Za-z0-9_-]+$ ]] || die 'use a label in org.minerva.standalone.NAME'
 if ! [[ $port =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then die 'port must be 1–65535'; fi
 module=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -64,8 +75,10 @@ owner_args=("$binary" --data "$data" owner --time-zone "$zone" --embedding-confi
 if ((import_claude || import_codex)); then owner_args+=(--space personal --origin local); fi
 if ((import_claude)); then owner_args+=(--claude-root "$claude_dir/projects"); fi
 if ((import_codex)); then owner_args+=(--codex-root "$codex_dir/sessions"); fi
+if ((${#extra[@]})); then owner_args+=("${extra[@]}"); fi
 
-echo "Check oMLX 0.7.2 and both models on $base. Build $binary."
+if [[ -n $binary_src ]]; then built="Copy $binary_src to $binary"; else built="Build $binary"; fi
+echo "Check oMLX 0.7.2 and both models on $base. $built."
 echo "Install $plist (start=$start). Owner arguments:"
 printf ' %q' "${owner_args[@]}"; printf '\n'
 for client in claude codex; do
@@ -79,10 +92,14 @@ printf 'Agent instructions (append=%d):\n%s\n' "$instructions" "$snippet"
 if ((dry)); then exit 0; fi
 
 [[ $(uname -sm) == 'Darwin arm64' ]] || die 'requires macOS on Apple Silicon'
-command -v go >/dev/null || die 'install Go 1.26+ (see INSTALL.md)'
-go_version=$(GOTOOLCHAIN=local go env GOVERSION)
-if ! [[ $go_version =~ ^go([0-9]+)\.([0-9]+) ]] || ((BASH_REMATCH[1] == 1 && BASH_REMATCH[2] < 26)); then
-    die 'install Go 1.26+ (see INSTALL.md)'
+if [[ -z $binary_src ]]; then
+    command -v go >/dev/null || die 'install Go 1.26+ (see INSTALL.md)'
+    go_version=$(GOTOOLCHAIN=local go env GOVERSION)
+    if ! [[ $go_version =~ ^go([0-9]+)\.([0-9]+) ]] || ((BASH_REMATCH[1] == 1 && BASH_REMATCH[2] < 26)); then
+        die 'install Go 1.26+ (see INSTALL.md)'
+    fi
+else
+    [[ -f $binary_src ]] || die "missing $binary_src"
 fi
 command -v jq >/dev/null || die 'install jq (see INSTALL.md)'
 if ((import_claude)); then [[ -d $claude_dir/projects ]] || die "missing $claude_dir/projects"; fi
@@ -97,7 +114,11 @@ get v1/models | jq -e --arg em "$(jq -r .model "$embed")" --arg rr "$(jq -r .mod
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-(cd "$module" && go build -o "$stage/minerva" ./cmd/minerva)
+if [[ -n $binary_src ]]; then
+    cp "$binary_src" "$stage/minerva"
+else
+    (cd "$module" && go build -o "$stage/minerva" ./cmd/minerva)
+fi
 jq --arg url "$base/v1" '.base_url = $url' "$embed" > "$stage/embedding.json"
 jq --arg url "$base/v1" '.base_url = $url' "$rerank" > "$stage/rerank.json"
 /usr/bin/python3 - "$stage/owner.plist" "$label" "$prefix/owner.log" "${owner_args[@]}" <<'PY'

@@ -1,5 +1,26 @@
 # Standalone Minerva on an Apple Silicon Mac
 
+## Quick start: `minerva init`
+
+From the checked-out `minerva/` module on macOS 15+ with Apple Silicon, with Go 1.26+, `jq` (`brew install go jq`) and, for a fresh machine, `python3.12` (`brew install python@3.12`):
+
+```sh
+go run ./cmd/minerva init --dry-run   # the plan only: no checks, network, files or services
+go run ./cmd/minerva init             # does it; steps on stderr, a short JSON summary on stdout
+```
+
+It reuses an oMLX 0.7.2 already serving both pinned models on `127.0.0.1:8000`. Otherwise it installs oMLX into `~/.local/share/minerva-tools/venv`, downloads the two models at the pinned revisions into `~/.omlx/models` (resuming incomplete directories), and runs oMLX as the LaunchAgent `org.minerva.standalone.omlx`. It then installs the owner from a copy of the running binary through `install/install.sh`, and registers `minerva` in the installed Claude Code (`--scope user`) and Codex. Pass `--port`, `--prefix`, `--label`, `--space`, `--model-dir` as in the manual steps; `--data` goes before `init`. No history is imported and no hooks or agent instructions are enabled; use the options of `install.sh` below for that.
+
+Only software (PyPI, GitHub) and the two model files (Hugging Face, about 1 GB each) are downloaded. Inference and every query stay on this Mac.
+
+**Existing data.** An existing CLI store (`~/.local/share/minerva/minerva.db`) is used as it is; if both it and `PREFIX/store` exist the command stops and asks for `--data`. Imported data without search indexes (the `reranker_unconfigured` case) is fixed by running `minerva --data /absolute/path/to/store init`. If no owner is running for that store and it has no polling, `init` builds the indexes with `evidence build --incremental` for `--space` (default `personal`) before starting the owner.
+
+**Check.** Success is reported only after a real search ran: embedding, index and rerank on a throwaway synthetic database (the demo, never your store), then both profiles checked on the running owner and a search on your memory whose results are not printed. On an empty memory the summary says the check covered the demo only.
+
+**Repeat.** Running it again completes what is missing and changes nothing else: a running owner keeps its process, and its existing arguments (import roots, space, origin) are kept. A client that is not installed is named in the summary; repeat after installing it. A different existing `minerva` client entry is never replaced: the command prints which `mcp remove` to run. If the owner is running with other settings or another binary, stop your own service as printed (`launchctl bootout gui/$(id -u)/org.minerva.standalone.owner`), then repeat; your store stays untouched. A server you run yourself on the port is never touched; if it lacks a model the message says what to add. To remove the services: `launchctl bootout gui/$(id -u)/org.minerva.standalone.owner` and `…/org.minerva.standalone.omlx`, delete the two plists in `~/Library/LaunchAgents`, and see the end of this guide for the clients.
+
+The sections below are the manual path that `init` automates.
+
 Use this guide from the checked-out `minerva/` module in a logged-in macOS user account. It installs one private store and a login service (the *owner*). Claude Code and Codex connect to that same store. The models run on the Mac. The only downloads are software and model files.
 
 ## Prepare the machine and models
@@ -38,7 +59,7 @@ data="$prefix/store"
 ./install/install.sh --prefix "$prefix" --data "$data"
 ```
 
-This builds `$prefix/bin/minerva`, creates the store directory, copies the pinned embedding and reranking settings with the local port, and installs `~/Library/LaunchAgents/org.minerva.standalone.owner.plist`. The service uses the Mac's IANA time zone, starts at login, and writes to `$prefix/owner.log`. Pass `--port NUMBER` for another oMLX loopback port. Repeating the same installation keeps an already running job. `--no-start` prepares files for a later launch. `--label org.minerva.standalone.demo` selects a separate service for a separate store and prefix.
+`install.sh` also accepts `--binary FILE` (install a copy of that executable instead of building) and repeatable `--owner-arg ARG` (append an argument to the owner command), which `init` uses. This builds `$prefix/bin/minerva`, creates the store directory, copies the pinned embedding and reranking settings with the local port, and installs `~/Library/LaunchAgents/org.minerva.standalone.owner.plist`. The service uses the Mac's IANA time zone, starts at login, and writes to `$prefix/owner.log`. Pass `--port NUMBER` for another oMLX loopback port. Repeating the same installation keeps an already running job. `--no-start` prepares files for a later launch. `--label org.minerva.standalone.demo` selects a separate service for a separate store and prefix.
 
 A fresh installation starts empty. To continuously import a client's history, **select it explicitly** with `--import-claude`, `--import-codex`, or both on the install command. This reads all main sessions in that client's projects/sessions directory, including older conversations, into space `personal` with origin `local`. The client directory must exist. The owner polls every minute and checks the search indexes up to once every five minutes. Set `CLAUDE_CONFIG_DIR` or `CODEX_HOME` to select a different client root. With history import off, adding selected files and building indices are explicit operations while the store is idle. See [Quick start](../README.md#quick-start).
 
