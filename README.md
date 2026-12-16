@@ -30,9 +30,16 @@ to repeat and keeps an existing store (details and prerequisites in the
 ```sh
 go run ./cmd/minerva init --dry-run
 go run ./cmd/minerva init
-# existing store with data but no search indexes (reranker_unconfigured):
+# an existing store: keep its directory, so the memory stays yours
 go run ./cmd/minerva --data /absolute/path/to/store init
 ```
+
+On a store without a published search index, `init` reports "no search index yet"
+(checked on the synthetic demo only). A polling owner builds the first index
+itself; for a store you already run an owner on, stop your own owner as printed and
+repeat with the same `--data`. `reranker_unconfigured` in a search result is a
+different cause: the owner was started without the reranker. Run the service parts
+separately with `install/install.sh` if you prefer (see the guide).
 
 The manual steps follow for other setups.
 

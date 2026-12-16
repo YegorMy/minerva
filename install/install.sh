@@ -139,7 +139,7 @@ ready_code() {
     curl --noproxy '*' -s --max-time 1 --unix-socket "$1" -o /dev/null -w '%{http_code}' http://localhost/ready
 }
 if ((start && !loaded)) && [[ -d $data ]] && [[ $(ready_code "$(socket_for_store)") == 204 ]]; then
-    die 'another owner already serves this store; choose a separate --data directory'
+    die 'another owner already serves this store; if it is yours, keep this --data, stop that owner and repeat (or restart it with the --embedding-config and --rerank-config of this installation); for a separate memory use another --data'
 fi
 sources=(minerva embedding.json rerank.json owner.plist)
 targets=("$binary" "$prefix/embedding.json" "$prefix/rerank.json" "$plist")

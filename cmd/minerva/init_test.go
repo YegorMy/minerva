@@ -2,22 +2,30 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // The owner the fake launchctl starts is a copy of this test binary running main.
 func TestMain(m *testing.M) {
+	if os.Getenv("MINERVA_INIT_TEST_OMLX") == "1" {
+		serveFakeOMLX(os.Args[1:])
+		return
+	}
 	if os.Getenv("MINERVA_INIT_TEST_CLI") == "1" {
 		main()
 		return
@@ -33,13 +41,53 @@ const (
 // fakeOMLX serves the oMLX 0.7.2 surface Minerva uses, on loopback.
 func fakeOMLX(t *testing.T, ids []string, rerankStatus int) int {
 	t.Helper()
+	s := httptest.NewServer(omlxHandler(func() []string { return ids }, rerankStatus))
+	t.Cleanup(s.Close)
+	port, _ := strconv.Atoi(s.URL[strings.LastIndex(s.URL, ":")+1:])
+	return port
+}
+
+// serveFakeOMLX is the "omlx serve" the fake launchctl starts: it serves the model
+// directories that exist in --model-dir and leaves on SIGTERM.
+func serveFakeOMLX(args []string) {
+	var dir, port string
+	for i := 0; i+1 < len(args); i++ {
+		switch args[i] {
+		case "--model-dir":
+			dir = args[i+1]
+		case "--port":
+			port = args[i+1]
+		}
+	}
+	ids := func() []string {
+		var out []string
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if e.IsDir() {
+				out = append(out, e.Name())
+			}
+		}
+		return out
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:"+port)
+	if err != nil {
+		os.Exit(1)
+	}
+	srv := &http.Server{Handler: omlxHandler(ids, 200)}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stop()
+	go func() { <-ctx.Done(); srv.Shutdown(context.Background()) }()
+	srv.Serve(l)
+}
+
+func omlxHandler(ids func() []string, rerankStatus int) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/openapi.json", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"info":{"title":"oMLX API","version":"0.7.2"}}`)
 	})
 	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, r *http.Request) {
 		var data []string
-		for _, id := range ids {
+		for _, id := range ids() {
 			data = append(data, fmt.Sprintf(`{"id":%q}`, id))
 		}
 		fmt.Fprintf(w, `{"data":[%s]}`, strings.Join(data, ","))
@@ -73,16 +121,13 @@ func fakeOMLX(t *testing.T, ids []string, rerankStatus int) int {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"model": rerankID, "results": results, "usage": map[string]int{"total_tokens": 8 * len(results)}})
 	})
-	s := httptest.NewServer(mux)
-	t.Cleanup(s.Close)
-	port, _ := strconv.Atoi(s.URL[strings.LastIndex(s.URL, ":")+1:])
-	return port
+	return mux
 }
 
 type initEnv struct {
 	t          *testing.T
 	home, fake string
-	hf         string
+	hf, omlx   string
 }
 
 // newInitEnv gives the run its own HOME and a PATH holding only fake launchctl, claude
@@ -92,7 +137,8 @@ func newInitEnv(t *testing.T) *initEnv {
 	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
 		t.Skip("init runs on macOS arm64")
 	}
-	if _, err := exec.LookPath("jq"); err != nil {
+	jq, err := exec.LookPath("jq") // may live only in Homebrew's directory
+	if err != nil {
 		t.Skip("jq missing")
 	}
 	e := &initEnv{t: t, home: t.TempDir(), fake: t.TempDir()}
@@ -101,6 +147,9 @@ func newInitEnv(t *testing.T) *initEnv {
 		if err := os.MkdirAll(d, 0700); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.Symlink(jq, filepath.Join(bin, "jq")); err != nil {
+		t.Fatal(err)
 	}
 	scripts := map[string]string{
 		"launchctl": `#!/bin/bash
@@ -121,38 +170,68 @@ esac
 `,
 		"hf": `#!/bin/bash
 echo "$*" >> "$FAKE/hf"
+while (($#)); do [[ $1 == --local-dir ]] && mkdir -p "$2"; shift; done
+`,
+		"omlx": `#!/bin/bash
+MINERVA_INIT_TEST_CLI= MINERVA_INIT_TEST_OMLX=1 exec "$TESTBIN" "$@"
 `,
 	}
-	for _, c := range []string{"claude", "codex"} {
-		scripts[c] = `#!/bin/bash
-f="$FAKE/clients/$(basename "$0")"
+	// The fake clients keep the registered command, then its arguments, one per line, and
+	// answer "mcp get" in the real formats: Claude prints Command: and Args: lines, Codex
+	// prints JSON with --json; a missing entry exits 1 with each client's own text.
+	scripts["claude"] = `#!/bin/bash
+f="$FAKE/clients/claude"
 [[ $1 == mcp ]] || exit 2
 case "$2" in
-get) if [[ -f $f ]]; then echo "minerva:"; echo "  Command: $(cat "$f")"; else echo "No MCP server found with name: minerva" >&2; exit 1; fi ;;
-add) shift 2; while [[ $1 != -- ]]; do shift; done; shift; echo "$*" > "$f"; echo add >> "$FAKE/adds" ;;
+get) if [[ -f $f ]]; then echo "minerva:"; echo "  Scope: User config"; echo "  Command: $(head -1 "$f")"; echo "  Args: $(tail -n +2 "$f" | paste -sd' ' -)"; else echo "No MCP server found with name: minerva" >&2; exit 1; fi ;;
+add) shift 2; while [[ $1 != -- ]]; do shift; done; shift; printf '%s\n' "$@" > "$f"; echo add >> "$FAKE/adds" ;;
 esac
 `
-	}
+	scripts["codex"] = `#!/bin/bash
+f="$FAKE/clients/codex"
+[[ $1 == mcp ]] || exit 2
+case "$2" in
+get) [[ $4 == --json ]] || exit 2
+  if [[ -f $f ]]; then tail -n +2 "$f" | jq -Rn --arg c "$(head -1 "$f")" '{name:"minerva",enabled:true,transport:{type:"stdio",command:$c,args:[inputs]}}'; else echo "No MCP server named 'minerva' found." >&2; exit 1; fi ;;
+add) shift 2; while [[ $1 != -- ]]; do shift; done; shift; printf '%s\n' "$@" > "$f"; echo add >> "$FAKE/adds" ;;
+esac
+`
 	for name, body := range scripts {
-		if name == "hf" {
-			continue // only the model test installs a fake hf
+		if name == "hf" || name == "omlx" {
+			continue // only the tests that download or start oMLX install these
 		}
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	e.hf = scripts["hf"]
+	e.hf, e.omlx = scripts["hf"], scripts["omlx"]
 	t.Setenv("HOME", e.home)
 	t.Setenv("FAKE", e.fake)
+	self, _ := os.Executable()
+	t.Setenv("TESTBIN", self)
 	t.Setenv("PATH", bin+":/usr/bin:/bin:/usr/sbin:/sbin")
 	t.Setenv("XDG_DATA_HOME", "")
+	if got, err := exec.LookPath("jq"); err != nil || filepath.Dir(got) != bin {
+		t.Fatal("jq is not reachable from the temporary PATH", got, err)
+	}
+	// Jobs the fake launchctl started leave through their normal SIGTERM exit (the owner
+	// removes its socket), and the test waits until they are gone.
 	t.Cleanup(func() {
 		jobs, _ := filepath.Glob(filepath.Join(e.fake, "loaded", "*"))
 		for _, j := range jobs {
-			if raw, err := os.ReadFile(j); err == nil {
-				if pid, err := strconv.Atoi(string(raw)); err == nil {
-					_ = syscall.Kill(-pid, syscall.SIGKILL)
+			raw, err := os.ReadFile(j)
+			pid, perr := strconv.Atoi(string(raw))
+			if err != nil || perr != nil {
+				continue
+			}
+			_ = syscall.Kill(pid, syscall.SIGTERM)
+			for i := 0; syscall.Kill(pid, 0) == nil; i++ {
+				if i == 200 {
+					_ = syscall.Kill(pid, syscall.SIGKILL)
+					t.Errorf("%s did not stop on SIGTERM", filepath.Base(j))
+					break
 				}
+				time.Sleep(50 * time.Millisecond)
 			}
 		}
 	})
@@ -191,7 +270,7 @@ func TestInitInstallsRepeatsAndKeepsExistingStore(t *testing.T) {
 		!strings.Contains(res.Memory, "checked on your memory") || !strings.Contains(res.Demo, "rerank ok") || !strings.HasPrefix(res.OMLX, "reused") {
 		t.Fatalf("%v %s", err, out)
 	}
-	if got := e.read("clients/claude"); !strings.Contains(got, filepath.Join(store, "bin", "minerva")+" --data "+store+" mcp --stdio --space personal --agent claude") {
+	if got := e.read("clients/claude"); got != filepath.Join(store, "bin", "minerva")+"\n--data\n"+store+"\nmcp\n--stdio\n--space\npersonal\n--agent\nclaude\n" {
 		t.Fatal("claude registration:", got)
 	}
 	pid, bootstraps, adds := e.read("loaded/org.minerva.standalone.owner"), e.read("bootstraps"), e.read("adds")
@@ -206,12 +285,13 @@ func TestInitInstallsRepeatsAndKeepsExistingStore(t *testing.T) {
 	if e.read("loaded/org.minerva.standalone.owner") != pid || e.read("bootstraps") != bootstraps || e.read("adds") != adds {
 		t.Fatal("repeat changed the installation")
 	}
-	// A different registration is reported with an action and never replaced.
-	if err := os.WriteFile(filepath.Join(e.fake, "clients", "codex"), []byte("/other mcp"), 0600); err != nil {
+	// A registration for the neighbouring store path is reported with an action and never replaced.
+	other := filepath.Join(store, "bin", "minerva") + "\n--data\n" + store + "-old\nmcp\n--stdio\n--space\npersonal\n--agent\ncodex\n"
+	if err := os.WriteFile(filepath.Join(e.fake, "clients", "codex"), []byte(other), 0600); err != nil {
 		t.Fatal(err)
 	}
 	out, err = e.init("--port", port)
-	if err == nil || !strings.Contains(err.Error(), "codex mcp remove minerva") || !strings.Contains(out, `"needs_action"`) || e.read("clients/codex") != "/other mcp\n" && e.read("clients/codex") != "/other mcp" {
+	if err == nil || !strings.Contains(err.Error(), "codex mcp remove minerva") || !strings.Contains(out, `"needs_action"`) || e.read("clients/codex") != other {
 		t.Fatalf("%v %s", err, out)
 	}
 }
@@ -251,7 +331,7 @@ func TestInitDryRunAndBadInvocationsHaveNoEffects(t *testing.T) {
 	if err := execute([]string{"init", "--dry-run"}, &out, new(bytes.Buffer)); err != nil || !strings.Contains(out.String(), "changes nothing") || !strings.Contains(out.String(), "127.0.0.1:8000") || !strings.Contains(out.String(), "0.7.2") {
 		t.Fatalf("%v %s", err, out.String())
 	}
-	for _, args := range [][]string{{"init", "--prefix", "relative"}, {"init", "--label", "bad"}, {"init", "--port", "0"}, {"init", "extra"}, {"init", "--nope"}, {"--data", "rel", "init", "--dry-run"}} {
+	for _, args := range [][]string{{"init", "--prefix", "relative"}, {"init", "--label", "bad"}, {"init", "--port", "0"}, {"init", "--space", ""}, {"init", "extra"}, {"init", "--nope"}, {"--data", "rel", "init", "--dry-run"}} {
 		if err := execute(args, new(bytes.Buffer), new(bytes.Buffer)); err == nil {
 			t.Fatalf("%v accepted", args)
 		}
@@ -271,6 +351,87 @@ func TestInitDryRunAndBadInvocationsHaveNoEffects(t *testing.T) {
 	for _, d := range []string{"Library", ".omlx"} {
 		if _, err := os.Stat(filepath.Join(home, d)); err == nil {
 			t.Fatalf("%s created", d)
+		}
+	}
+}
+
+// A machine with no oMLX at all and an empty store: both models are downloaded at their
+// pins, oMLX starts as its own LaunchAgent, the owner has no index yet, and both clients
+// are registered. The repeat changes nothing.
+func TestInitCleanMachineReachesTheClientsAndRepeats(t *testing.T) {
+	e := newInitEnv(t)
+	for name, body := range map[string]string{"hf": e.hf, "omlx": e.omlx} {
+		if err := os.WriteFile(filepath.Join(e.fake, "bin", name), []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	l.Close() // nothing listens on it until the fake LaunchAgent starts oMLX
+	out, err := e.init("--port", port)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	prefix := filepath.Join(e.home, ".local", "share", "minerva")
+	var res initResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil || res.Status != "ready" || res.Data != filepath.Join(prefix, "store") ||
+		!strings.HasPrefix(res.OMLX, "started") || res.Owner != "ready" || res.Clients["claude"] != "registered" || res.Clients["codex"] != "registered" ||
+		!strings.Contains(res.Demo, "rerank ok") || !strings.Contains(res.Memory, "no search index yet") || strings.Contains(res.Memory, "checked on your memory") {
+		t.Fatalf("%v %s", err, out)
+	}
+	hf := e.read("hf")
+	models := filepath.Join(e.home, ".omlx", "models")
+	if !strings.Contains(hf, "download mlx-community/bge-m3-mlx-fp16 --revision a37eddded9a6a1273a87fb8b0da0d1cdbd98aeec --local-dir "+filepath.Join(models, embedID)) ||
+		!strings.Contains(hf, "download flaglow/BAAI-bge-reranker-v2-m3-mlx-fp16 --revision a8ecc6ca754ba536838a57583dc09c63f287b049 --local-dir "+filepath.Join(models, rerankID)) {
+		t.Fatal("downloads:", hf)
+	}
+	state := func() string {
+		return e.read("loaded/org.minerva.standalone.omlx") + e.read("loaded/org.minerva.standalone.owner") + e.read("bootstraps") + e.read("adds") + e.read("hf")
+	}
+	before := state()
+	if strings.Count(e.read("bootstraps"), "\n") != 2 || strings.Count(e.read("adds"), "\n") != 2 {
+		t.Fatal("first run:", before)
+	}
+	out, err = e.init("--port", port)
+	if err != nil || !strings.Contains(out, `"claude":"already registered"`) || !strings.Contains(out, `"codex":"already registered"`) || !strings.Contains(out, "launchctl bootout") || state() != before {
+		t.Fatalf("repeat changed the installation: %v %s", err, out)
+	}
+}
+
+// The space of an existing owner job is kept; a different explicit --space is refused.
+func TestInitKeepsTheSpaceOfAnExistingOwner(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", "")
+	prefix := filepath.Join(home, ".local", "share", "minerva")
+	binary, data := filepath.Join(prefix, "bin", "minerva"), filepath.Join(prefix, "store")
+	label := "org.minerva.standalone.owner"
+	plist := filepath.Join(home, "Library", "LaunchAgents", label+".plist")
+	if err := os.MkdirAll(filepath.Dir(plist), 0700); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{binary, "--data", data, "owner", "--time-zone", "UTC", "--space", "work", "--origin", "local", "--claude-root", "/x"}
+	if err := os.WriteFile(plist, plistXML(label, "/dev/null", args), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		flags []string
+		space string
+		err   string
+	}{{nil, "work", ""}, {[]string{"--space", "work"}, "work", ""}, {[]string{"--space", "w"}, "", "already runs space work"}} {
+		r := &initRun{o: commandOptions{progress: "never", spaceSet: len(c.flags) > 0}, out: new(bytes.Buffer), errOut: new(bytes.Buffer), label: label, port: 8000}
+		if len(c.flags) > 0 {
+			r.space, r.o.space = c.flags[1], c.flags[1]
+		}
+		err := r.resolve(data)
+		if err == nil {
+			err = r.readOwnerJob()
+		}
+		if c.err == "" && (err != nil || r.space != c.space || !r.polling()) || c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)) {
+			t.Fatalf("%v: %v space %q", c.flags, err, r.space)
 		}
 	}
 }

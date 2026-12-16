@@ -62,7 +62,7 @@ type commandOptions struct {
 	// init
 	prefix, modelDir, label string
 	port                    int
-	dryRun                  bool
+	dryRun, spaceSet        bool
 }
 
 // commandFlags is shared by parsing and help generation. Flags are defined once.
@@ -81,7 +81,10 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 		f.StringVar(&o.prefix, "prefix", "", "absolute installation directory (default ~/.local/share/minerva)")
 		f.IntVar(&o.port, "port", 8000, "loopback port of oMLX")
 		f.StringVar(&o.label, "label", "org.minerva.standalone.owner", "owner LaunchAgent label, org.minerva.standalone.NAME")
-		f.StringVar(&o.space, "space", "personal", "memory namespace for the clients, the checks and index preparation")
+		f.Func("space", "memory namespace for the clients, the checks and index preparation (default personal, or the space of an existing owner job)", func(v string) error {
+			o.space, o.spaceSet = v, true
+			return nil
+		})
 		f.StringVar(&o.modelDir, "model-dir", "", "absolute directory oMLX scans for models (default ~/.omlx/models)")
 		f.StringVar(&o.progress, "progress", "auto", "steps on stderr: auto or never")
 	case "heap build", "heap status":
