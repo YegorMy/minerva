@@ -151,16 +151,35 @@ func TestSurfaceGraphAcrossConversations(t *testing.T) {
 func TestSurfaceGraphAdmissionBeforeNeighborCut(t *testing.T) {
 	g := newGraphFixture(t)
 	foreign := g.project("Чужая область")
+	g.journal("boris", []map[string]any{{"role": "owner", "kind": "message", "text": "Борис вернулся из командировки"}})
+	var page model.SearchPage
+	g.call("source_search", map[string]string{"space_id": "personal", "text": "командировки"}, &page)
+	if len(page.Results) != 1 {
+		t.Fatal(page)
+	}
+	second := model.CardBasis{TaskSourceChoice: model.TaskSourceChoice{Kind: "ref", Ref: &page.Results[0].Ref}}
+	// Foreign events get two human bases for the participant link, so each path outweighs the local one.
+	foreignSources := []model.CardBasis{g.sources[0], second}
 	weak := g.put("Слабое событие", "event", []model.CardLink[model.CardBasis]{{Kind: "context", TargetID: g.projectID, Sources: g.sources}}, nil)
 	boris := g.put("Борис", "person", []model.CardLink[model.CardBasis]{{Kind: "participant", TargetID: weak, Sources: g.sources}}, nil)
 	for i := range 40 {
-		g.put(fmt.Sprintf("Чужое %d", i), "event", []model.CardLink[model.CardBasis]{{Kind: "participant", TargetID: boris, Sources: g.sources}, {Kind: "context", TargetID: foreign, Sources: g.sources}}, nil)
+		g.put(fmt.Sprintf("Чужое %d", i), "event", []model.CardLink[model.CardBasis]{{Kind: "participant", TargetID: boris, Sources: foreignSources}, {Kind: "context", TargetID: foreign, Sources: g.sources}}, nil)
 	}
-	got := g.surface("Борис", inAreas(g.projectID))
-	if len(got) != 2 || got[0].ID != boris || got[1].ID != weak || got[1].Why.Via != boris {
-		t.Fatal(got)
+	local := g.surface("Борис", inAreas(g.projectID))
+	if len(local) != 2 || local[0].ID != boris || local[1].ID != weak || local[1].Why.Via != boris {
+		t.Fatal(local)
 	}
-	if got = g.surface("Борис", inAreas(foreign)); len(got) != 3 || got[1].Kind != "event" || got[1].ID == weak {
+	// Ask for the foreign paths alone: each must weigh strictly more than the local one.
+	all := g.surface("Борис", func(r *model.SurfaceCardsRequest) { r.ContextIDs, r.MaxItems = []string{foreign}, 40 })
+	if len(all) < 2 {
+		t.Fatal(all)
+	}
+	for _, c := range all[1:] {
+		if c.Kind != "event" || c.Weight <= local[1].Weight {
+			t.Fatal("foreign path not stronger than the local one", c, local[1])
+		}
+	}
+	if got := g.surface("Борис", inAreas(foreign)); len(got) != 3 || got[1].Kind != "event" || got[1].ID == weak {
 		t.Fatal(got)
 	}
 }
@@ -255,6 +274,28 @@ func TestSurfaceGraphHumanMentionsAndHomonyms(t *testing.T) {
 			t.Fatal("missing human co-mention of an admitted pair", base, w)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	// Now the co-mention is the event's only participant basis. The same message
+	// must not count twice: the weight returns to the base level.
+	var lines model.SearchPage
+	g.call("source_search", map[string]string{"space_id": "personal", "text": "Машей"}, &lines)
+	var owner []model.Hit
+	for _, h := range lines.Results {
+		if h.Role == "user" {
+			owner = append(owner, h)
+		}
+	}
+	if len(owner) != 1 {
+		t.Fatal(lines)
+	}
+	lineRef := owner[0].Ref
+	var rec model.CardReceipt
+	g.call("card_write", model.CardWrite{SpaceID: "personal", SessionID: "fixture", RequestID: "event-line-only", Action: "publish", Kind: "event", ID: g.event, ExpectedRevision: 1, Title: "Вышел на работу", EventStatus: "happened", Date: &model.CardDate{From: "2026-11-09", To: "2026-11-12", Precision: "day"}, Sources: g.sources, Links: []model.CardLink[model.CardBasis]{{Kind: "participant", TargetID: g.person, Sources: []model.CardBasis{{TaskSourceChoice: model.TaskSourceChoice{Kind: "ref", Ref: &lineRef}}}}, {Kind: "context", TargetID: g.projectID, Sources: g.sources}}}, &rec)
+	if rec.Card.ID != g.event {
+		t.Fatal(rec)
+	}
+	if w := weight(); math.Abs(w-base) > .001 {
+		t.Fatal("one human message counted twice", base, w)
 	}
 	w := model.CardWrite{SpaceID: "personal", SessionID: "fixture", RequestID: "other-denis", Action: "publish", Kind: "person", Title: "Директор", Aliases: []string{"Денис"}, Sources: g.sources, DistinctFrom: []string{g.person}}
 	var c model.CardReceipt

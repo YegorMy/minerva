@@ -211,14 +211,17 @@ func (x *surfaceRun) explicit(p cardPath, e graphBasis) {
 	x.strength[p] = v
 }
 
+// attestation is one readable human basis of a participant link.
+type attestation struct {
+	person, event string
+	e             graphBasis
+}
+
 // indexLinks admits a path from a named person to an event only when both a
 // participant link (stored on either card) and a context link into an allowed
-// area have a readable basis. Only admitted paths gain weight.
-func (x *surfaceRun) indexLinks() {
-	type attestation struct {
-		person, event string
-		e             graphBasis
-	}
+// area have a readable basis. Only admitted paths gain weight; the caller
+// counts the returned bases after mention groups are known.
+func (x *surfaceRun) indexLinks() []attestation {
 	var participants []attestation
 	inArea := map[string]bool{}
 	for id, c := range x.visible {
@@ -248,13 +251,14 @@ func (x *surfaceRun) indexLinks() {
 			}
 		}
 	}
+	var admitted []attestation
 	for _, a := range participants {
 		if inArea[a.event] {
-			p := x.p("link", a.person, a.event)
-			x.admitted[p] = true
-			x.explicit(p, a.e)
+			x.admitted[x.p("link", a.person, a.event)] = true
+			admitted = append(admitted, a)
 		}
 	}
+	return admitted
 }
 func (x *surfaceRun) consider(id string, weight float64, why model.SurfaceReason) {
 	if x.exclude[id] {
@@ -318,8 +322,12 @@ func (x *surfaceRun) candidates(r model.SurfaceCardsRequest) {
 	if len(direct) == 0 {
 		return
 	}
-	x.indexLinks()
+	admitted := x.indexLinks()
 	x.indexMentions()
+	// Explicit bases run last: the mention groups they check must already be filled.
+	for _, a := range admitted {
+		x.explicit(x.p("link", a.person, a.event), a.e)
+	}
 	for _, d := range direct {
 		a := d.a
 		p := aliasCardPath(x.g.space, a.base, a.id)
