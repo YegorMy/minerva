@@ -132,6 +132,12 @@ func Open(ctx context.Context, root string, blobs app.BlobStore, gates ...policy
 				return nil, fmt.Errorf("migration 012: %w", err)
 			}
 		}
+		if version == 38 {
+			if err = backfillJournalAreas(ctx, tx); err != nil {
+				tx.Rollback()
+				return nil, fmt.Errorf("migration 039: %w", err)
+			}
+		}
 		if err = tx.Commit(); err != nil {
 			return nil, err
 		}

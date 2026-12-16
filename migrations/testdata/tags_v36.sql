@@ -1,3 +1,5 @@
+DROP TABLE journal_area_segments;
+DROP TABLE journal_area_marks;
 DROP TRIGGER journal_turn_revision;
 DROP TABLE journal_turn_events;
 DROP VIEW space_tag_members;

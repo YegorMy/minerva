@@ -214,7 +214,7 @@ func TestJournalTurnIndexFollowsRevisionsAndMigration(t *testing.T) {
 	if n := count(t, f.s, "SELECT count(*) FROM journal_turn_events"); n != 3 {
 		t.Fatal("one row per live indexed event, got", n)
 	}
-	if _, err := f.s.db.Exec(`DROP TRIGGER journal_turn_revision; DROP TABLE journal_turn_events; PRAGMA user_version=37;`); err != nil {
+	if _, err := f.s.db.Exec(`DROP TRIGGER journal_turn_revision; DROP TABLE journal_turn_events; DROP TABLE journal_area_segments; DROP TABLE journal_area_marks; PRAGMA user_version=37;`); err != nil {
 		t.Fatal(err)
 	}
 	f.reopen()

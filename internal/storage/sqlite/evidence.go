@@ -196,6 +196,7 @@ func (w importWriter) CommitBatch(ctx context.Context, auth model.Auth, run, spa
 		alunaConversations = make(map[string]struct{})
 	}
 	var vocab *cardLexicon
+	revised := map[string]struct{}{} // Aluna conversations whose area marks changed
 	for _, e := range batch.Events {
 		if alunaConversations != nil {
 			alunaConversations[e.ConversationID] = struct{}{}
@@ -283,12 +284,22 @@ func (w importWriter) CommitBatch(ctx context.Context, auth model.Auth, run, spa
 				if err := indexCardJournal(ctx, tx, space, e); err != nil {
 					return r, err
 				}
+				if err := storeJournalMark(ctx, tx, space, e, current); err != nil {
+					return r, err
+				}
+				revised[e.ConversationID] = struct{}{}
 			}
 			if err := indexEvent(ctx, tx, space, e, previousBody); err != nil {
 				return r, err
 			}
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO occurrences(event_id,revision,artifact_id,locator,ordinal) VALUES(?,?,?,?,?)", e.ID, current, e.ArtifactID, e.Locator, e.Ordinal); err != nil {
+			return r, err
+		}
+	}
+	// The order of the rows is known only now, after their occurrences.
+	for conversation := range revised {
+		if err := rebuildJournalAreas(ctx, tx, conversation); err != nil {
 			return r, err
 		}
 	}
