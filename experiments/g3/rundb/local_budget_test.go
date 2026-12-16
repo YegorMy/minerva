@@ -13,7 +13,7 @@ import (
 // Local money accounting uses synthetic SQLite databases only.
 
 const (
-	usd1   = 1_000_000_000_000
+	usd1 = 1_000_000_000_000
 )
 
 // ---- R6: Resolve, identity, allocation ids ----
