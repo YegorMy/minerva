@@ -48,12 +48,6 @@ func (u graphUse) before(other graphUse) bool {
 	return u.ordinal < other.ordinal || (u.ordinal == other.ordinal && u.read < other.read)
 }
 
-type graphMark struct{ ctx, anchor, conv string }
-type markedMention struct {
-	event graphEvent
-	words string
-	marks []graphMark
-}
 type cardGraph struct {
 	space                               string
 	version, day                        int64
@@ -67,7 +61,6 @@ type cardGraph struct {
 	// Explicit source IDs need membership in the mention index to avoid double counting.
 	sourceWords map[string]string
 	uses        map[cardPath][]graphUse
-	marked      map[string]*markedMention
 }
 
 func (g *cardGraph) canonical(id string) string {
@@ -109,7 +102,7 @@ func (g *cardGraph) addCard(c *graphCard) {
 	}
 }
 func loadCardGraph(ctx context.Context, q querier, space string, version, day int64, gated bool) (*cardGraph, error) {
-	g := &cardGraph{space: space, version: version, day: day, cards: map[string]*graphCard{}, redirect: map[string]string{}, evidence: map[string]graphBasis{}, aliases: map[string][]graphAlias{}, contextIDs: map[string]string{}, contextNames: map[string][]string{}, contextLabels: map[string]string{}, groups: map[string]*mentionGroup{}, sourceWords: map[string]string{}, uses: map[cardPath][]graphUse{}, marked: map[string]*markedMention{}}
+	g := &cardGraph{space: space, version: version, day: day, cards: map[string]*graphCard{}, redirect: map[string]string{}, evidence: map[string]graphBasis{}, aliases: map[string][]graphAlias{}, contextIDs: map[string]string{}, contextNames: map[string][]string{}, contextLabels: map[string]string{}, groups: map[string]*mentionGroup{}, sourceWords: map[string]string{}, uses: map[cardPath][]graphUse{}}
 	if version == 0 {
 		return g, nil
 	}
@@ -254,26 +247,6 @@ func loadCardGraph(ctx context.Context, q querier, space string, version, day in
 				m.today = append(m.today, e.at)
 			}
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	err = graphRows(ctx, q, `SELECT m.event,m.conversation,m.stamp,m.words,h.context_id,h.event_id FROM owner_context_marks h
-	JOIN events anchor ON anchor.id=h.event_id AND anchor.deleted=0 AND anchor.current_revision=h.event_revision
-	JOIN card_mentions m ON m.conversation=h.conversation_id AND m.space=h.space_id AND (h.scope='conversation' OR m.event=h.event_id)
-	WHERE h.space_id=? AND h.active=1 AND NOT EXISTS(SELECT 1 FROM owner_context_marks newer WHERE newer.id=h.id AND newer.revision>h.revision)`, args, func(r *sql.Rows) error {
-		var e graphEvent
-		var k, cid, anchor string
-		if err := r.Scan(&e.id, &e.conv, &e.at, &k, &cid, &anchor); err != nil {
-			return err
-		}
-		m := g.marked[e.id]
-		if m == nil {
-			m = &markedMention{event: e, words: k}
-			g.marked[e.id] = m
-		}
-		m.marks = append(m.marks, graphMark{g.contextIDs[cid], anchor, e.conv})
 		return nil
 	})
 	if err != nil {
