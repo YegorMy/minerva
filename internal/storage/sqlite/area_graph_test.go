@@ -383,7 +383,7 @@ func TestAreaPageSurvivesHiddenParentAndChildEdits(t *testing.T) {
 		return v
 	}
 	first := page("")
-	if first.NextCursor == "" || !strings.Contains(first.Block, "Области вокруг „Проект“") {
+	if first.NextCursor == "" || !strings.Contains(first.Block, "Areas around «Проект»") {
 		t.Fatal(first)
 	}
 	second := page(first.NextCursor)

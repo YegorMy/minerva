@@ -251,25 +251,25 @@ func (s *Store) areaNeighbors(ctx context.Context, q querier, auth model.Auth, r
 
 const areaBlockTokens = 1000
 
-// The two directions share one interleaved cursor. Charge the Russian headings
+// The two directions share one interleaved cursor. Charge the headings
 // and the actual continuation against the same 3-runes-per-token memo estimate.
 func renderAreaPage(out *model.AreaTreeResult, rows []*areaRelation, start, limit int, prefix, name string) {
 	var parents, children []string
 	block := func(next string) string {
-		lines := []string{"Области вокруг „" + name + "“", "Родители"}
+		lines := []string{"Areas around «" + name + "»", "Parent areas"}
 		if len(parents) == 0 {
-			lines = append(lines, "• На этой странице нет.")
+			lines = append(lines, "• None on this page.")
 		} else {
 			lines = append(lines, parents...)
 		}
-		lines = append(lines, "Дочерние области")
+		lines = append(lines, "Child areas")
 		if len(children) == 0 {
-			lines = append(lines, "• На этой странице нет.")
+			lines = append(lines, "• None on this page.")
 		} else {
 			lines = append(lines, children...)
 		}
 		if next != "" {
-			lines = append(lines, "Продолжение в area_tree, курсор "+next)
+			lines = append(lines, "More in area_tree, cursor "+next)
 		}
 		return strings.Join(lines, "\n")
 	}
@@ -278,9 +278,9 @@ func renderAreaPage(out *model.AreaTreeResult, rows []*areaRelation, start, limi
 		n := rows[i]
 		memo := ""
 		if n.Row.HasMemo {
-			memo = " · есть памятка"
+			memo = " · has a memo"
 		}
-		line := fmt.Sprintf("• %s · открытых дел %d · заметок %d · опубликованных заметок проекта %d%s", n.Row.Name, n.Row.OpenTasks, n.Row.Notes, n.Row.PublishedProjectNotes, memo)
+		line := fmt.Sprintf("• %s · open tasks %d · notes %d · published project notes %d%s", n.Row.Name, n.Row.OpenTasks, n.Row.Notes, n.Row.PublishedProjectNotes, memo)
 		if n.Row.Description != "" {
 			line += " · " + areaLine(n.Row.Description, 160)
 		}

@@ -112,7 +112,7 @@ func TestAreaTreeFromWindowToMCP(t *testing.T) {
 	}
 	req.Cursor = first.NextCursor
 	f.client = namedNoteClient(t, f.env, "fable")
-	if msg := f.call("area_tree", req, nil); !strings.Contains(msg, "первую страницу") {
+	if msg := f.call("area_tree", req, nil); !strings.Contains(msg, "first page") {
 		t.Fatal(msg)
 	}
 	w.Action, w.RequestID, w.Title, w.Citations = "draft", "private", "Скрытый черновик", nil
@@ -141,7 +141,7 @@ func TestAreaTreeFromWindowToMCP(t *testing.T) {
 	if _, err := window.AreaTree(t.Context(), req); !errors.Is(err, model.ErrAreaCursor) {
 		t.Fatal(err)
 	}
-	if msg := f.call("area_tree", req, nil); !strings.Contains(msg, "первую страницу") {
+	if msg := f.call("area_tree", req, nil); !strings.Contains(msg, "first page") {
 		t.Fatal(msg)
 	}
 }

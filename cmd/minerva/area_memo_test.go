@@ -74,7 +74,7 @@ func TestAreaMemoWindowOutlineAndPaths(t *testing.T) {
 	}
 	inspect := func(page *model.MemoOutline) {
 		t.Helper()
-		if len(page.Entries) == 0 || !strings.Contains(page.Block, "Если работа касается этого — открой памятку области") || strings.Contains(page.Block, body) || utf8.RuneCountInString(page.Block) > 3000 {
+		if len(page.Entries) == 0 || !strings.Contains(page.Block, "If the work touches one of these areas, open its memo") || strings.Contains(page.Block, body) || utf8.RuneCountInString(page.Block) > 3000 {
 			t.Fatal(page)
 		}
 	}

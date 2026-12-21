@@ -181,7 +181,7 @@ func (s *Store) pinUsage(ctx context.Context, tx querier, auth model.Auth, r mod
 	}
 	usage := &model.PinUsage{Scope: scope, Tokens: sec.Tokens, Budget: sec.Budget, OverBudget: sec.Tokens > sec.Budget}
 	if usage.OverBudget {
-		usage.Hint = "Сожми её до того, как добавлять новое: слей похожие записи, сократи формулировки, сними закрепление с того, что не нужно в каждом окне (запись останется в памяти и найдётся поиском), устаревшее убери в архив."
+		usage.Hint = "Compress it before adding anything new: merge similar notes, shorten the wording, unpin what isn't needed in every window (the note stays in memory and search finds it), archive what is out of date."
 	}
 	return usage, nil
 }

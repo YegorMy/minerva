@@ -62,7 +62,7 @@ type AreaTreeResult struct {
 	NextCursor string         `json:"next_cursor,omitempty"`
 }
 
-var ErrAreaCursor = &taskRule{ErrInvalid, "Открой первую страницу заново и используй её курсор с тем же запросом."}
+var ErrAreaCursor = &taskRule{ErrInvalid, "Open the first page again and use its cursor with the same request."}
 
 // An omitted basis on first placement records the writer's own decision.
 func ValidatePlacementSource(source *TaskSourceChoice) error {

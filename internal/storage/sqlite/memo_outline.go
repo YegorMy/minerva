@@ -114,9 +114,9 @@ func (s *Store) readMemoOutline(ctx context.Context, q querier, auth model.Auth,
 	return nil
 }
 
-const memoMore = "\nПродолжение: memory_memo с той же областью, view=outline и cursor="
+const memoMore = "\nMore: memory_memo with the same area, view=outline and cursor="
 
-const memoOutlineIntro = "Памятки выше. Если работа касается этого — открой памятку области, правила там. Передай в memory_memo селектор из заголовка."
+const memoOutlineIntro = "Memos above. If the work touches one of these areas, open its memo: the rules are there. Pass the selector from the heading to memory_memo."
 
 func outlinePage(rows []model.MemoHeading, start int, prefix string, known map[model.MemoHead]bool) *model.MemoOutline {
 	page := &model.MemoOutline{Entries: []model.MemoHeading{}}
