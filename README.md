@@ -70,7 +70,7 @@ the local owner's memory tools to the client, including context catalog edits. T
 configuration applies to semantic searches.
 
 To give a client read-only access to part of the memory, start it with
-`--areas`: `minerva --data ~/minerva mcp --stdio --areas <area-id>/*,<other-id>`.
+`--areas`: `minerva --data ~/minerva mcp --stdio --areas '<area-id>/*,<other-id>'`.
 An ID opens that area alone and `ID/*` opens it with its sub-areas, so anything
 later moved or created under it is shown too. The client then gets only
 `context_find`, `area_tree`, `memory_memo`, `context_overview`, `task_list` and
