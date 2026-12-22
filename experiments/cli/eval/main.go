@@ -53,10 +53,11 @@ Flags:
                     Required for real B3-bge/B3-qwen/B3-voyage; strict JSON, max 64 KiB.
                     Contains public model metadata and api_key_env NAME, no key.
   --reranker-config PATH
-                    Required for real rerank strategies; max 64 KiB. Audited BGE
-                    via loopback oMLX 0.7.2 only. Sends canonical candidate text
-                    and queries there. No hosted override. B3-contract uses a fake
-                    reranker and rejects this flag. Other strategies reject it.
+                    Required for real rerank strategies; max 64 KiB. BGE on a
+                    loopback server: audited oMLX 0.7.2 or provider "http".
+                    Sends canonical candidate text and queries there. No hosted
+                    override. B3-contract uses a fake reranker and rejects this
+                    flag. Other strategies reject it.
   --chunks PATH     Baseline indexes.json, required for real B3 profiles, optional
                     for B1/B3-contract retrieval; max 128 MiB. Every digest must match.
   --revision VALUE  Code revision recorded in the report; default: build VCS

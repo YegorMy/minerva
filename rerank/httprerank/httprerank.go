@@ -160,9 +160,9 @@ type Config struct {
 	ModelRevision     string // required
 	Tokenizer         string // required
 	TokenizerRevision string // required
-	TokenizerLimit    int    // required: must equal the audited limit of the allowlist entry
+	TokenizerLimit    int    // required; for ProviderOMLX it must equal the audited limit, for ProviderHTTP it is the length at which the server truncates
 	MaxPairTokens     int    // required L, 0 < L <= TokenizerLimit; sent as max_length
-	Framing           string // default "xlmr-pair/1"; must be audited
+	Framing           string // default "xlmr-pair/1"; must be audited for ProviderOMLX
 
 	Timeout          time.Duration // per HTTP request, default 30s
 	MaxResponseBytes int           // default 4 MiB
