@@ -74,7 +74,7 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 		f.StringVar(&o.timeZone, "time-zone", "", "default IANA time zone for calendar dates (default: system local)")
 	}
 	if name == "owner" || name == "serve" || name == "evidence search" || name == "memory recall" {
-		f.StringVar(&o.rerankConfig, "rerank-config", "", "loopback oMLX reranker JSON, at most 64 KiB; scores the query and candidate texts")
+		f.StringVar(&o.rerankConfig, "rerank-config", "", "loopback reranker JSON, at most 64 KiB; scores the query and candidate texts")
 	}
 	switch name {
 	case "init":

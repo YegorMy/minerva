@@ -14,11 +14,12 @@ import (
 	"aluna/minerva/internal/settingsio"
 	"aluna/minerva/model"
 	"aluna/minerva/rerank"
-	"aluna/minerva/rerank/omlx"
+	"aluna/minerva/rerank/httprerank"
 )
 
 const (
-	ProviderOMLX   = "omlx"
+	ProviderOMLX   = httprerank.ProviderOMLX
+	ProviderHTTP   = httprerank.ProviderHTTP
 	ProviderVoyage = "voyage"
 	// MaxFileBytes bounds a settings file.
 	MaxFileBytes = settingsio.MaxFileBytes
@@ -74,7 +75,7 @@ func (s Settings) Validate() error {
 		return invalid("api_key_env must be an environment variable NAME")
 	}
 	switch s.Provider {
-	case ProviderOMLX:
+	case ProviderOMLX, ProviderHTTP:
 		u, ok := parseBaseURL(s.BaseURL)
 		if !ok || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 			return invalid("base_url must be an http(s) URL without credentials, query or fragment")
@@ -91,7 +92,7 @@ func (s Settings) Validate() error {
 	case ProviderVoyage:
 		return invalid("provider voyage is not implemented yet")
 	default:
-		return invalid("provider must be omlx")
+		return invalid("provider must be omlx or http")
 	}
 	return nil
 }
@@ -110,7 +111,7 @@ func (s Settings) SearchProfile(ep model.EmbeddingProfile, rp model.RerankerProf
 // non-local service. It is true for an unknown or empty provider and for a base_url that is
 // malformed, not http(s), carries userinfo or names a non-loopback host.
 func (s Settings) Hosted() bool {
-	if s.Provider != ProviderOMLX {
+	if s.Provider != ProviderOMLX && s.Provider != ProviderHTTP {
 		return true
 	}
 	u, ok := parseBaseURL(s.BaseURL)
@@ -141,8 +142,8 @@ func New(s Settings, o Options) (rerank.Reranker, error) {
 	if s.Hosted() && !o.AllowHosted {
 		return nil, fmt.Errorf("%w; pass AllowHosted to send text there", ErrHosted)
 	}
-	r, err := omlx.New(omlx.Config{
-		BaseURL: s.BaseURL, Model: s.Model, ModelRevision: s.ModelRevision,
+	r, err := httprerank.New(httprerank.Config{
+		Provider: s.Provider, BaseURL: s.BaseURL, Model: s.Model, ModelRevision: s.ModelRevision,
 		Tokenizer: s.Tokenizer, TokenizerRevision: s.TokenizerRevision,
 		TokenizerLimit: s.TokenizerLimit, MaxPairTokens: s.MaxPairTokens,
 		Framing:   s.Framing,

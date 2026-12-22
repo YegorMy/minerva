@@ -1,0 +1,11 @@
+{
+  "provider": "http",
+  "base_url": "http://127.0.0.1:7997",
+  "model": "BAAI/bge-reranker-v2-m3",
+  "model_revision": "hf:BAAI/bge-reranker-v2-m3@953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e;infinity:0.0.80",
+  "tokenizer": "XLMRobertaTokenizerFast",
+  "tokenizer_revision": "tokenizer.json-sha256:69564b696052886ed0ac63fa393e928384e0f8caada38c1f4864a9bfbf379c15",
+  "tokenizer_limit": 8192,
+  "max_pair_tokens": 8000,
+  "framing": "xlmr-pair/1"
+}

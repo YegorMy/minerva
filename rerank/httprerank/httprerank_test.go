@@ -1,4 +1,4 @@
-package omlx
+package httprerank
 
 import (
 	"context"
@@ -89,7 +89,7 @@ func (f *fake) start(t *testing.T) *fake {
 const auditedTokRev = "tokenizer.json-sha256:5df1f55d60c9705a501ab9a75550728625740741fe4be308dac4806c16b7d51d"
 
 func cfg(url string, limit int) Config {
-	return Config{BaseURL: url + "/v1", Model: "m", ModelRevision: "r;omlx:0.7.2", Tokenizer: "t", TokenizerRevision: auditedTokRev, TokenizerLimit: 8192, MaxPairTokens: limit}
+	return Config{Provider: ProviderOMLX, BaseURL: url + "/v1", Model: "m", ModelRevision: "r;omlx:0.7.2", Tokenizer: "t", TokenizerRevision: auditedTokRev, TokenizerLimit: 8192, MaxPairTokens: limit}
 }
 
 func mk(t *testing.T, f *fake, limit int) *Reranker {
@@ -418,6 +418,7 @@ func TestNewValidation(t *testing.T) {
 		"L zero":      func(c *Config) { c.MaxPairTokens = 0 },
 		"tokrev":      func(c *Config) { c.TokenizerRevision = "" },
 		"bad framing": func(c *Config) { c.Framing = "\xff" },
+		"provider":    func(c *Config) { c.Provider = "voyage" },
 	}
 	for n, m := range bad {
 		c := good
@@ -646,5 +647,58 @@ func TestRuntimeSegmentExact(t *testing.T) {
 		if _, err := New(c); !errors.Is(err, ErrUnsupported) {
 			t.Fatalf("%q: %v", rev, err)
 		}
+	}
+}
+
+func TestProviderHTTPUsageContract(t *testing.T) {
+	ctx := context.Background()
+	newHTTP := func(t *testing.T, f *fake) *Reranker {
+		t.Helper()
+		f.tokLimit = 8192
+		f.start(t)
+		c := cfg(f.srv.URL, 8000)
+		c.Provider = ProviderHTTP
+		c.ModelRevision = "hf:BAAI/bge-reranker-v2-m3@953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e;infinity:0.0.80"
+		r, err := New(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := r.Profile(); p.Provider != ProviderHTTP || p.PairBound != HTTPPairBound || p.AdapterVersion != HTTPAdapterVersion || p.MaxPairTokens != 8000 {
+			t.Fatalf("profile %+v", p)
+		}
+		return r
+	}
+	usage := func(total int) func(map[string]any) {
+		return func(resp map[string]any) { resp["usage"] = map[string]any{"total_tokens": total} }
+	}
+
+	// One pair with usage 2 is below the limit and is accepted: one token is the floor for "http".
+	f := &fake{mutate: usage(2)}
+	r := newHTTP(t, f)
+	if _, u, err := r.Rerank(ctx, "q", []string{"a"}); err != nil || ptr(u.Calls) != 1 {
+		t.Fatalf("usage 2: err %v usage %+v", err, u)
+	}
+
+	// Two documents with total 8000 reach the limit: the group is split, and the halves (usage 2) pass.
+	calls := 0
+	f = &fake{mutate: func(resp map[string]any) {
+		calls++
+		total := 2
+		if calls == 1 {
+			total = 8000
+		}
+		resp["usage"] = map[string]any{"total_tokens": total}
+	}}
+	r = newHTTP(t, f)
+	s, u, err := r.Rerank(ctx, "q", []string{"a", "b"})
+	if err != nil || len(s) != 2 || ptr(u.Calls) != 3 {
+		t.Fatalf("split: err %v scores %v usage %+v", err, s, u)
+	}
+
+	// One document with total 8000 is a pair that may be truncated: rejected.
+	f = &fake{mutate: usage(8000)}
+	r = newHTTP(t, f)
+	if _, _, err := r.Rerank(ctx, "q", []string{"a"}); !errors.Is(err, ErrOversizedPair) || !errors.Is(err, model.ErrInvalid) {
+		t.Fatalf("oversized: %v", err)
 	}
 }

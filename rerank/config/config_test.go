@@ -62,6 +62,9 @@ func TestReadExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if r.Profile().ID != "9fb994eb1bedbffdc900f64f1c4284eb2b575d5e13edb7c444e6c9ffc1f1c068" {
+		t.Fatalf("profile ID changed: %s", r.Profile().ID)
+	}
 	if err := r.Profile().Validate(); err != nil || r.Profile().MaxPairTokens != 8192 {
 		t.Fatalf("%v %+v", err, r.Profile())
 	}
@@ -156,5 +159,26 @@ func TestRuntimeSegmentExact(t *testing.T) {
 		if (err == nil) != want {
 			t.Fatalf("%q: %v", rev, err)
 		}
+	}
+}
+
+func TestReadInfinityExample(t *testing.T) {
+	s, err := Read(filepath.Join("..", "..", "testdata", "rerank", "bge-reranker-infinity.example.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Hosted() {
+		t.Fatal("loopback example must not be hosted")
+	}
+	r, err := New(s, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := r.Profile(); p.Provider != "http" || p.MaxPairTokens != 8000 {
+		t.Fatalf("%+v", p)
+	}
+	s.BaseURL = "http://10.0.0.5:7997"
+	if _, err := New(s, Options{}); !errors.Is(err, ErrHosted) {
+		t.Fatalf("remote address: %v", err)
 	}
 }

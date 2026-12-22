@@ -1,7 +1,9 @@
-// Package omlx implements rerank.Reranker for a local oMLX server (audited: 0.7.2) serving a
-// cross-encoder reranker such as BAAI/bge-reranker-v2-m3 over POST {BaseURL}/rerank.
+// Package httprerank implements rerank.Reranker over POST {BaseURL}/rerank for a cross-encoder
+// such as BAAI/bge-reranker-v2-m3. Two providers share the exchange, the grouping and the parsing:
+// "omlx" is a local oMLX server (audited: 0.7.2), "http" is another server whose usage follows the
+// contract below.
 //
-// The method is audited only for the combinations in the internal allowlist (currently the
+// For "omlx" the method is audited only for the combinations in the internal allowlist (currently the
 // XLM-R tokenizer.json revision of bge-reranker-v2-m3, framing "xlmr-pair/1", tokenizer limit
 // 8192, oMLX 0.7.2 named in ModelRevision); New rejects anything else with ErrUnsupported.
 // Query and document byte caps are fixed constants recorded in AdapterVersion.
@@ -36,9 +38,27 @@
 // fails, Rerank returns nil scores: there is no partial success.
 //
 // Usage totals below 4 tokens per document are impossible under XLM-R pair framing (at least
-// four special tokens per pair) and are treated as invalid usage.
+// four special tokens per pair) and are treated as invalid usage; for "http" the minimum is
+// 1 token per document.
 // The proof is verified only for the audited server behaviour; it is not a guarantee for other
 // servers.
+//
+// # Provider "http" (PairBound "usage-sum-below-max-pair-tokens/1")
+//
+// No server version is pinned. The acceptance rule is the same: total < MaxPairTokens. It holds for
+// a server where usage.total_tokens is a sum of per-pair counts, every pair counts for at least 1,
+// and a pair the server truncated counts for at least MaxPairTokens. TokenizerLimit must be the
+// length at which the server really truncates. So the server may leave out the special tokens and
+// may count query+document glued together instead of the pair, as long as a truncated pair loses at
+// most TokenizerLimit - MaxPairTokens. A server that obeys the max_length of the request truncates
+// at MaxPairTokens and has no such margin. Whoever writes the settings vouches for all this; the
+// adapter does not check it.
+//
+// Checked case: Infinity 0.0.80 with INFINITY_LENGTHS_VIA_TOKENIZE=true, MaxPairTokens 8000. It
+// ignores max_length, truncates at 8192 and counts the glued text without special tokens, capped at
+// 8192. Measured over 18150 synthetic pairs, a pair was at most 6 tokens longer than its count. That
+// is a measurement, not a proof for every text. Without the variable Infinity counts characters and
+// the contract does not hold.
 //
 // # Behaviour
 //
@@ -54,7 +74,7 @@
 // sums the reported totals of every 200 response with a valid count (discarded groups were
 // processed too); it is nil when any attempt lacked a valid count or did not complete, or on
 // overflow. InputTokens is always nil.
-package omlx
+package httprerank
 
 import (
 	"bytes"
@@ -78,18 +98,29 @@ import (
 )
 
 const (
+	// ProviderOMLX selects the local oMLX server with its audited combinations.
+	ProviderOMLX = "omlx"
+	// ProviderHTTP selects another server whose usage follows the "http" contract above.
+	ProviderHTTP = "http"
+
 	// PairBound identifies the truncation proof method documented above.
 	PairBound = "omlx-0.7.2-usage-sum-below-max-length/1"
-	// AdapterVersion is recorded in the profile.
+	// AdapterVersion is recorded in the profile of ProviderOMLX.
 	AdapterVersion = "rerank-omlx/1;grouping=" + GroupingPolicy + ";caps=q4096,d8192"
+	// HTTPPairBound identifies the "http" contract documented above.
+	HTTPPairBound = "usage-sum-below-max-pair-tokens/1"
+	// HTTPAdapterVersion is recorded in the profile of ProviderHTTP.
+	HTTPAdapterVersion = "rerank-http/1;grouping=" + GroupingPolicy + ";caps=q4096,d8192"
 	// GroupingPolicy pins the initial grouping and splitting rules (profile-visible, scheduling
 	// only, never a proof): documents are packed greedily in input order into groups whose
 	// estimated size (sum of len(query)+len(doc) in UTF-8 bytes) stays below MaxPairTokens/2,
 	// each group holding at least one document; a rejected group of n>1 documents is split into
 	// its first n/2 and remaining n-n/2 documents (integer halving), recursively.
 	GroupingPolicy = "bytes-greedy/1"
-	// minPairTokens is the smallest token count of one pair under XLM-R framing: <s> q </s></s> d </s>.
-	minPairTokens = 4
+	// omlxMinPairTokens is the smallest token count of one pair under XLM-R framing: <s> q </s></s> d </s>.
+	omlxMinPairTokens = 4
+	// httpMinPairTokens is the smallest usage the "http" contract allows for one pair.
+	httpMinPairTokens = 1
 	// DefaultFraming is the pair framing of XLM-R based cross-encoders.
 	DefaultFraming = "xlmr-pair/1"
 
@@ -102,11 +133,11 @@ const (
 )
 
 // ErrOversizedPair is wrapped when a single (query, document) pair may exceed the token bound.
-var ErrOversizedPair = errors.New("omlx: pair may exceed the token bound")
+var ErrOversizedPair = errors.New("rerank: pair may exceed the token bound")
 
 // ErrUnsupported is wrapped (with model.ErrInvalid) when the configuration is not an audited
 // (tokenizer revision, framing, runtime) combination.
-var ErrUnsupported = errors.New("omlx: configuration is not an audited combination")
+var ErrUnsupported = errors.New("rerank: configuration is not an audited combination")
 
 // audited is the allowlist of combinations for which the usage-sum truncation proof was
 // verified. The proof is meaningless for any other tokenizer, framing or runtime.
@@ -123,6 +154,7 @@ var _ rerank.Reranker = (*Reranker)(nil)
 
 // Config configures a Reranker. Zero values of optional fields select defaults.
 type Config struct {
+	Provider          string // required: ProviderOMLX or ProviderHTTP
 	BaseURL           string // required; requests go to BaseURL + "/rerank"
 	Model             string // required
 	ModelRevision     string // required
@@ -142,20 +174,21 @@ type Config struct {
 
 // Reranker is safe for concurrent use.
 type Reranker struct {
-	profile  model.RerankerProfile
-	endpoint string
-	model    string
-	limit    int64
-	maxQuery int
-	maxDoc   int
-	maxResp  int
-	timeout  time.Duration
-	apiKey   string
-	client   *http.Client
+	profile       model.RerankerProfile
+	endpoint      string
+	model         string
+	limit         int64
+	minPairTokens int64
+	maxQuery      int
+	maxDoc        int
+	maxResp       int
+	timeout       time.Duration
+	apiKey        string
+	client        *http.Client
 }
 
 func invalid(format string, args ...any) error {
-	return fmt.Errorf("omlx: "+format+": %w", append(args, model.ErrInvalid)...)
+	return fmt.Errorf("rerank: "+format+": %w", append(args, model.ErrInvalid)...)
 }
 
 // New validates cfg and returns a Reranker with a fixed, validated profile.
@@ -165,6 +198,8 @@ func New(cfg Config) (*Reranker, error) {
 		return nil, invalid("BaseURL must be an http(s) URL without credentials, query or fragment")
 	}
 	switch {
+	case cfg.Provider != ProviderOMLX && cfg.Provider != ProviderHTTP:
+		return nil, invalid("Provider must be omlx or http")
 	case cfg.Model == "":
 		return nil, invalid("Model is required")
 	case cfg.ModelRevision == "":
@@ -188,26 +223,32 @@ func New(cfg Config) (*Reranker, error) {
 	if framing == "" {
 		framing = DefaultFraming
 	}
-	supported := false
-	for _, a := range audited {
-		if a.tokenizerRevision == cfg.TokenizerRevision && a.framing == framing && runtimeSegment(cfg.ModelRevision) == a.runtime {
-			if cfg.TokenizerLimit != a.tokenizerLimit {
-				return nil, fmt.Errorf("omlx: TokenizerLimit must equal the audited limit %d: %w: %w", a.tokenizerLimit, ErrUnsupported, model.ErrInvalid)
+	pairBound, adapterVersion, minPair := PairBound, AdapterVersion, int64(omlxMinPairTokens)
+	if cfg.Provider == ProviderOMLX {
+		supported := false
+		for _, a := range audited {
+			if a.tokenizerRevision == cfg.TokenizerRevision && a.framing == framing && runtimeSegment(cfg.ModelRevision) == a.runtime {
+				if cfg.TokenizerLimit != a.tokenizerLimit {
+					return nil, fmt.Errorf("rerank: TokenizerLimit must equal the audited limit %d: %w: %w", a.tokenizerLimit, ErrUnsupported, model.ErrInvalid)
+				}
+				supported = true
 			}
-			supported = true
 		}
-	}
-	if !supported {
-		return nil, fmt.Errorf("omlx: tokenizer revision, framing or runtime is not audited: %w: %w", ErrUnsupported, model.ErrInvalid)
+		if !supported {
+			return nil, fmt.Errorf("rerank: tokenizer revision, framing or runtime is not audited: %w: %w", ErrUnsupported, model.ErrInvalid)
+		}
+	} else {
+		pairBound, adapterVersion, minPair = HTTPPairBound, HTTPAdapterVersion, httpMinPairTokens
 	}
 	r := &Reranker{
-		endpoint: strings.TrimRight(cfg.BaseURL, "/") + "/rerank",
-		model:    cfg.Model,
-		limit:    int64(cfg.MaxPairTokens),
-		maxQuery: MaxQueryBytes,
-		maxDoc:   MaxDocBytes,
-		maxResp:  orInt(cfg.MaxResponseBytes, defaultMaxResponseBytes),
-		timeout:  cfg.Timeout,
+		endpoint:      strings.TrimRight(cfg.BaseURL, "/") + "/rerank",
+		model:         cfg.Model,
+		limit:         int64(cfg.MaxPairTokens),
+		minPairTokens: minPair,
+		maxQuery:      MaxQueryBytes,
+		maxDoc:        MaxDocBytes,
+		maxResp:       orInt(cfg.MaxResponseBytes, defaultMaxResponseBytes),
+		timeout:       cfg.Timeout,
 	}
 	if r.timeout == 0 {
 		r.timeout = defaultTimeout
@@ -231,11 +272,11 @@ func New(cfg Config) (*Reranker, error) {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	r.client = &client
 	p := model.RerankerProfile{
-		Provider: "omlx", Model: cfg.Model, ModelRevision: cfg.ModelRevision,
+		Provider: cfg.Provider, Model: cfg.Model, ModelRevision: cfg.ModelRevision,
 		Tokenizer: cfg.Tokenizer, TokenizerRevision: cfg.TokenizerRevision,
-		MaxPairTokens: cfg.MaxPairTokens, PairBound: PairBound, Framing: framing,
+		MaxPairTokens: cfg.MaxPairTokens, PairBound: pairBound, Framing: framing,
 		Instruction: "", ScoreConvention: model.ScoreProbability,
-		TruncationPolicy: model.TruncationReject, AdapterVersion: AdapterVersion,
+		TruncationPolicy: model.TruncationReject, AdapterVersion: adapterVersion,
 	}
 	p.ID = model.RerankerProfileID(p)
 	if err := p.Validate(); err != nil {
@@ -392,7 +433,7 @@ func (r *Reranker) process(ctx context.Context, m *meter, query string, docs []s
 	}
 	if total >= r.limit {
 		if len(g) == 1 {
-			return fmt.Errorf("omlx: document %d: %w: %w", g[0], ErrOversizedPair, model.ErrInvalid)
+			return fmt.Errorf("rerank: document %d: %w: %w", g[0], ErrOversizedPair, model.ErrInvalid)
 		}
 		mid := len(g) / 2
 		if err := r.process(ctx, m, query, docs, g[:mid], scores); err != nil {
@@ -422,7 +463,7 @@ func (r *Reranker) request(ctx context.Context, m *meter, query string, texts []
 	req, err := http.NewRequestWithContext(actx, http.MethodPost, r.endpoint, bytes.NewReader(body))
 	if err != nil {
 		m.known = false
-		return nil, 0, errors.New("omlx: bad request")
+		return nil, 0, errors.New("rerank: bad request")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -433,18 +474,18 @@ func (r *Reranker) request(ctx context.Context, m *meter, query string, texts []
 	resp, err := r.client.Do(req)
 	if err != nil {
 		m.known = false
-		return nil, 0, errors.New("omlx: transport error")
+		return nil, 0, errors.New("rerank: transport error")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		m.known = false
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
-		return nil, 0, fmt.Errorf("omlx: HTTP %d", resp.StatusCode)
+		return nil, 0, fmt.Errorf("rerank: HTTP %d", resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(r.maxResp)+1))
 	if err != nil {
 		m.known = false
-		return nil, 0, errors.New("omlx: read error")
+		return nil, 0, errors.New("rerank: read error")
 	}
 	got, total, err := r.parse(raw, len(texts))
 	// A valid count is accounted even when the rest of the response fails validation.
@@ -476,7 +517,7 @@ func (r *Reranker) parse(raw []byte, n int) ([]float64, int64, error) {
 	// Usage is read from the envelope first, independent of the scores.
 	total := int64(-1)
 	if env.Usage != nil && len(env.Usage.TotalTokens) > 0 {
-		if v, err := strconv.ParseInt(string(env.Usage.TotalTokens), 10, 64); err == nil && v >= int64(n)*minPairTokens {
+		if v, err := strconv.ParseInt(string(env.Usage.TotalTokens), 10, 64); err == nil && v >= int64(n)*r.minPairTokens {
 			total = v
 		}
 	}
