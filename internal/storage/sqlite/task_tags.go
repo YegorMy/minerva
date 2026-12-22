@@ -89,14 +89,14 @@ func (s *Store) WriteTaskTag(ctx context.Context, auth model.Auth, r model.TaskT
 }
 
 func (s *Store) authorizedOwnerContext(ctx context.Context, q querier, auth model.Auth, space, id string, op policy.Operation) (string, error) {
-	if err := s.authorize(ctx, auth, space, op, id); err != nil {
+	if err := s.authorizeArea(ctx, auth, space, op, id); err != nil {
 		return "", err
 	}
 	project, err := canonicalOwnerContext(ctx, q, space, id)
 	if err != nil {
 		return "", err
 	}
-	return project, s.authorize(ctx, auth, space, op, project)
+	return project, s.authorizeArea(ctx, auth, space, op, project)
 }
 
 func (s *Store) ListTaskTags(ctx context.Context, auth model.Auth, r model.TaskTagLookup) (model.TaskTagPage, error) {
@@ -149,7 +149,7 @@ func (s *Store) readTaskTags(ctx context.Context, q querier, auth model.Auth, sp
 		if err = rows.Scan(&tag.ID, &tag.ContextID, &tag.Name, &tag.Description); err != nil {
 			return nil, err
 		}
-		if err := s.authorize(ctx, auth, space, policy.MemoryHistory, tag.ContextID); err != nil {
+		if err := s.authorizeArea(ctx, auth, space, policy.MemoryHistory, tag.ContextID); err != nil {
 			if errors.Is(err, model.ErrDenied) {
 				continue
 			}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -28,6 +29,27 @@ type Auth struct {
 	Owner     bool
 	Spaces    []string
 	Writable  bool
+	// Areas limits memory reads to the listed areas: the key is an area ID, the
+	// value says whether its sub-areas are open too. nil means no limit; an empty
+	// map shows nothing.
+	Areas map[string]bool
+}
+
+// ParseAreas reads "ID,ID/*": a bare ID opens that area only, ID/* opens its
+// sub-areas too. An empty string is an empty set, not "no limit".
+func ParseAreas(s string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if s == "" {
+		return out, nil
+	}
+	for _, item := range strings.Split(s, ",") {
+		id, nested := strings.CutSuffix(item, "/*")
+		if id == "" {
+			return nil, ErrInvalid
+		}
+		out[id] = out[id] || nested
+	}
+	return out, nil
 }
 
 type Conversation struct {

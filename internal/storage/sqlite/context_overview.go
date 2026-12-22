@@ -35,6 +35,9 @@ func (s *Store) ContextOverview(ctx context.Context, auth model.Auth, r model.Co
 	if err := s.authorize(ctx, auth, r.SpaceID, policy.MemoryHistory, ""); err != nil {
 		return out, err
 	}
+	if auth.Areas != nil && r.ContextID == "" && r.Name == "" {
+		return out, model.ErrDenied // conversations and the directory catalog are closed
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, err := s.readTx(ctx)
@@ -42,6 +45,10 @@ func (s *Store) ContextOverview(ctx context.Context, auth model.Auth, r model.Co
 		return out, err
 	}
 	defer tx.Rollback()
+	auth, err = s.openAreas(ctx, tx, auth, r.SpaceID)
+	if err != nil {
+		return out, err
+	}
 	var ids []string
 	if r.Name != "" || r.ContextID != "" {
 		if r.ConversationID != "" || r.Evidence != nil {

@@ -23,6 +23,9 @@ type memoryNoteParams struct {
 // Only the owner's write socket path dispatches mutations. The read-only
 // JSON-lines transport and /read do not accept these methods.
 func dispatchAgentWrite(ctx context.Context, svc *minerva.Service, req readRequest, o commandOptions) readResponse {
+	if req.Areas != nil {
+		return readResponse{ID: req.ID, Error: readErrorCode(model.ErrDenied)}
+	}
 	if req.Agent != "" && !model.ValidAgentName(req.Agent) {
 		return readResponse{ID: req.ID, Error: readErrorCode(model.ErrInvalid)}
 	}

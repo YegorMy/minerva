@@ -30,6 +30,10 @@ func (s *Store) AreaTree(ctx context.Context, auth model.Auth, r model.AreaTreeR
 	}
 	out := model.AreaTreeResult{View: r.View, Parents: []model.AreaNeighbor{}, Children: []model.AreaNeighbor{}, Items: []model.AreaItem{}}
 	err := s.readerSnapshot(ctx, func(q querier) error {
+		auth, err := s.openAreas(ctx, q, auth, r.SpaceID)
+		if err != nil {
+			return err
+		}
 		id, err := s.authorizedOwnerContext(ctx, q, auth, r.SpaceID, r.AreaID, policy.MemoryHistory)
 		if err != nil {
 			return err
@@ -165,7 +169,7 @@ func (s *Store) areaNeighbors(ctx context.Context, q querier, auth model.Auth, r
 		if err := row.Scan(&n.Row.ID, &n.Row.Name, &n.Row.Description, &n.Parent); err != nil {
 			return err
 		}
-		err := s.authorize(ctx, auth, r.SpaceID, policy.MemoryHistory, n.Row.ID)
+		err := s.authorizeArea(ctx, auth, r.SpaceID, policy.MemoryHistory, n.Row.ID)
 		if errors.Is(err, model.ErrDenied) {
 			return nil
 		}

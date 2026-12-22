@@ -52,6 +52,7 @@ type commandOptions struct {
 	configPath, requestPath, captureDir, projectMapPath         string
 	pinBudget                                                   int
 	turnFile                                                    string
+	areas                                                       map[string]bool
 	timeout, callTimeout                                        time.Duration
 	// extract run|status|resume
 	jobID, scopeFile, ledger, priceTable, maxCalls, maxUSD, reportPath string
@@ -105,6 +106,10 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 			}
 			o.turnFile = path
 			return nil
+		})
+		f.Func("areas", "read-only access to these areas: comma-separated area IDs, ID/* includes sub-areas (default: all memory)", func(v string) (err error) {
+			o.areas, err = model.ParseAreas(v)
+			return err
 		})
 		f.BoolVar(&o.stdio, "stdio", false, "serve MCP over standard input and output (required)")
 		f.DurationVar(&o.timeout, "timeout", 5*time.Minute, "timeout per owner tool call")

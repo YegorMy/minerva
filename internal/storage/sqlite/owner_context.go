@@ -42,7 +42,10 @@ func ownerContextInfo(ctx context.Context, q querier, space, id string) (model.O
 func (s *Store) FindOwnerContexts(ctx context.Context, auth model.Auth, r model.ContextLookup) (model.ContextMatches, error) {
 	var out model.ContextMatches
 	err := s.readerSnapshot(ctx, func(q querier) error {
-		var err error
+		auth, err := s.openAreas(ctx, q, auth, r.SpaceID)
+		if err != nil {
+			return err
+		}
 		out, err = s.findContexts(ctx, q, auth, r)
 		return err
 	})

@@ -21,7 +21,10 @@ func (s *Store) ReadMemo(ctx context.Context, auth model.Auth, r model.MemoReque
 		return out, err
 	}
 	err := s.readerSnapshot(ctx, func(tx querier) error {
-		var err error
+		auth, err := s.openAreas(ctx, tx, auth, r.SpaceID)
+		if err != nil {
+			return err
+		}
 		if r.View != "outline" {
 			out.Global, err = s.memoSection(ctx, tx, auth, r.SpaceID, "", r.Budget, true)
 			if err != nil {
@@ -88,7 +91,7 @@ func (s *Store) memoIDByName(ctx context.Context, tx querier, auth model.Auth, s
 		if err := row.Scan(&candidate); err != nil {
 			return err
 		}
-		err := s.authorize(ctx, auth, space, policy.MemoryHistory, candidate)
+		err := s.authorizeArea(ctx, auth, space, policy.MemoryHistory, candidate)
 		if errors.Is(err, model.ErrDenied) {
 			return nil
 		}

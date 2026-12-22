@@ -143,7 +143,7 @@ func (s *Store) viewAreas(ctx context.Context, g *areaGraph, auth model.Auth, sp
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if err := s.authorize(ctx, auth, space, policy.MemoryHistory, n.ID); err != nil {
+		if err := s.authorizeArea(ctx, auth, space, policy.MemoryHistory, n.ID); err != nil {
 			if errors.Is(err, model.ErrDenied) {
 				continue
 			}
@@ -341,4 +341,45 @@ func (v *areaView) lookup(ctx context.Context, reader string, r model.ContextLoo
 		out.Candidates = append(out.Candidates, v.info(id))
 	}
 	return out, nil
+}
+
+// authorizeArea hides every area that is not in auth.Areas, then asks the policy
+// gate as before. A nil set means no limit; an empty ID is never in a set.
+func (s *Store) authorizeArea(ctx context.Context, auth model.Auth, space string, op policy.Operation, id string) error {
+	if _, ok := auth.Areas[id]; auth.Areas != nil && !ok {
+		return model.ErrDenied
+	}
+	return s.authorize(ctx, auth, space, op, id)
+}
+
+// openAreas expands auth.Areas against the area graph read from q, the same
+// snapshot the caller reads its data from. Merged and unknown IDs drop out.
+func (s *Store) openAreas(ctx context.Context, q querier, auth model.Auth, space string) (model.Auth, error) {
+	if auth.Areas == nil {
+		return auth, nil
+	}
+	g, err := readAreaGraph(ctx, q, space)
+	if err != nil {
+		return auth, err
+	}
+	open := map[string]bool{}
+	var add func(id string, nested bool)
+	add = func(id string, nested bool) {
+		if prev, seen := open[id]; seen && (prev || !nested) {
+			return
+		}
+		open[id] = nested
+		if nested {
+			for _, child := range g.nodes[id].children {
+				add(child, true)
+			}
+		}
+	}
+	for id, nested := range auth.Areas {
+		if g.nodes[id] != nil {
+			add(id, nested)
+		}
+	}
+	auth.Areas = open
+	return auth, nil
 }

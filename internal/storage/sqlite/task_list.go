@@ -43,7 +43,7 @@ func activeNoteHeads(ctx context.Context, tx querier, space, where string, args 
 }
 
 func (s *Store) visibleNoteHead(ctx context.Context, q querier, auth model.Auth, space string, h noteHead) (bool, error) {
-	if err := s.authorize(ctx, auth, space, policy.MemoryHistory, h.project); err != nil {
+	if err := s.authorizeArea(ctx, auth, space, policy.MemoryHistory, h.project); err != nil {
 		if errors.Is(err, model.ErrDenied) {
 			return false, nil
 		}
@@ -127,6 +127,10 @@ func (s *Store) ListTasks(ctx context.Context, auth model.Auth, r model.TaskList
 		return out, err
 	}
 	defer tx.Rollback()
+	auth, err = s.openAreas(ctx, tx, auth, r.SpaceID)
+	if err != nil {
+		return out, err
+	}
 	where := " AND br.record_kind IN ('commitment','plan')"
 	var args []any
 	if r.ContextID != "" {

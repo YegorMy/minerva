@@ -69,6 +69,16 @@ The client starts the MCP process. Each tool call connects to the running
 the local owner's memory tools to the client, including context catalog edits. The owner's embedding and reranker
 configuration applies to semantic searches.
 
+To give a client read-only access to part of the memory, start it with
+`--areas`: `minerva --data ~/minerva mcp --stdio --areas <area-id>/*,<other-id>`.
+An ID opens that area alone and `ID/*` opens it with its sub-areas, so anything
+later moved or created under it is shown too. The client then gets only
+`context_find`, `area_tree`, `memory_memo`, `context_overview`, `task_list` and
+`project_note_read`; conversations, search and every write are closed, and the
+global memo is empty. Without `--areas` the client reads all memory. This is a
+boundary inside Minerva, not a sandbox: an agent with shell access can read the
+database directly.
+
 Keep each client's `--agent` name stable so it can find its own tasks across sessions.
 With `--turn-file`, omit `session_id` on write tools to use the conversation named by the host. An explicit ID must match. Supply the original arguments when retrying a previously accepted note or card. Standalone clients follow each tool’s session ID requirements.
 

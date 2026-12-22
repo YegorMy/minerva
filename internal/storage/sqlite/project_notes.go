@@ -183,6 +183,13 @@ func (s *Store) ReadProjectNotes(ctx context.Context, auth model.Auth, r model.P
 		return out, err
 	}
 	defer tx.Rollback()
+	if auth.Areas != nil && r.Revision != 0 {
+		return out, model.ErrDenied // an older revision may hold text since removed
+	}
+	auth, err = s.openAreas(ctx, tx, auth, r.SpaceID)
+	if err != nil {
+		return out, err
+	}
 	if r.ContextID == "" {
 		if err = s.authorize(ctx, auth, r.SpaceID, policy.MemoryHistory, r.ID); err != nil {
 			return out, err

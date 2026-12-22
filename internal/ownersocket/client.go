@@ -43,7 +43,10 @@ func CheckDirectory(dir string) error {
 }
 
 type Request struct {
-	Agent  string          `json:"agent,omitempty"` // set by the local MCP host, outside tool arguments
+	Agent string `json:"agent,omitempty"` // set by the local MCP host, outside tool arguments
+	// Areas limits the reader to these areas (see model.Auth.Areas). omitzero, not
+	// omitempty: an empty set must reach the server, since it means "nothing".
+	Areas  map[string]bool `json:"areas,omitzero"`
 	ID     int64           `json:"id"`
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params"`
@@ -60,6 +63,8 @@ type Response struct {
 type Client struct {
 	http   *http.Client
 	config http.Header
+	// Areas, when non-nil, is sent with every request.
+	Areas map[string]bool
 }
 
 const CardSurfaceMethod = "card.surface"
@@ -122,6 +127,9 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 func (c *Client) Close() { c.http.CloseIdleConnections() }
 func (c *Client) Call(ctx context.Context, path string, req Request, result any) Response {
 	fail := Response{ID: req.ID, Error: "failed"}
+	if c.Areas != nil {
+		req.Areas = c.Areas
+	}
 	raw, err := json.Marshal(req)
 	if err != nil {
 		return fail

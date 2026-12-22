@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"syscall"
 	"time"
 
@@ -148,11 +149,17 @@ func overviewDefault(req readRequest, zone string) readRequest {
 	return req
 }
 
+// areaReadMethods are the only reads open to a reader limited to areas.
+var areaReadMethods = []string{"context.find", "area.tree", "memo.read", "context.overview", "task.list", "project_note.read"}
+
 func callReadMethod(ctx context.Context, svc *minerva.Service, req readRequest, zone string) (any, error) {
+	if req.Areas != nil && !slices.Contains(areaReadMethods, req.Method) {
+		return nil, model.ErrDenied
+	}
 	auth := model.Auth{Principal: "local-owner", Owner: true}
 	decode := func(dst any) error { return decodeReadRequest(bytes.NewReader(req.Params), dst) }
 	reader := func(space string) (model.Auth, error) {
-		who := model.Auth{Principal: "local-reader", Spaces: []string{space}}
+		who := model.Auth{Principal: "local-reader", Spaces: []string{space}, Areas: req.Areas}
 		if req.Agent != "" {
 			if !model.ValidAgentName(req.Agent) {
 				return model.Auth{}, model.ErrInvalid

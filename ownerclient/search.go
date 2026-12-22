@@ -27,6 +27,11 @@ func Open(ctx context.Context, data string) (*Client, error) {
 
 // OpenForAgent uses the same named reader as MCP, so the window can hand a cursor to its agent.
 func OpenForAgent(ctx context.Context, data, agent string) (*Client, error) {
+	return OpenForAreas(ctx, data, agent, nil)
+}
+
+// OpenForAreas limits the client to the given areas (see model.Auth.Areas); nil means no limit.
+func OpenForAreas(ctx context.Context, data, agent string, areas map[string]bool) (*Client, error) {
 	if agent != "" && !model.ValidAgentName(agent) {
 		return nil, model.ErrInvalid
 	}
@@ -50,6 +55,7 @@ func OpenForAgent(ctx context.Context, data, agent string) (*Client, error) {
 	if c == nil {
 		return nil, ErrUnavailable
 	}
+	c.Areas = areas
 	return &Client{socket: c, readerAgent: agent}, nil
 }
 func (c *Client) Close() { c.socket.Close() }
