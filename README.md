@@ -32,7 +32,7 @@ You need a Mac with Apple Silicon, macOS 15 or later and [Homebrew](https://brew
 ```sh
 brew install jq python@3.12
 mkdir minerva && cd minerva
-base=https://github.com/YegorMy/minerva/releases/download/v0.1.0-beta.3
+base=https://github.com/YegorMy/minerva/releases/download/v0.1.0-beta.4
 curl -fLO "$base/minerva-darwin-arm64.tar.gz" -fLO "$base/SHA256SUMS"
 shasum -a 256 -c SHA256SUMS
 tar -xzf minerva-darwin-arm64.tar.gz
