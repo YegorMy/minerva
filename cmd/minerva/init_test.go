@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	rerankcfg "github.com/YegorMy/minerva/rerank/config"
 	"github.com/YegorMy/minerva/source"
 )
 
@@ -393,6 +394,9 @@ func TestInitCleanMachineReachesTheClientsAndRepeats(t *testing.T) {
 	if !strings.Contains(hf, "download mlx-community/bge-m3-mlx-fp16 --revision a37eddded9a6a1273a87fb8b0da0d1cdbd98aeec --local-dir "+filepath.Join(models, embedID)) ||
 		!strings.Contains(hf, "download flaglow/BAAI-bge-reranker-v2-m3-mlx-fp16 --revision a8ecc6ca754ba536838a57583dc09c63f287b049 --local-dir "+filepath.Join(models, rerankID)) {
 		t.Fatal("downloads:", hf)
+	}
+	if s, err := rerankcfg.Read(filepath.Join(prefix, "rerank.json")); err != nil || s.CandidatesPerRoute != 20 {
+		t.Fatalf("installed rerank.json: %d candidates per route, %v", s.CandidatesPerRoute, err)
 	}
 	state := func() string {
 		return e.read("loaded/org.minerva.standalone.omlx") + e.read("loaded/org.minerva.standalone.owner") + e.read("bootstraps") + e.read("adds") + e.read("hf")
