@@ -48,7 +48,6 @@ func indexCardJournal(ctx context.Context, q querier, space string, e model.Even
 			Card struct {
 				Operation string
 				ID        string `json:"card_id"`
-				Revision  int64
 			}
 		}
 	}
@@ -61,7 +60,7 @@ func indexCardJournal(ctx context.Context, q querier, space string, e model.Even
 	}
 	if e.Role == "tool" {
 		c := j.Data.Card
-		if j.Data.Status == "completed" && c.Operation == "card_read" && c.ID != "" && c.Revision > 0 {
+		if j.Data.Status == "completed" && c.Operation == "card_read" && c.ID != "" {
 			return add(c.ID, "")
 		}
 		return nil

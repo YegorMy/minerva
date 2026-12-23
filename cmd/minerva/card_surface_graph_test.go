@@ -242,6 +242,42 @@ func TestSurfaceGraphReinforcement(t *testing.T) {
 
 }
 
+// openedRows is one turn that surfaced the card and then opened id, a mark without a revision.
+func openedRows(card model.SurfaceCard, id string) []map[string]any {
+	return []map[string]any{
+		{"role": "memory", "kind": "surface", "data": map[string]any{"status": "ok", "cards": []map[string]any{{"id": card.ID, "revision": card.Revision, "why": card.Why.Kind, "via": card.Why.Via, "path": card.Why.Path}}}},
+		{"role": "tool", "kind": "result", "data": map[string]any{"status": "completed", "card": map[string]any{"operation": "card_read", "card_id": id}}},
+	}
+}
+
+func TestSurfaceGraphCountsAnOpenWithoutRevision(t *testing.T) {
+	g := newGraphFixture(t)
+	base := g.surface("Денису", inAreas(g.projectID))[1]
+	g.journal("opened", openedRows(base, base.ID))
+	if got := g.surface("Денису", inAreas(g.projectID))[1]; got.Weight <= base.Weight+.001 {
+		t.Fatal(base.Weight, got.Weight)
+	}
+}
+
+func TestSurfaceGraphOpenByMergedIDCountsForTheTarget(t *testing.T) {
+	g := newGraphFixture(t)
+	former := g.event
+	target := g.put("Первый день", "event", nil, nil)
+	var rec model.CardReceipt
+	g.call("card_write", model.CardWrite{SpaceID: "personal", SessionID: "fixture", RequestID: "merge-event", Action: "merge", ID: former, ExpectedRevision: 1, TargetID: target, TargetExpectedRevision: 1}, &rec)
+	base := g.surface("Денису", inAreas(g.projectID))[1]
+	g.journal("opened", openedRows(base, former))
+	if got := g.surface("Денису", inAreas(g.projectID))[1]; base.ID != target || got.Weight <= base.Weight+.001 {
+		t.Fatal(base, got)
+	}
+	held := g.surface("Денису", func(r *model.SurfaceCardsRequest) {
+		r.ContextIDs, r.Exclude = []string{g.projectID}, []string{former}
+	})
+	if len(held) != 1 || held[0].ID != g.person {
+		t.Fatal("the former id did not hide the target", held)
+	}
+}
+
 func TestSurfaceGraphHumanMentionsAndHomonyms(t *testing.T) {
 	g := newGraphFixture(t)
 	g.put("Маша", "person", nil, nil)

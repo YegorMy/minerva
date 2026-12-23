@@ -149,7 +149,7 @@ func (p CardPath) Refuse(err error, reason fieldRuleText) error {
 func (b CardBasis) check() error {
 	if s := b.Span; b.Kind == TaskSourceRef && s != nil {
 		if b.Quote == "" {
-			return InvalidField("a span needs its exact quote; update a card with action=edit, which keeps its sources without quotes (a full publish or draft requires exact quotes)")
+			return InvalidField("a span needs its exact quote; update a card with action=edit, which keeps its sources without quotes, or read the quotes with card_read quotes=true (a full publish or draft requires exact quotes)")
 		}
 		if b.Ref != nil && s.ValidateShape() == nil && s.EventID == b.Ref.EventID && s.Revision == b.Ref.Revision && len(b.Quote) != s.End-s.Start {
 			return InvalidField(fieldRuleText(fmt.Sprintf("the quote is %d bytes, its span covers %d", len(b.Quote), s.End-s.Start)))

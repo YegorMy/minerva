@@ -99,7 +99,7 @@ func (f *cardFixture) refused(w model.CardWrite, want string) string {
 
 func (f *cardFixture) read(id string) (card model.CardReadResult) {
 	f.t.Helper()
-	f.call("card_read", model.CardLookup{SpaceID: "personal", ID: id}, &card)
+	f.call("card_read", cardReadParams{CardLookup: model.CardLookup{SpaceID: "personal", ID: id}, Quotes: true}, &card)
 	return card
 }
 
@@ -323,7 +323,7 @@ func TestCardWriteRefusalNamesTheSourceAndReason(t *testing.T) {
 		f.refused(editRequest("bare", id, 1, add(bare)), "changes[0].sources[1]: a span needs its exact quote"))
 	top := editRequest("top", id, 1)
 	top.Sources = []model.CardBasis{bare}
-	messages = append(messages, f.refused(top, "sources[0]: a span needs its exact quote; update a card with action=edit"))
+	messages = append(messages, f.refused(top, "sources[0]: a span needs its exact quote; update a card with action=edit, which keeps its sources without quotes, or read the quotes with card_read quotes=true"))
 	for _, msg := range messages {
 		if strings.Contains(msg, "Созвон") || strings.Contains(msg, "Перва") || strings.Contains(msg, "evt_") {
 			t.Fatal("request text in the refusal:", msg)

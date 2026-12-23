@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -87,7 +88,7 @@ func TestCardMCPRevisionsDuplicatesAndMerge(t *testing.T) {
 	f.call("card_write", model.CardWrite{SpaceID: w.SpaceID, SessionID: "s", RequestID: "merge", Action: "merge", ID: b.Card.ID, ExpectedRevision: 1, TargetID: a.Card.ID, TargetExpectedRevision: 2}, &m)
 	q := model.CardLookup{SpaceID: w.SpaceID, ID: b.Card.ID}
 	var read model.CardReadResult
-	cardMCP(t, f, "card_read", q, false, &read)
+	cardMCP(t, f, "card_read", cardReadParams{CardLookup: q, Quotes: true}, false, &read)
 	if m.Outcome != "merged" || m.Card.ID != a.Card.ID || read.Card != m.Card || read.Operation != "card_read" || read.Card.Revision != 3 || read.Detail.Sources[0].Quote != f.citation.Quote || len(read.Detail.Sources) != 1 {
 		t.Fatal(m, read)
 	}
@@ -118,7 +119,7 @@ func TestCardMCPTurnImportAndDeletion(t *testing.T) {
 	f.call("card_write", w, &c)
 	q := model.CardLookup{SpaceID: w.SpaceID, ID: c.Card.ID}
 	var read model.CardReadResult
-	f.call("card_read", q, &read)
+	f.call("card_read", cardReadParams{CardLookup: q, Quotes: true}, &read)
 	if len(read.Detail.Sources) != 1 || read.Detail.Sources[0].State != "pending" || read.Detail.Sources[0].Quote != "" || read.Detail.Lines == nil || read.Detail.Links == nil || read.Detail.Aliases == nil {
 		t.Fatal(read)
 	}
@@ -164,7 +165,7 @@ func TestCardMCPTurnImportAndDeletion(t *testing.T) {
 	if read.Detail.Sources[0].State != "unconfirmed" {
 		t.Fatal(read)
 	}
-	f.call("card_read", q, &read)
+	f.call("card_read", cardReadParams{CardLookup: q, Quotes: true}, &read)
 	src := read.Detail.Sources[0]
 	if src.State != "verified" || src.Quote != "вышел на работу" || src.Span == nil || src.Role != "owner" {
 		t.Fatal(read)
@@ -228,4 +229,86 @@ func TestCardPrivateDraftAndAtomicPublication(t *testing.T) {
 	}
 	q.Revision = 1
 	f.call("card_read", q, nil)
+}
+
+func TestCardReadLeavesQuotesOutUnlessAsked(t *testing.T) {
+	f := newCardFixture(t)
+	path := filepath.Join(t.TempDir(), turnConversation+".turn.json")
+	writeTurnFixture(t, path, ownerTurnFixture)
+	f.client = testNoteClient(t, mcpOwner{data: f.env.data, agent: "aluna", timeout: 5 * time.Second, turnFile: path}, "personal")
+	message := model.CardBasis{TaskSourceChoice: model.TaskSourceChoice{Kind: "ref", Ref: &model.SourceRef{EventID: f.span.EventID, Revision: f.span.Revision}}}
+	checked := model.CardBasis{TaskSourceChoice: model.TaskSourceChoice{Kind: "assistant_turn"}, Reason: "я сама это проверила"}
+	w := personRequest("new", "Тэд", f.says("Тэд"))
+	w.SessionID = turnConversation
+	w.Lines = []model.CardLine[model.CardBasis]{cardLine("Живёт в Лиссабоне", f.says("Лиссабоне"), message, checked)}
+	w.Links = []model.CardLink[model.CardBasis]{{Kind: "context", TargetID: f.project("Work"), Sources: []model.CardBasis{f.says("Созвон")}}}
+	q := model.CardLookup{SpaceID: "personal", ID: f.write(w).Card.ID}
+
+	type answer struct {
+		model.CardReadResult
+		Hint string
+	}
+	var full, short answer
+	var raw json.RawMessage
+	cardMCP(t, f.taskFixture, "card_read", cardReadParams{CardLookup: q, Quotes: true}, false, &full)
+	cardMCP(t, f.taskFixture, "card_read", q, false, &raw)
+	if err := json.Unmarshal(raw, &short); err != nil {
+		t.Fatal(err)
+	}
+	t.Log(string(raw))
+	if full.Hint != "" || short.Hint != cardReadHint || strings.Contains(string(raw), `"quote":`) || strings.Contains(string(raw), `"journal":`) {
+		t.Fatal(full.Hint, string(raw))
+	}
+	sources := func(a answer) []model.CardEvidence {
+		return slices.Concat(a.Detail.Sources, a.Detail.Lines[0].Sources, a.Detail.Links[0].Sources)
+	}
+	was, got := sources(full), sources(short)
+	if len(was) != 5 || len(got) != 5 || short.Detail.Lines[0].N != 1 || short.Detail.Links[0].N != 1 {
+		t.Fatal(was, got)
+	}
+	for i, words := range map[int]string{0: "Тэд", 1: "Лиссабоне", 4: "Созвон"} {
+		if was[i].Quote != words || got[i].Ref != nil || *got[i].Span != *was[i].Span || got[i].State != model.TaskSourceVerified {
+			t.Fatal(i, was[i], got[i])
+		}
+	}
+	// Without a span the ref is the only address of the source.
+	if got[2].N != 2 || got[2].Span != nil || got[2].Ref == nil || *got[2].Ref != *message.Ref {
+		t.Fatal(got[2])
+	}
+	if was[3].Journal == nil || got[3].N != 3 || got[3].State != model.TaskSourcePending || got[3].Reason != checked.Reason {
+		t.Fatal(was[3], got[3])
+	}
+}
+
+func TestCardReadWithQuotesCanBePublishedBack(t *testing.T) {
+	f := newCardFixture(t)
+	message := model.CardBasis{TaskSourceChoice: model.TaskSourceChoice{Kind: "ref", Ref: &model.SourceRef{EventID: f.span.EventID, Revision: f.span.Revision}}}
+	w := personRequest("new", "Тэд", f.says("Тэд"))
+	w.Aliases = []string{"Теодор"}
+	w.Lines = []model.CardLine[model.CardBasis]{cardLine("Живёт в Лиссабоне", f.says("Лиссабоне"), message)}
+	w.Links = []model.CardLink[model.CardBasis]{{Kind: "context", TargetID: f.project("Work"), Sources: []model.CardBasis{f.says("Созвон")}}}
+	id := f.write(w).Card.ID
+
+	read := f.read(id)
+	resend := func(sources []model.CardEvidence) (out []model.CardBasis) {
+		for _, e := range sources {
+			out = append(out, model.CardBasis{TaskSourceChoice: e.TaskSourceChoice, Reason: e.Reason})
+		}
+		return out
+	}
+	back := personRequest("back", read.Card.Title, message)
+	back.ID, back.ExpectedRevision = id, read.Card.Revision
+	back.Aliases, back.Sources = read.Detail.Aliases, resend(read.Detail.Sources)
+	for _, l := range read.Detail.Lines {
+		back.Lines = append(back.Lines, cardLine(l.Text, resend(l.Sources)...))
+	}
+	for _, l := range read.Detail.Links {
+		back.Links = append(back.Links, model.CardLink[model.CardBasis]{Kind: l.Kind, TargetID: l.TargetID, Sources: resend(l.Sources)})
+	}
+	if r := f.write(back); r.Outcome != "updated" || r.Card.Revision != 2 {
+		t.Fatal(r)
+	}
+	if got := f.read(id).Detail; !reflect.DeepEqual(got, read.Detail) {
+		t.Fatal(read.Detail, got)
+	}
 }

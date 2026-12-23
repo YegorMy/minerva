@@ -103,13 +103,24 @@ Cite the identity in `sources` and give each state line and link its own sources
 With a configured turn file, `owner_turn` takes an exact quote from the current
 owner message. Use `ref` for an imported message revision. A first publication
 with a matching name returns `conflict` and candidate IDs, titles and revisions.
-Use `card_read` to inspect a candidate before updating its full contents with
-`id` and `expected_revision`. For a different person or event with the same
-name, pass the candidate IDs in `distinct_from`. An alias added during an update can match another card. Both matches are marked ambiguous on a turn. Retrying the same write with
-the same `request_id` returns the original revision with outcome `replayed`.
-Surface path IDs are opaque to clients. An alias path contains a digest of the
-normalized name. Paths also identify endpoints and can be correlated across
-turns, so keep them in the private journal.
+Use `card_read` to inspect a candidate. For a different person or event with the
+same name, pass the candidate IDs in `distinct_from`.
+
+Change an existing card with `action=edit`: send `id`, `expected_revision` and
+only what changes, naming lines, links and their sources by the `n` numbers from
+`card_read`. The `card_read` MCP tool leaves out quote texts by default. Pass
+`quotes=true` for the full card, or open one quote with `source_around` and the
+source's `span`. A `publish` with `id` and `expected_revision` replaces the whole
+card and needs every source again with its exact quote. After upgrading Minerva,
+restart the process that owns the database before the MCP clients, because `n`
+and `edit` come from it.
+
+An alias added during an update can match another card. Both matches are marked
+ambiguous on a turn. Retrying the same write with the same `request_id` returns
+the original revision with outcome `replayed`. Surface path IDs are opaque to
+clients. An alias path contains a digest of the normalized name. Paths also
+identify endpoints and can be correlated across turns, so keep them in the
+private journal.
 
 Use `search` for ranked evidence with quotes. Pass a hit's source coordinates to
 `source_around` to open the exact saved revision. Use `source_search` for literal
