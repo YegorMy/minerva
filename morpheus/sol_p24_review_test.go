@@ -127,7 +127,8 @@ type solP24LeaseGap struct {
 func (s *solP24LeaseGap) EnsureWork(ctx context.Context, a model.Auth, j string, w model.WorkSpec) (model.WorkRecord, bool, error) {
 	s.n++
 	if s.n == 2 {
-		time.Sleep(200 * time.Millisecond)
+		// The pause must outlast LeaseTTL, or the test proves nothing.
+		time.Sleep(3 * time.Second)
 		_, err := s.DriverStore.AcquireProcessingLease(ctx, a, j, "second-owner", time.Second)
 		s.acquired = err == nil
 	}
@@ -138,8 +139,8 @@ func TestSolP24JobLeaseMustCoverInterwindowGap(t *testing.T) {
 	st := &solP24LeaseGap{DriverStore: e.st}
 	ex := e.exec(st, "sol-driver", true, func(c *Config) {
 		c.Apply = e.st
-		c.LeaseTTL = 75 * time.Millisecond
-		c.Heartbeat = 15 * time.Millisecond
+		c.LeaseTTL = 2 * time.Second
+		c.Heartbeat = 100 * time.Millisecond
 	})
 	d, err := NewDriver(ex, st, DriverConfig{Auth: pa, Space: "a", JobID: e.job.ID})
 	if err != nil {

@@ -93,13 +93,14 @@ func newG3World(t *testing.T) *g3World {
 var blindRE = regexp.MustCompile(`\\?"blind_id\\?"\s*:\s*\\?"(b-[0-9a-f]+|syn[0-9]+)`)
 
 // fakeMessagesAPI stands in for POST /v1/messages. onPost sees the 1-based number of the request
-// and may cancel a context; refuse(blind) says which blind ids get an early free refusal.
+// and its *http.Request, and may cancel a context and then wait for the client to disconnect;
+// refuse(blind) says which blind ids get an early free refusal.
 type fakeMessagesAPI struct {
 	srv     *httptest.Server
 	posts   atomic.Int64
 	mu      sync.Mutex
 	bodies  [][]byte
-	onPost  func(n int64)
+	onPost  func(n int64, r *http.Request)
 	refuse  func(blind string) bool
 	verdict func(blind string) string // optional: the verdict to answer with
 	badKey  atomic.Int64
@@ -120,7 +121,7 @@ func newFakeMessagesAPI(t *testing.T) *fakeMessagesAPI {
 			return
 		}
 		if f.onPost != nil {
-			f.onPost(n)
+			f.onPost(n, r)
 		}
 		blind := ""
 		if m := blindRE.FindSubmatch(body); m != nil {
@@ -278,9 +279,11 @@ func TestAnthropicJudgeFakeEndToEndAdmissionRestartReport(t *testing.T) {
 	// call's outcome is unknown and its hard reserve stays held
 	t.Setenv("MINERVA_ANTHROPIC_API_KEY", fakeKey)
 	ctx, cancel := context.WithCancel(context.Background())
-	api.onPost = func(n int64) {
+	api.onPost = func(n int64, r *http.Request) {
 		if n == 10 {
 			cancel()
+			// hold the reply until the client gives up, so the outcome stays unknown
+			<-r.Context().Done()
 		}
 	}
 	var out1, err1 bytes.Buffer
