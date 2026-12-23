@@ -33,7 +33,7 @@ done
 THIS_DIR=${0:A:h}
 [[ $# -ge 3 && $# -le 5 ]] || { print -u2 -- 'Run --help for required arguments'; exit 2; }
 umask 077
-cd /path/to/aluna
+cd "$THIS_DIR/../../.."
 PROV=$1; ORIG=$2; READY=$3; PILOT=${4:-$1-001}; APPROVED_PROBE=${5:-}; PUMP_COLLECTED=0
 BM=${BIG_MEMORY_DIR:-$PWD/.hive-workspace/big-memory}; D=$BM/store-big
 M=${MINERVA_BATCH_BIN:-$BM/bin/minerva-fetch}; PLANNER=${MINERVA_PLAN_BIN:-$BM/bin/minerva-owner-plan}
