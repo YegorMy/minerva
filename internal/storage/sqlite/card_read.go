@@ -74,7 +74,7 @@ func (s *Store) cardBases(ctx context.Context, q querier, auth model.Auth, space
 		span model.SpanRef
 	}
 	seen := make(map[coordinate]bool)
-	for _, id := range ids {
+	for i, id := range ids {
 		e, err := s.readCardEvidence(ctx, q, auth, space, id)
 		if err != nil {
 			return nil, err
@@ -89,6 +89,7 @@ func (s *Store) cardBases(ctx context.Context, q querier, auth model.Auth, space
 			}
 			seen[key] = true
 		}
+		e.N = i + 1
 		out = append(out, e)
 	}
 	return out, nil
@@ -153,16 +154,16 @@ func (s *Store) ReadCard(ctx context.Context, auth model.Auth, r model.CardLooku
 		if !own && !verifiedCardBasis(d.Sources) {
 			return model.ErrNotFound
 		}
-		for _, l := range c.body.Lines {
+		for i, l := range c.body.Lines {
 			bases, err := s.cardBases(ctx, q, auth, r.SpaceID, l.Sources)
 			if err != nil {
 				return err
 			}
 			if own || verifiedCardBasis(bases) {
-				d.Lines = append(d.Lines, model.CardLine[model.CardEvidence]{Text: l.Text, Sources: bases})
+				d.Lines = append(d.Lines, model.CardLine[model.CardEvidence]{N: i + 1, Text: l.Text, Sources: bases})
 			}
 		}
-		for _, l := range c.body.Links {
+		for i, l := range c.body.Links {
 			bases, err := s.cardBases(ctx, q, auth, r.SpaceID, l.Sources)
 			if err != nil {
 				return err
@@ -178,7 +179,7 @@ func (s *Store) ReadCard(ctx context.Context, auth model.Auth, r model.CardLooku
 				return err
 			}
 			if id != c.ID {
-				d.Links = append(d.Links, model.CardLink[model.CardEvidence]{Kind: l.Kind, TargetID: id, Sources: bases})
+				d.Links = append(d.Links, model.CardLink[model.CardEvidence]{N: i + 1, Kind: l.Kind, TargetID: id, Sources: bases})
 			}
 		}
 		out = model.CardReadResult{Operation: "card_read", Card: c.CardHeader, Detail: d}

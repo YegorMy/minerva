@@ -12,12 +12,12 @@ import (
 	"github.com/YegorMy/minerva/policy"
 )
 
-func (c *wctx) bindBases(ctx context.Context, m model.CardMutation, bases []model.CardBasis) ([]string, error) {
+func (c *wctx) bindBases(ctx context.Context, m model.CardMutation, at model.CardPath, bases []model.CardBasis) ([]string, error) {
 	out := make([]string, 0, len(bases))
-	for _, b := range bases {
+	for i, b := range bases {
 		id, err := c.cardEvidence(ctx, m, b)
 		if err != nil {
-			return nil, err
+			return nil, refusedSource(at.At(i), err)
 		}
 		if !slices.Contains(out, id) {
 			out = append(out, id)
@@ -26,32 +26,60 @@ func (c *wctx) bindBases(ctx context.Context, m model.CardMutation, bases []mode
 	return out, nil
 }
 
+// refusedSource puts the request path on a refusal of one source. Other failures
+// pass unchanged.
+func refusedSource(at model.CardPath, err error) error {
+	switch {
+	case errors.Is(err, errSourceQuote):
+		return at.Refuse(err, "the quote differs from the source")
+	case errors.Is(err, errSourceSpan):
+		return at.Refuse(err, "the span does not fit the source message")
+	case errors.Is(err, errSourceRole):
+		return at.Refuse(err, "only a user or assistant message can be a source")
+	case errors.Is(err, model.ErrNotFound), errors.Is(err, model.ErrDenied), errors.Is(err, model.ErrDeleted):
+		return at.Refuse(err, "the source message is not available")
+	case model.TaskFieldRule(err) != "":
+		return at.Refuse(err, "")
+	}
+	return err
+}
+
+// newCardLink checks a link that this write adds and returns its current target.
+func (c *wctx) newCardLink(ctx context.Context, self, selfKind, kind, target string) (string, error) {
+	id, targetKind, err := c.s.cardLinkTarget(ctx, c.tx, c.auth, c.space, kind, target)
+	if err != nil {
+		return "", err
+	}
+	if id == self || (kind == "participant" && targetKind == selfKind) || ((kind == "relative" || kind == "colleague") && (targetKind != "person" || selfKind != "person")) {
+		return "", model.ErrInvalid
+	}
+	return id, nil
+}
+
 func (c *wctx) cardBody(ctx context.Context, m model.CardMutation) (model.CardBody[string], error) {
 	b := model.CardBody[string]{Publication: "draft", Aliases: append([]string{}, m.Aliases...), Date: m.Date, EventStatus: m.EventStatus, Lines: []model.CardLine[string]{}, Links: []model.CardLink[string]{}}
 	if m.Action == "publish" {
 		b.Publication = "published"
 	}
 	var err error
-	b.Sources, err = c.bindBases(ctx, m, m.Sources)
+	var root model.CardPath
+	b.Sources, err = c.bindBases(ctx, m, root.Field("sources"), m.Sources)
 	if err != nil {
 		return b, err
 	}
-	for _, line := range m.Lines {
-		ids, err := c.bindBases(ctx, m, line.Sources)
+	for i, line := range m.Lines {
+		ids, err := c.bindBases(ctx, m, root.Field("lines").At(i).Field("sources"), line.Sources)
 		if err != nil {
 			return b, err
 		}
 		b.Lines = append(b.Lines, model.CardLine[string]{Text: line.Text, Sources: ids})
 	}
-	for _, link := range m.Links {
-		id, kind, err := c.s.cardLinkTarget(ctx, c.tx, c.auth, c.space, link.Kind, link.TargetID)
+	for i, link := range m.Links {
+		id, err := c.newCardLink(ctx, m.ID, m.Kind, link.Kind, link.TargetID)
 		if err != nil {
 			return b, err
 		}
-		if id == m.ID || (link.Kind == "participant" && kind == m.Kind) || ((link.Kind == "relative" || link.Kind == "colleague") && (kind != "person" || m.Kind != "person")) {
-			return b, model.ErrInvalid
-		}
-		ids, err := c.bindBases(ctx, m, link.Sources)
+		ids, err := c.bindBases(ctx, m, root.Field("links").At(i).Field("sources"), link.Sources)
 		if err != nil {
 			return b, err
 		}
@@ -165,6 +193,12 @@ func (c *wctx) saveCard(ctx context.Context, m model.CardMutation, digest string
 		h.Kind, h.Title = old.Kind, old.Title
 		body = old.body
 		body.Publication = "retired"
+	case "edit":
+		h.Kind = old.Kind
+		h.Title, body, err = c.editCard(ctx, m, old)
+		if err != nil {
+			return out, err
+		}
 	default:
 		if m.ID != "" && (old.Kind != m.Kind || old.body.Publication == "published" && m.Action == "draft") {
 			return out, model.ErrConflict

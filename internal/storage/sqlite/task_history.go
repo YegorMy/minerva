@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/YegorMy/minerva/internal/app"
@@ -13,6 +14,13 @@ import (
 )
 
 const taskRecordedAtLayout = "2006-01-02T15:04:05.000000000Z"
+
+// Tasks and memos see the plain ErrInvalid in these; a card names the reason.
+var (
+	errSourceRole  = fmt.Errorf("%w", model.ErrInvalid)
+	errSourceSpan  = fmt.Errorf("%w", model.ErrInvalid)
+	errSourceQuote = fmt.Errorf("%w", model.ErrInvalid)
+)
 
 func taskConversationID(key model.TaskConversationKey) string {
 	return app.ConversationID(key.SpaceID, key.Provider, key.Origin, key.ExternalID)
@@ -157,12 +165,15 @@ func (c *wctx) prepareTaskSource(ctx context.Context, t *model.TaskTransitionWri
 		return source, "", "", err
 	}
 	if ev.Role != "user" && ev.Role != "assistant" {
-		return source, "", "", model.ErrInvalid
+		return source, "", "", errSourceRole
 	}
 	if t.Source.Span != nil {
 		text, err := t.Source.Span.Extract(ev.Parts)
-		if err != nil || text != t.Source.Quote {
-			return source, "", "", model.ErrInvalid
+		if err != nil {
+			return source, "", "", errSourceSpan
+		}
+		if text != t.Source.Quote {
+			return source, "", "", errSourceQuote
 		}
 	}
 	if ev.Role == "user" {
