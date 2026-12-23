@@ -1,7 +1,7 @@
 package report_test
 
 import (
-	"aluna/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
 	"testing"
 )
 

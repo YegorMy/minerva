@@ -42,9 +42,9 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // resumeAfterCrash expires the dead worker's lease and resumes with a pure executor (no live deps).

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/runner"
-	"aluna/minerva/runner/config"
-	"aluna/minerva/runner/openaicompat"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/runner/config"
+	"github.com/YegorMy/minerva/runner/openaicompat"
 )
 
 const good = `{"provider":"openai-compatible","base_url":"http://127.0.0.1:3999/v1","model":"m","model_revision":"r","temperature":0,"max_output_tokens":10,"schema_mode":"native","api_key_env":""}`

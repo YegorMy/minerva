@@ -7,9 +7,9 @@ import (
 	"io"
 	"strings"
 
-	"aluna/minerva/model"
-	"aluna/minerva/source"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/source"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // The byte cursor and provider state always describe the same committed LF.

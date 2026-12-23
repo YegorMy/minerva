@@ -18,10 +18,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/embed/fake"
-	"aluna/minerva/internal/adapters/aluna"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/embed/fake"
+	"github.com/YegorMy/minerva/internal/adapters/aluna"
+	"github.com/YegorMy/minerva/model"
 )
 
 type pollEmbedder struct {

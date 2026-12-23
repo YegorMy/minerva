@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
 )
 
 // judge synthetic --round temporal-v3: the second synthetic round (scope g3-cal-judge-synth-r2) in

@@ -5,12 +5,12 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/arm"
-	"aluna/minerva/experiments/evalkit/arm/armdb"
-	lme "aluna/minerva/experiments/longmemeval"
-	"aluna/minerva/experiments/longmemeval/judgespec"
-	"aluna/minerva/runner"
-	"aluna/minerva/runner/anthropic"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm/armdb"
+	lme "github.com/YegorMy/minerva/experiments/longmemeval"
+	"github.com/YegorMy/minerva/experiments/longmemeval/judgespec"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/runner/anthropic"
 )
 
 func TestJudgePreservesLMERubricsAndBlinding(t *testing.T) {

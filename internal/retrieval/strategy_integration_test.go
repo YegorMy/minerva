@@ -7,12 +7,12 @@ import (
 	"slices"
 	"testing"
 
-	"aluna/minerva/embed"
-	"aluna/minerva/embed/fake"
-	"aluna/minerva/internal/retrieval"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/embed/fake"
+	"github.com/YegorMy/minerva/internal/retrieval"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
+	"github.com/YegorMy/minerva/storage"
 )
 
 type strategyStore struct {

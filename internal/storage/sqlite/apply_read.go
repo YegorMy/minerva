@@ -6,7 +6,7 @@ import (
 	"errors"
 	"sort"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func (s *Store) LoadApply(ctx context.Context, auth model.Auth, applyID string) (model.ApplyRecord, model.ApplyPlan, error) {

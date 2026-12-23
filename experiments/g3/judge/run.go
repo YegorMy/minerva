@@ -11,13 +11,13 @@ import (
 	"sync"
 	"time"
 
-	"aluna/minerva/experiments/evalkit/attempt"
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/model"
-	"aluna/minerva/pricetable"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/evalkit/attempt"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/experiments/g3/answer"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/pricetable"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // Call policy (decisions): at most 3 attempts per task, 300 s per call, concurrency 2.

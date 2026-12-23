@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 type sourceBranchLink struct {

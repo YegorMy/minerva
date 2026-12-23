@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestScopedVectorsBeforeTopKColdAndWarm(t *testing.T) {

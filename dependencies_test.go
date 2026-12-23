@@ -13,7 +13,7 @@ func TestProductDoesNotImportLaboratory(t *testing.T) {
 			t.Fatalf("%s dependencies: %v\n%s", target, err, out)
 		}
 		for _, dep := range strings.Fields(string(out)) {
-			if strings.HasPrefix(dep, "aluna/minerva/experiments/") || dep == "aluna/minerva/eval" {
+			if strings.HasPrefix(dep, "github.com/YegorMy/minerva/experiments/") || dep == "github.com/YegorMy/minerva/eval" {
 				t.Errorf("product %s depends on laboratory package %s", target, dep)
 			}
 		}

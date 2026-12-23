@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
 )
 
 var _ DriverStore = (*sqlite.Store)(nil)

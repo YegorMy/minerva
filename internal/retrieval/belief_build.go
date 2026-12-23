@@ -8,9 +8,9 @@ import (
 	"reflect"
 	"time"
 
-	"aluna/minerva/embed"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 // DefaultBeliefProjection indexes a whole Statement, never slices off its scope or

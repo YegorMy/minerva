@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestManifestCollectorBoundsAndDuplicateLocations(t *testing.T) {

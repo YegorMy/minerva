@@ -3,12 +3,12 @@ package report_test
 import (
 	"testing"
 
-	"aluna/minerva/experiments/g3/question"
-	"aluna/minerva/experiments/g3/report"
-	"aluna/minerva/experiments/g3/retrieve"
-	"aluna/minerva/experiments/g3/store"
-	"aluna/minerva/experiments/g3/suite"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/experiments/g3/question"
+	"github.com/YegorMy/minerva/experiments/g3/report"
+	"github.com/YegorMy/minerva/experiments/g3/retrieve"
+	"github.com/YegorMy/minerva/experiments/g3/store"
+	"github.com/YegorMy/minerva/experiments/g3/suite"
+	"github.com/YegorMy/minerva/model"
 )
 
 func sp(ev string, rev int64, part, start, end int) model.SpanRef {

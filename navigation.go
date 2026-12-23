@@ -3,8 +3,8 @@ package minerva
 import (
 	"context"
 
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 func (s *Service) MemoryStatus(ctx context.Context, auth model.Auth, r model.MemoryStatusRequest) (model.MemoryStatus, error) {

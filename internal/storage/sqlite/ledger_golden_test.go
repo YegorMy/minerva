@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestNativeLedgerDeltasAndPayloadGolden(t *testing.T) {

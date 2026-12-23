@@ -6,10 +6,10 @@ import (
 	"io"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/embed"
-	"aluna/minerva/embed/config"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/embed/config"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Keep the former owner-index tool's loopback-only policy before opening a store.

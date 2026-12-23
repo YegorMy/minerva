@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 const (

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"aluna/minerva/internal/ownertrace"
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/internal/ownertrace"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 const maxQueryK = 10000

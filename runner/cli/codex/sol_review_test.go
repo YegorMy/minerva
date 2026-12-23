@@ -1,8 +1,8 @@
 package codex_test
 
 import (
-	"aluna/minerva/runner"
 	"context"
+	"github.com/YegorMy/minerva/runner"
 	"testing"
 )
 

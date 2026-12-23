@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/runner"
 )
 
 func TestResumeAfterCancellationRetainsPriorWaits(t *testing.T) {

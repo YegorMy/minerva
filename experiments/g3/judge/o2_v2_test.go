@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/experiments/g3/answer"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
 )
 
 // O2 policy v2 (E03, R1, R4): per-cell quotas, structural core, task-unique, metadata only.

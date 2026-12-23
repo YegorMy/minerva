@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestOwnerContextCatalog(t *testing.T) {

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // D1: a tiered Anthropic entry admits by output cap only; the context cap is the prompt bound,

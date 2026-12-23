@@ -5,9 +5,9 @@
 package judge
 
 import (
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/question"
-	"aluna/minerva/experiments/g3/suite"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/question"
+	"github.com/YegorMy/minerva/experiments/g3/suite"
 )
 
 // Version is the judge protocol version.

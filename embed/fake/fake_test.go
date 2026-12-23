@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/embed"
+	"github.com/YegorMy/minerva/embed"
 )
 
 func TestFakeDeterministicNormalizedAndBounded(t *testing.T) {

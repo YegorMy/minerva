@@ -5,10 +5,10 @@ import (
 	"errors"
 	"testing"
 
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
-	"aluna/minerva/report"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/report"
+	"github.com/YegorMy/minerva/storage"
 	"time"
 )
 

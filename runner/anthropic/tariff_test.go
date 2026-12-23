@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // The tariff is pinned on the request (standard_only, global) and checked on the response.

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
 )
 
 var testSecret = []byte("0123456789abcdef0123456789abcdef")

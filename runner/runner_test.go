@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 type fakeBackend struct {

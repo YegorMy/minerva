@@ -16,8 +16,8 @@ import (
 	"errors"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 var _ storage.ApplyStore = (*Store)(nil)

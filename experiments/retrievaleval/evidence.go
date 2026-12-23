@@ -9,9 +9,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aluna/minerva"
-	"aluna/minerva/embed/fake"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/embed/fake"
+	"github.com/YegorMy/minerva/model"
 )
 
 const (

@@ -7,17 +7,17 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/embed"
-	embedconfig "aluna/minerva/embed/config"
-	embedfake "aluna/minerva/embed/fake"
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/e1/extract"
-	"aluna/minerva/experiments/e1/harness"
-	"aluna/minerva/internal/retrieval"
-	"aluna/minerva/model"
-	rerankconfig "aluna/minerva/rerank/config"
-	rerankfake "aluna/minerva/rerank/fake"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/embed"
+	embedconfig "github.com/YegorMy/minerva/embed/config"
+	embedfake "github.com/YegorMy/minerva/embed/fake"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/extract"
+	"github.com/YegorMy/minerva/experiments/e1/harness"
+	"github.com/YegorMy/minerva/internal/retrieval"
+	"github.com/YegorMy/minerva/model"
+	rerankconfig "github.com/YegorMy/minerva/rerank/config"
+	rerankfake "github.com/YegorMy/minerva/rerank/fake"
+	"github.com/YegorMy/minerva/runner"
 )
 
 func mustJSON(t *testing.T, v any) []byte {

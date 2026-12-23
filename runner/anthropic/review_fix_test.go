@@ -1,10 +1,10 @@
 package anthropic_test
 
 import (
-	"aluna/minerva/runner/anthropic"
+	"github.com/YegorMy/minerva/runner/anthropic"
 	"testing"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // R4: every present block member is type-checked; none of these may be ok or prove a free refusal.

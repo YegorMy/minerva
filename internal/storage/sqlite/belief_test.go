@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 const textE1 = "I like dark theme in editors"

@@ -7,9 +7,9 @@ import (
 	"errors"
 	"time"
 
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 const taskRecordedAtLayout = "2006-01-02T15:04:05.000000000Z"

@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func (j *pjob) captureOnly(i int) (model.WorkEpoch, model.CaptureRef) {

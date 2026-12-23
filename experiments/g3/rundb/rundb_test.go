@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/runner"
 )
 
 var t0 = time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)

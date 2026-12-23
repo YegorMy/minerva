@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/ownerclient"
+	"github.com/YegorMy/minerva/ownerclient"
 )
 
 func TestMissingOwnerNeverOpensStore(t *testing.T) {

@@ -9,12 +9,12 @@ import (
 	"sync"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/embed"
-	"aluna/minerva/embed/config"
-	"aluna/minerva/internal/ownertrace"
-	"aluna/minerva/model"
-	"aluna/minerva/ownerclient"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/embed/config"
+	"github.com/YegorMy/minerva/internal/ownertrace"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/ownerclient"
 )
 
 // loadEmbedder reads and validates the config, applies the privacy guard and builds the

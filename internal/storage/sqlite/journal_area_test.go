@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
 )
 
 // A synthetic Aluna journal imported in pieces into a real store, as the sync would.

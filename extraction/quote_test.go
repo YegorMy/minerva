@@ -3,7 +3,7 @@ package extraction
 import (
 	"testing"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // All texts are synthetic.

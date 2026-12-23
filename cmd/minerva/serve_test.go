@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestServeMatchesReadTools(t *testing.T) {

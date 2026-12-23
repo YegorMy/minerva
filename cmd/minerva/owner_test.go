@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/internal/ownersocket"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/internal/ownersocket"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 func startTestOwner(t testing.TB, e *evEnv, ticks <-chan time.Time, poll func(context.Context), opts ...minerva.Option) (*minerva.Service, string) {

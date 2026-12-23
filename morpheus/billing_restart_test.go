@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // billingPrice prices like the real table: uncertain/invalid is unknown, free_proven is zero,

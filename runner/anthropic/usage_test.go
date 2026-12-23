@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 func TestUsageNormalization(t *testing.T) {

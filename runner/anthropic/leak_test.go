@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 const (

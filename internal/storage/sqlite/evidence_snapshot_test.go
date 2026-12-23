@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Pause a real manifest read after SQLite pinned its snapshot. Search the

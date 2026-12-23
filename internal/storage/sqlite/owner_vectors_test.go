@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/internal/ownertrace"
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/internal/ownertrace"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // X and Y share their embedder input. The first slot holds two different vectors;

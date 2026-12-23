@@ -3,7 +3,7 @@ package storage
 import (
 	"context"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // SliceReader returns guarded bytes for one slice. It must not escape its callback.

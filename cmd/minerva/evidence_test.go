@@ -1,12 +1,12 @@
 package main
 
 import (
-	"aluna/minerva/embed/config"
-	"aluna/minerva/model"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/YegorMy/minerva/embed/config"
+	"github.com/YegorMy/minerva/model"
 	"io"
 	"math"
 	"net/http"

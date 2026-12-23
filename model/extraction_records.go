@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // JobQueue is an operational snapshot. Eligibility means no attempt or selected

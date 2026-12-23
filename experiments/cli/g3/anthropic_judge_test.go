@@ -16,11 +16,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/g3fx"
-	"aluna/minerva/model"
-	"aluna/minerva/pricetable"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/g3fx"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/pricetable"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // Slice C: the G3 judge on the Anthropic Messages API, funded from the separate Anthropic

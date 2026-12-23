@@ -14,10 +14,10 @@ import (
 	"sort"
 	"time"
 
-	"aluna/minerva/internal/ownertrace"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/internal/ownertrace"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
+	"github.com/YegorMy/minerva/runner"
 )
 
 const tsFmt = "2006-01-02T15:04:05.000000000Z" // fixed width: lexicographic order is time order

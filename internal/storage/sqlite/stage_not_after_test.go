@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // A not_after bound reaches the manifest, the wire (as "≤" + instant) and a verified capture, and

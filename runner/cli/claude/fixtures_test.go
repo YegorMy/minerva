@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/runner"
-	"aluna/minerva/runner/cli/claude"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/runner/cli/claude"
 )
 
 // Fixtures are scrubbed real stdout captures of claude 2.1.319 (synthetic smoke input only).

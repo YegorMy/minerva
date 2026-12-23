@@ -6,8 +6,8 @@ import (
 	"errors"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/money"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/money"
 )
 
 // markUnknown is the CAS recovery of an attempt whose claim holder lost its lease: the attempt

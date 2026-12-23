@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/model"
 )
 
 // ID is the stable identity of the whole record.

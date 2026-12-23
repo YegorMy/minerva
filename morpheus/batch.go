@@ -16,10 +16,10 @@ import (
 	"sort"
 	"strconv"
 
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
-	"aluna/minerva/runner/openaicompat"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/runner/openaicompat"
+	"github.com/YegorMy/minerva/storage"
 )
 
 const batchPlanVersion = "morpheus-batch/1"

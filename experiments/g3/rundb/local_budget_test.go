@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
 )
 
 // Local money accounting uses synthetic SQLite databases only.

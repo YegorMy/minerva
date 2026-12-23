@@ -6,9 +6,9 @@ import (
 	"errors"
 	"time"
 
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 const markColumns = `m.id,m.revision,coalesce(c.merged_into,c.id),m.conversation_id,m.scope,

@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 // Observed/applied bookkeeping. In P2.1 nothing can install a window, so AppliedManifest is

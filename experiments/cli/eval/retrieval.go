@@ -11,13 +11,13 @@ import (
 	"path/filepath"
 	"regexp"
 
-	"aluna/minerva/embed"
-	"aluna/minerva/embed/openaicompat"
-	"aluna/minerva/embed/voyage"
-	"aluna/minerva/experiments/retrievaleval"
-	"aluna/minerva/model"
-	"aluna/minerva/rerank"
-	rrconfig "aluna/minerva/rerank/config"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/embed/openaicompat"
+	"github.com/YegorMy/minerva/embed/voyage"
+	"github.com/YegorMy/minerva/experiments/retrievaleval"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/rerank"
+	rrconfig "github.com/YegorMy/minerva/rerank/config"
 )
 
 const qwenQueryPrep = "Instruct: Given a query, retrieve relevant passages from conversation history that answer the query.\nQuery: "

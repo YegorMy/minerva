@@ -1,7 +1,7 @@
 package model
 
 import (
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // BudgetLimits are the caps of a job; the sum is taken over the whole LedgerID. A nil cap means

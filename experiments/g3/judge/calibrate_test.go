@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/judge"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // G12 (renderer/parser synthetic): the pre-written critical cases go through the real

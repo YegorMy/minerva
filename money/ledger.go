@@ -9,8 +9,8 @@ import (
 	"errors"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // SQL is the transaction surface shared by native Store and experiment run accounting.

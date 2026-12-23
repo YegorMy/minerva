@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/g3/judge"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // R1/R2 (Sol review): kind, pricing and funding agree at the library boundary, and only a tiered

@@ -6,13 +6,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva"
-	"aluna/minerva/internal/adapters/chatgpt"
-	"aluna/minerva/internal/app"
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/internal/adapters/chatgpt"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/source"
 )
 
 // legacyChatGPT behaves like adapter version 1: nested audio_transcription parts have no Part.Text.

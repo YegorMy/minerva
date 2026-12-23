@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/embed"
-	embedfake "aluna/minerva/embed/fake"
-	"aluna/minerva/model"
-	"aluna/minerva/rerank"
-	rerankfake "aluna/minerva/rerank/fake"
+	"github.com/YegorMy/minerva/embed"
+	embedfake "github.com/YegorMy/minerva/embed/fake"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/rerank"
+	rerankfake "github.com/YegorMy/minerva/rerank/fake"
 )
 
 type captureEmbed struct {

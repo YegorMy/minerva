@@ -8,8 +8,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestE01ManifestActivePathAndVisibleParts(t *testing.T) {

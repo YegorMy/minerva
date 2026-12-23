@@ -7,8 +7,8 @@ import (
 	"errors"
 	"time"
 
-	"aluna/minerva/internal/ownersocket"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/ownersocket"
+	"github.com/YegorMy/minerva/model"
 )
 
 // ErrUnavailable means there is no running owner for the selected store.

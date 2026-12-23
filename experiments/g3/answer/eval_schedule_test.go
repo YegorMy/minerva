@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"testing"
 
-	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/experiments/g3/question"
-	"aluna/minerva/experiments/g3/store"
+	"github.com/YegorMy/minerva/experiments/g3/answer"
+	"github.com/YegorMy/minerva/experiments/g3/question"
+	"github.com/YegorMy/minerva/experiments/g3/store"
 )
 
 // The eval schedule is the owner's: the five cells (745 tasks for 149 questions), or, if the budget

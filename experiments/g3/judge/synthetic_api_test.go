@@ -6,10 +6,10 @@ import (
 
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/experiments/g3/judge"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // Follow-up delta d: the G12 synthetic critical cases on the real judge go through the same

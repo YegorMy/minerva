@@ -36,16 +36,16 @@ func importsOf(t *testing.T, dir string) map[string][]string {
 }
 
 func TestImportGraph(t *testing.T) {
-	const exp = "aluna/minerva/experiments"
-	const ext = "aluna/minerva/extraction"
+	const exp = "github.com/YegorMy/minerva/experiments"
+	const ext = "github.com/YegorMy/minerva/extraction"
 	for _, c := range []struct {
 		dir       string
 		forbidden []string
 	}{
-		{".", []string{exp, "aluna/minerva/storage", "aluna/minerva/internal"}},      // extraction: model and runner only
-		{"../model", []string{exp, ext, "aluna/minerva/storage"}},                    // model imports runner at most
-		{"../storage", []string{exp, ext}},                                           // storage must not import extraction
-		{"../runner", []string{"aluna/minerva/model", ext, "aluna/minerva/storage"}}, // runner stays independent
+		{".", []string{exp, "github.com/YegorMy/minerva/storage", "github.com/YegorMy/minerva/internal"}},      // extraction: model and runner only
+		{"../model", []string{exp, ext, "github.com/YegorMy/minerva/storage"}},                                 // model imports runner at most
+		{"../storage", []string{exp, ext}},                                                                     // storage must not import extraction
+		{"../runner", []string{"github.com/YegorMy/minerva/model", ext, "github.com/YegorMy/minerva/storage"}}, // runner stays independent
 	} {
 		for file, imps := range importsOf(t, c.dir) {
 			for _, im := range imps {

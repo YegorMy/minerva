@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/source"
 	_ "modernc.org/sqlite"
 )
 

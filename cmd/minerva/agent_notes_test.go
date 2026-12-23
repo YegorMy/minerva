@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/ownerclient"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/ownerclient"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

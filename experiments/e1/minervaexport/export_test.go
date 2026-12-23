@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva"
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
 )
 
 type nd struct {

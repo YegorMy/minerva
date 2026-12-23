@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/internal/adapters/aluna"
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
-	"aluna/minerva/ownerclient"
+	"github.com/YegorMy/minerva/internal/adapters/aluna"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/ownerclient"
 )
 
 // Opt in on a disposable clone. The marker is created by the operator alongside

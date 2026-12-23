@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/arm"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm"
 )
 
 // The scripted payloads: "tool:<name>", "final", anything else is unparseable.

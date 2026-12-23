@@ -5,9 +5,9 @@ import (
 	"reflect"
 	"strconv"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/e1/harness"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/harness"
+	"github.com/YegorMy/minerva/runner"
 )
 
 var defaultLimits = ResultsLimits{JournalBytes: 1 << 30, PlanBytes: 64 << 20, AnswerBytes: 1 << 20}

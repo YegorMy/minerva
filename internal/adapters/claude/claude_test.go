@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/model"
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/source"
 )
 
 func TestHistoryAndDiagnostics(t *testing.T) {

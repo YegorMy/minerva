@@ -42,9 +42,9 @@ import (
 	"regexp"
 	"sort"
 
-	"aluna/minerva/model"
-	"aluna/minerva/money"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/money"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // Version is the document version.

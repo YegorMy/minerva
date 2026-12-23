@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestE05SegmentWireIsModelRenderWire(t *testing.T) {

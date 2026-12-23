@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/model"
-	"aluna/minerva/ownerclient"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/ownerclient"
 )
 
 func TestScopedAndGlobalTaskLists(t *testing.T) {

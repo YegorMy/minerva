@@ -16,9 +16,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"aluna/minerva/experiments/cli/clihelp"
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/longmemeval"
+	"github.com/YegorMy/minerva/experiments/cli/clihelp"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/longmemeval"
 )
 
 const usageRoot = `minerva-lab lme - no-model LongMemEval-S (cleaned) importer.

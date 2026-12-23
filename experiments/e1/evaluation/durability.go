@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"aluna/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
 )
 
 // publishJSON exposes only a complete, fsynced file. Link preserves exclusive

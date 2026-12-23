@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // BuildBeliefIndex publishes a belief_lexical or belief_vector generation. It

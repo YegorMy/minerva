@@ -11,9 +11,9 @@ import (
 	"encoding/json"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
+	"github.com/YegorMy/minerva/storage"
 )
 
 var _ storage.TimeBindingStore = (*Store)(nil)

@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"aluna/minerva/internal/ownertrace"
+	"github.com/YegorMy/minerva/internal/ownertrace"
 )
 
 const tailBytes int64 = 64 << 10

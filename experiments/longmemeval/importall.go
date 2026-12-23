@@ -10,8 +10,8 @@ import (
 	"sort"
 	"syscall"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/e1/segment"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/segment"
 )
 
 // ImporterVersion identifies this importer in the manifest.

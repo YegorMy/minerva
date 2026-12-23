@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/runner"
-	"aluna/minerva/runner/anthropic"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/runner/anthropic"
 )
 
 // A04: the stop_reason table. Valid JSON text never rescues a non-ok stop.

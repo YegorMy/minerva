@@ -16,11 +16,11 @@ import (
 
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/embed"
-	"aluna/minerva/internal/ownersocket"
-	"aluna/minerva/internal/ownertrace"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/internal/ownersocket"
+	"github.com/YegorMy/minerva/internal/ownertrace"
+	"github.com/YegorMy/minerva/model"
 )
 
 type ownerListener struct {

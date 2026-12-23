@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/g3fx"
-	"aluna/minerva/experiments/g3/suite"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/g3fx"
+	"github.com/YegorMy/minerva/experiments/g3/suite"
 )
 
 // Sealed arbiter accept (RFC-014 M093/M094): an original candidate whose verifier verdict is

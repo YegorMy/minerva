@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/ownerclient"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/ownerclient"
 )
 
 type logLines chan string

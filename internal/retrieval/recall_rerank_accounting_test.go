@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/embed/fake"
-	"aluna/minerva/internal/retrieval"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
-	rrfake "aluna/minerva/rerank/fake"
+	"github.com/YegorMy/minerva/embed/fake"
+	"github.com/YegorMy/minerva/internal/retrieval"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
+	rrfake "github.com/YegorMy/minerva/rerank/fake"
 )
 
 // These cases change only the host gate: finishRecall's moving-watermark

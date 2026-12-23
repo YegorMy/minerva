@@ -9,7 +9,7 @@ import (
 
 	"strings"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // Journal constants.

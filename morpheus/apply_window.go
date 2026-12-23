@@ -11,8 +11,8 @@ import (
 	"errors"
 	"fmt"
 
-	"aluna/minerva/extraction"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/extraction"
+	"github.com/YegorMy/minerva/model"
 )
 
 // ApplyDisposition says what ApplyWindow did.

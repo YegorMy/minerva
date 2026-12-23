@@ -9,16 +9,16 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva"
-	"aluna/minerva/embed"
-	"aluna/minerva/embed/fake"
-	"aluna/minerva/internal/adapters/chatgpt"
-	"aluna/minerva/internal/retrieval"
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/embed/fake"
+	"github.com/YegorMy/minerva/internal/adapters/chatgpt"
+	"github.com/YegorMy/minerva/internal/retrieval"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
+	"github.com/YegorMy/minerva/storage"
 )
 
 var owner = model.Auth{Principal: "synthetic-retrieval-test", Owner: true, Writable: true}

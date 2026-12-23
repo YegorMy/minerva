@@ -12,10 +12,10 @@ import (
 	"strings"
 	"syscall"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/question"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/question"
+	"github.com/YegorMy/minerva/model"
 )
 
 const (

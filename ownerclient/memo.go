@@ -3,7 +3,7 @@ package ownerclient
 import (
 	"context"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // ReadMemo returns the global and selected context memos in one owner call.

@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // Backup creates a private, consistent backup using the local SQLite backend.

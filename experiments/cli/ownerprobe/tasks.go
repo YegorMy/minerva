@@ -7,11 +7,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/extraction"
-	"aluna/minerva/model"
-	"aluna/minerva/pricetable"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/extraction"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/pricetable"
+	"github.com/YegorMy/minerva/runner"
 )
 
 type judgeInput struct {

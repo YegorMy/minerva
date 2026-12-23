@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestAgentTaskSourceReconcilesIncrementalAlunaImport(t *testing.T) {

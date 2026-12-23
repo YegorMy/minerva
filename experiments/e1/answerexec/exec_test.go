@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/e1/extract"
-	"aluna/minerva/experiments/e1/harness"
-	"aluna/minerva/experiments/e1/internal/worktest"
-	"aluna/minerva/internal/retrieval"
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/extract"
+	"github.com/YegorMy/minerva/experiments/e1/harness"
+	"github.com/YegorMy/minerva/experiments/e1/internal/worktest"
+	"github.com/YegorMy/minerva/internal/retrieval"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 )
 
 const (

@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 const okOpenAI = `{"provider":"openai-compatible","base_url":"http://127.0.0.1:3999/v1","model":"m","model_revision":"r","dimensions":4,"tokenizer":"t","max_tokens":8192,"max_input_runes":4000}`

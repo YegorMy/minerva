@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/e1/harness"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/harness"
+	"github.com/YegorMy/minerva/model"
 )
 
 // P2: reviewer-visible citation refs/quotes differ structurally by arm. Arm C cites canonical

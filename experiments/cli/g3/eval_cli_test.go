@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/g3/g3fx"
+	"github.com/YegorMy/minerva/experiments/g3/g3fx"
 )
 
 // scope check: the offline E02 caller. Reader union == the canonical split manifest, nothing written.

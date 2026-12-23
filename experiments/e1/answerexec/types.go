@@ -15,10 +15,10 @@ import (
 	"errors"
 	"time"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/e1/harness"
-	"aluna/minerva/runner"
-	runnerconfig "aluna/minerva/runner/config"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/harness"
+	"github.com/YegorMy/minerva/runner"
+	runnerconfig "github.com/YegorMy/minerva/runner/config"
 )
 
 // Schemas and file names.

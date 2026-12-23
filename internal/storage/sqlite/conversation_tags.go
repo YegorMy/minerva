@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 const liveConversationMark = ` m.active=1 AND m.scope='conversation' AND ` + markIsHead + ` AND ` + markHasLiveEvidence

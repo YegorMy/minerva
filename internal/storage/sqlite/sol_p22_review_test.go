@@ -7,8 +7,8 @@ import (
 	"errors"
 	"testing"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 func TestSolP22ForgedWireWithMatchingWorkStillRefuses(t *testing.T) {

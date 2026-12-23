@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/internal/app"
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
-	"aluna/minerva/report"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/report"
 )
 
 func TestSolP24DeltaOtherConfigMustNotChangeJobDenominator(t *testing.T) {

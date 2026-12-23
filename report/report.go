@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Report is the report_version 1 document. Every map is keyed by a reason, class or

@@ -10,10 +10,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"aluna/minerva/internal/app"
-	"aluna/minerva/migrations"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/migrations"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 	"golang.org/x/sys/unix"
 )
 

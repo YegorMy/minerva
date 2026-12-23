@@ -1,6 +1,6 @@
 package harness
 
-import "aluna/minerva/model"
+import "github.com/YegorMy/minerva/model"
 
 // SourceQuote resolves only current bytes in the explicitly declared context
 // scope. Evaluation uses it for private blinded citation review, never to enrich

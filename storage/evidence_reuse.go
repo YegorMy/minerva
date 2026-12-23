@@ -3,7 +3,7 @@ package storage
 import (
 	"context"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // EvidenceReuse provides a consistent active-generation receipt and bounded

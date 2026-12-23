@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/g3fx"
-	"aluna/minerva/experiments/g3/suite"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/g3fx"
+	"github.com/YegorMy/minerva/experiments/g3/suite"
 )
 
 // E01: the eval scope is the union of the canonical conversations of all eval packs. A repeated

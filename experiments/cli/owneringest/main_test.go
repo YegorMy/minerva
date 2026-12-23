@@ -15,16 +15,16 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/extractcfg"
-	"aluna/minerva/extraction"
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
-	"aluna/minerva/pricetable"
-	"aluna/minerva/runner"
-	runnerconfig "aluna/minerva/runner/config"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/extractcfg"
+	"github.com/YegorMy/minerva/extraction"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/pricetable"
+	"github.com/YegorMy/minerva/runner"
+	runnerconfig "github.com/YegorMy/minerva/runner/config"
 )
 
 type fixture struct {

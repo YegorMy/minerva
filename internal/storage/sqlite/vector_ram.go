@@ -9,7 +9,7 @@ import (
 	"math"
 	"sort"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Protected by Store.mu. Each slot retains one whole requested generation, not

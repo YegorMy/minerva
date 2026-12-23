@@ -10,12 +10,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/e1/extract"
-	"aluna/minerva/internal/retrieval"
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
-	runnerconfig "aluna/minerva/runner/config"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/extract"
+	"github.com/YegorMy/minerva/internal/retrieval"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
+	runnerconfig "github.com/YegorMy/minerva/runner/config"
 )
 
 // ErrIncomplete means the requested extraction has not published a complete result.

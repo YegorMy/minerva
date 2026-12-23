@@ -5,7 +5,7 @@ import (
 	"errors"
 	"sort"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func (s *Store) SourceAround(ctx context.Context, auth model.Auth, r model.SourceAroundRequest) (model.SourcePage, error) {

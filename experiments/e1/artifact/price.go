@@ -3,7 +3,7 @@ package artifact
 import (
 	"strings"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // PriceSchema is the price table format.

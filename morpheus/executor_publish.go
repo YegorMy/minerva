@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 
-	"aluna/minerva/extraction"
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/extraction"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 func homeOf(input []byte) string {

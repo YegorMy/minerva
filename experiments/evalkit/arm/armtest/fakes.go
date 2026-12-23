@@ -10,7 +10,7 @@ import (
 	"reflect"
 	"sync"
 
-	"aluna/minerva/experiments/evalkit/arm"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm"
 )
 
 // ErrCrash is the injected crash.

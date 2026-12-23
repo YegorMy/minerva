@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/experiments/e1/segment"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/experiments/e1/segment"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Context statuses recorded in the sidecar.

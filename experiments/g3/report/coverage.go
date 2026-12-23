@@ -3,12 +3,12 @@ package report
 import (
 	"sort"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/experiments/g3/retrieve"
-	"aluna/minerva/experiments/g3/store"
-	"aluna/minerva/experiments/g3/suite"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/answer"
+	"github.com/YegorMy/minerva/experiments/g3/retrieve"
+	"github.com/YegorMy/minerva/experiments/g3/store"
+	"github.com/YegorMy/minerva/experiments/g3/suite"
+	"github.com/YegorMy/minerva/model"
 )
 
 type partKey struct {

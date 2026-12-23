@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 // RecoverImport does not pretend a partial import was completed. It records the

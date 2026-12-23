@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"aluna/minerva/experiments/evalkit/arm"
-	"aluna/minerva/experiments/g3/retrieve"
-	"aluna/minerva/experiments/g3/store"
-	"aluna/minerva/experiments/longmemeval/static"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm"
+	"github.com/YegorMy/minerva/experiments/g3/retrieve"
+	"github.com/YegorMy/minerva/experiments/g3/store"
+	"github.com/YegorMy/minerva/experiments/longmemeval/static"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Service is the part of *minerva.Service the tools use.

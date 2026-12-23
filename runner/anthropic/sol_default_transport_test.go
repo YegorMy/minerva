@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"testing"
 
-	"aluna/minerva/runner/anthropic"
+	"github.com/YegorMy/minerva/runner/anthropic"
 )
 
 func TestSolDefaultTransportWrapperDoesNotPanic(t *testing.T) {

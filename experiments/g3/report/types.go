@@ -6,11 +6,11 @@ package report
 import (
 	"encoding/json"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/experiments/g3/judge"
-	"aluna/minerva/experiments/g3/store"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/experiments/g3/answer"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/experiments/g3/store"
 )
 
 // Required guardrail dispositions (decisions, S1): a disposition is recorded before the cal

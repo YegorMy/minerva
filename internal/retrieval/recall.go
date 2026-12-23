@@ -8,9 +8,9 @@ import (
 	"sort"
 	"strings"
 
-	"aluna/minerva/embed"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 type memoryCandidate struct {

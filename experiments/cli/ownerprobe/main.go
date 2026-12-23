@@ -19,15 +19,15 @@ import (
 	"syscall"
 	"time"
 
-	"aluna/minerva/experiments/evalkit/attempt"
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
-	"aluna/minerva/pricetable"
-	"aluna/minerva/runner"
-	runnerconfig "aluna/minerva/runner/config"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/experiments/evalkit/attempt"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/pricetable"
+	"github.com/YegorMy/minerva/runner"
+	runnerconfig "github.com/YegorMy/minerva/runner/config"
+	"github.com/YegorMy/minerva/storage"
 )
 
 const help = `minerva-lab owner probe: ten frozen windows, isolated extraction and replayable semantic judge.

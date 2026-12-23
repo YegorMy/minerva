@@ -12,8 +12,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // LongMemEval question types (private-map values). The type decides the judge prompt.

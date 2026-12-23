@@ -6,7 +6,7 @@ import (
 	"os"
 	"unicode/utf8"
 
-	"aluna/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
 )
 
 // ExportJSONOptions configures ExportJSON.

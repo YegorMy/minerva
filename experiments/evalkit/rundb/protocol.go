@@ -3,7 +3,7 @@ package rundb
 import (
 	"database/sql"
 
-	"aluna/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
 )
 
 // FinancialProtocol identifies run-local budgets, with no external allocation ledger.

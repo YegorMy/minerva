@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func sh(s string) string {

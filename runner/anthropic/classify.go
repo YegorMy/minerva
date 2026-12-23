@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // Refusal categories by billing, pinned with RefusalBillingPolicy. An early refusal in a

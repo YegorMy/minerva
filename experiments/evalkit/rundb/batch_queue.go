@@ -6,8 +6,8 @@ import (
 	"database/sql"
 	"encoding/hex"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/money"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/money"
 )
 
 // QueuedAdmission binds the provider's opaque custom ID to a durable attempt.

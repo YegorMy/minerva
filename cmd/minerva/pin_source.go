@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/internal/adapters/aluna"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/internal/adapters/aluna"
+	"github.com/YegorMy/minerva/model"
 )
 
 // The only file eligible for an on-demand poll is this turn's conversation in

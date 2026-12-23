@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 func (s *Store) ContextOverview(ctx context.Context, auth model.Auth, r model.ContextOverviewRequest) (model.ContextOverview, error) {

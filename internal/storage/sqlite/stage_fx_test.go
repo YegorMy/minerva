@@ -37,10 +37,10 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/extraction/segment"
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/extraction/segment"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 var pa2 = model.Auth{Principal: "pa2", Spaces: []string{"a"}, Writable: true}

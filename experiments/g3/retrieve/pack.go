@@ -3,9 +3,9 @@ package retrieve
 import (
 	"time"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/question"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/question"
+	"github.com/YegorMy/minerva/model"
 )
 
 // WireItem is the only model-visible item shape, identical in all arms. Never visible: refs,

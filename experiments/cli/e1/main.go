@@ -12,11 +12,11 @@ import (
 	"os/signal"
 	"strings"
 
-	"aluna/minerva/experiments/cli/clihelp"
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/e1/extract"
-	"aluna/minerva/experiments/e1/minervaexport"
-	"aluna/minerva/experiments/e1/segment"
+	"github.com/YegorMy/minerva/experiments/cli/clihelp"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/extract"
+	"github.com/YegorMy/minerva/experiments/e1/minervaexport"
+	"github.com/YegorMy/minerva/experiments/e1/segment"
 )
 
 const usage = `usage: minerva-lab e1 <command> [flags]   (try: minerva-lab e1 --help)

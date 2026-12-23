@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // A rolling fingerprint selects possible offsets in one pass, even for long

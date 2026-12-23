@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // replayApplyTx verifies a committed apply against its receipts and ownership rows and returns

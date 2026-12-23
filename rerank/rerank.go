@@ -7,7 +7,7 @@ import (
 	"math"
 	"sort"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Reranker scores (query, document) pairs under one fixed profile. Scores are comparable only

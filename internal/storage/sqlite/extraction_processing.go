@@ -11,8 +11,8 @@ import (
 	"sort"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 var (

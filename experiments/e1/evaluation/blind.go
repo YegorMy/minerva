@@ -9,9 +9,9 @@ import (
 	"sort"
 	"strings"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/e1/harness"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/harness"
+	"github.com/YegorMy/minerva/model"
 )
 
 type GoldRef struct {

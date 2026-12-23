@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/money"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/money"
+	"github.com/YegorMy/minerva/runner"
 	_ "modernc.org/sqlite"
 )
 

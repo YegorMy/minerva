@@ -7,8 +7,8 @@ import (
 	"errors"
 	"strings"
 
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
 )
 
 type taskJournalRecord struct {

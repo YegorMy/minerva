@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 type graphCard struct {

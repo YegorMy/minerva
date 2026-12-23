@@ -3,8 +3,8 @@ package report_test
 import (
 	"testing"
 
-	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/experiments/g3/answer"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
 )
 
 // E06 on the existing compare at the eval size: 149 questions, five cells, 745 tasks. No selection

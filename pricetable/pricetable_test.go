@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/model"
-	"aluna/minerva/morpheus"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/morpheus"
+	"github.com/YegorMy/minerva/runner"
 )
 
 var _ morpheus.PriceSeam = (*Table)(nil)

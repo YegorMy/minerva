@@ -3,7 +3,7 @@ package anthropic
 import (
 	"encoding/json"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // The price table applies the standard, global, synchronous tariff. The request pins it

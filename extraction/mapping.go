@@ -8,7 +8,7 @@ import (
 	_ "time/tzdata" // calendar arithmetic must not depend on the host zoneinfo
 	"unicode/utf8"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // ---------------------------------------------------------------------------

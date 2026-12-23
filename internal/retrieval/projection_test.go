@@ -6,7 +6,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestProjectionMorphologyIdentifiersAndNegation(t *testing.T) {

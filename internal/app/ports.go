@@ -1,6 +1,6 @@
 package app
 
-import "aluna/minerva/storage"
+import "github.com/YegorMy/minerva/storage"
 
 type Artifact = storage.Artifact
 type Batch = storage.Batch

@@ -1,10 +1,10 @@
 package main
 
 import (
-	"aluna/minerva"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
 	"context"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 	"reflect"
 	"slices"
 	"strings"

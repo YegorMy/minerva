@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // Pico dollars per million tokens (1 USD/MTok = 1e12).

@@ -9,10 +9,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"aluna/minerva/embed"
-	"aluna/minerva/internal/ownertrace"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/internal/ownertrace"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 const candidateLimit = 512

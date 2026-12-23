@@ -14,10 +14,10 @@ import (
 	"syscall"
 	"time"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/money"
-	"aluna/minerva/runner"
-	runnerconfig "aluna/minerva/runner/config"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/money"
+	"github.com/YegorMy/minerva/runner"
+	runnerconfig "github.com/YegorMy/minerva/runner/config"
 )
 
 // Options configures Run.

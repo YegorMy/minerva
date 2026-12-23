@@ -14,7 +14,7 @@ import (
 	"runtime"
 	"strings"
 
-	"aluna/minerva"
+	"github.com/YegorMy/minerva"
 )
 
 const omlxLabel = "org.minerva.standalone.omlx"

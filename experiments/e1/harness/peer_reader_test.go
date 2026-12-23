@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/e1/internal/worktest"
-	"aluna/minerva/internal/retrieval"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/internal/worktest"
+	"github.com/YegorMy/minerva/internal/retrieval"
 )
 
 func writeExport(t *testing.T, dir string, ids []string, groups [][]fixtureEvent) {

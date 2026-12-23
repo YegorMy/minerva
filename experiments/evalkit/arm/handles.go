@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Handle is the short name ("h1", "h2", ...) the model uses for one delivered source or

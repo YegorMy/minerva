@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // Gate parameters (decisions): at least 20 decisive owner labels, at least 90% agreement.

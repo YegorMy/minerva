@@ -13,10 +13,10 @@ import (
 	"syscall"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/morpheus"
-	"aluna/minerva/runner/config"
-	"aluna/minerva/runner/openaicompat"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/morpheus"
+	"github.com/YegorMy/minerva/runner/config"
+	"github.com/YegorMy/minerva/runner/openaicompat"
 )
 
 // batchFlags registers flags shared by execution and help for this command group.

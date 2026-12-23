@@ -3,7 +3,7 @@ package anthropic_test
 import (
 	"testing"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // A01 (backend half): ambient ANTHROPIC_* variables never change endpoint, auth or headers.

@@ -5,9 +5,9 @@ import (
 	"database/sql"
 	"errors"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
+	"github.com/YegorMy/minerva/storage"
 )
 
 func (s *Store) SyncFiles(ctx context.Context, auth model.Auth, space, provider, origin string) (map[string]storage.SyncFileState, error) {

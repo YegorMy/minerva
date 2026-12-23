@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"aluna/minerva/runner"
-	"aluna/minerva/runner/anthropic"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/runner/anthropic"
 )
 
 const dummyKey = "test-dummy-key-0000" // synthetic; never a real credential

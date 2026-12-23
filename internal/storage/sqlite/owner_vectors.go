@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"aluna/minerva/internal/ownertrace"
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/internal/ownertrace"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // Under Store.mu. A publish withdraws the matrix before the worker can edit it.

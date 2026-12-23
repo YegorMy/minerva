@@ -8,17 +8,17 @@ import (
 	"reflect"
 	"testing"
 
-	"aluna/minerva"
-	"aluna/minerva/embed/fake"
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/e1/minervaexport"
-	"aluna/minerva/extraction"
-	"aluna/minerva/extraction/segment"
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
-	"aluna/minerva/morpheus"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/embed/fake"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/minervaexport"
+	"github.com/YegorMy/minerva/extraction"
+	"github.com/YegorMy/minerva/extraction/segment"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/morpheus"
+	"github.com/YegorMy/minerva/runner"
 )
 
 var productAuth = model.Auth{Principal: "local-owner", Owner: true, Writable: true}

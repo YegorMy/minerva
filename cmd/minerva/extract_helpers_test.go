@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/migrations"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/migrations"
 
 	_ "modernc.org/sqlite"
 )

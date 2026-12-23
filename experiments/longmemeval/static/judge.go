@@ -8,14 +8,14 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"aluna/minerva/experiments/evalkit/arm"
-	"aluna/minerva/experiments/evalkit/arm/armdb"
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/experiments/g3/answer"
-	lme "aluna/minerva/experiments/longmemeval"
-	"aluna/minerva/experiments/longmemeval/judgespec"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm/armdb"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/experiments/g3/answer"
+	lme "github.com/YegorMy/minerva/experiments/longmemeval"
+	"github.com/YegorMy/minerva/experiments/longmemeval/judgespec"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // Reference stays on the evaluator side; RunCell does not take it.

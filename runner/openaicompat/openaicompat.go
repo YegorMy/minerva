@@ -42,7 +42,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 const (

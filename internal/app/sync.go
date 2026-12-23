@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/source"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/source"
+	"github.com/YegorMy/minerva/storage"
 )
 
 const maxPollJSONLBytes = 100 << 20

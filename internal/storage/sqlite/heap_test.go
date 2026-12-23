@@ -1,13 +1,13 @@
 package sqlite
 
 import (
-	"aluna/minerva/policy"
 	"context"
 	"errors"
+	"github.com/YegorMy/minerva/policy"
 	"testing"
 
-	"aluna/minerva/internal/heap"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/heap"
+	"github.com/YegorMy/minerva/model"
 )
 
 func heapLevels(n int) [4]heap.Level {

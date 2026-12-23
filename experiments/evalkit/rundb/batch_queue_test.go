@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
 )
 
 func queueDB(t *testing.T, cap int64) (*DB, []AdmitIn) {

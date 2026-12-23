@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/embed/fake"
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/question"
-	"aluna/minerva/experiments/g3/store"
-	"aluna/minerva/model"
-	rrfake "aluna/minerva/rerank/fake"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/embed/fake"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/question"
+	"github.com/YegorMy/minerva/experiments/g3/store"
+	"github.com/YegorMy/minerva/model"
+	rrfake "github.com/YegorMy/minerva/rerank/fake"
 )
 
 const Space = "g3"

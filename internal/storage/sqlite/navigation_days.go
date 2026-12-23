@@ -7,8 +7,8 @@ import (
 	"sort"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 // Only one explicitly selected source is read. No text/raw payload enters the DTO.

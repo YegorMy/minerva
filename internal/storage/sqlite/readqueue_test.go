@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 func TestReadJobQueueCountsGlobalAttemptsWithoutRecoveryOrSourceReads(t *testing.T) {

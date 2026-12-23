@@ -17,14 +17,14 @@ import (
 	"strings"
 	"time"
 
-	"aluna/minerva/internal/settingsio"
-	"aluna/minerva/runner"
-	"aluna/minerva/runner/anthropic"
-	"aluna/minerva/runner/cli/claude"
-	"aluna/minerva/runner/cli/codex"
-	"aluna/minerva/runner/cli/opencode"
-	"aluna/minerva/runner/internal/common"
-	"aluna/minerva/runner/openaicompat"
+	"github.com/YegorMy/minerva/internal/settingsio"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/runner/anthropic"
+	"github.com/YegorMy/minerva/runner/cli/claude"
+	"github.com/YegorMy/minerva/runner/cli/codex"
+	"github.com/YegorMy/minerva/runner/cli/opencode"
+	"github.com/YegorMy/minerva/runner/internal/common"
+	"github.com/YegorMy/minerva/runner/openaicompat"
 )
 
 const (

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"sort"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func exactSupportCovered(ctx context.Context, e *environment, ref model.EventRef, gold *SupportSpan, page searchPage) (bool, bool, error) {

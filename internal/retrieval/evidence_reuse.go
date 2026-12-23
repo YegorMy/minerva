@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"aluna/minerva/embed"
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // A build may return only the generation named by its caller's publication

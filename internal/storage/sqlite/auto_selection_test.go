@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/internal/app"
-	"aluna/minerva/internal/ownertrace"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/internal/ownertrace"
+	"github.com/YegorMy/minerva/model"
 )
 
 // autoFx is an Aluna journal, two ordinary events and some foreign ones, all indexed in a lexical

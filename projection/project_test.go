@@ -11,9 +11,9 @@ import (
 	"sync"
 	"testing"
 
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // ---- peer group 1/2: scope, path and split isolation, verbatim copy -------------------------

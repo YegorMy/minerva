@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/e1/internal/worktest"
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
-	runnerconfig "aluna/minerva/runner/config"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/internal/worktest"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
+	runnerconfig "github.com/YegorMy/minerva/runner/config"
 )
 
 type fakeBackend struct {

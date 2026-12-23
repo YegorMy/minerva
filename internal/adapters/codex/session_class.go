@@ -7,7 +7,7 @@ import (
 	"io"
 	"os"
 
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva/source"
 )
 
 func (*Adapter) SessionClass(ctx context.Context, _, path string) (source.SessionClass, error) {

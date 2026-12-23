@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/runner"
-	"aluna/minerva/runner/cli/claude"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/runner/cli/claude"
 )
 
 func TestSolDeltaEndTurnMustRejectReportedActivity(t *testing.T) {

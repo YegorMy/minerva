@@ -51,8 +51,8 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/migrations"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/migrations"
+	"github.com/YegorMy/minerva/model"
 )
 
 // ------------------------------------------------------------------ fixture

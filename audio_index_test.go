@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Nested and top-level audio transcripts are indexed and projected like text parts.

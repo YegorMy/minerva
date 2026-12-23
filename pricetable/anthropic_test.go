@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // D1 (slice B arithmetic): the hard per-call reserve is the pinned context cap as the prompt

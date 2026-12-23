@@ -13,9 +13,9 @@ import (
 	"regexp"
 	"strings"
 
-	"aluna/minerva/runner"
-	"aluna/minerva/runner/internal/common"
-	"aluna/minerva/runner/proc"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/runner/internal/common"
+	"github.com/YegorMy/minerva/runner/proc"
 )
 
 // Pins.

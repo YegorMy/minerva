@@ -3,7 +3,7 @@ package artifact
 import (
 	"testing"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 func TestOpenAICacheWriteTable(t *testing.T) {

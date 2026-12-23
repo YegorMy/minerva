@@ -12,12 +12,12 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"aluna/minerva"
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
+	"github.com/YegorMy/minerva/source"
 )
 
 var owner = model.Auth{Principal: "test-owner", Owner: true, Writable: true}

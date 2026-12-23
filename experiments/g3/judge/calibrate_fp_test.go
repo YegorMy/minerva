@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
 )
 
 // FPCoverage (E04, R4 + M083 condition 1): only for a policy v2 sample, separate from the gate.

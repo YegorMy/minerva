@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestOwnerMarksScopeHistoryAndDelete(t *testing.T) {

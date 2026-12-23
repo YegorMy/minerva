@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/morpheus"
-	"aluna/minerva/report"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/morpheus"
+	"github.com/YegorMy/minerva/report"
+	"github.com/YegorMy/minerva/runner"
 )
 
 func TestBatchCLIEndToEndAndOfflinePrepare(t *testing.T) {

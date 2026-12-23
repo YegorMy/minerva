@@ -5,7 +5,7 @@ import (
 	"sort"
 	"sync"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 type windowTask struct {

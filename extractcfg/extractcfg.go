@@ -15,11 +15,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aluna/minerva/extraction"
-	"aluna/minerva/extraction/segment"
-	"aluna/minerva/model"
-	"aluna/minerva/morpheus"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/extraction"
+	"github.com/YegorMy/minerva/extraction/segment"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/morpheus"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // Version is the document version.

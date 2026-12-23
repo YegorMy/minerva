@@ -3,7 +3,7 @@ package sqlite
 import (
 	"context"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func scopedDocuments(column, space, gen string, scope model.SourceScope, conversations []string) (string, []any) {

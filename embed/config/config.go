@@ -11,11 +11,11 @@ import (
 	"net/url"
 	"regexp"
 
-	"aluna/minerva/embed"
-	"aluna/minerva/embed/openaicompat"
-	"aluna/minerva/embed/voyage"
-	"aluna/minerva/internal/settingsio"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/embed/openaicompat"
+	"github.com/YegorMy/minerva/embed/voyage"
+	"github.com/YegorMy/minerva/internal/settingsio"
+	"github.com/YegorMy/minerva/model"
 )
 
 const (

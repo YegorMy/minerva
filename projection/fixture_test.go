@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/internal/app"
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
 )
 
 const (

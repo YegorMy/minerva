@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/runner"
-	"aluna/minerva/runner/config"
-	"aluna/minerva/runner/internal/clitest"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/runner/config"
+	"github.com/YegorMy/minerva/runner/internal/clitest"
 )
 
 func TestExampleCLIConfigsParse(t *testing.T) {

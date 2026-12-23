@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // A day-precision source time reaches the manifest, the wire and a verified capture as a date,

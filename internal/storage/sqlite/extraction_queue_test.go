@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestQueuedAttemptSurvivesRecoveryAndSettlesOnce(t *testing.T) {

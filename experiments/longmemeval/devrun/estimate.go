@@ -4,9 +4,9 @@ import (
 	"errors"
 	"math"
 
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/pricetable"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/pricetable"
+	"github.com/YegorMy/minerva/runner"
 )
 
 type StageEstimate struct {

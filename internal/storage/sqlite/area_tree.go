@@ -10,8 +10,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 func (s *ReadStore) AreaTree(ctx context.Context, auth model.Auth, r model.AreaTreeRequest) (model.AreaTreeResult, error) {

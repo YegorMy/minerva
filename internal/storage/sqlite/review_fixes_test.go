@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/migrations"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/migrations"
+	"github.com/YegorMy/minerva/model"
 )
 
 // buildV4Backup makes a non-empty v4 database with one live and one journal-named item and a real

@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"aluna/minerva/money"
+	"github.com/YegorMy/minerva/money"
 )
 
 // Money is an exact amount in pico-USD (1e-12 USD) held in an int64; no floating point is

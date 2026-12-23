@@ -7,10 +7,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/retrieve"
-	"aluna/minerva/experiments/g3/store"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/retrieve"
+	"github.com/YegorMy/minerva/experiments/g3/store"
+	"github.com/YegorMy/minerva/runner"
 )
 
 //go:embed instructions.txt

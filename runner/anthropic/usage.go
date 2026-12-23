@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strconv"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 var uintRE = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)

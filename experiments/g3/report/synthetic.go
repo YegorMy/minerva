@@ -6,9 +6,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
 )
 
 // A standalone synthetic run is a run directory that holds the synthetic scope of a real judge

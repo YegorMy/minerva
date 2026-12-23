@@ -9,12 +9,12 @@ import (
 	"reflect"
 	"testing"
 
-	"aluna/minerva"
-	"aluna/minerva/internal/adapters/claude"
-	"aluna/minerva/internal/app"
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/internal/adapters/claude"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestClaudeCompactImportPreservedDuplicateAndReplay(t *testing.T) {

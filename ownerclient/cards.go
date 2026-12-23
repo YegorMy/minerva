@@ -3,8 +3,8 @@ package ownerclient
 import (
 	"context"
 
-	"aluna/minerva/internal/ownersocket"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/ownersocket"
+	"github.com/YegorMy/minerva/model"
 )
 
 // ErrUnknownOperation means the running owner does not implement the requested operation.

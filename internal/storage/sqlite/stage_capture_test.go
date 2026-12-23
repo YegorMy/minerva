@@ -11,8 +11,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"aluna/minerva/extraction/segment"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/extraction/segment"
+	"github.com/YegorMy/minerva/model"
 )
 
 func (f *sfx) putBinding(kind, id, zone string) string {

@@ -10,13 +10,13 @@ import (
 	"sort"
 	"time"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/experiments/g3/question"
-	"aluna/minerva/experiments/g3/retrieve"
-	"aluna/minerva/experiments/g3/store"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/experiments/g3/question"
+	"github.com/YegorMy/minerva/experiments/g3/retrieve"
+	"github.com/YegorMy/minerva/experiments/g3/store"
+	"github.com/YegorMy/minerva/runner"
 )
 
 const (

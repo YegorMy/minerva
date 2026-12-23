@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva/source"
 )
 
 func (*Adapter) SessionClass(ctx context.Context, originalPath, _ string) (source.SessionClass, error) {

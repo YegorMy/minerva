@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"testing"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 func beliefDoc(t *testing.T, f *fx, ref model.MemoryRef, pid string) model.IndexDocument {

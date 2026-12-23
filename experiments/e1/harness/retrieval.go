@@ -8,10 +8,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aluna/minerva/embed"
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/model"
-	"aluna/minerva/rerank"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/rerank"
 )
 
 const DenseIndexSchema = "e1-dense-index/1"

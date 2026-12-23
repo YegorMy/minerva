@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 )

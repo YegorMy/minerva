@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/internal/adapters/aluna"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/adapters/aluna"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestPinImportsOnlyCurrentJournalAndReplays(t *testing.T) {

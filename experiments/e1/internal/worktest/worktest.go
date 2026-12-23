@@ -3,10 +3,10 @@
 package worktest
 
 import (
-	"aluna/minerva/experiments/e1/artifact"
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
 	"path/filepath"
 	"testing"
 )

@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"errors"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 // Project through the current home context so a context merge keeps links readable.

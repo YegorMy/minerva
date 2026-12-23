@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/text/cases"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 var markdownPrefix = regexp.MustCompile(`(?m)^[ \t]{0,3}(?:>+[ \t]*|[-*+][ \t]+|[0-9]+[.)][ \t]+|#{1,6}[ \t]+)`)

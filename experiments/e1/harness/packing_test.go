@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func rawUnit(id, text string) Unit {

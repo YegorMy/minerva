@@ -1,12 +1,12 @@
 package retrieve_test
 
 import (
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/retrieve"
-	"aluna/minerva/experiments/g3/store"
-	"aluna/minerva/model"
-	"aluna/minerva/rerank"
 	"context"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/retrieve"
+	"github.com/YegorMy/minerva/experiments/g3/store"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/rerank"
 	"os"
 	"path/filepath"
 	"testing"

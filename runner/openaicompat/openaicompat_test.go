@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/runner"
-	"aluna/minerva/runner/openaicompat"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/runner/openaicompat"
 )
 
 const schema = `{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false}`

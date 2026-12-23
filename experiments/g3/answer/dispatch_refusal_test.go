@@ -1,11 +1,11 @@
 package answer_test
 
 import (
-	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/experiments/g3/judge"
-	"aluna/minerva/experiments/g3/question"
-	"aluna/minerva/experiments/g3/suite"
 	"context"
+	"github.com/YegorMy/minerva/experiments/g3/answer"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/experiments/g3/question"
+	"github.com/YegorMy/minerva/experiments/g3/suite"
 
 	"testing"
 )

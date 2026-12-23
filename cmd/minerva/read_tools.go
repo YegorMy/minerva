@@ -9,8 +9,8 @@ import (
 	"os"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/model"
 )
 
 // All failure messages are independent of provider, request and source contents.

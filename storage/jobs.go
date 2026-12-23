@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // AcceptOutcome reports what AcceptAttemptResult did with a result. Spend is always accounted

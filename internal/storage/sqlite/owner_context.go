@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"errors"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 func canonicalOwnerContext(ctx context.Context, q querier, space, id string) (string, error) {

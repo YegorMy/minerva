@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 
-	"aluna/minerva/experiments/longmemeval/devrun"
+	"github.com/YegorMy/minerva/experiments/longmemeval/devrun"
 )
 
 const usageDev = `minerva-lab lme dev --config FILE [--dry-run] [--allow-hosted] [--quiet]

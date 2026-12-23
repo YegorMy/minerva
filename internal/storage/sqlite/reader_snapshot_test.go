@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // With the primary connection busy (Store.mu held, as during a write), the hot

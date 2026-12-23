@@ -7,9 +7,9 @@ import (
 	"runtime/debug"
 	"time"
 
-	"aluna/minerva/experiments/e1/answerexec"
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/e1/harness"
+	"github.com/YegorMy/minerva/experiments/e1/answerexec"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/harness"
 )
 
 func AnswerOptions(l *Loaded, p *Plan, dir string) answerexec.Options {

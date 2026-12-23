@@ -8,15 +8,15 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/g3/g3fx"
-	"aluna/minerva/experiments/g3/question"
+	"github.com/YegorMy/minerva/experiments/g3/g3fx"
+	"github.com/YegorMy/minerva/experiments/g3/question"
 )
 
-const suitePkg = "aluna/minerva/experiments/g3/suite"
+const suitePkg = "github.com/YegorMy/minerva/experiments/g3/suite"
 
 func TestG02RetrievalSideNeverImportsGold(t *testing.T) {
 	for _, pkg := range []string{"g3/question", "g3/store", "g3/retrieve", "evalkit/ident"} {
-		out, err := exec.Command("go", "list", "-deps", "aluna/minerva/experiments/"+pkg).CombinedOutput()
+		out, err := exec.Command("go", "list", "-deps", "github.com/YegorMy/minerva/experiments/"+pkg).CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", pkg, err, out)
 		}
@@ -26,7 +26,7 @@ func TestG02RetrievalSideNeverImportsGold(t *testing.T) {
 			}
 		}
 	}
-	out, err := exec.Command("go", "list", "-deps", "aluna/minerva/experiments/cli/g3").CombinedOutput()
+	out, err := exec.Command("go", "list", "-deps", "github.com/YegorMy/minerva/experiments/cli/g3").CombinedOutput()
 	if err != nil || !strings.Contains(string(out), suitePkg) {
 		t.Fatalf("composition root must read both sides: %v", err)
 	}

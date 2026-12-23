@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/internal/ownertrace"
+	"github.com/YegorMy/minerva/internal/ownertrace"
 )
 
 func TestJSONLSegmentPreservesBoundariesAndAuditsEarlierBytes(t *testing.T) {

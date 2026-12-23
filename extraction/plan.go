@@ -4,7 +4,7 @@ import (
 	"math"
 	"sort"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // WindowAction says what the job layer does next for a window that has no installed result.

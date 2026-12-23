@@ -1,15 +1,15 @@
 package morpheus
 
 import (
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
 	"context"
 	"errors"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 	"reflect"
 	"testing"
 	"time"
 
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/storage"
 )
 
 func TestSolReviewMappingBodyEnforced(t *testing.T) {

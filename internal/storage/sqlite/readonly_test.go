@@ -15,8 +15,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/migrations"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/migrations"
+	"github.com/YegorMy/minerva/model"
 )
 
 // dumpAll is a logical dump of every table (sorted rows) plus user_version.

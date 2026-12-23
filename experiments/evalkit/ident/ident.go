@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // SHA256 is 64 lowercase hex characters.

@@ -11,12 +11,12 @@ import (
 	"syscall"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/embed"
-	"aluna/minerva/internal/adapters/aluna"
-	"aluna/minerva/internal/ownersocket"
-	"aluna/minerva/model"
-	rerankcfg "aluna/minerva/rerank/config"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/internal/adapters/aluna"
+	"github.com/YegorMy/minerva/internal/ownersocket"
+	"github.com/YegorMy/minerva/model"
+	rerankcfg "github.com/YegorMy/minerva/rerank/config"
 )
 
 type readRequest = ownersocket.Request

@@ -7,9 +7,9 @@ import (
 	"reflect"
 	"testing"
 
-	"aluna/minerva/embed"
-	"aluna/minerva/embed/fake"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/embed/fake"
+	"github.com/YegorMy/minerva/model"
 )
 
 type queryCounter struct {

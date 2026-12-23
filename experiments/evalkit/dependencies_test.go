@@ -31,15 +31,15 @@ func TestBaseDependencyDirection(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				for _, forbidden := range []string{"aluna/minerva/experiments/g3/", "aluna/minerva/experiments/evalkit/arm", "aluna/minerva/runner/config", "aluna/minerva/runner/anthropic", "aluna/minerva/runner/openaicompat", "aluna/minerva/runner/cli"} {
+				for _, forbidden := range []string{"github.com/YegorMy/minerva/experiments/g3/", "github.com/YegorMy/minerva/experiments/evalkit/arm", "github.com/YegorMy/minerva/runner/config", "github.com/YegorMy/minerva/runner/anthropic", "github.com/YegorMy/minerva/runner/openaicompat", "github.com/YegorMy/minerva/runner/cli"} {
 					if strings.HasPrefix(name, forbidden) {
 						t.Errorf("%s imports higher layer %s", path, name)
 					}
 				}
-				if pkg == "ident" && strings.HasPrefix(name, "aluna/minerva/experiments/evalkit/") {
+				if pkg == "ident" && strings.HasPrefix(name, "github.com/YegorMy/minerva/experiments/evalkit/") {
 					t.Errorf("ident imports another base layer: %s", name)
 				}
-				if pkg == "rundb" && strings.HasPrefix(name, "aluna/minerva/experiments/evalkit/attempt") {
+				if pkg == "rundb" && strings.HasPrefix(name, "github.com/YegorMy/minerva/experiments/evalkit/attempt") {
 					t.Errorf("rundb imports attempt: %s", name)
 				}
 			}

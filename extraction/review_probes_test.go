@@ -6,8 +6,8 @@ import (
 	"math"
 	"testing"
 
-	x "aluna/minerva/extraction"
-	m "aluna/minerva/model"
+	x "github.com/YegorMy/minerva/extraction"
+	m "github.com/YegorMy/minerva/model"
 )
 
 func h(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }

@@ -11,17 +11,17 @@ import (
 	"sort"
 	"strings"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/experiments/g3/answer"
-	lme "aluna/minerva/experiments/longmemeval"
-	"aluna/minerva/extraction"
-	"aluna/minerva/extraction/segment"
-	"aluna/minerva/morpheus"
-	"aluna/minerva/pricetable"
-	"aluna/minerva/runner"
-	runnerconfig "aluna/minerva/runner/config"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/experiments/g3/answer"
+	lme "github.com/YegorMy/minerva/experiments/longmemeval"
+	"github.com/YegorMy/minerva/extraction"
+	"github.com/YegorMy/minerva/extraction/segment"
+	"github.com/YegorMy/minerva/morpheus"
+	"github.com/YegorMy/minerva/pricetable"
+	"github.com/YegorMy/minerva/runner"
+	runnerconfig "github.com/YegorMy/minerva/runner/config"
 )
 
 const ContextBytes = 49152

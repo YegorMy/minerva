@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 func TestMCPCurrentConversationTaskHistoryBeforeImport(t *testing.T) {

@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/experiments/g3/report"
+	"github.com/YegorMy/minerva/experiments/g3/answer"
+	"github.com/YegorMy/minerva/experiments/g3/report"
 )
 
 // These synthetic bytes are captured on 8d5fdeb before moving any implementation.

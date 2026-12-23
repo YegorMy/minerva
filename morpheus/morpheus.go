@@ -9,9 +9,9 @@ import (
 	"context"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // Store is the narrow view of storage the Executor really calls. It deliberately has no

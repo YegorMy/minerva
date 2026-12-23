@@ -14,9 +14,9 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/migrations"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/migrations"
+	"github.com/YegorMy/minerva/model"
 )
 
 // downgradeToV6 turns a closed store into a populated v6 image: 007 only adds objects, so

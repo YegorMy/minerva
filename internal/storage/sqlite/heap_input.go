@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Both tier search and the heap classify the current event from its canonical

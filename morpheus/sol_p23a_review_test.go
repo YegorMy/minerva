@@ -1,7 +1,7 @@
 package morpheus
 
 import (
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 	"testing"
 )
 

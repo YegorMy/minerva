@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/model"
 )
 
 // ImportProductStore creates a persistent store from the model-visible sources of one

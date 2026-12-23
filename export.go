@@ -1,10 +1,10 @@
 package minerva
 
 import (
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
 	"context"
 	"fmt"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // Export writes a private portable JSONL file for one authorized space. The

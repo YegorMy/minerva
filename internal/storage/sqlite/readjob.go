@@ -6,11 +6,11 @@ import (
 	"errors"
 	"sort"
 
-	"aluna/minerva/model"
-	"aluna/minerva/money"
-	"aluna/minerva/report"
-	"aluna/minerva/runner"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/money"
+	"github.com/YegorMy/minerva/report"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // ReadJobSnapshot reads everything `extract status` reports in ONE authorized read transaction:

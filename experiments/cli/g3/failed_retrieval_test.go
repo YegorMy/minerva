@@ -1,7 +1,7 @@
 package g3
 
 import (
-	"aluna/minerva/experiments/g3/g3fx"
+	"github.com/YegorMy/minerva/experiments/g3/g3fx"
 	"net/http"
 	"net/http/httptest"
 	"os"

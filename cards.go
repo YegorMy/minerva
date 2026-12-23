@@ -1,8 +1,8 @@
 package minerva
 
 import (
-	"aluna/minerva/model"
 	"context"
+	"github.com/YegorMy/minerva/model"
 )
 
 func (s *Service) WriteCard(ctx context.Context, a model.Auth, r model.CardMutation) (model.CardReceipt, error) {

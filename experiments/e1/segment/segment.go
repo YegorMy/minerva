@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"sort"
 
-	"aluna/minerva/experiments/e1/artifact"
-	core "aluna/minerva/extraction/segment"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	core "github.com/YegorMy/minerva/extraction/segment"
 )
 
 // SpecVersion names the segmentation spec; its canonical text and hash go into the G3 manifest.

@@ -1,9 +1,9 @@
 package answer
 
 import (
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/pricetable"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/pricetable"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // ProductionRequest is the largest request the harness may send for the profile.

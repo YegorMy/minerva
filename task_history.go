@@ -3,7 +3,7 @@ package minerva
 import (
 	"context"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func (s *Service) TaskHistory(ctx context.Context, auth model.Auth, r model.TaskHistoryRequest) (model.TaskHistoryPage, error) {

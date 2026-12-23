@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/morpheus"
-	"aluna/minerva/report"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/morpheus"
+	"github.com/YegorMy/minerva/report"
+	"github.com/YegorMy/minerva/runner"
 )
 
 var cliProfile = runner.Profile{Kind: "fake", Model: "cli-m", ModelRevision: "r1", MaxOutputTokens: 4096, JSONSchemaMode: runner.SchemaModeNative, AdapterVersion: "a1"}

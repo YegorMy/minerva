@@ -3,8 +3,8 @@ package app
 import (
 	"context"
 
-	"aluna/minerva/model"
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/source"
 )
 
 type classifiedFile struct {

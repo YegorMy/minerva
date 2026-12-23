@@ -1,8 +1,8 @@
 package report_test
 
 import (
-	"aluna/minerva/experiments/g3/report"
-	"aluna/minerva/experiments/g3/store"
+	"github.com/YegorMy/minerva/experiments/g3/report"
+	"github.com/YegorMy/minerva/experiments/g3/store"
 	"testing"
 )
 

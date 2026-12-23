@@ -8,7 +8,7 @@ import (
 	"errors"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func heldPolicy() error { return reasoned(model.ErrConflict, model.ReasonHeldPolicyDisabled) }

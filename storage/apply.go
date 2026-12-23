@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // ApplyStore is the focused seam for first installation, replacement and resume.

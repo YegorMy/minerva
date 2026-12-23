@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/e1/harness"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/harness"
 )
 
 const RetrievalPlanSchema = "e1-retrieval-plan/1"

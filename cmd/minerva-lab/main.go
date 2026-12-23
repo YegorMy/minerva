@@ -4,7 +4,7 @@ package main
 import (
 	"os"
 
-	"aluna/minerva/experiments/cli"
+	"github.com/YegorMy/minerva/experiments/cli"
 )
 
 func main() { os.Exit(cli.RunCLI(os.Args[1:], os.Stdout, os.Stderr)) }

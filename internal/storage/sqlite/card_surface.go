@@ -9,8 +9,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 func cardDecay(at, now int64, half float64) float64 {

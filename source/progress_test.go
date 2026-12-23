@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/internal/adapters/claude"
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva/internal/adapters/claude"
+	"github.com/YegorMy/minerva/source"
 )
 
 func progressFixture(t *testing.T) string {

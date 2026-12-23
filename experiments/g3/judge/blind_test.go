@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/experiments/g3/judge"
-	"aluna/minerva/experiments/g3/question"
-	"aluna/minerva/experiments/g3/suite"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/answer"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/experiments/g3/question"
+	"github.com/YegorMy/minerva/experiments/g3/suite"
 )
 
 func TestG10BlindPacketIsAnAllowlist(t *testing.T) {

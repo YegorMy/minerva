@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"aluna/minerva"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 func TestServiceRememberReviseWiring(t *testing.T) {

@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"aluna/minerva/runner"
-	"aluna/minerva/runner/proc"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/runner/proc"
 )
 
 // Config is the part of every CLI backend's settings that is common.

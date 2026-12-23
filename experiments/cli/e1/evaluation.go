@@ -9,9 +9,9 @@ import (
 	"os"
 	"time"
 
-	"aluna/minerva/experiments/cli/clihelp"
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/e1/evaluation"
+	"github.com/YegorMy/minerva/experiments/cli/clihelp"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/evaluation"
 )
 
 const evalHelp = `minerva-lab e1 eval-* - frozen E1 retrieval, answers and blinded manual evaluation.

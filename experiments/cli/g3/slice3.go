@@ -9,15 +9,15 @@ import (
 	"io"
 	"os"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/experiments/g3/judge"
-	"aluna/minerva/experiments/g3/question"
-	"aluna/minerva/experiments/g3/report"
-	"aluna/minerva/experiments/g3/suite"
-	"aluna/minerva/pricetable"
-	"aluna/minerva/runner"
-	rconfig "aluna/minerva/runner/config"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/answer"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/experiments/g3/question"
+	"github.com/YegorMy/minerva/experiments/g3/report"
+	"github.com/YegorMy/minerva/experiments/g3/suite"
+	"github.com/YegorMy/minerva/pricetable"
+	"github.com/YegorMy/minerva/runner"
+	rconfig "github.com/YegorMy/minerva/runner/config"
 )
 
 const maxSideFile = 16 << 20

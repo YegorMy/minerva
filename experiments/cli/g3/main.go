@@ -16,16 +16,16 @@ import (
 	"sort"
 	"strings"
 
-	"aluna/minerva/embed/config"
-	"aluna/minerva/experiments/cli/clihelp"
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/question"
-	"aluna/minerva/experiments/g3/retrieve"
-	"aluna/minerva/experiments/g3/store"
-	"aluna/minerva/experiments/g3/suite"
-	"aluna/minerva/model"
-	rrconfig "aluna/minerva/rerank/config"
+	"github.com/YegorMy/minerva/embed/config"
+	"github.com/YegorMy/minerva/experiments/cli/clihelp"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/question"
+	"github.com/YegorMy/minerva/experiments/g3/retrieve"
+	"github.com/YegorMy/minerva/experiments/g3/store"
+	"github.com/YegorMy/minerva/experiments/g3/suite"
+	"github.com/YegorMy/minerva/model"
+	rrconfig "github.com/YegorMy/minerva/rerank/config"
 )
 
 // RunCLI preserves the standalone command contract for the laboratory entry point.

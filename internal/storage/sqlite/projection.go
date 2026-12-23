@@ -10,10 +10,10 @@ import (
 	"fmt"
 	"time"
 
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
+	"github.com/YegorMy/minerva/storage"
 )
 
 var _ storage.ProjectionWriter = (*Store)(nil)

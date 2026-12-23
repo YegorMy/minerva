@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"strconv"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // ProviderSummary is per-provider accounting. Known USD is a lower bound when UnknownCost > 0.

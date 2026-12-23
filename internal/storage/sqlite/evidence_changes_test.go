@@ -1,8 +1,8 @@
 package sqlite
 
 import (
-	"aluna/minerva/model"
 	"errors"
+	"github.com/YegorMy/minerva/model"
 	"testing"
 )
 

@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/money"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/money"
+	"github.com/YegorMy/minerva/runner"
 )
 
 func workDB(t *testing.T, mode money.Billing, cap Money, calls int) (*WorkDB, string) {

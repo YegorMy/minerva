@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"aluna/minerva/experiments/evalkit/arm"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm"
 )
 
 // Payload shapes of the scripted agent's model decisions:

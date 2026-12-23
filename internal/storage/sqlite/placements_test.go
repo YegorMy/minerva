@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"aluna/minerva/migrations"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/migrations"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestPlacementMigrationAndReplay(t *testing.T) {

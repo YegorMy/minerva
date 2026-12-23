@@ -15,19 +15,19 @@ import (
 	"testing"
 	"time"
 
-	embedfake "aluna/minerva/embed/fake"
+	embedfake "github.com/YegorMy/minerva/embed/fake"
 
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/experiments/g3/answer"
-	lme "aluna/minerva/experiments/longmemeval"
-	"aluna/minerva/experiments/longmemeval/judgespec"
-	"aluna/minerva/experiments/longmemeval/static"
-	"aluna/minerva/extraction"
-	"aluna/minerva/model"
-	"aluna/minerva/pricetable"
-	rerankfake "aluna/minerva/rerank/fake"
-	"aluna/minerva/runner"
-	runnerconfig "aluna/minerva/runner/config"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/experiments/g3/answer"
+	lme "github.com/YegorMy/minerva/experiments/longmemeval"
+	"github.com/YegorMy/minerva/experiments/longmemeval/judgespec"
+	"github.com/YegorMy/minerva/experiments/longmemeval/static"
+	"github.com/YegorMy/minerva/extraction"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/pricetable"
+	rerankfake "github.com/YegorMy/minerva/rerank/fake"
+	"github.com/YegorMy/minerva/runner"
+	runnerconfig "github.com/YegorMy/minerva/runner/config"
 )
 
 func writeTest(t *testing.T, path string, v any) {

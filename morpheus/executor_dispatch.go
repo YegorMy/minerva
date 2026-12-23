@@ -5,9 +5,9 @@ import (
 	"errors"
 	"strconv"
 
-	"aluna/minerva/extraction/segment"
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/extraction/segment"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 )
 
 func attemptID(we model.WorkEpoch) string {

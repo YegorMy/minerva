@@ -3,9 +3,9 @@ package minerva
 import (
 	"context"
 
-	"aluna/minerva/internal/retrieval"
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/retrieval"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
 )
 
 // OpenReadOnly opens an existing idle, checkpointed current-schema store without

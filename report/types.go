@@ -6,7 +6,7 @@ package report
 import (
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Version is the report_version of every report this package builds.

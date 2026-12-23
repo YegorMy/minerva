@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
 )
 
 func TestStandaloneSyntheticCanBeReported(t *testing.T) {

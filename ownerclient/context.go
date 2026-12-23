@@ -1,11 +1,11 @@
 package ownerclient
 
 import (
-	"aluna/minerva/internal/ownersocket"
 	"context"
 	"encoding/json"
+	"github.com/YegorMy/minerva/internal/ownersocket"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // AreaTree browses direct neighbors or items in one home.

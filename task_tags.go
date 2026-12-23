@@ -1,8 +1,8 @@
 package minerva
 
 import (
-	"aluna/minerva/model"
 	"context"
+	"github.com/YegorMy/minerva/model"
 )
 
 func (s *Service) WriteTaskTag(ctx context.Context, auth model.Auth, r model.TaskTagWrite) (model.TaskTag, error) {

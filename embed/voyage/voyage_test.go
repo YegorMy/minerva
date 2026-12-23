@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/embed"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/model"
 )
 
 var _ embed.Embedder = (*Embedder)(nil)

@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"sort"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 // R1 protection core (RFC-014 section 9). One bounded closure helper is shared by the correction

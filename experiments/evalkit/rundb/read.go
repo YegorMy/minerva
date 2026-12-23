@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/money"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/money"
 )
 
 // AttemptCost is what the ledger knows about the money of one attempt.

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
 )
 
 // Historical financial state stays on its pinned binary; neither open mode may

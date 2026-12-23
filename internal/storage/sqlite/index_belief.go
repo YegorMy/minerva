@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 func beliefIndexKind(k model.GenerationKind) bool {

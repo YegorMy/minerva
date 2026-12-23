@@ -7,9 +7,9 @@ import (
 	"math"
 	"testing"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/model"
-	"aluna/minerva/pricetable"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/pricetable"
 )
 
 func TestNativeAndArtifactDecimalContracts(t *testing.T) {

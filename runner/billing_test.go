@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // R2: legacy JSON is byte-for-byte what it was before billing existed.

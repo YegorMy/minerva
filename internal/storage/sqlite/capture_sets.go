@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 type captureSetKey struct {

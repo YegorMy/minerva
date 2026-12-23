@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/runner"
 )
 
 func wrapOpts(e *env, be runner.Backend) Options {

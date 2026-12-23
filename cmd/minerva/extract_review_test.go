@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/morpheus"
-	"aluna/minerva/report"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/morpheus"
+	"github.com/YegorMy/minerva/report"
+	"github.com/YegorMy/minerva/runner"
 )
 
 type e2eBackend struct{ calls int }

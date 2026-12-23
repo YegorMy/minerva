@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/model"
-	"aluna/minerva/ownerclient"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/ownerclient"
+	"github.com/YegorMy/minerva/policy"
 )
 
 // Each method gets a freshly opened owner with 128 children, one open task

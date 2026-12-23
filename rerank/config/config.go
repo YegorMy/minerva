@@ -11,10 +11,10 @@ import (
 	"net/url"
 	"regexp"
 
-	"aluna/minerva/internal/settingsio"
-	"aluna/minerva/model"
-	"aluna/minerva/rerank"
-	"aluna/minerva/rerank/httprerank"
+	"github.com/YegorMy/minerva/internal/settingsio"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/rerank"
+	"github.com/YegorMy/minerva/rerank/httprerank"
 )
 
 const (

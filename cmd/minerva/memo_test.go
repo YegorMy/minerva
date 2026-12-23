@@ -1,15 +1,15 @@
 package main
 
 import (
-	"aluna/minerva"
-	"aluna/minerva/policy"
 	"context"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/policy"
 	"strings"
 	"testing"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/ownerclient"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/ownerclient"
 )
 
 func TestPinnedMemoThroughOwner(t *testing.T) {

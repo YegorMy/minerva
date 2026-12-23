@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
 )
 
 // The full fixture pipeline runs two Terra extractions then three Luna answers,

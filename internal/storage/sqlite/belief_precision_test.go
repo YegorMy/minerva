@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // legacyWrite is a fixed pre-precision write: its belief_v1 digest and stored revision body

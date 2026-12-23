@@ -5,9 +5,9 @@ import (
 	"errors"
 	"math"
 
-	"aluna/minerva/embed"
-	"aluna/minerva/model"
-	"aluna/minerva/rerank"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/rerank"
 )
 
 // sumRerankUsage preserves uncertainty separately for each measured field. It

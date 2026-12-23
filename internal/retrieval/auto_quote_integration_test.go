@@ -10,10 +10,10 @@ import (
 	"slices"
 	"testing"
 
-	"aluna/minerva/embed/fake"
-	"aluna/minerva/internal/retrieval"
-	"aluna/minerva/model"
-	rrfake "aluna/minerva/rerank/fake"
+	"github.com/YegorMy/minerva/embed/fake"
+	"github.com/YegorMy/minerva/internal/retrieval"
+	"github.com/YegorMy/minerva/model"
+	rrfake "github.com/YegorMy/minerva/rerank/fake"
 )
 
 // foreignChat is a ChatGPT export of one conversation whose six messages all match the query exactly.

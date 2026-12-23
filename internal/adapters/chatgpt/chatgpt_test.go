@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva/source"
 )
 
 func snap(t *testing.T, files map[string]string) source.Snapshot {

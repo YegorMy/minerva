@@ -10,7 +10,7 @@ import (
 	"maps"
 	"slices"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 var emptyBucketZero = model.ManifestBucket{SHA256: fmt.Sprintf("%x", sha256.Sum256(nil))}

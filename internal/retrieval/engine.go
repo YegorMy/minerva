@@ -8,12 +8,12 @@ import (
 	"reflect"
 	"time"
 
-	"aluna/minerva/embed"
-	"aluna/minerva/internal/ownertrace"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
-	"aluna/minerva/rerank"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/internal/ownertrace"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
+	"github.com/YegorMy/minerva/rerank"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // EvidenceReader is implemented by minerva.Service, not storage.Repository

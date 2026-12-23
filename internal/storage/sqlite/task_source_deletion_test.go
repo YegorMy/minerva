@@ -3,7 +3,7 @@ package sqlite
 import (
 	"testing"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestTaskSourceDeletionErasesCurrentAndPreviousQuotes(t *testing.T) {

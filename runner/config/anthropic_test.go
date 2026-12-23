@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/runner"
-	"aluna/minerva/runner/config"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/runner/config"
 )
 
 const goodAnthropic = `{"provider":"anthropic","model":"claude-haiku-5-5","model_revision":"","max_output_tokens":2048,"schema_mode":"native","reasoning_effort":"medium","api_key_env":"MINERVA_TEST_ANTHROPIC_KEY"}`

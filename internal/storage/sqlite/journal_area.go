@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Which area an Aluna journal row was said in (harness/JOURNAL.md, "area_select").

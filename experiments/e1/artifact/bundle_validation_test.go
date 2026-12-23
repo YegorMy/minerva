@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // Regression tests for the Sol review of 423aec1 (RFC-012-e1-artifact-423aec1-review-sol).

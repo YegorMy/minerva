@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/g3fx"
-	"aluna/minerva/experiments/g3/store"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/g3fx"
+	"github.com/YegorMy/minerva/experiments/g3/store"
+	"github.com/YegorMy/minerva/model"
 )
 
 var scopeSHA = ident.HashBytes([]byte("scope-cal"))

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestSessionPagesAcrossClaudeArtifactsAndSubagent(t *testing.T) {

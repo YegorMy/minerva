@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"aluna/minerva/internal/adapters/claude"
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/adapters/claude"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
 )
 
 func runCompactHook(in io.Reader, out io.Writer, space, origin, store string) error {

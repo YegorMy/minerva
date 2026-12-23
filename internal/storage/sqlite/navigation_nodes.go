@@ -7,8 +7,8 @@ import (
 	"errors"
 	"sort"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 type nodeSource struct {

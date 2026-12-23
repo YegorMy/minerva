@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva/source"
 )
 
 func TestInspectProgressModesPreserveJSON(t *testing.T) {

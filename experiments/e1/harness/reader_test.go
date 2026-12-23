@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/e1/extract"
-	"aluna/minerva/experiments/e1/internal/worktest"
-	"aluna/minerva/internal/retrieval"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/extract"
+	"github.com/YegorMy/minerva/experiments/e1/internal/worktest"
+	"github.com/YegorMy/minerva/internal/retrieval"
+	"github.com/YegorMy/minerva/runner"
 )
 
 func mustWrite(t *testing.T, path string, b []byte) {

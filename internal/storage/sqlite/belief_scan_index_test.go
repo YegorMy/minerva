@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/migrations"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/migrations"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestBeliefScanIndexUpgradePreservesRows(t *testing.T) {

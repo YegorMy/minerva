@@ -12,8 +12,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // OutputSchemaVersion is the enum value of schema_version.

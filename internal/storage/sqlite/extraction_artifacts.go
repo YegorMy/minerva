@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 // Derived bodies (outputs, guards) are logical artifacts keyed by (sha, space, principal, source

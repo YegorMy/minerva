@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/model"
-	rrfake "aluna/minerva/rerank/fake"
+	"github.com/YegorMy/minerva/model"
+	rrfake "github.com/YegorMy/minerva/rerank/fake"
 )
 
 type diagnosticReranker struct{ preferGold, fail bool }

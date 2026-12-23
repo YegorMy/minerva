@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/source"
 )
 
 // Adapter version history (Manifest.Version, part of the import run identity):

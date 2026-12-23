@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Parents reached by a shorter visible route are already in seen. Each sorted

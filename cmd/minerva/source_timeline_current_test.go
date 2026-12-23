@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestMCPSourceTimelineCurrentConversation(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // Fixtures are scrubbed real stdout captures of codex 0.164.0 (synthetic smoke input only).

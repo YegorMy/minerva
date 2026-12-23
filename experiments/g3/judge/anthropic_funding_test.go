@@ -1,11 +1,11 @@
 package judge_test
 
 import (
-	"aluna/minerva/experiments/g3/judge"
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
 	"context"
 	"fmt"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 
 	"testing"
 )

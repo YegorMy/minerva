@@ -11,12 +11,12 @@ import (
 	"os"
 	"path/filepath"
 
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
-	"aluna/minerva/morpheus"
-	"aluna/minerva/report"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/morpheus"
+	"github.com/YegorMy/minerva/report"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // cliAuth is the identity of the local operator, as in every other data command.

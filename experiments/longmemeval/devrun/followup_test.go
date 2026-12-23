@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/experiments/longmemeval/static"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/experiments/longmemeval/static"
 )
 
 func followupConfig(t *testing.T, parent, path string) string {

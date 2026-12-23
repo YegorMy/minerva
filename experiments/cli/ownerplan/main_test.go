@@ -16,14 +16,14 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/experiments/evalkit/framing"
-	"aluna/minerva/extractcfg"
-	"aluna/minerva/extraction"
-	"aluna/minerva/extraction/segment"
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
-	runnerconfig "aluna/minerva/runner/config"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/experiments/evalkit/framing"
+	"github.com/YegorMy/minerva/extractcfg"
+	"github.com/YegorMy/minerva/extraction"
+	"github.com/YegorMy/minerva/extraction/segment"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
+	runnerconfig "github.com/YegorMy/minerva/runner/config"
 )
 
 func TestOfflineOwnerPlanCountsExactWindowsAndNeverCallsProvider(t *testing.T) {

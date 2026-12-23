@@ -5,9 +5,9 @@ import (
 
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/experiments/g3/report"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/experiments/g3/answer"
+	"github.com/YegorMy/minerva/experiments/g3/report"
 )
 
 func TestCalEvalAnswerIndependentBudgets(t *testing.T) {

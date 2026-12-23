@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/e1/segment"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/segment"
 )
 
 // DiagnosticsName is the sidecar file written next to the export manifest.

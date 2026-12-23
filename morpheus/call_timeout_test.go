@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // D3: a hung provider call is bounded by Config.CallTimeout; the window becomes an unknown

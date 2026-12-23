@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/arm"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm"
+	"github.com/YegorMy/minerva/model"
 )
 
 // fakeSvc: belief b1 can drill down to one quote, b2 has no evidence.

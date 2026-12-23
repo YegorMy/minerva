@@ -66,8 +66,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aluna/minerva/embed"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/model"
 )
 
 const (

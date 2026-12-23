@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Defaults.

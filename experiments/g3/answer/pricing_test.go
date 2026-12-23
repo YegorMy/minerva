@@ -3,9 +3,9 @@ package answer_test
 import (
 	"testing"
 
-	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/pricetable"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/g3/answer"
+	"github.com/YegorMy/minerva/pricetable"
+	"github.com/YegorMy/minerva/runner"
 )
 
 func TestG09ProductionRequestMatchesTheCaps(t *testing.T) {

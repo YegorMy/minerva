@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 
-	"aluna/minerva"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/model"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )

@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva"
-	"aluna/minerva/embed/fake"
-	"aluna/minerva/model"
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/embed/fake"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/source"
 )
 
 type syncEmbedder struct {

@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"aluna/minerva/runner"
-	"aluna/minerva/runner/anthropic"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/runner/anthropic"
 )
 
 // A03: exactly one POST per Run, whatever the provider says.

@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/experiments/evalkit/arm"
-	"aluna/minerva/experiments/evalkit/arm/armdb"
-	"aluna/minerva/experiments/evalkit/arm/armtest"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm/armdb"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm/armtest"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // cancelBackend cancels the context after the call was sent.

@@ -7,9 +7,9 @@ import (
 	"errors"
 	"time"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/money"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/money"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // State is the durable state of a task. Queued remote work retains its open reserve.

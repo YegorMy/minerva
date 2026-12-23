@@ -3,7 +3,7 @@ package morpheus
 import (
 	"context"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Stop is the typed refusal of a plan that did not finish: a host must not go on to prepare

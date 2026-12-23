@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"sort"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // AutoSelection decides, for one requested area, which source fragments an automatic quote may

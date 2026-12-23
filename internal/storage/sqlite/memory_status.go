@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 // MemoryStatus inspects only the ancestry of one tip. Older stores already

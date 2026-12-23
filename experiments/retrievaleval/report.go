@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 type Check struct {

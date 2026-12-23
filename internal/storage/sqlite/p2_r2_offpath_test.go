@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 // R2 with a stable off-path denial: the final probe remains denied even though

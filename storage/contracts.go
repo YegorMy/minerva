@@ -3,8 +3,8 @@
 package storage
 
 import (
-	"aluna/minerva/model"
 	"context"
+	"github.com/YegorMy/minerva/model"
 )
 
 type Artifact struct {

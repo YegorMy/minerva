@@ -11,8 +11,8 @@ import (
 	"os/signal"
 	"runtime/debug"
 
-	"aluna/minerva/experiments/retrievaleval"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/experiments/retrievaleval"
+	"github.com/YegorMy/minerva/model"
 )
 
 const help = `Usage: minerva-lab eval --suite MANIFEST --output NEW_DIRECTORY [--profile B0|B1|B3-contract] [--revision SHA] [--silent]

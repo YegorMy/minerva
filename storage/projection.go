@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // ErrProjectionNotEmpty is returned by ImportProjection when the target store already holds

@@ -1,14 +1,14 @@
 package g3
 
 import (
-	"aluna/minerva"
-	"aluna/minerva/experiments/g3/g3fx"
-	"aluna/minerva/experiments/g3/suite"
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/experiments/g3/g3fx"
+	"github.com/YegorMy/minerva/experiments/g3/suite"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 	"os"
 	"path/filepath"
 	"strings"

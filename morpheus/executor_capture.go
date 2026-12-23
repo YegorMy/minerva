@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"sync/atomic"
 
-	"aluna/minerva/extraction/segment"
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/extraction/segment"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // buildWindow reads the source, cuts it with segment.Build and returns the capture request of

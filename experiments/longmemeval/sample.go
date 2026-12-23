@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"sort"
 
-	"aluna/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
 )
 
 // PilotSeed is the recorded literal seed of pilot50 and dev3.

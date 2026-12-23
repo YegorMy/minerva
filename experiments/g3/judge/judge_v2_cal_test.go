@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/experiments/g3/judge"
-	"aluna/minerva/experiments/g3/report"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/experiments/g3/report"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // G3 judge v2, D5 (a)+(b): the cal judge scope with a v1-policy version already in it and the

@@ -1,10 +1,10 @@
 package main
 
 import (
-	"aluna/minerva/model"
-	"aluna/minerva/source"
 	"bytes"
 	"encoding/json"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/source"
 	"os"
 	"path/filepath"
 	"strings"

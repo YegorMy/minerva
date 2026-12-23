@@ -13,9 +13,9 @@ import (
 	"sort"
 	"time"
 
-	"aluna/minerva/extraction/segment"
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/extraction/segment"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // DriverStore is the set of storage seams the Driver really uses.

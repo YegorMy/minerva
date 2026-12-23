@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva"
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestMemoryStatusCodexAndOpenCodeImports(t *testing.T) {

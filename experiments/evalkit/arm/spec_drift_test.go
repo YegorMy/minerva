@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/arm"
-	"aluna/minerva/experiments/evalkit/arm/armtest"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm/armtest"
 )
 
 // Regression probes from the Sol reviews that guard money and fair results: a changed

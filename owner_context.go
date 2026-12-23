@@ -3,11 +3,11 @@ package minerva
 import (
 	"context"
 
-	"aluna/minerva/internal/adapters/aluna"
-	"aluna/minerva/internal/adapters/claude"
-	"aluna/minerva/internal/adapters/codex"
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/adapters/aluna"
+	"github.com/YegorMy/minerva/internal/adapters/claude"
+	"github.com/YegorMy/minerva/internal/adapters/codex"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
 )
 
 type ownerContextReader interface {

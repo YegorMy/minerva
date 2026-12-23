@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestCandidateFusionGolden(t *testing.T) {

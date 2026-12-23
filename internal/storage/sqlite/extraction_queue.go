@@ -3,7 +3,7 @@ package sqlite
 import (
 	"context"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // QueueAttempt detaches an admitted asynchronous attempt from the short

@@ -5,12 +5,12 @@ import (
 	"errors"
 	"time"
 
-	"aluna/minerva/experiments/evalkit/attempt"
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/experiments/longmemeval/judgespec"
-	"aluna/minerva/experiments/longmemeval/static"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/evalkit/attempt"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/experiments/longmemeval/judgespec"
+	"github.com/YegorMy/minerva/experiments/longmemeval/static"
+	"github.com/YegorMy/minerva/runner"
 )
 
 func (p *Plan) runJudges(ctx context.Context, db *rundb.DB, s stage, b runner.Backend, rows []static.JudgeRow, rep *Report, progress func(string, int)) error {

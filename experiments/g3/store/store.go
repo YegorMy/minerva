@@ -11,12 +11,12 @@ package store
 import (
 	"context"
 
-	"aluna/minerva"
-	"aluna/minerva/embed"
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/question"
-	"aluna/minerva/model"
-	"aluna/minerva/rerank"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/question"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/rerank"
 )
 
 type Arm string

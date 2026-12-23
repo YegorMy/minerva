@@ -7,7 +7,7 @@ import (
 
 	"testing"
 
-	"aluna/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
 )
 
 // A standalone synthetic run reports its own local accounting read-only.

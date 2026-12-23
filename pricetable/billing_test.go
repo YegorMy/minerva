@@ -3,7 +3,7 @@ package pricetable
 import (
 	"testing"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 func withBilling(u runner.Usage, c runner.BillingCertainty, ev string) runner.Usage {

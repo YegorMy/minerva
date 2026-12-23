@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"aluna/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
 )
 
 // FreezeSchema is the freeze file format.

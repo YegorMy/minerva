@@ -17,8 +17,8 @@ import (
 	"strconv"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 var _ storage.CaptureStore = (*Store)(nil)

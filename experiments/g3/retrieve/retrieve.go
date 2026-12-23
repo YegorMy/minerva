@@ -5,10 +5,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/question"
-	"aluna/minerva/experiments/g3/store"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/question"
+	"github.com/YegorMy/minerva/experiments/g3/store"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Service is the product API surface retrieval uses; *minerva.Service satisfies it.

@@ -10,12 +10,12 @@ import (
 	"sync"
 	"time"
 
-	"aluna/minerva/experiments/evalkit/arm"
-	"aluna/minerva/experiments/evalkit/attempt"
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/pricetable"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm"
+	"github.com/YegorMy/minerva/experiments/evalkit/attempt"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/pricetable"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // ChildKind is the rundb task kind of one child model step.

@@ -6,10 +6,10 @@ import (
 	"log"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/internal/adapters/aluna"
-	"aluna/minerva/internal/ownertrace"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/internal/adapters/aluna"
+	"github.com/YegorMy/minerva/internal/ownertrace"
+	"github.com/YegorMy/minerva/model"
 )
 
 func (o commandOptions) pollEnabled() bool {

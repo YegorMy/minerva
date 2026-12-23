@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 func TestSolDeltaIncompleteLastStep(t *testing.T) {

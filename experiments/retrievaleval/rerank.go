@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/rerank"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/rerank"
 )
 
 // RerankDiagnostic separates candidate availability from final, budgeted hits.

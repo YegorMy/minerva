@@ -6,12 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva"
-	"aluna/minerva/embed/fake"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
-	"aluna/minerva/rerank"
-	rrfake "aluna/minerva/rerank/fake"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/embed/fake"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
+	"github.com/YegorMy/minerva/rerank"
+	rrfake "github.com/YegorMy/minerva/rerank/fake"
 )
 
 type revokingReranker struct {

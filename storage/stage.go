@@ -3,7 +3,7 @@ package storage
 import (
 	"context"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // RFC-014 P2.2a seams: durable observation, time bindings and capture. They speak only model

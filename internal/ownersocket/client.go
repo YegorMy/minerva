@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Directory identity keeps the Unix address short even for deeply nested stores

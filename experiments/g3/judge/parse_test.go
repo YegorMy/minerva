@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
 )
 
 func TestG11ParseVerdictIsStrict(t *testing.T) {

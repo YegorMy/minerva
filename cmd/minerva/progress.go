@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode"
 
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva/source"
 	"github.com/mattn/go-isatty"
 	"golang.org/x/sys/unix"
 )

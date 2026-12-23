@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"aluna/minerva/embed"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/model"
 )
 
 // queryMemo lives only within a synthetic eval case. The dense reference reuses

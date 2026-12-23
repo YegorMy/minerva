@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva"
-	"aluna/minerva/model"
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/source"
 )
 
 func TestChatGPTExportEndToEnd(t *testing.T) {

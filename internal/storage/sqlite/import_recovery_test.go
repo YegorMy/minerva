@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestRecoverImportCompleteReplayRestoresSourceWithoutChangingEvidence(t *testing.T) {

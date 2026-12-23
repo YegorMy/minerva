@@ -10,7 +10,7 @@ import (
 	"hash"
 	"io"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 const (

@@ -4,7 +4,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // WorkspaceOf describes an agent session working directory. The repository is the

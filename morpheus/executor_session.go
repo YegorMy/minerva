@@ -5,7 +5,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // session is one holding of the processing lease with a heartbeat. After a loss of the lease

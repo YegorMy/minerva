@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Bind an offset to this reader's ordered, visible result. Imports and hidden

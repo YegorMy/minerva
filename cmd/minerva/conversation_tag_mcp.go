@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 type mcpConversationTagEdit struct {

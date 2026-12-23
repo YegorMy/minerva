@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"testing"
 
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 func TestJournalTaskSourceRequiresConversationAccessBeforeAndAfterImport(t *testing.T) {

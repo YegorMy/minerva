@@ -3,7 +3,7 @@ package sqlite
 import (
 	"context"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // The covering index supplies at most limit+1 keys. Only returned messages

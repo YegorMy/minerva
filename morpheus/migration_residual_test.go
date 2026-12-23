@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/report"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/report"
 )
 
 // A pre-v10 Driver could stop after the first work while its full observed plan

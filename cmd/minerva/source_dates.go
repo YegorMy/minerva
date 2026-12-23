@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Keep the wire bounds as strings until the owner can apply its own calendar.

@@ -15,15 +15,15 @@ import (
 	"syscall"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/embed"
-	"aluna/minerva/internal/adapters/aluna"
-	"aluna/minerva/internal/adapters/chatgpt"
-	"aluna/minerva/internal/adapters/claude"
-	"aluna/minerva/internal/adapters/codex"
-	"aluna/minerva/internal/adapters/opencode"
-	"aluna/minerva/model"
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/internal/adapters/aluna"
+	"github.com/YegorMy/minerva/internal/adapters/chatgpt"
+	"github.com/YegorMy/minerva/internal/adapters/claude"
+	"github.com/YegorMy/minerva/internal/adapters/codex"
+	"github.com/YegorMy/minerva/internal/adapters/opencode"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/source"
 )
 
 const maxMemoryFile = 1 << 20

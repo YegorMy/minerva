@@ -10,8 +10,8 @@ import (
 
 	"testing"
 
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 )
 
 func sha(c string) string { return strings.Repeat(c, 64) }

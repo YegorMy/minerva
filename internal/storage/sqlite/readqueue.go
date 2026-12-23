@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 
-	"aluna/minerva/model"
-	"aluna/minerva/money"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/money"
 )
 
 // ReadJobQueue reads only job/work/attempt/ledger metadata in one authorized snapshot.

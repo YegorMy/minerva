@@ -92,9 +92,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aluna/minerva/model"
-	"aluna/minerva/rerank"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/rerank"
+	"github.com/YegorMy/minerva/runner"
 )
 
 const (

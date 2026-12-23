@@ -10,9 +10,9 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"aluna/minerva/migrations"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/migrations"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 type areaFixture struct {

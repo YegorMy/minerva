@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"aluna/minerva/migrations"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/migrations"
+	"github.com/YegorMy/minerva/model"
 )
 
 // migrationFault lets tests inject a failure at a named stage of the 004 to 005 upgrade.

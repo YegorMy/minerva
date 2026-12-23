@@ -11,7 +11,7 @@
 
 ## Conventions
 
-- Minerva is a standalone Go module under `aluna/minerva`, not the Aluna application. It must work on its own, as a CLI or an MCP server plugged directly into Claude Code or Codex. No mandatory imports from Aluna, Hephaestus, Primus, Mind, model providers, or agent runtimes. Minerva owns memory-job orchestration and scheduling. CLI/MCP hosts may launch its entry point and call its public API; Hephaestus does not control or launch Minerva memory jobs.
+- Minerva is a standalone Go module under `github.com/YegorMy/minerva`, not the Aluna application. It must work on its own, as a CLI or an MCP server plugged directly into Claude Code or Codex. No mandatory imports from Aluna, Hephaestus, Primus, Mind, model providers, or agent runtimes. Minerva owns memory-job orchestration and scheduling. CLI/MCP hosts may launch its entry point and call its public API; Hephaestus does not control or launch Minerva memory jobs.
 - Morpheus (sleep: consolidation, summaries, extraction) is part of Minerva, a package inside this module, not a separate component. It sits above canonical storage, calls models only through a `Runner` adapter, and writes through the same public API as agents, with author and revision checks. Canonical storage never calls a model, and Minerva stays fully usable without any model run.
 - Keep provider adapters, canonical persistence, search projections, and host policy gates behind the public contracts. Source data never supplies execution authority.
 - Every CLI command and command group MUST support both `--help` and `-h`, including nested commands. Successful help exits zero and must not create/open databases, capture inputs, make network calls, or mutate files.

@@ -7,8 +7,8 @@ import (
 	"math"
 	"slices"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 const heapLabelVersion = "fts-kl/v1"

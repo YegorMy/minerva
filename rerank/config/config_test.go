@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 const ok = `{"provider":"omlx","base_url":"http://127.0.0.1:3999/v1","model":"m","model_revision":"r;omlx:0.7.2","tokenizer":"t","tokenizer_revision":"tokenizer.json-sha256:5df1f55d60c9705a501ab9a75550728625740741fe4be308dac4806c16b7d51d","tokenizer_limit":8192,"max_pair_tokens":8192}`

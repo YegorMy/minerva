@@ -8,9 +8,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // ErrDuplicateCitation is a protocol error, not a semantic judgement. The evaluator

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Normalize excludes runtime messages and known leading runtime wrappers. It

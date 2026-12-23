@@ -13,9 +13,9 @@ import (
 	"strings"
 	"sync"
 
-	"aluna/minerva/migrations"
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/migrations"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 	_ "modernc.org/sqlite"
 )
 

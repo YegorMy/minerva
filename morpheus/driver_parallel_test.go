@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/storage"
 )
 
 type orderedApply struct {

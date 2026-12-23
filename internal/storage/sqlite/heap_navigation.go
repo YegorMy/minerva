@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func (s *Store) activeHeap(ctx context.Context, auth model.Auth, space string) (string, error) {

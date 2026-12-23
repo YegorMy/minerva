@@ -18,8 +18,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // AnthropicPolicy names the pinned pricing provenance.

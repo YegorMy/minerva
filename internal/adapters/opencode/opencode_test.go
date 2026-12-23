@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva/source"
 	_ "modernc.org/sqlite"
 )
 

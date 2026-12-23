@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/embed"
-	"aluna/minerva/model"
-	"aluna/minerva/rerank"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/rerank"
 )
 
 type Options struct {

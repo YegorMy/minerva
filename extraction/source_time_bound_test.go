@@ -3,7 +3,7 @@ package extraction
 import (
 	"testing"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // A not_after anchor cannot start a relative or message time (time_anchor_unknown-like, reason

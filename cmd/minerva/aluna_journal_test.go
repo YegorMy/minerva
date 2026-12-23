@@ -1,13 +1,13 @@
 package main
 
 import (
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
-	"aluna/minerva/ownerclient"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/ownerclient"
 	"os"
 	"path/filepath"
 	"strings"

@@ -14,9 +14,9 @@ import (
 	"os"
 	"time"
 
-	"aluna/minerva/runner"
-	runnerconfig "aluna/minerva/runner/config"
-	"aluna/minerva/runner/proc"
+	"github.com/YegorMy/minerva/runner"
+	runnerconfig "github.com/YegorMy/minerva/runner/config"
+	"github.com/YegorMy/minerva/runner/proc"
 )
 
 // runnerFlags registers flags shared by execution and help for this command group.

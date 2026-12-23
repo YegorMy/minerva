@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/runner/internal/clitest"
-	"aluna/minerva/runner/proc"
+	"github.com/YegorMy/minerva/runner/internal/clitest"
+	"github.com/YegorMy/minerva/runner/proc"
 )
 
 func waitDead(t *testing.T, pid int) {

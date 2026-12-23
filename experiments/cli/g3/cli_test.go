@@ -16,7 +16,7 @@ import (
 	"testing"
 	"unicode"
 
-	"aluna/minerva/experiments/g3/g3fx"
+	"github.com/YegorMy/minerva/experiments/g3/g3fx"
 )
 
 func exec(args ...string) (string, string, error) {

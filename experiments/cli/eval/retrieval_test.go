@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/retrievaleval"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/experiments/retrievaleval"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestSharedCLIAndExpectedManifestRoundTrip(t *testing.T) {

@@ -3,7 +3,7 @@ package model
 import (
 	"time"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // ---------------------------------------------------------------------------

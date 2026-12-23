@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 // The pre-037 fixture has the same word under two local IDs, a tagged task,

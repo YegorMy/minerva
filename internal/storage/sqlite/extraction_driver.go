@@ -3,7 +3,7 @@ package sqlite
 import (
 	"context"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // ListJobWork returns every work record the job owns (its stored tasks), ordered by

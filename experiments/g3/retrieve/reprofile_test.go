@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/embed"
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/retrieve"
-	"aluna/minerva/experiments/g3/store"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/retrieve"
+	"github.com/YegorMy/minerva/experiments/g3/store"
+	"github.com/YegorMy/minerva/model"
 )
 
 type deltaEmbedder struct{ embed.Embedder }

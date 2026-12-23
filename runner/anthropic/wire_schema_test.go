@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/runner"
-	"aluna/minerva/runner/anthropic"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/runner/anthropic"
 )
 
 // unsupported are the keywords Anthropic structured outputs reject.

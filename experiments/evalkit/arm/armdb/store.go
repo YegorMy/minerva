@@ -11,7 +11,7 @@ import (
 	"database/sql"
 	"time"
 
-	"aluna/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
 )
 
 // RunDB is the part of *rundb.DB the bridge uses: the existing task/attempt lifecycle

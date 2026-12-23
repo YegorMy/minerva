@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/internal/ownersocket"
-	"aluna/minerva/model"
-	"aluna/minerva/ownerclient"
+	"github.com/YegorMy/minerva/internal/ownersocket"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/ownerclient"
 )
 
 func TestSurfaceCardsOnEmptyOwner(t *testing.T) {

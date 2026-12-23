@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/arm"
-	"aluna/minerva/experiments/evalkit/arm/armtest"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm/armtest"
+	"github.com/YegorMy/minerva/model"
 )
 
 const store = "store-1"

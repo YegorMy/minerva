@@ -35,10 +35,10 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/migrations"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/migrations"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 // ---------------------------------------------------------------- J01

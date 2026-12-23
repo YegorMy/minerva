@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"unicode/utf8"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // SpecVersion names the segmentation spec; its canonical text and hash go into the G3 manifest.

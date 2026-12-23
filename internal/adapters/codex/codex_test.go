@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva/source"
 )
 
 func TestRolloutEvents(t *testing.T) {

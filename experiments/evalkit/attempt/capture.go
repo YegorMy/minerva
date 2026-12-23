@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // CaptureBackend retains a bounded copy of an OK backend completion, before Runner

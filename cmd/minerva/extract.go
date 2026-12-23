@@ -21,12 +21,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aluna/minerva/extractcfg"
-	"aluna/minerva/model"
-	"aluna/minerva/morpheus"
-	"aluna/minerva/pricetable"
-	"aluna/minerva/report"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/extractcfg"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/morpheus"
+	"github.com/YegorMy/minerva/pricetable"
+	"github.com/YegorMy/minerva/report"
+	"github.com/YegorMy/minerva/runner"
 )
 
 const (

@@ -10,11 +10,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"aluna/minerva/embed/fake"
-	"aluna/minerva/internal/ownertrace"
-	"aluna/minerva/internal/retrieval"
-	"aluna/minerva/model"
-	rrfake "aluna/minerva/rerank/fake"
+	"github.com/YegorMy/minerva/embed/fake"
+	"github.com/YegorMy/minerva/internal/ownertrace"
+	"github.com/YegorMy/minerva/internal/retrieval"
+	"github.com/YegorMy/minerva/model"
+	rrfake "github.com/YegorMy/minerva/rerank/fake"
 )
 
 // gateStore turns the two candidate branches into explicit rendezvous points.

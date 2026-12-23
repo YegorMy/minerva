@@ -11,12 +11,12 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"aluna/minerva/embed"
-	"aluna/minerva/embed/config"
-	"aluna/minerva/internal/retrieval"
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/embed/config"
+	"github.com/YegorMy/minerva/internal/retrieval"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
 )
 
 type counted struct {

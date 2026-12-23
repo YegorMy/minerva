@@ -7,7 +7,7 @@ import (
 	"errors"
 	"math"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // ActiveEvidenceBase reads the pointer and its freshness in one snapshot. A

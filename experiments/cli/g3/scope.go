@@ -5,9 +5,9 @@ import (
 	"errors"
 	"io"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/suite"
-	"aluna/minerva/projection"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/suite"
+	"github.com/YegorMy/minerva/projection"
 )
 
 const maxSplitManifestBytes = 32 << 20

@@ -7,9 +7,9 @@ import (
 	"errors"
 	"slices"
 
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 func (c *wctx) bindBases(ctx context.Context, m model.CardMutation, bases []model.CardBasis) ([]string, error) {

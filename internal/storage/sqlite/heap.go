@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 
-	"aluna/minerva/internal/app"
-	"aluna/minerva/internal/heap"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/internal/heap"
+	"github.com/YegorMy/minerva/model"
 )
 
 // BeginHeap freezes the candidate revisions and their session order before numerical work.

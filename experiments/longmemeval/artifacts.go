@@ -5,7 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
-	"aluna/minerva/experiments/evalkit/framing"
+	"github.com/YegorMy/minerva/experiments/evalkit/framing"
 )
 
 // Schema identifiers and fixed vocabulary of the importer outputs.

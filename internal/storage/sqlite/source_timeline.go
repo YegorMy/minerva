@@ -6,8 +6,8 @@ import (
 	"sort"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 func (s *Store) SourceTimeline(ctx context.Context, auth model.Auth, r model.SourceTimelineRequest) (model.SourcePage, error) {

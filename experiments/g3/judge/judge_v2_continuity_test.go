@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
 )
 
 // G3 judge v2, D5: a policy change moves the judge identity and the packet hashes, and nothing

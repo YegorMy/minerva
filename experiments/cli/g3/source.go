@@ -13,7 +13,7 @@ import (
 	"strings"
 	"syscall"
 
-	"aluna/minerva/projection"
+	"github.com/YegorMy/minerva/projection"
 )
 
 // sourceOpts holds the flags of the G3 source projection commands.

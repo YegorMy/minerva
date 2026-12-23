@@ -21,8 +21,8 @@ import (
 	"strings"
 	"syscall"
 
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // MaxJSONDepth bounds nesting for every strict reader.

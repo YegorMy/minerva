@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

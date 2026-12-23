@@ -11,12 +11,12 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/arm"
-	"aluna/minerva/experiments/evalkit/arm/armdb"
-	"aluna/minerva/experiments/evalkit/arm/armtest"
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/evalkit/rundb"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm/armdb"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm/armtest"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/rundb"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // baseScript: model(step 0) -> tool search (step 1) -> model(step 2) -> final citing h1.
@@ -400,7 +400,7 @@ func TestW09_DependencyDirection(t *testing.T) {
 		}
 		return out
 	}
-	const base = "aluna/minerva/experiments/"
+	const base = "github.com/YegorMy/minerva/experiments/"
 	for path, imps := range imports("..") {
 		core := filepath.Dir(path) == ".."
 		for _, p := range imps {

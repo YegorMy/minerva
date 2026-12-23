@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/judge"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/judge"
 )
 
 // G3 judge v3 (precedence wording): only the Time precision bullet of instructions.txt changes.

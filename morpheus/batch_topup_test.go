@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
-	"aluna/minerva/runner/openaicompat"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/runner/openaicompat"
 )
 
 // A new ledger shares work identities, not reservations. It skips queued, completed and

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/e1/artifact"
-	lme "aluna/minerva/experiments/longmemeval"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	lme "github.com/YegorMy/minerva/experiments/longmemeval"
 )
 
 func TestHelpSucceedsWithoutIO(t *testing.T) {

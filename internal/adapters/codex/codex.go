@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"aluna/minerva/internal/adapters/agenttext"
-	"aluna/minerva/model"
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva/internal/adapters/agenttext"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/source"
 )
 
 // SessionKey is the conversation key used by the Codex importer.

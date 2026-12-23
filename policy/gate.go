@@ -3,8 +3,8 @@
 package policy
 
 import (
-	"aluna/minerva/model"
 	"context"
+	"github.com/YegorMy/minerva/model"
 )
 
 type Operation string

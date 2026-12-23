@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/experiments/e1/extract"
+	"github.com/YegorMy/minerva/experiments/e1/extract"
 )
 
 func TestReadArmInputWrapRecomputesIdentity(t *testing.T) {

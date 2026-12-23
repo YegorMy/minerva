@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 // R1: a closed belief yields Evidence markers only, also after reopen.

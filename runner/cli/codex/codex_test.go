@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/runner"
-	"aluna/minerva/runner/cli/codex"
-	"aluna/minerva/runner/internal/clitest"
-	"aluna/minerva/runner/internal/common"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/runner/cli/codex"
+	"github.com/YegorMy/minerva/runner/internal/clitest"
+	"github.com/YegorMy/minerva/runner/internal/common"
 )
 
 const schema = `{"type":"object","properties":{"a":{"type":"integer"}},"required":["a"],"additionalProperties":false}`

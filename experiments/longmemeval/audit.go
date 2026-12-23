@@ -12,7 +12,7 @@ import (
 	"sort"
 	"unicode/utf8"
 
-	"aluna/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
 )
 
 // MaxAuditErrors caps the number of retained error messages (the count is exact).

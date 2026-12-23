@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // Fixtures are scrubbed real stdout captures of opencode 2.2.0 (synthetic smoke input only).

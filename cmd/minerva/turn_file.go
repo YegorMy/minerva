@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"aluna/minerva/internal/adapters/aluna"
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/adapters/aluna"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
 )
 
 type alunaTurn struct {

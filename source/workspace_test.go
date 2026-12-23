@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestWorkspaceOf(t *testing.T) {

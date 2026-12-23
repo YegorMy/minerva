@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 
-	"aluna/minerva/experiments/e1/internal/worktest"
+	"github.com/YegorMy/minerva/experiments/e1/internal/worktest"
 	"strings"
 	"testing"
 	"time"

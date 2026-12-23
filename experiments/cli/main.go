@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"io"
 
-	"aluna/minerva/experiments/cli/clihelp"
-	"aluna/minerva/experiments/cli/e1"
-	evalcli "aluna/minerva/experiments/cli/eval"
-	"aluna/minerva/experiments/cli/g3"
-	"aluna/minerva/experiments/cli/lme"
-	"aluna/minerva/experiments/cli/owneringest"
-	"aluna/minerva/experiments/cli/ownerplan"
-	"aluna/minerva/experiments/cli/ownerprobe"
+	"github.com/YegorMy/minerva/experiments/cli/clihelp"
+	"github.com/YegorMy/minerva/experiments/cli/e1"
+	evalcli "github.com/YegorMy/minerva/experiments/cli/eval"
+	"github.com/YegorMy/minerva/experiments/cli/g3"
+	"github.com/YegorMy/minerva/experiments/cli/lme"
+	"github.com/YegorMy/minerva/experiments/cli/owneringest"
+	"github.com/YegorMy/minerva/experiments/cli/ownerplan"
+	"github.com/YegorMy/minerva/experiments/cli/ownerprobe"
 )
 
 const help = `Usage: minerva-lab COMMAND [OPTIONS]

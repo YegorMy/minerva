@@ -2,8 +2,8 @@
 package embed
 
 import (
-	"aluna/minerva/model"
 	"context"
+	"github.com/YegorMy/minerva/model"
 )
 
 const (

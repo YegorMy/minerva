@@ -7,9 +7,9 @@ import (
 	"io"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/embed"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/embed"
+	"github.com/YegorMy/minerva/model"
 )
 
 type evidenceSearchParams struct {

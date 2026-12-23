@@ -12,10 +12,10 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"aluna/minerva"
-	"aluna/minerva/model"
-	"aluna/minerva/ownerclient"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/ownerclient"
+	"github.com/YegorMy/minerva/policy"
 )
 
 func (f *taskFixture) child(name string, parents ...string) string {

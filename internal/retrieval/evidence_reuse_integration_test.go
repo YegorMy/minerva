@@ -9,9 +9,9 @@ import (
 	"reflect"
 	"testing"
 
-	"aluna/minerva/embed/fake"
-	"aluna/minerva/internal/retrieval"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/embed/fake"
+	"github.com/YegorMy/minerva/internal/retrieval"
+	"github.com/YegorMy/minerva/model"
 )
 
 // The instrumented adapter has the same deterministic fake embedding function

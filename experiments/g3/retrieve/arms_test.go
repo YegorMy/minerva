@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/g3/g3fx"
-	"aluna/minerva/experiments/g3/question"
-	"aluna/minerva/experiments/g3/retrieve"
-	"aluna/minerva/experiments/g3/store"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/experiments/g3/g3fx"
+	"github.com/YegorMy/minerva/experiments/g3/question"
+	"github.com/YegorMy/minerva/experiments/g3/retrieve"
+	"github.com/YegorMy/minerva/experiments/g3/store"
+	"github.com/YegorMy/minerva/model"
 )
 
 var (

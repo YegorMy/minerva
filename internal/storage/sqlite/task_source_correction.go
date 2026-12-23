@@ -7,8 +7,8 @@ import (
 	"errors"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 const taskSourceCorrectionDigest = "task_source_correction_v1"

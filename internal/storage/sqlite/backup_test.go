@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestBackupRestoreRequiresJournalAndNewDestination(t *testing.T) {

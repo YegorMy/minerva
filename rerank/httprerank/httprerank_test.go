@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 const canary = "CANARY-7f3a9"

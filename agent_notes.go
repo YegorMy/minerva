@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 type agentNoteStore interface {

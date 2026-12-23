@@ -3,8 +3,8 @@ package retrieve_test
 import (
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/experiments/g3/retrieve"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/g3/retrieve"
 )
 
 func TestFailureRecordIsDurableAndDistinctFromUnrun(t *testing.T) {

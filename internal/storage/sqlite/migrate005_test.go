@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/migrations"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/migrations"
+	"github.com/YegorMy/minerva/model"
 )
 
 // legacyMemoryWrite is the frozen request shape recorded by v4 fixtures.

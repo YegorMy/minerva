@@ -1,8 +1,8 @@
 package claude_test
 
 import (
-	"aluna/minerva/runner"
 	"context"
+	"github.com/YegorMy/minerva/runner"
 	"strings"
 	"testing"
 )

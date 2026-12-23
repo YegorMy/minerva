@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/migrations"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/migrations"
+	"github.com/YegorMy/minerva/model"
 )
 
 // Older-schema fixtures synthesized from a current store also remove 019.

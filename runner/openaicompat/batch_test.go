@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/runner"
-	"aluna/minerva/runner/openaicompat"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/runner/openaicompat"
 )
 
 func batchClient(t *testing.T, base string) *openaicompat.BatchClient {

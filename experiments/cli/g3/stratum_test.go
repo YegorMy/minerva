@@ -3,7 +3,7 @@ package g3
 import (
 	"testing"
 
-	"aluna/minerva/experiments/g3/answer"
+	"github.com/YegorMy/minerva/experiments/g3/answer"
 )
 
 // calibrate and o2 export build the stratum through the same function; the structural Empty flag is

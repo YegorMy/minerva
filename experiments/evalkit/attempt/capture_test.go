@@ -6,8 +6,8 @@ import (
 	"sync"
 	"testing"
 
-	"aluna/minerva/experiments/evalkit/attempt"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/experiments/evalkit/attempt"
+	"github.com/YegorMy/minerva/runner"
 )
 
 type captureSource struct{}

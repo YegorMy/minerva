@@ -8,8 +8,8 @@ import (
 	"sort"
 	"strconv"
 
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // PathRow is one current-revision event: the decoded event and the verbatim stored columns.

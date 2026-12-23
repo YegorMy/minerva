@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
 )
 
 func TestQueueCaptureWithoutAttemptStaysEligible(t *testing.T) {

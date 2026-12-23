@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/internal/storage/blobfs"
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/internal/storage/blobfs"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 func TestExportPortableRawAndScope(t *testing.T) {

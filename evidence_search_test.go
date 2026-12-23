@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva"
-	"aluna/minerva/embed/fake"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/embed/fake"
+	"github.com/YegorMy/minerva/model"
 )
 
 const evidenceConv = `[{"conversation_id":"conv-ev","title":"t","current_node":"n2","mapping":{

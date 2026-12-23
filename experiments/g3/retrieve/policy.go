@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"time"
 
-	"aluna/minerva/experiments/evalkit/ident"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/model"
 )
 
 // RetrievalPolicy is the accepted H1 policy. Every number is frozen before cal answers exist.

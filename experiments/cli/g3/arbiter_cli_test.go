@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/experiments/g3/g3fx"
+	"github.com/YegorMy/minerva/experiments/g3/g3fx"
 )
 
 var scopeManifest = map[string][]string{"dev": {"conv_d1"}, "cal": {"conv_k1"}, "eval": {"conv_a", "conv_b", "conv_c"}}

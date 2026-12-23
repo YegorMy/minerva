@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 const MaxRecordBytes = 16 << 20

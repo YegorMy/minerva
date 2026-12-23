@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/model"
 )
 
 func importText(t *testing.T, value any) string {

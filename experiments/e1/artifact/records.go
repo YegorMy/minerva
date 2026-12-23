@@ -1,8 +1,8 @@
 package artifact
 
 import (
-	"aluna/minerva/model"
 	"fmt"
+	"github.com/YegorMy/minerva/model"
 	"regexp"
 	"time"
 )

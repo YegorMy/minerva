@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func claudeCompactFX(t *testing.T) *sfx {

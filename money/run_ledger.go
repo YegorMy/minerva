@@ -12,8 +12,8 @@ import (
 	"io"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // Billing says how a call is paid for.

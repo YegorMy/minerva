@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 // Regression tests for the M1a.1b peer review (RFC-014-m1a1b-7691c70-review-sol).

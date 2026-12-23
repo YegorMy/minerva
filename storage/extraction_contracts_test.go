@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/storage"
 )
 
 var (
@@ -30,7 +30,7 @@ func TestStorageImportGraph(t *testing.T) {
 		}
 		for _, im := range af.Imports {
 			p, _ := strconv.Unquote(im.Path.Value)
-			if strings.HasPrefix(p, "aluna/minerva/extraction") || strings.Contains(p, "/experiments") {
+			if strings.HasPrefix(p, "github.com/YegorMy/minerva/extraction") || strings.Contains(p, "/experiments") {
 				t.Errorf("%s imports %s", f, p)
 			}
 		}

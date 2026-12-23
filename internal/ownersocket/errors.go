@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 var ErrUnknownOperation = errors.New("Minerva owner: unknown operation")

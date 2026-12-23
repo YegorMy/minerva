@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestNodeToolsCLIAndRPCMetadataParity(t *testing.T) {

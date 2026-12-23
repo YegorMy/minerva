@@ -1,10 +1,10 @@
 package extraction_test
 
 import (
-	x "aluna/minerva/extraction"
-	m "aluna/minerva/model"
 	"crypto/sha256"
 	"fmt"
+	x "github.com/YegorMy/minerva/extraction"
+	m "github.com/YegorMy/minerva/model"
 	"testing"
 )
 

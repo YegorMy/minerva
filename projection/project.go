@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"aluna/minerva/internal/storage/sqlite"
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/internal/storage/sqlite"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // projectFault is a test seam: a non-nil error from it aborts Project at the named stage.

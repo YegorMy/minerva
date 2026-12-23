@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // The expected windows in testdata/golden_windows.json were produced ONCE by the

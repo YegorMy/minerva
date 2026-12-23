@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/migrations"
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/migrations"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // Reuse the existing E05 source fixture: two identical sets and one valid

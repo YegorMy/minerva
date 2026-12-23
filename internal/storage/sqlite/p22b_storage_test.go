@@ -54,9 +54,9 @@ import (
 	"testing"
 	"time"
 
-	"aluna/minerva/migrations"
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/migrations"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 )
 
 const pastTS = "2000-01-01T00:00:00.000000000Z"

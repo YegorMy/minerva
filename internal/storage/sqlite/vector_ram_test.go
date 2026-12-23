@@ -9,8 +9,8 @@ import (
 	"reflect"
 	"testing"
 
-	"aluna/minerva/model"
-	"aluna/minerva/policy"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/policy"
 )
 
 func TestRAMCosineMatchesSQLite(t *testing.T) {

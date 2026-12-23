@@ -3,7 +3,7 @@ package rundb
 import (
 	"database/sql"
 
-	"aluna/minerva/experiments/evalkit/ident"
+	"github.com/YegorMy/minerva/experiments/evalkit/ident"
 )
 
 // WithTx runs a short SQL callback atomically. A writable DB must already hold the

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // verifyPending binds a pending result to the persisted attempt: the attempt ID repeats

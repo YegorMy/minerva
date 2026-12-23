@@ -3,8 +3,8 @@ package sqlite
 import (
 	"testing"
 
-	"aluna/minerva/internal/app"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/internal/app"
+	"github.com/YegorMy/minerva/model"
 )
 
 func ftsRows(t *testing.T, f *fx, eventID string) int {

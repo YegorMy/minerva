@@ -7,8 +7,8 @@ import (
 	"io"
 	"reflect"
 
-	"aluna/minerva/model"
-	"aluna/minerva/runner"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/runner"
 )
 
 // WireFormat names the wire input format (the frozen e1-opus-input-format/1 JSON).

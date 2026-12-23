@@ -3,7 +3,7 @@ package minerva
 import (
 	"context"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 func (s *Service) WriteConversationTag(ctx context.Context, auth model.Auth, r model.ConversationTagWrite) (model.ConversationTagAssignment, error) {

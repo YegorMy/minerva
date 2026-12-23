@@ -7,11 +7,11 @@ import (
 	"errors"
 	"time"
 
-	"aluna/minerva/model"
-	"aluna/minerva/money"
-	"aluna/minerva/policy"
-	"aluna/minerva/runner"
-	"aluna/minerva/storage"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/money"
+	"github.com/YegorMy/minerva/policy"
+	"github.com/YegorMy/minerva/runner"
+	"github.com/YegorMy/minerva/storage"
 )
 
 // resultDigest identifies one reported result of an attempt (for idempotency and conflicts).

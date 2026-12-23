@@ -5,9 +5,9 @@ package armadapter
 import (
 	"encoding/json"
 
-	"aluna/minerva/experiments/evalkit/arm"
-	"aluna/minerva/experiments/g3/answer"
-	"aluna/minerva/experiments/g3/retrieve"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm"
+	"github.com/YegorMy/minerva/experiments/g3/answer"
+	"github.com/YegorMy/minerva/experiments/g3/retrieve"
 )
 
 // Limits are the runner limits of a G3 answer request (armdb.Config.Limits).

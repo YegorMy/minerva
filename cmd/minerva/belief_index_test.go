@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"aluna/minerva"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/model"
 )
 
 func TestMemoryIndexBuildPersistsAndReplacesGeneration(t *testing.T) {

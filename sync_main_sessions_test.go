@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aluna/minerva/model"
-	"aluna/minerva/source"
+	"github.com/YegorMy/minerva/model"
+	"github.com/YegorMy/minerva/source"
 )
 
 func TestMainSessionsUsesClaudePhysicalPathAndCodexHeader(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva/model"
 )
 
 // transferCaptureSets copies exact v11 bytes, never re-serializes WindowRefs.

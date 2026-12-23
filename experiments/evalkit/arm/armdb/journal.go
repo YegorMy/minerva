@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"aluna/minerva/experiments/evalkit/arm"
+	"github.com/YegorMy/minerva/experiments/evalkit/arm"
 )
 
 const schema = `

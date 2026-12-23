@@ -11,12 +11,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aluna/minerva"
-	"aluna/minerva/experiments/e1/artifact"
-	"aluna/minerva/experiments/e1/extract"
-	"aluna/minerva/experiments/e1/minervaexport"
-	"aluna/minerva/experiments/e1/segment"
-	"aluna/minerva/model"
+	"github.com/YegorMy/minerva"
+	"github.com/YegorMy/minerva/experiments/e1/artifact"
+	"github.com/YegorMy/minerva/experiments/e1/extract"
+	"github.com/YegorMy/minerva/experiments/e1/minervaexport"
+	"github.com/YegorMy/minerva/experiments/e1/segment"
+	"github.com/YegorMy/minerva/model"
 )
 
 // CaseOutput is everything one imported case contributes to the three sides.
