@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/YegorMy/minerva/model"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -14,10 +15,10 @@ type cardReadParams struct {
 	Quotes bool `json:"quotes,omitempty"`
 }
 
-const cardReadHint = "Quote texts are omitted; the lines, links and source addresses are complete. For the full card with every quote call card_read with quotes=true; for one quote call source_around with that source's span. To change the card use card_write with action=edit."
+const cardReadHint = "Quote texts are omitted; every line, link and source of the full answer is listed. For this revision with every quote repeat the call with revision=%d and quotes=true; without revision card_read returns the latest one. For one source call source_around with its span or ref. To change the card use card_write with action=edit."
 
 func addCardTools(s *mcp.Server, space string, owner mcpOwner) {
-	const description = "Save a person or event card. Send action=publish or draft, kind, title, aliases, sources and request_id. To change an existing card use action=edit. A publish or draft with id and expected_revision replaces the whole card and needs every source again with its exact quote: read the card with quotes=true first. An edit takes id, expected_revision, request_id and only what changes: title, date, event_status, aliases_add, aliases_remove, sources, keep_sources and changes [{op:add|change|remove, list:lines|links, n, before, text, kind, target_id, keep_sources, sources}]; add takes text (a line) or kind and target_id (a link) with sources. n, before and keep_sources take the n numbers card_read returns for expected_revision; before is the line to land in front of, and without it add appends while change keeps the place. An unchanged line, link or card keeps its sources; a new line text, title, date or event_status stands only on what keep_sources and sources name. Each state line and link has its own sources. Use owner_turn with an exact quote, ref with an event revision (and span plus quote for an excerpt), or assistant_turn with a reason. A harness-started turn has no owner message. Events take date {from,to,precision:day|month|approx} and event_status planned|happened|cancelled. Links use kind participant, colleague, relative or context and target_id. First publication with a matching name returns conflict with candidates. Update one or explicitly list all candidates in distinct_from to publish a different person or event. Merge published cards with action=merge, id, expected_revision, target_id and target_expected_revision. Retire with action=retire, id and expected_revision."
+	const description = "Save a person or event card. Send action=publish or draft, kind, title, aliases, sources and request_id. To change an existing card use action=edit. A publish or draft with id and expected_revision replaces the whole card and needs every source again, each span with its exact quote: read the card with quotes=true first. An edit takes id, expected_revision, request_id and only what changes: title, date, event_status, aliases_add, aliases_remove, sources, keep_sources and changes [{op:add|change|remove, list:lines|links, n, before, text, kind, target_id, keep_sources, sources}]; add takes text (a line) or kind and target_id (a link) with sources. n, before and keep_sources take the n numbers card_read returns for expected_revision; before is the line to land in front of, and without it add appends while change keeps the place. An unchanged line, link or card keeps its sources; a new line text, title, date or event_status stands only on what keep_sources and sources name. Each state line and link has its own sources. Use owner_turn with an exact quote, ref with an event revision (and span plus quote for an excerpt), or assistant_turn with a reason. A harness-started turn has no owner message. Events take date {from,to,precision:day|month|approx} and event_status planned|happened|cancelled. Links use kind participant, colleague, relative or context and target_id. First publication with a matching name returns conflict with candidates. Update one or explicitly list all candidates in distinct_from to publish a different person or event. Merge published cards with action=merge, id, expected_revision, target_id and target_expected_revision. Retire with action=retire, id and expected_revision."
 	schema := writeInputSchema[model.CardWrite](space, owner.turnFile)
 	// The rows of publish and draft share a type with card_read; n is only its output.
 	delete(schema.Properties["lines"].Items.Properties, "n")
@@ -27,7 +28,7 @@ func addCardTools(s *mcp.Server, space string, owner mcpOwner) {
 		out, err := owner.writeCard(ctx, in)
 		return agentWriteResult(tool.Name, out, err)
 	})
-	addMemoryTool(s, space, "card_read", "Read one person or event card by id: the latest revision, or a historical one with revision. The result has the publication, aliases, state lines and links, each with its sources and the numbers n that card_write action=edit takes. Quote texts are omitted by default to keep the answer small, and nothing else is. Pass quotes=true for the full card with every quote, or open one quote with source_around and the source's span.", owner.readCard)
+	addMemoryTool(s, space, "card_read", "Read one person or event card by id: the latest revision, or a historical one with revision. The result has the publication, aliases, state lines and links, each with its sources and the numbers n that card_write action=edit takes. Quote texts are omitted by default to keep the answer small; every line, link and source of the full answer is still listed. Pass quotes=true for the same card with every quote, keeping revision if you read a historical one, or open one source with source_around and its span or ref.", owner.readCard)
 }
 
 func (o mcpOwner) readCard(ctx context.Context, in cardReadParams) (any, error) {
@@ -42,10 +43,11 @@ func (o mcpOwner) readCard(ctx context.Context, in cardReadParams) (any, error) 
 	short := struct {
 		model.CardReadResult
 		Hint string `json:"hint"`
-	}{Hint: cardReadHint}
+	}{}
 	if err := json.Unmarshal(raw, &short); err != nil {
 		return nil, err
 	}
+	short.Hint = fmt.Sprintf(cardReadHint, short.Card.Revision)
 	omitQuotes(short.Detail.Sources)
 	for _, l := range short.Detail.Lines {
 		omitQuotes(l.Sources)

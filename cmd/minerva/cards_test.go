@@ -256,7 +256,7 @@ func TestCardReadLeavesQuotesOutUnlessAsked(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log(string(raw))
-	if full.Hint != "" || short.Hint != cardReadHint || strings.Contains(string(raw), `"quote":`) || strings.Contains(string(raw), `"journal":`) {
+	if full.Hint != "" || short.Hint != fmt.Sprintf(cardReadHint, short.Card.Revision) || strings.Contains(string(raw), `"quote":`) || strings.Contains(string(raw), `"journal":`) {
 		t.Fatal(full.Hint, string(raw))
 	}
 	sources := func(a answer) []model.CardEvidence {
@@ -277,6 +277,18 @@ func TestCardReadLeavesQuotesOutUnlessAsked(t *testing.T) {
 	}
 	if was[3].Journal == nil || got[3].N != 3 || got[3].State != model.TaskSourcePending || got[3].Reason != checked.Reason {
 		t.Fatal(was[3], got[3])
+	}
+
+	// The hint of a historical revision names it, so the quotes are not read from the latest one.
+	alias := editRequest("alias", q.ID, 1)
+	alias.SessionID, alias.AliasesAdd = turnConversation, []string{"Теодор"}
+	if r := f.write(alias); r.Card.Revision != 2 {
+		t.Fatal(r)
+	}
+	q.Revision = 1
+	f.call("card_read", q, &short)
+	if short.Card.Revision != 1 || !strings.Contains(short.Hint, "revision=1 and quotes=true") {
+		t.Fatal(short.Card, short.Hint)
 	}
 }
 

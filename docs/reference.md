@@ -109,11 +109,12 @@ same name, pass the candidate IDs in `distinct_from`.
 Change an existing card with `action=edit`: send `id`, `expected_revision` and
 only what changes, naming lines, links and their sources by the `n` numbers from
 `card_read`. The `card_read` MCP tool leaves out quote texts by default. Pass
-`quotes=true` for the full card, or open one quote with `source_around` and the
-source's `span`. A `publish` with `id` and `expected_revision` replaces the whole
-card and needs every source again with its exact quote. After upgrading Minerva,
-restart the process that owns the database before the MCP clients, because `n`
-and `edit` come from it.
+`quotes=true` for the same card with every quote, keeping `revision` if you read
+a historical one, or open one source with `source_around` and its `span` or
+`ref`. A `publish` with `id` and `expected_revision` replaces the whole card and
+needs every source again, each span with its exact quote. After upgrading
+Minerva, restart the process that owns the database before the MCP clients,
+because `n` and `edit` come from it.
 
 An alias added during an update can match another card. Both matches are marked
 ambiguous on a turn. Retrying the same write with the same `request_id` returns
