@@ -126,7 +126,21 @@ func (e *Engine) embedded(ctx context.Context, p model.EmbeddingProfile, kind st
 const (
 	buildBatchMaxChunks = 256
 	buildBatchMaxBytes  = 1 << 20
+	// Canonical events include metadata; imported tool histories can exceed 4 MiB.
+	evidenceScanMaxBytes = 8 << 20
+	// The store's own scan ceiling: storage.Repository.ScanSources takes MaxBytes <= 256 MiB.
+	evidenceEventMaxBytes = 256 << 20
 )
+
+// The store never loads an event above the batch budget: it arrives first and
+// unloaded. It is read again alone, up to the store's own scan ceiling.
+func scanEvidence(cur model.SourceCursor, scan func(model.SourceCursor, model.ScanLimits) (model.SourceBatch, error)) (model.SourceBatch, error) {
+	batch, err := scan(cur, model.ScanLimits{MaxItems: 32, MaxBytes: evidenceScanMaxBytes})
+	if err != nil || len(batch.Items) == 0 || !batch.Items[0].Oversized {
+		return batch, err
+	}
+	return scan(cur, model.ScanLimits{MaxItems: 1, MaxBytes: evidenceEventMaxBytes})
+}
 
 type buildBuffer struct {
 	docs  []model.IndexDocument
@@ -266,15 +280,14 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 		pending = buildBuffer{}
 		return nil
 	}
-	for {
-		var batch model.SourceBatch
-		var scanErr error
-		lim := model.ScanLimits{MaxItems: 32, MaxBytes: 4 << 20}
+	scan := func(cur model.SourceCursor, lim model.ScanLimits) (model.SourceBatch, error) {
 		if delta {
-			batch, scanErr = changes.ScanChangedSources(ctx, auth, req.SpaceID, since, cur, lim)
-		} else {
-			batch, scanErr = e.store.ScanSources(ctx, auth, req.SpaceID, cur, lim)
+			return changes.ScanChangedSources(ctx, auth, req.SpaceID, since, cur, lim)
 		}
+		return e.store.ScanSources(ctx, auth, req.SpaceID, cur, lim)
+	}
+	for {
+		batch, scanErr := scanEvidence(cur, scan)
 		if scanErr != nil {
 			return gen, scanErr
 		}

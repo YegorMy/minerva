@@ -94,3 +94,19 @@ func TestChunkCoverageExactBytesAndProfiles(t *testing.T) {
 		t.Fatal("unknown algorithm silently accepted")
 	}
 }
+
+func TestChunksKeepsEventAboveTenThousandChunks(t *testing.T) {
+	profile := DefaultProjection()
+	profile.Params.MaxChunkBytes = 8
+	profile.Params.OverlapBytes = 0
+	profile.ID = model.ProjectionProfileID(profile)
+	p, err := NewProjector(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := model.SourcePart{Ref: model.EventRef{EventID: "e", Revision: 1, Parts: 1}, Parts: []model.Part{{Kind: "text", Text: strings.Repeat("abcdefg ", 10001)}}}
+	chunks, err := p.Chunks(context.Background(), source)
+	if err != nil || len(chunks) != 10001 {
+		t.Fatalf("chunks %d: %v", len(chunks), err)
+	}
+}

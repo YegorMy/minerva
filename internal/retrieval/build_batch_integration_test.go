@@ -12,6 +12,7 @@ import (
 
 	"github.com/YegorMy/minerva/embed"
 	"github.com/YegorMy/minerva/embed/fake"
+	"github.com/YegorMy/minerva/internal/app"
 	"github.com/YegorMy/minerva/internal/retrieval"
 	"github.com/YegorMy/minerva/model"
 )
@@ -124,6 +125,105 @@ func TestBuildBatchesShortEventsIntoOneEmbedCall(t *testing.T) {
 		t.Fatalf("embed calls %v, want one call of %d", got, total)
 	}
 	t.Logf("embed calls: %v", emb.calls())
+}
+
+func batchEventID(i int) string {
+	return app.EventID("personal", "chatgpt", "eval-synthetic", "conv-batch", fmt.Sprintf("m%d", i))
+}
+
+// importLargeAndSmall imports two events: the one at index large is above the scan
+// batch budget, the other follows it in the order the caller's scan reads.
+func (h *harness) importLargeAndSmall(t *testing.T, large int) (largeID, smallID string) {
+	t.Helper()
+	h.importLinearEvents(t, 2, func(i int) string {
+		if i == large {
+			return strings.Repeat(" ", 9<<20) + "large-source-marker"
+		}
+		return "small-source-marker"
+	})
+	return batchEventID(large), batchEventID(1 - large)
+}
+
+// planBoth plans the scope and checks that the plan holds chunks of both events.
+func (h *harness) planBoth(t *testing.T, largeID, smallID string) model.ChunkManifestSummary {
+	t.Helper()
+	ctx := context.Background()
+	plan, err := h.engine.Manifest(ctx, owner, "personal", model.ProjectionProfile{})
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	inventory, err := h.engine.InspectChunks(ctx, owner, "personal", model.ProjectionProfile{})
+	if err != nil {
+		t.Fatalf("inspect: %v", err)
+	}
+	planned := map[string]bool{}
+	for _, chunk := range inventory.Chunks {
+		planned[chunk.SourceSpans[0].EventID] = true
+	}
+	if !planned[largeID] || !planned[smallID] || int64(len(inventory.Chunks)) != plan.Chunks {
+		t.Fatalf("plan: large %v, small %v, %d of %d chunks", planned[largeID], planned[smallID], len(inventory.Chunks), plan.Chunks)
+	}
+	return plan
+}
+
+func TestEvidencePlanAndBuildReadSourceAboveBatchBudget(t *testing.T) {
+	h := newHarness(t)
+	// The full scan reads by event ID: the large event takes the lower one.
+	large := 0
+	if batchEventID(1) < batchEventID(0) {
+		large = 1
+	}
+	largeID, smallID := h.importLargeAndSmall(t, large)
+	plan := h.planBoth(t, largeID, smallID)
+	for _, kind := range []model.GenerationKind{model.GenerationLexical, model.GenerationVector} {
+		gen, err := h.engine.Build(context.Background(), owner, model.BuildRequest{
+			SpaceID: "personal", Kind: kind, ExpectedManifestSHA256: plan.SHA256,
+		})
+		if err != nil || gen.State != model.GenerationReady || gen.Documents == nil || *gen.Documents != plan.Chunks {
+			t.Fatalf("build %s: %+v %v", kind, gen, err)
+		}
+	}
+}
+
+func TestIncrementalEvidenceBuildReadsSourceAboveBatchBudget(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	kinds := []model.GenerationKind{model.GenerationLexical, model.GenerationVector}
+	active := map[model.GenerationKind]string{}
+	// A delta build replays into the third copy: publish, then warm two more.
+	for _, kind := range kinds {
+		for i := range 3 {
+			gen, err := h.engine.Build(ctx, owner, model.BuildRequest{SpaceID: "personal", Kind: kind, ExpectedActive: active[kind], Incremental: true, WarmCopy: i > 0})
+			if err != nil {
+				t.Fatalf("warm %s: %v", kind, err)
+			}
+			active[kind] = gen.ID
+		}
+	}
+	// The delta scan reads in import order, so the large event goes first.
+	largeID, smallID := h.importLargeAndSmall(t, 0)
+	changed, err := h.store.ScanChangedSources(ctx, owner, "personal", 0, model.SourceCursor{}, model.ScanLimits{MaxItems: 32, MaxBytes: 64 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for _, source := range changed.Items {
+		if source.Ref.EventID == largeID || source.Ref.EventID == smallID {
+			order = append(order, source.Ref.EventID)
+		}
+	}
+	if len(order) != 2 || order[0] != largeID {
+		t.Fatalf("journal order %v, want the large event %s first", order, largeID)
+	}
+	plan := h.planBoth(t, largeID, smallID)
+	for _, kind := range kinds {
+		gen, err := h.engine.Build(ctx, owner, model.BuildRequest{
+			SpaceID: "personal", Kind: kind, ExpectedActive: active[kind], Incremental: true, ExpectedManifestSHA256: plan.SHA256,
+		})
+		if err != nil || !gen.Incremental || gen.State != model.GenerationReady || gen.Documents == nil || *gen.Documents != plan.Chunks {
+			t.Fatalf("incremental build %s: %+v %v", kind, gen, err)
+		}
+	}
 }
 
 func TestBuildFlushesAtChunkCapAndKeepsVectorAlignment(t *testing.T) {

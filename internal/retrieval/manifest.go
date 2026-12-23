@@ -107,8 +107,11 @@ func (e *Engine) scanManifest(ctx context.Context, auth model.Auth, space string
 	}
 	summary := model.ChunkManifestSummary{Schema: model.ChunkManifestStreamSchema, SpaceID: space, Projection: projector.profile, CorpusWatermark: corpus, ControlWatermark: control}
 	cur := model.SourceCursor{}
+	scan := func(cur model.SourceCursor, lim model.ScanLimits) (model.SourceBatch, error) {
+		return e.store.ScanSources(ctx, auth, space, cur, lim)
+	}
 	for {
-		batch, err := e.store.ScanSources(ctx, auth, space, cur, model.ScanLimits{MaxItems: 32, MaxBytes: 4 << 20})
+		batch, err := scanEvidence(cur, scan)
 		if err != nil {
 			return empty, err
 		}

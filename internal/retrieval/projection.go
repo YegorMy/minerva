@@ -146,6 +146,9 @@ func (p *Projector) evidenceLexicalQuery(text string) (string, error) {
 	return strings.Join(kept, " "), nil
 }
 
+// maxEventChunks bounds one event, counted across all its parts.
+const maxEventChunks = 100000
+
 // Chunk carries the original bytes only while a build is in progress. Only
 // Document.LexicalText is persisted in the projection; Source is dense input.
 type Chunk struct {
@@ -175,7 +178,7 @@ func (p *Projector) Chunks(ctx context.Context, source model.SourcePart) ([]Chun
 			}
 			original := part.Text[start:end]
 			if strings.TrimSpace(original) != "" {
-				if len(chunks) >= 10000 {
+				if len(chunks) >= maxEventChunks {
 					return nil, errOversized
 				}
 				lexical, err := p.Normalize(original)
