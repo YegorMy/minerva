@@ -68,6 +68,12 @@ type Diagnostic struct {
 	Message string `json:"message"` // Never include transcript content or secrets.
 }
 
+// Informational reports whether a diagnostic code only describes the source. An
+// import does not count such diagnostics as warnings.
+func Informational(code string) bool {
+	return code == "schema_supported" || code == "metadata_optional"
+}
+
 type Manifest struct {
 	TextCoverage *model.TextCoverage `json:"text_coverage,omitempty"`
 	Adapter      string              `json:"adapter"`

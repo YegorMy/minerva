@@ -94,7 +94,7 @@ func TestSyncCodexRetainsEnrolledLabelWhenSelectingTree(t *testing.T) {
 	write(meta + row("original"))
 	s := open(t, t.TempDir())
 	ctx := context.Background()
-	if r, err := s.ImportPath(ctx, owner, "codex", "mac", "s", path); err != nil || r.Created != 2 {
+	if r, err := s.ImportPath(ctx, owner, "codex", "mac", "s", path); err != nil || r.Created != 2 || r.Warnings != 0 {
 		t.Fatalf("legacy file import %+v %v", r, err)
 	}
 	if r, err := s.SyncOnce(ctx, owner, "codex", "mac", "s", path); err != nil || r.Created != 0 || r.Unchanged != 2 {
