@@ -30,12 +30,20 @@ attempts with topic cards and in 50 of 80 with a plain list of search results.
 You need a Mac with Apple Silicon, macOS 15 or later and [Homebrew](https://brew.sh).
 
 ```sh
-brew install go jq python@3.12
-git clone https://github.com/YegorMy/minerva.git
-cd minerva
-go run ./cmd/minerva init --dry-run   # show the plan, change nothing
-go run ./cmd/minerva init
+brew install jq python@3.12
+mkdir minerva && cd minerva
+base=https://github.com/YegorMy/minerva/releases/download/v0.1.0-beta.1
+curl -fLO "$base/minerva-darwin-arm64.tar.gz" -fLO "$base/SHA256SUMS"
+shasum -a 256 -c SHA256SUMS
+tar -xzf minerva-darwin-arm64.tar.gz
+./minerva init --dry-run   # show the plan, change nothing
+./minerva init
 ```
+
+The binary is not notarized by Apple. If you download it in a browser, macOS
+will block it; the commands above avoid that. To build from source instead,
+install Go 1.26 or later, clone the repository and use `go run ./cmd/minerva`
+in place of `./minerva`.
 
 `init` does the following:
 
@@ -55,7 +63,7 @@ imports your Claude Code and Codex sessions, old ones included, and then checks
 for new messages every minute:
 
 ```sh
-go run ./cmd/minerva init --import-history
+./minerva init --import-history
 ```
 
 If Minerva is already installed, stop it with
@@ -100,7 +108,6 @@ can open one area and see what is going on there.
 
 - `init` and the installer work only on Apple Silicon. CI builds and tests the
   code on Linux, but there is no Linux setup yet.
-- There are no prebuilt binaries yet, so you need Go.
 - `delete` removes a whole imported file, not a single message.
 
 ## Development

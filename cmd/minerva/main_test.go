@@ -60,6 +60,20 @@ func TestOverviewTimeZone(t *testing.T) {
 	}
 }
 
+func TestVersionFlagPrintsOneLineWithoutStore(t *testing.T) {
+	data := filepath.Join(t.TempDir(), "none")
+	var out, diag bytes.Buffer
+	if err := execute([]string{"--data", data, "--version"}, &out, &diag); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out.String(), "minerva ") || strings.Count(out.String(), "\n") != 1 {
+		t.Fatalf("version output %q", out.String())
+	}
+	if _, err := os.Stat(data); !os.IsNotExist(err) {
+		t.Fatalf("--version touched the data directory: %v", err)
+	}
+}
+
 func TestHelpListsAlunaJournal(t *testing.T) {
 	var owner commandOptions
 	if commandFlags("owner", &owner).Lookup("aluna-root") == nil {

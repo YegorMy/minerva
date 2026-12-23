@@ -2,6 +2,8 @@
 
 ## Quick start: `minerva init`
 
+A ready-made macOS arm64 build is attached to each GitHub release; the commands below run from source.
+
 From the checked-out `minerva/` module on macOS 15+ with Apple Silicon, with Go 1.26+, `jq` (`brew install go jq`) and, for a fresh machine, `python3.12` (`brew install python@3.12`):
 
 ```sh

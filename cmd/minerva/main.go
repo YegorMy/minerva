@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -209,6 +210,15 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 	return f
 }
 
+// buildVersion is the module version Go stamped from the git tag, without its
+// leading "v". Builds without a tag report "devel".
+func buildVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return strings.TrimPrefix(info.Main.Version, "v")
+	}
+	return "devel"
+}
+
 func execute(args []string, out, errOut io.Writer) error {
 	return executeWith(args, out, errOut, prodExtractDeps())
 }
@@ -218,12 +228,17 @@ func executeWith(args []string, out, errOut io.Writer, d extractDeps) (err error
 	global := flag.NewFlagSet("minerva", flag.ContinueOnError)
 	global.SetOutput(io.Discard)
 	data := global.String("data", "", "Minerva data directory; must precede command")
+	version := global.Bool("version", false, "print the version and exit")
 	if parseErr := global.Parse(args); errors.Is(parseErr, flag.ErrHelp) {
 		return writeHelp(out, "root")
 	} else if parseErr != nil {
 		return errors.New("invalid global flags; run minerva --help")
 	}
 	args = global.Args()
+	if *version {
+		_, err = fmt.Fprintf(out, "minerva %s\n", buildVersion())
+		return err
+	}
 	if len(args) == 0 {
 		return writeHelp(out, "root")
 	}

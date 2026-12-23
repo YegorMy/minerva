@@ -30,12 +30,19 @@ Code, Codex, ChatGPT и OpenCode в одном месте на твоём Mac. �
 Нужен Mac на Apple Silicon, macOS 15 или новее и [Homebrew](https://brew.sh).
 
 ```sh
-brew install go jq python@3.12
-git clone https://github.com/YegorMy/minerva.git
-cd minerva
-go run ./cmd/minerva init --dry-run   # показать план, ничего не менять
-go run ./cmd/minerva init
+brew install jq python@3.12
+mkdir minerva && cd minerva
+base=https://github.com/YegorMy/minerva/releases/download/v0.1.0-beta.1
+curl -fLO "$base/minerva-darwin-arm64.tar.gz" -fLO "$base/SHA256SUMS"
+shasum -a 256 -c SHA256SUMS
+tar -xzf minerva-darwin-arm64.tar.gz
+./minerva init --dry-run   # показать план, ничего не менять
+./minerva init
 ```
+
+Сборка не заверена у Apple. Если скачать её браузером, macOS её заблокирует;
+с командами выше этого не будет. Чтобы собрать из исходников, поставь Go 1.26
+или новее, склонируй репозиторий и вместо `./minerva` пиши `go run ./cmd/minerva`.
 
 Что делает `init`:
 
@@ -56,7 +63,7 @@ go run ./cmd/minerva init
 в минуту проверять новые сообщения:
 
 ```sh
-go run ./cmd/minerva init --import-history
+./minerva init --import-history
 ```
 
 Если Минерва уже установлена, сначала останови её
@@ -101,7 +108,6 @@ go run ./cmd/minerva init --import-history
 
 - `init` и установщик работают только на Apple Silicon. CI собирает и тестирует
   код на Linux, но установки под Linux пока нет.
-- Готовых сборок пока нет, поэтому нужен Go.
 - `delete` удаляет загруженный файл целиком, а не отдельное сообщение.
 
 ## Разработка
