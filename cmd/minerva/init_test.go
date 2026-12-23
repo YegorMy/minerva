@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -211,6 +213,8 @@ esac
 	t.Setenv("TESTBIN", self)
 	t.Setenv("PATH", bin+":/usr/bin:/bin:/usr/sbin:/sbin")
 	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "") // --import-history must never see the real history
+	t.Setenv("CODEX_HOME", "")
 	if got, err := exec.LookPath("jq"); err != nil || filepath.Dir(got) != bin {
 		t.Fatal("jq is not reachable from the temporary PATH", got, err)
 	}
@@ -433,5 +437,148 @@ func TestInitKeepsTheSpaceOfAnExistingOwner(t *testing.T) {
 		if c.err == "" && (err != nil || r.space != c.space || !r.polling()) || c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)) {
 			t.Fatalf("%v: %v space %q", c.flags, err, r.space)
 		}
+	}
+}
+
+// claudeHistory puts the synthetic demo session where Claude Code keeps its projects.
+func claudeHistory(t *testing.T, home string) string {
+	t.Helper()
+	root := filepath.Join(home, ".claude", "projects")
+	if err := os.CopyFS(root, os.DirFS("../../testdata/demo/projects")); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestInitImportHistoryInstallsAPollingOwner(t *testing.T) {
+	e := newInitEnv(t)
+	port := strconv.Itoa(fakeOMLX(t, []string{embedID, rerankID}, 200))
+	root := claudeHistory(t, e.home)
+	out, err := e.init("--port", port, "--import-history")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var res initResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil || !maps.Equal(res.History, map[string]string{"claude": root}) {
+		t.Fatalf("%v %s", err, out)
+	}
+	prefix := filepath.Join(e.home, ".local", "share", "minerva")
+	plist, err := os.ReadFile(filepath.Join(e.home, "Library", "LaunchAgents", "org.minerva.standalone.owner.plist"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := &initRun{prefix: prefix, binary: filepath.Join(prefix, "bin", "minerva"), data: res.Data}
+	if _, err := job.parseOwnerJob(plist); err != nil || !slices.Equal(job.extra, []string{"--space", "personal", "--origin", "local", "--claude-root", root}) {
+		t.Fatalf("%v %q", err, job.extra)
+	}
+	// The owner's first poll imports the session.
+	c, err := connectOwner(t.Context(), res.Data, commandOptions{timeout: 3 * time.Second})
+	if err != nil || c == nil {
+		t.Fatal("owner is not reachable", err)
+	}
+	defer c.Close()
+	req := readRequest{ID: 1, Method: "source.search", Params: json.RawMessage(`{"space_id":"personal","text":"documented local notes"}`)}
+	for i := 0; ; i++ {
+		answer := c.read(t.Context(), req)
+		if raw, _ := json.Marshal(answer.Result); strings.Contains(string(raw), "documented local notes") {
+			break
+		}
+		if i == 600 {
+			t.Fatal("the message was not imported:", answer.Error, e.read("job.log"))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	pid, bootstraps := e.read("loaded/org.minerva.standalone.owner"), e.read("bootstraps")
+	// The first index may still be publishing; the repeat is made once both routes answer.
+	for i := 0; ; i++ {
+		answer := c.read(t.Context(), readRequest{ID: 2, Method: "evidence.search", Params: json.RawMessage(`{"space_id":"personal","query":"local project note","max_items":1}`)})
+		if raw, _ := json.Marshal(answer.Result); strings.Contains(string(raw), `"status":"matches"`) {
+			break
+		}
+		if i == 600 {
+			t.Fatal("the index was not published:", answer.Error, e.read("job.log"))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if out, err = e.init("--port", port, "--import-history"); err != nil || e.read("loaded/org.minerva.standalone.owner") != pid || e.read("bootstraps") != bootstraps {
+		t.Fatalf("repeat changed the owner: %v %s", err, out)
+	}
+}
+
+func TestInitImportHistoryLeavesARunningOwner(t *testing.T) {
+	e := newInitEnv(t)
+	port := strconv.Itoa(fakeOMLX(t, []string{embedID, rerankID}, 200))
+	if out, err := e.init("--port", port); err != nil || strings.Contains(out, `"history"`) {
+		t.Fatalf("%v %s", err, out)
+	}
+	claudeHistory(t, e.home)
+	plist := filepath.Join(e.home, "Library", "LaunchAgents", "org.minerva.standalone.owner.plist")
+	before, err := os.ReadFile(plist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := e.read("loaded/org.minerva.standalone.owner")
+	_, err = e.init("--port", port, "--import-history")
+	stop := fmt.Sprintf("launchctl bootout gui/%d/org.minerva.standalone.owner", os.Getuid())
+	if err == nil || !strings.Contains(err.Error(), stop) || !strings.Contains(err.Error(), "repeat the same init command") {
+		t.Fatal(err)
+	}
+	if after, _ := os.ReadFile(plist); !bytes.Equal(before, after) || e.read("loaded/org.minerva.standalone.owner") != pid {
+		t.Fatal("the running owner changed")
+	}
+}
+
+func TestInitImportHistoryWithoutHistoryAndDryRun(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("PATH", "")
+	err := execute([]string{"init", "--import-history"}, new(bytes.Buffer), new(bytes.Buffer))
+	if err == nil || !strings.Contains(err.Error(), filepath.Join(home, ".claude", "projects")) || !strings.Contains(err.Error(), filepath.Join(home, ".codex", "sessions")) {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(home); len(entries) != 0 {
+		t.Fatal("created", entries)
+	}
+	codex := filepath.Join(home, "elsewhere", "sessions")
+	t.Setenv("CODEX_HOME", filepath.Dir(codex))
+	if err := os.MkdirAll(codex, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := execute([]string{"init", "--dry-run", "--import-history"}, &out, new(bytes.Buffer)); err != nil || !strings.Contains(out.String(), "codex "+codex) || strings.Contains(out.String(), "claude /") {
+		t.Fatalf("%v %s", err, out.String())
+	}
+	if entries, _ := os.ReadDir(home); len(entries) != 1 {
+		t.Fatal("dry run created", entries)
+	}
+}
+
+func TestInitImportHistoryAddsOnlyWhatAJobLacks(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	claudeHistory(t, home)
+	codex := filepath.Join(home, ".codex", "sessions")
+	if err := os.MkdirAll(codex, 0700); err != nil {
+		t.Fatal(err)
+	}
+	r := &initRun{home: home, space: "work", extra: []string{"--space", "work", "--claude-root", "/x"}}
+	if err := r.addHistory(); err != nil || !slices.Equal(r.extra, []string{"--space", "work", "--claude-root", "/x", "--origin", "local", "--codex-root", codex}) ||
+		!maps.Equal(r.history, map[string]string{"claude": "/x", "codex": codex}) {
+		t.Fatalf("%v %q %v", err, r.extra, r.history)
+	}
+}
+
+// A polling owner publishes the lexical index before the vector one.
+func TestInitHalfBuiltFirstIndexIsNotAFailureOfAPollingOwner(t *testing.T) {
+	var s searchOutput
+	if err := json.Unmarshal([]byte(`{"coverage":{"rerank":{"detail":"candidate_route_unavailable"},"routes":[{"name":"lexical","status":"ok"},{"name":"vector","status":"unavailable","detail":"no_generation"}]}}`), &s); err != nil {
+		t.Fatal(err)
+	}
+	if !noIndexYet(s, true) || noIndexYet(s, false) {
+		t.Fatal("half built index")
 	}
 }

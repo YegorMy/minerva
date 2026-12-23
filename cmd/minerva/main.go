@@ -64,6 +64,7 @@ type commandOptions struct {
 	prefix, modelDir, label string
 	port                    int
 	dryRun, spaceSet        bool
+	importHistory           bool
 }
 
 // commandFlags is shared by parsing and help generation. Flags are defined once.
@@ -79,6 +80,7 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 	switch name {
 	case "init":
 		f.BoolVar(&o.dryRun, "dry-run", false, "print the plan only: no checks, network, files, services or client commands")
+		f.BoolVar(&o.importHistory, "import-history", false, "import all earlier and new Claude Code and Codex main sessions (default: no history is read)")
 		f.StringVar(&o.prefix, "prefix", "", "absolute installation directory (default ~/.local/share/minerva)")
 		f.IntVar(&o.port, "port", 8000, "loopback port of oMLX")
 		f.StringVar(&o.label, "label", "org.minerva.standalone.owner", "owner LaunchAgent label, org.minerva.standalone.NAME")

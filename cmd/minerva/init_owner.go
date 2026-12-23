@@ -211,7 +211,7 @@ func (r *initRun) installOwner(ctx context.Context) error {
 				msg = strings.TrimSpace(m)
 			}
 		}
-		return fmt.Errorf("owner install failed: %s. Your store is kept as it is; keep this same --data when you repeat", msg)
+		return fmt.Errorf("owner install failed: %s. Your store is kept as it is; then repeat the same init command, with the same flags and --data", msg)
 	}
 	return nil
 }
@@ -247,7 +247,7 @@ func (r *initRun) verifyOwner(ctx context.Context) (string, error) {
 		return "checked on your memory: search answered with a working reranker", nil
 	case rr.Status == "ok":
 		return fmt.Sprintf("not checked on your memory: the search of space %s returned no hits (status=%s); the demo check passed", r.space, s.Status), nil
-	case noIndexYet(s):
+	case noIndexYet(s, r.polling()):
 		return r.notIndexed()
 	}
 	hint := ""
@@ -262,18 +262,21 @@ func (r *initRun) verifyOwner(ctx context.Context) (string, error) {
 }
 
 // noIndexYet is the honest answer of a space without any published index: both candidate
-// routes have no generation.
-func noIndexYet(s searchOutput) bool {
+// routes have no generation. A polling owner publishes them one after the other, so for it
+// one missing generation is still the first build.
+func noIndexYet(s searchOutput, polling bool) bool {
 	empty := 0
 	for _, route := range s.Coverage.Routes {
 		if route.Name == "lexical" || route.Name == "vector" {
-			if route.Status != "unavailable" || route.Detail != "no_generation" {
+			switch {
+			case route.Status == "unavailable" && route.Detail == "no_generation":
+				empty++
+			case !polling || route.Status != "ok":
 				return false
 			}
-			empty++
 		}
 	}
-	return s.Coverage.Rerank.Detail == "candidate_route_unavailable" && empty == 2
+	return s.Coverage.Rerank.Detail == "candidate_route_unavailable" && (empty == 2 || polling && empty == 1)
 }
 
 func (r *initRun) notIndexed() (string, error) {

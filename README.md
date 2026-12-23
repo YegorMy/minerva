@@ -50,17 +50,20 @@ step fails, the [installation guide](install/INSTALL.md) shows how to do it by h
 
 ### Add your history
 
-A new memory is empty. This imports your Claude Code and Codex sessions, old
-ones included, and then checks for new messages every minute:
+A new memory is empty, and `init` doesn't read your history unless you ask. This
+imports your Claude Code and Codex sessions, old ones included, and then checks
+for new messages every minute:
 
 ```sh
-launchctl bootout "gui/$(id -u)/org.minerva.standalone.owner"
-./install/install.sh --import-claude --import-codex
+go run ./cmd/minerva init --import-history
 ```
 
-Leave out the flag for a client you don't use. If you gave `init` your own
-`--data`, `--prefix`, `--port` or `--label`, repeat them here. Messages become
-searchable by meaning once they are indexed; a long history takes a while.
+If Minerva is already installed, stop it with
+`launchctl bootout "gui/$(id -u)/org.minerva.standalone.owner"` and run the
+command above: it reads all earlier sessions of both clients, whichever it finds.
+If you gave `init` your own `--data`, `--prefix`, `--port` or `--label`, repeat
+them here. Messages become searchable by meaning once they are indexed; a long
+history takes a while.
 
 For ChatGPT, [import the official export](docs/reference.md#import-a-chatgpt-export).
 

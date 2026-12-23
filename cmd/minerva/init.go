@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/YegorMy/minerva"
@@ -41,7 +42,8 @@ type initRun struct {
 	omlxVersion                                string
 	models                                     []initModel // embedding, reranker
 	tmp, self, binary, embedPath, rerankPath   string
-	extra                                      []string // arguments of an existing owner job, kept as they are
+	extra                                      []string          // arguments of an existing owner job, kept as they are
+	history                                    map[string]string // --import-history: client to the root the owner polls
 	sources                                    sourceState
 }
 
@@ -54,6 +56,7 @@ type initResult struct {
 	Owner   string            `json:"owner"`
 	Memory  string            `json:"memory"`
 	Clients map[string]string `json:"clients"`
+	History map[string]string `json:"history,omitempty"`
 }
 
 func runInit(ctx context.Context, out, errOut io.Writer, dataFlag string, o commandOptions) error {
@@ -63,6 +66,11 @@ func runInit(ctx context.Context, out, errOut io.Writer, dataFlag string, o comm
 	}
 	if err := r.readOwnerJob(); err != nil {
 		return err
+	}
+	if o.importHistory {
+		if err := r.addHistory(); err != nil {
+			return err
+		}
 	}
 	if o.dryRun {
 		r.printPlan()
@@ -88,7 +96,7 @@ func runInit(ctx context.Context, out, errOut io.Writer, dataFlag string, o comm
 	if err := r.unpack(); err != nil {
 		return err
 	}
-	res := initResult{Status: "ready", Data: r.data, Prefix: r.prefix}
+	res := initResult{Status: "ready", Data: r.data, Prefix: r.prefix, History: r.history}
 	r.say("checking oMLX on 127.0.0.1:%d", r.port)
 	if res.OMLX, err = r.ensureOMLX(ctx); err != nil {
 		return err
@@ -181,9 +189,62 @@ func (r *initRun) resolve(dataFlag string) error {
 	return nil
 }
 
+// addHistory adds the client history found on this Mac to the owner arguments, with the roots
+// and order of install.sh. What an existing job already has is left as it is.
+func (r *initRun) addHistory() error {
+	var checked []string
+	found := map[string]string{}
+	for _, c := range []struct{ flag, env, dir, sub string }{
+		{"--claude-root", "CLAUDE_CONFIG_DIR", ".claude", "projects"},
+		{"--codex-root", "CODEX_HOME", ".codex", "sessions"},
+	} {
+		base := os.Getenv(c.env)
+		if base == "" {
+			base = filepath.Join(r.home, c.dir)
+		}
+		root := filepath.Join(base, c.sub)
+		checked = append(checked, root)
+		if info, err := os.Stat(root); err == nil && info.IsDir() {
+			found[c.flag] = root
+		}
+	}
+	if len(found) == 0 {
+		return fmt.Errorf("--import-history found no history: neither %s nor %s is a directory; repeat without the flag, or set CLAUDE_CONFIG_DIR or CODEX_HOME", checked[0], checked[1])
+	}
+	add := func(flag, value string) {
+		if value != "" && !slices.Contains(r.extra, flag) {
+			r.extra = append(r.extra, flag, value)
+		}
+	}
+	add("--space", r.space)
+	add("--origin", "local")
+	add("--claude-root", found["--claude-root"])
+	add("--codex-root", found["--codex-root"])
+	r.history = map[string]string{}
+	for i := 0; i+1 < len(r.extra); i++ {
+		switch r.extra[i] {
+		case "--claude-root":
+			r.history["claude"] = r.extra[i+1]
+		case "--codex-root":
+			r.history["codex"] = r.extra[i+1]
+		}
+	}
+	return nil
+}
+
 func (r *initRun) printPlan() {
+	history := "history is not imported without --import-history"
+	if r.history != nil {
+		var roots []string
+		for _, client := range []string{"claude", "codex"} {
+			if root := r.history[client]; root != "" {
+				roots = append(roots, client+" "+root)
+			}
+		}
+		history = "imports all earlier and new main sessions of " + strings.Join(roots, ", ")
+	}
 	fmt.Fprintf(r.out, `Plan (--dry-run changes nothing and makes no network or client calls):
-  memory store: %[1]s (kept as is; history is not imported, hooks and agent instructions are not enabled)
+  memory store: %[1]s (kept as is; %[10]s; hooks and agent instructions are not enabled)
   1. oMLX %[2]s on 127.0.0.1:%[3]d: reuse a server that already serves both models. Otherwise download the missing
      software (PyPI, GitHub) and models (Hugging Face, about 1 GB each, into %[4]s) and run oMLX as LaunchAgent %[5]s.
      A server you already run is never touched; if it lacks a model you get the exact action.
@@ -194,7 +255,7 @@ func (r *initRun) printPlan() {
   5. Check both profiles on the owner and search your memory without printing results.
   6. Register MCP server "minerva" for installed Claude Code (--scope user) and Codex; differing entries are left alone.
 Privacy: models run on this Mac and all queries stay on 127.0.0.1. The only downloads are software and model files.
-`, r.data, r.omlxVersion, r.port, r.modelDir, omlxLabel, r.space, r.binary, r.prefix, r.label)
+`, r.data, r.omlxVersion, r.port, r.modelDir, omlxLabel, r.space, r.binary, r.prefix, r.label, history)
 }
 
 // initProfiles reads the pinned models and oMLX version from the shipped profiles.
