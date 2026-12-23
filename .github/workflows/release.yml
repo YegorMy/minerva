@@ -34,5 +34,5 @@ jobs:
           case "$GITHUB_REF_NAME" in *-*) prerelease=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" \
             "$RUNNER_TEMP/dist/minerva-darwin-arm64.tar.gz" "$RUNNER_TEMP/dist/SHA256SUMS" \
-            --verify-tag --title "Minerva $GITHUB_REF_NAME" "${prerelease[@]}" \
-            --notes "First public beta. Needs a Mac with Apple Silicon and macOS 15 or later. Installation: see the README. The binary is not notarized by Apple."
+            --verify-tag --generate-notes --title "Minerva $GITHUB_REF_NAME" "${prerelease[@]}" \
+            --notes "Needs a Mac with Apple Silicon and macOS 15 or later. Installation: see the README. The binary is not notarized by Apple."
