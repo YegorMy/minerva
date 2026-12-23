@@ -206,6 +206,12 @@ func (r *initRun) addHistory() error {
 		checked = append(checked, root)
 		if info, err := os.Stat(root); err == nil && info.IsDir() {
 			found[c.flag] = root
+			// The importer rejects a symlink root, so the real path is passed instead.
+			if link, err := os.Lstat(root); err == nil && link.Mode()&fs.ModeSymlink != 0 {
+				if found[c.flag], err = filepath.EvalSymlinks(root); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	if len(found) == 0 {

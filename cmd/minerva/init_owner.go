@@ -211,7 +211,7 @@ func (r *initRun) installOwner(ctx context.Context) error {
 				msg = strings.TrimSpace(m)
 			}
 		}
-		return fmt.Errorf("owner install failed: %s. Your store is kept as it is; then repeat the same init command, with the same flags and --data", msg)
+		return fmt.Errorf("owner install failed: %s. Your store is kept as it is. After that, repeat the same init command, with the same flags and --data", msg)
 	}
 	return nil
 }

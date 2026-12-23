@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/YegorMy/minerva/source"
 )
 
 // The owner the fake launchctl starts is a copy of this test binary running main.
@@ -569,6 +571,30 @@ func TestInitImportHistoryAddsOnlyWhatAJobLacks(t *testing.T) {
 	if err := r.addHistory(); err != nil || !slices.Equal(r.extra, []string{"--space", "work", "--claude-root", "/x", "--origin", "local", "--codex-root", codex}) ||
 		!maps.Equal(r.history, map[string]string{"claude": "/x", "codex": codex}) {
 		t.Fatalf("%v %q %v", err, r.extra, r.history)
+	}
+}
+
+func TestInitImportHistoryFollowsALinkedRoot(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	target := claudeHistory(t, t.TempDir())
+	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(home, ".claude", "projects")); err != nil {
+		t.Fatal(err)
+	}
+	target, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &initRun{home: home, space: "work"}
+	if err := r.addHistory(); err != nil || !slices.Equal(r.extra, []string{"--space", "work", "--origin", "local", "--claude-root", target}) || r.history["claude"] != target {
+		t.Fatalf("%v %q %v", err, r.extra, r.history)
+	}
+	if _, _, err := source.SelectSync(t.Context(), r.history["claude"], "claude"); err != nil {
+		t.Fatal(err)
 	}
 }
 
