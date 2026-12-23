@@ -7,11 +7,13 @@ A ready-made macOS arm64 build is attached to each GitHub release; the commands 
 From the checked-out `minerva/` module on macOS 15+ with Apple Silicon, with Go 1.26+, `jq` (`brew install go jq`) and, for a fresh machine, `python3.12` (`brew install python@3.12`):
 
 ```sh
-go run ./cmd/minerva init --dry-run   # the plan only: no checks, network, files or services
-go run ./cmd/minerva init             # does it; steps on stderr, a short JSON summary on stdout
+go run ./cmd/minerva init --dry-run
+go run ./cmd/minerva init
 ```
 
-It reuses an oMLX 0.7.2 already serving both pinned models on `127.0.0.1:8000`. Otherwise it installs oMLX into `~/.local/share/minerva-tools/venv`, downloads the two models at the pinned revisions into `~/.omlx/models` (resuming incomplete directories), and runs oMLX as the LaunchAgent `org.minerva.standalone.omlx`. It then installs the owner from a copy of the running binary through `install/install.sh`, and registers `minerva` in the installed Claude Code (`--scope user`) and Codex. Pass `--port`, `--prefix`, `--label`, `--space`, `--model-dir` as in the manual steps; `--data` goes before `init`. No history is read unless you pass `--import-history`, and no hooks or agent instructions are enabled.
+The first command only prints the plan: no checks, network, files or services. The second one does the work: steps go to stderr, a short JSON summary to stdout.
+
+`init` reuses an oMLX 0.7.2 already serving both pinned models on `127.0.0.1:8000`. Otherwise it installs oMLX into `~/.local/share/minerva-tools/venv`, downloads the two models at the pinned revisions into `~/.omlx/models` (resuming incomplete directories), and runs oMLX as the LaunchAgent `org.minerva.standalone.omlx`. It then installs the owner from a copy of the running binary through `install/install.sh`, and registers `minerva` in the installed Claude Code (`--scope user`) and Codex. Pass `--port`, `--prefix`, `--label`, `--space`, `--model-dir` as in the manual steps; `--data` goes before `init`. No history is read unless you pass `--import-history`, and no hooks or agent instructions are enabled.
 
 **History.** `init --import-history` imports all main sessions of Claude Code (`$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`) and Codex (`$CODEX_HOME/sessions`, else `~/.codex/sessions`), including earlier ones, into the `--space` with origin `local`, and the owner keeps polling them. It takes the directories that exist and stops before any change if neither does. An existing owner job keeps its arguments and gets only the missing ones. To add history to an installed Minerva, stop your own owner (`launchctl bootout gui/$(id -u)/org.minerva.standalone.owner`) and repeat the command with the flag.
 

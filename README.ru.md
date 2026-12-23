@@ -36,9 +36,11 @@ base=https://github.com/YegorMy/minerva/releases/download/v0.1.0-beta.1
 curl -fLO "$base/minerva-darwin-arm64.tar.gz" -fLO "$base/SHA256SUMS"
 shasum -a 256 -c SHA256SUMS
 tar -xzf minerva-darwin-arm64.tar.gz
-./minerva init --dry-run   # показать план, ничего не менять
+./minerva init --dry-run
 ./minerva init
 ```
+
+`init --dry-run` только показывает план и ничего не меняет.
 
 Сборка не заверена у Apple. Если скачать её браузером, macOS её заблокирует;
 с командами выше этого не будет. Чтобы собрать из исходников, поставь Go 1.26
@@ -113,10 +115,14 @@ tar -xzf minerva-darwin-arm64.tar.gz
 ## Разработка
 
 ```sh
-make fmt vet test   # форматирование, статические проверки, тесты
-make race           # поиск гонок; долго
-make build          # out/minerva и out/minerva-lab
+make fmt vet test
+make race
+make build
 ```
+
+Первая команда проверяет форматирование, запускает статические проверки и тесты.
+`make race` ищет гонки, это долго. `make build` кладёт `minerva` и `minerva-lab`
+в `out/`.
 
 В `minerva-lab` лежат наши опыты и замеры, сам продукт от них не зависит.
 Подробнее — в [описании лаборатории](experiments/README.md) и

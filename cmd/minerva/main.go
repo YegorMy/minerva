@@ -210,8 +210,8 @@ func commandFlags(name string, o *commandOptions) *flag.FlagSet {
 	return f
 }
 
-// buildVersion is the module version Go stamped from the git tag, without its
-// leading "v". Builds without a tag report "devel".
+// buildVersion is the version Go stamped into the binary, without its leading "v":
+// the git tag, or a pseudo-version between tags. A build without a stamp reports "devel".
 func buildVersion() string {
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
 		return strings.TrimPrefix(info.Main.Version, "v")

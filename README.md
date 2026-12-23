@@ -36,9 +36,11 @@ base=https://github.com/YegorMy/minerva/releases/download/v0.1.0-beta.1
 curl -fLO "$base/minerva-darwin-arm64.tar.gz" -fLO "$base/SHA256SUMS"
 shasum -a 256 -c SHA256SUMS
 tar -xzf minerva-darwin-arm64.tar.gz
-./minerva init --dry-run   # show the plan, change nothing
+./minerva init --dry-run
 ./minerva init
 ```
+
+`init --dry-run` only shows the plan and changes nothing.
 
 The binary is not notarized by Apple. If you download it in a browser, macOS
 will block it; the commands above avoid that. To build from source instead,
@@ -113,10 +115,14 @@ can open one area and see what is going on there.
 ## Development
 
 ```sh
-make fmt vet test   # formatting, static checks, tests
-make race           # race detector; slow
-make build          # out/minerva and out/minerva-lab
+make fmt vet test
+make race
+make build
 ```
+
+The first command checks formatting and runs static checks and tests.
+`make race` runs the race detector and is slow. `make build` puts `minerva` and
+`minerva-lab` into `out/`.
 
 `minerva-lab` holds our experiments and benchmarks; the product does not depend
 on it. See the [laboratory guide](experiments/README.md) and the
