@@ -126,6 +126,8 @@ func (e *Engine) embedded(ctx context.Context, p model.EmbeddingProfile, kind st
 const (
 	buildBatchMaxChunks = 256
 	buildBatchMaxBytes  = 1 << 20
+	// Canonical events include metadata; imported tool histories can exceed 4 MiB.
+	evidenceScanMaxBytes = 8 << 20
 )
 
 type buildBuffer struct {
@@ -269,7 +271,7 @@ func (e *Engine) Build(ctx context.Context, auth model.Auth, req model.BuildRequ
 	for {
 		var batch model.SourceBatch
 		var scanErr error
-		lim := model.ScanLimits{MaxItems: 32, MaxBytes: 4 << 20}
+		lim := model.ScanLimits{MaxItems: 32, MaxBytes: evidenceScanMaxBytes}
 		if delta {
 			batch, scanErr = changes.ScanChangedSources(ctx, auth, req.SpaceID, since, cur, lim)
 		} else {

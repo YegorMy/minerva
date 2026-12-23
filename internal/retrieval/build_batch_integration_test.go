@@ -126,6 +126,26 @@ func TestBuildBatchesShortEventsIntoOneEmbedCall(t *testing.T) {
 	t.Logf("embed calls: %v", emb.calls())
 }
 
+func TestEvidencePlanAndBuildReadSourceAboveFourMiB(t *testing.T) {
+	h := newHarness(t)
+	h.importLinearEvents(t, 1, func(int) string {
+		return strings.Repeat(" ", 5<<20) + "large-source-marker"
+	})
+	ctx := context.Background()
+	plan, err := h.engine.Manifest(ctx, owner, "personal", model.ProjectionProfile{})
+	if err != nil || plan.Chunks == 0 {
+		t.Fatalf("plan: %+v %v", plan, err)
+	}
+	for _, kind := range []model.GenerationKind{model.GenerationLexical, model.GenerationVector} {
+		gen, err := h.engine.Build(ctx, owner, model.BuildRequest{
+			SpaceID: "personal", Kind: kind, ExpectedManifestSHA256: plan.SHA256,
+		})
+		if err != nil || gen.State != model.GenerationReady || gen.Documents == nil || *gen.Documents != plan.Chunks {
+			t.Fatalf("build %s: %+v %v", kind, gen, err)
+		}
+	}
+}
+
 func TestBuildFlushesAtChunkCapAndKeepsVectorAlignment(t *testing.T) {
 	h := newHarness(t)
 	h.importLinearEvents(t, 300, func(i int) string { return eventText(i, "short") })

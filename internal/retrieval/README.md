@@ -110,7 +110,7 @@ indexes `text` and `tool_result` parts with nonempty text, preserving their sour
 revision, part number and UTF-8 byte bounds. The default window is 1024 bytes with
 at most 128 bytes of overlap, aligned to rune boundaries. It is a byte window,
 not a sentence boundary; long words can span windows. Size limits are 4..65536
-bytes per window and 10000 chunks per event. Source scan is 32 events/4 MiB per
+bytes per window and 10000 chunks per event. Source scan is 32 events/8 MiB per
 batch. Oversized sources or excessive chunk counts fail the generation, retaining
 the previous active index. No hidden skipped-source completeness claim is made.
 
