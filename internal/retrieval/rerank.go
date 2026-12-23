@@ -165,6 +165,9 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 			out.Limits.TokensEmitted = 0
 		}
 		if ctx.Err() == nil {
+			if status != model.RerankOK {
+				ownertrace.From(ctx).Failed(detail)
+			}
 			ownertrace.From(ctx).Stage("filter")
 		}
 		afterCorpus, afterControl, err := e.store.Watermarks(ctx, auth, req.SpaceID)
@@ -386,7 +389,7 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 	rc.CandidatesSubmitted = n
 	ownertrace.From(ctx).Stage("rerank")
 	scores, usage, callErr := e.reranker.Rerank(ctx, req.Query, docs)
-	ownertrace.From(ctx).RerankCalls(usage.Calls)
+	ownertrace.From(ctx).Reranked(n, usage.Calls, usage.TotalTokens)
 	rc.Usage = usage
 	if usage.Validate() != nil {
 		rc.Usage = model.RerankUsage{}
@@ -399,10 +402,11 @@ func (e *Engine) searchReranked(ctx context.Context, auth model.Auth, req model.
 		rc.Status, rc.Detail = model.RerankFailed, "cancelled"
 		return out, ctx.Err()
 	}
-	ownertrace.From(ctx).Stage("filter")
+	// finish closes the rerank stage itself, so a failed call is attributed to it.
 	if callErr != nil {
 		return finish(model.RerankFailed, "reranker_failed")
 	}
+	ownertrace.From(ctx).Stage("filter")
 	if err := rerank.ValidateScores(n, scores); err != nil {
 		return finish(model.RerankFailed, "reranker_invalid_scores")
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -101,7 +102,8 @@ func TestSemanticOwnerDefaultAndFailure(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	line := <-lines
-	for _, field := range []string{"recall_id=" + id, "status=matches", "stage=final_quotes", "query_embed_ms=", "dense_ms=", "lexical_ms=", "filter_ms=", "rerank_ms=", "final_quotes_ms=", "mu_wait_ms=", "rerank_http_calls=" + strconv.FormatInt(*got.Coverage.Rerank.Usage.Calls, 10)} {
+	for _, field := range []string{"recall_id=" + id, "status=matches", "stage=final_quotes", "query_embed_ms=", "dense_ms=", "lexical_ms=", "filter_ms=", "rerank_ms=", "final_quotes_ms=", "mu_wait_ms=", "rerank_http_calls=" + strconv.FormatInt(*got.Coverage.Rerank.Usage.Calls, 10),
+		fmt.Sprintf("detail=none failed_stage=none rerank_docs=%d rerank_tokens=%d\n", got.Coverage.Rerank.CandidatesSubmitted, *got.Coverage.Rerank.Usage.TotalTokens)} {
 		if !strings.Contains(line, field) {
 			t.Fatalf("missing %s in %s", field, line)
 		}
@@ -130,7 +132,16 @@ func TestSemanticOwnerDefaultAndFailure(t *testing.T) {
 		t.Fatalf("config mismatch accepted: %v", err)
 	}
 	server.Close()
+	for len(lines) > 0 {
+		<-lines
+	}
 	check("route_failed", "reranker_failed")
+	failed := <-lines
+	for _, field := range []string{"status=route_failed ", "detail=reranker_failed ", "failed_stage=rerank "} {
+		if !strings.Contains(failed, field) {
+			t.Fatalf("missing %s in %s", field, failed)
+		}
+	}
 }
 
 func TestRerankRefusesHostedEvenWithAllowHosted(t *testing.T) {
