@@ -120,7 +120,7 @@ else
     (cd "$module" && go build -o "$stage/minerva" ./cmd/minerva)
 fi
 jq --arg url "$base/v1" '.base_url = $url' "$embed" > "$stage/embedding.json"
-jq --arg url "$base/v1" '.base_url = $url' "$rerank" > "$stage/rerank.json"
+jq --arg url "$base/v1" '.base_url = $url | .candidates_per_route = 20' "$rerank" > "$stage/rerank.json"
 /usr/bin/python3 - "$stage/owner.plist" "$label" "$prefix/owner.log" "${owner_args[@]}" <<'PY'
 import plistlib, sys
 path, label, log, *args = sys.argv[1:]

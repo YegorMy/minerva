@@ -22,6 +22,10 @@ type Trace struct {
 	elapsed      map[string]time.Duration
 	wait, held   time.Duration
 	calls        int64  // -1 means the adapter did not report a count
+	tokens       int64  // -1 means the adapter did not report a count
+	docs         int    // documents sent to the reranker
+	detail       string // why ranking did not finish ok
+	failedStage  string // the stage that was running at that point
 	dense        string // which source answered the dense search: ram or sql
 	logger       *log.Logger
 	index        string
@@ -34,7 +38,7 @@ func From(ctx context.Context) *Trace {
 
 func StartSearch(ctx context.Context) (context.Context, *Trace) {
 	now := time.Now()
-	t := &Trace{start: now, since: now, stage: "prepare", elapsed: make(map[string]time.Duration), dense: "none"}
+	t := &Trace{start: now, since: now, stage: "prepare", elapsed: make(map[string]time.Duration), dense: "none", detail: "none", failedStage: "none"}
 	return context.WithValue(ctx, traceKey{}, t), t
 }
 
@@ -72,12 +76,28 @@ func (t *Trace) DenseSource(source string) {
 	}
 }
 
-func (t *Trace) RerankCalls(n *int64) {
+// Reranked records a reranker call: the documents sent and the usage the adapter reported.
+func (t *Trace) Reranked(docs int, calls, tokens *int64) {
 	if t != nil {
-		t.calls = -1
-		if n != nil {
-			t.calls = *n
-		}
+		t.mu.Lock()
+		t.docs, t.calls, t.tokens = docs, reported(calls), reported(tokens)
+		t.mu.Unlock()
+	}
+}
+
+func reported(n *int64) int64 {
+	if n == nil {
+		return -1
+	}
+	return *n
+}
+
+// Failed records a reason code and the stage running now; call it before moving on.
+func (t *Trace) Failed(detail string) {
+	if t != nil {
+		t.mu.Lock()
+		t.detail, t.failedStage = detail, t.stage
+		t.mu.Unlock()
 	}
 }
 
@@ -106,11 +126,12 @@ func (t *Trace) SearchDone(logger *log.Logger, id, status string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.elapsed[t.stage] += end.Sub(t.since)
-	logger.Printf("search recall_id=%s start=%s end=%s total_ms=%d status=%s stage=%s prepare_ms=%d query_embed_ms=%d dense_ms=%d lexical_ms=%d filter_ms=%d rerank_ms=%d rerank_http_calls=%d final_quotes_ms=%d mu_wait_ms=%d lexical_wait_ms=%d scan_wait_lexical_ms=%d scan_wait_dense_ms=%d owner_ram_ms=%d dense_source=%s",
+	logger.Printf("search recall_id=%s start=%s end=%s total_ms=%d status=%s stage=%s prepare_ms=%d query_embed_ms=%d dense_ms=%d lexical_ms=%d filter_ms=%d rerank_ms=%d rerank_http_calls=%d final_quotes_ms=%d mu_wait_ms=%d lexical_wait_ms=%d scan_wait_lexical_ms=%d scan_wait_dense_ms=%d owner_ram_ms=%d dense_source=%s detail=%s failed_stage=%s rerank_docs=%d rerank_tokens=%d",
 		id, utc(t.start), utc(end), end.Sub(t.start).Milliseconds(), status, t.stage, t.elapsed["prepare"].Milliseconds(),
 		t.elapsed["query_embed"].Milliseconds(), t.elapsed["dense"].Milliseconds(), t.elapsed["lexical"].Milliseconds(),
 		t.elapsed["filter"].Milliseconds(), t.elapsed["rerank"].Milliseconds(), t.calls, t.elapsed["final_quotes"].Milliseconds(), t.wait.Milliseconds(), t.elapsed["lexical_wait"].Milliseconds(),
-		t.elapsed["scan_wait_lexical"].Milliseconds(), t.elapsed["scan_wait_dense"].Milliseconds(), t.elapsed["owner_ram"].Milliseconds(), t.dense)
+		t.elapsed["scan_wait_lexical"].Milliseconds(), t.elapsed["scan_wait_dense"].Milliseconds(), t.elapsed["owner_ram"].Milliseconds(), t.dense,
+		t.detail, t.failedStage, t.docs, t.tokens)
 }
 
 func utc(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }

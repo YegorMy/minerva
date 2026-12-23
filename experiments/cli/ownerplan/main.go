@@ -219,8 +219,10 @@ func execute(args []string, out io.Writer) error {
 	}
 	p := plan{Version: "owner-ingest-plan/1", Provider: *provider, Framing: *framingFlag, Origin: *origin, EventTimePrecision: map[string]int{}, Store: *data, ConfigID: parsed.Config.ID(), ProfileID: model.RunnerProfileDigest(profile), PriceID: prices.PriceTableID(), BindingSHA: binding, Pins: map[string]string{"runner_config": digest(rawProfile), "price_table": digest(rawPrice), "prompt": digest(rawPrompt), "instructions": digest(instructions), "schema": digest(schema)}, Assumptions: "Heuristic, not measured usage: ceil((window wire + instructions + schema +4096)/4) input tokens; 2000 output tokens/window, reasoning included; uncached price. ETA: ceil(windows/K)*29.4s, optimistic model-only estimate from dev mean; excludes wave-tail latency, rate limits, retries, import and index compute. Sum of worst-case reserves is not the required allocation. No live calls or allocation; only corpus time binding is written to the store."}
 	p.ImportWarnings = warnings
-	for _, n := range warnings {
-		p.ImportWarningTotal += n
+	for code, n := range warnings {
+		if !source.Informational(code) {
+			p.ImportWarningTotal += n
+		}
 	}
 	var scope []string
 	var cost int64

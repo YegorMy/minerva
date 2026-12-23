@@ -128,7 +128,12 @@ func (s *Service) importSnapshot(ctx context.Context, w storage.ImportWriter, au
 	if err != nil {
 		return receipt, err
 	}
-	receipt = model.ImportReceipt{RunID: run, Provider: provider, Status: "running", Warnings: len(manifest.Warnings), TextCoverage: manifest.TextCoverage}
+	receipt = model.ImportReceipt{RunID: run, Provider: provider, Status: "running", TextCoverage: manifest.TextCoverage}
+	for _, d := range manifest.Warnings {
+		if !source.Informational(d.Code) {
+			receipt.Warnings++
+		}
+	}
 	defer func() {
 		status := "completed"
 		if err != nil {
