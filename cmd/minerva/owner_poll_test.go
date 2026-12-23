@@ -261,24 +261,24 @@ func TestOwnerRepairsSocketWhilePollBlocked(t *testing.T) {
 		c.Close()
 	}
 	checkRepair()
-	if err := os.Remove(path); err != nil {
+	// Replace the path in one step: the owner may still be checking it for the second tick.
+	if err := os.Rename(writeFile(t, path+".file", "preserve"), path); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, path, "preserve")
 	tick()
 	tick()
 	if body, err := os.ReadFile(path); err != nil || string(body) != "preserve" {
 		t.Fatal("removed occupied path", err)
 	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	replacement, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	replacement, err := net.ListenUnix("unix", &net.UnixAddr{Name: path + ".next", Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	replacement.SetUnlinkOnClose(false)
 	defer replacement.Close()
+	if err := os.Rename(path+".next", path); err != nil {
+		t.Fatal(err)
+	}
 	checkRepair()
 }
 
