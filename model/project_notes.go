@@ -1,11 +1,13 @@
 package model
 
 import (
+	"fmt"
 	"strings"
 	"unicode/utf8"
 )
 
-// Draft and publish write complete snapshots. Retire only needs the revision coordinates.
+// Draft and publish write complete snapshots. Edit changes exact text in the current
+// snapshot. Retire only needs the revision coordinates.
 type ProjectNoteWrite struct {
 	PlacementSource  *TaskSourceChoice `json:"placement_source,omitempty"`
 	SpaceID          string            `json:"space_id"`
@@ -19,6 +21,13 @@ type ProjectNoteWrite struct {
 	Title            string            `json:"title,omitempty"`
 	Body             string            `json:"body,omitempty"`
 	Citations        []NoteCitation    `json:"citations,omitempty"`
+	Edits            []ProjectNoteEdit `json:"edits,omitempty"`
+}
+
+// Old is the exact current note text and occurs once in it; an empty New deletes it.
+type ProjectNoteEdit struct {
+	Old string `json:"old"`
+	New string `json:"new"`
 }
 
 func requiredNoteField(s string, max int) bool {
@@ -26,6 +35,50 @@ func requiredNoteField(s string, max int) bool {
 }
 
 var ErrProjectNoteQuote = InvalidField("quote must exactly match the text selected by the citation span")
+
+var ErrProjectNoteBody = &taskRule{ErrInvalid, "body requires nonblank UTF-8 text of at most 65536 bytes"}
+
+// CheckProjectNoteBody accepts the text a saved card may hold.
+func CheckProjectNoteBody(body string) error {
+	if strings.TrimSpace(body) == "" || !utf8.ValidString(body) || len(body) > MaxStatementBytes {
+		return ErrProjectNoteBody
+	}
+	return nil
+}
+
+// ApplyProjectNoteEdits applies the edits in order; each old must occur exactly once in the text it meets.
+func ApplyProjectNoteEdits(body string, edits []ProjectNoteEdit) (string, error) {
+	for i, e := range edits {
+		if n := strings.Count(body, e.Old); n == 0 {
+			return "", InvalidField(fieldRuleText(fmt.Sprintf("edits[%d].old is not in the note; copy it exactly from project_note_read", i)))
+		} else if n > 1 {
+			return "", InvalidField(fieldRuleText(fmt.Sprintf("edits[%d].old occurs more than once; include more surrounding text", i)))
+		}
+		body = strings.Replace(body, e.Old, e.New, 1)
+	}
+	return body, nil
+}
+
+func (r ProjectNoteWrite) validateEdit() error {
+	switch {
+	case r.ID == "" || r.ExpectedRevision == 0:
+		return &taskRule{ErrInvalid, "edit requires id and expected_revision"}
+	case r.Body != "" || len(r.Citations) > 0:
+		return &taskRule{ErrInvalid, "edit omits body and citations; pass edits, and title or topic only when changing them"}
+	case len(r.Edits) == 0 && r.Title == "" && r.Topic == "":
+		return &taskRule{ErrInvalid, "edit requires edits, title or topic"}
+	case r.Title != "" && !requiredNoteField(r.Title, 256):
+		return &taskRule{ErrInvalid, "title requires visible text within 256 UTF-8 bytes without control characters"}
+	case r.Topic != "" && !requiredNoteField(r.Topic, 256):
+		return &taskRule{ErrInvalid, "topic requires visible text within 256 UTF-8 bytes without control characters"}
+	}
+	for i, e := range r.Edits {
+		if e.Old == "" {
+			return InvalidField(fieldRuleText(fmt.Sprintf("edits[%d].old must not be empty", i)))
+		}
+	}
+	return nil
+}
 
 func (r ProjectNoteWrite) Validate() error {
 	switch {
@@ -48,6 +101,12 @@ func (r ProjectNoteWrite) Validate() error {
 			return err
 		}
 	}
+	if r.Action == "edit" {
+		return r.validateEdit()
+	}
+	if len(r.Edits) > 0 {
+		return &taskRule{ErrInvalid, "edits apply only to action=edit"}
+	}
 	if r.Action == "retire" {
 		if r.ID == "" || r.Topic != "" || r.Title != "" || r.Body != "" || len(r.Citations) > 0 {
 			return &taskRule{ErrInvalid, "retire requires id and expected_revision; omit topic, title, body and citations"}
@@ -56,13 +115,13 @@ func (r ProjectNoteWrite) Validate() error {
 	}
 	switch {
 	case r.Action != "draft" && r.Action != "publish":
-		return &taskRule{ErrInvalid, "action must be draft, publish or retire"}
+		return &taskRule{ErrInvalid, "action must be draft, publish, edit or retire"}
 	case !requiredNoteField(r.Title, 256):
 		return &taskRule{ErrInvalid, "title requires visible text within 256 UTF-8 bytes without control characters"}
 	case !requiredNoteField(r.Topic, 256):
 		return &taskRule{ErrInvalid, "topic requires visible text within 256 UTF-8 bytes without control characters"}
-	case strings.TrimSpace(r.Body) == "" || !utf8.ValidString(r.Body) || len(r.Body) > MaxStatementBytes:
-		return &taskRule{ErrInvalid, "body requires nonblank UTF-8 text of at most 65536 bytes"}
+	case CheckProjectNoteBody(r.Body) != nil:
+		return ErrProjectNoteBody
 	case r.Action == "draft" && len(r.Citations) > 0:
 		return &taskRule{ErrInvalid, "omit citations when saving a draft"}
 	case r.Action == "publish" && (len(r.Citations) == 0 || len(r.Citations) > MaxEvidenceRefs):

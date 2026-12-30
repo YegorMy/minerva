@@ -25,6 +25,7 @@ func TestMCPInvalidArgumentRules(t *testing.T) {
 		{"project_note_read", model.ProjectNoteLookup{SpaceID: space, ContextID: "example", Limit: 201}, "200"},
 		{"project_note_write", model.ProjectNoteWrite{SpaceID: space, ContextID: "example", SessionID: "s", RequestID: "r", Action: "publish", Topic: "topic", Title: "title", Body: "body"}, "64 citations"},
 		{"project_note_write", model.ProjectNoteWrite{SpaceID: space, ContextID: "example", SessionID: "s", RequestID: "r", Action: "draft", Title: "title"}, "topic"},
+		{"project_note_write", model.ProjectNoteWrite{SpaceID: space, ContextID: "example", SessionID: "s", RequestID: "r", Action: "edit", ID: "example", ExpectedRevision: 1, Body: "body", Edits: []model.ProjectNoteEdit{{Old: "a", New: "b"}}}, "body"},
 		{"card_read", model.CardLookup{SpaceID: space, ID: "example", Revision: -1}, "revision"},
 		{"card_write", model.CardWrite{SpaceID: space, SessionID: "s", RequestID: "r", Action: "merge", ID: "x", ExpectedRevision: 1}, "target_id"},
 		{"search", mcpSemanticQuery{SpaceID: space, Query: " "}, "query"},

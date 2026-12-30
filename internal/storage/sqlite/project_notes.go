@@ -104,11 +104,11 @@ func (s *Store) WriteProjectNote(ctx context.Context, auth model.Auth, r model.P
 		return out, err
 	}
 	out.ID, out.Revision = r.ID, r.ExpectedRevision+1
-	var oldState string
+	var oldState, oldTopic, oldTitle, oldBody, oldSources string
 	if r.ID != "" {
 		var head int64
-		err = tx.QueryRowContext(ctx, `SELECT n.head,v.state FROM project_notes n JOIN project_note_revisions v
-            ON v.note_id=n.id AND v.revision=n.head WHERE n.id=? AND n.space_id=? AND n.context_id=? AND n.author=?`, r.ID, r.SpaceID, project, auth.Principal).Scan(&head, &oldState)
+		err = tx.QueryRowContext(ctx, `SELECT n.head,v.state,v.topic,v.title,v.body,v.sources FROM project_notes n JOIN project_note_revisions v
+            ON v.note_id=n.id AND v.revision=n.head WHERE n.id=? AND n.space_id=? AND n.context_id=? AND n.author=?`, r.ID, r.SpaceID, project, auth.Principal).Scan(&head, &oldState, &oldTopic, &oldTitle, &oldBody, &oldSources)
 		if errors.Is(err, sql.ErrNoRows) {
 			return out, model.ErrDenied
 		}
@@ -120,6 +120,7 @@ func (s *Store) WriteProjectNote(ctx context.Context, auth model.Auth, r model.P
 		}
 	}
 	state := "draft"
+	topic, title, body := r.Topic, r.Title, r.Body
 	var refs []model.SpanRef
 	if r.Action == "publish" {
 		state = "published"
@@ -135,10 +136,28 @@ func (s *Store) WriteProjectNote(ctx context.Context, auth model.Auth, r model.P
 		}
 	} else if r.Action == "retire" {
 		state = "retired"
+	} else if r.Action == "edit" {
+		state = oldState
+		if topic == "" {
+			topic = oldTopic
+		}
+		if title == "" {
+			title = oldTitle
+		}
+		if body, err = model.ApplyProjectNoteEdits(oldBody, r.Edits); err != nil {
+			return out, err
+		}
+		if err = model.CheckProjectNoteBody(body); err != nil {
+			return out, err
+		}
 	}
-	raw, err := json.Marshal(refs)
-	if err != nil {
-		return out, err
+	sources := oldSources
+	if r.Action != "edit" {
+		raw, err := json.Marshal(refs)
+		if err != nil {
+			return out, err
+		}
+		sources = string(raw)
 	}
 	if r.ID == "" {
 		out.ID = app.NewID("pnote")
@@ -154,7 +173,7 @@ func (s *Store) WriteProjectNote(ctx context.Context, auth model.Auth, r model.P
 		return out, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO project_note_revisions(note_id,revision,author,session_id,request_id,digest,state,topic,title,body,sources,recorded_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, out.ID, out.Revision, auth.Principal, r.SessionID, r.RequestID, digest, state, r.Topic, r.Title, r.Body, string(raw), time.Now().UTC().Format(time.RFC3339Nano))
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, out.ID, out.Revision, auth.Principal, r.SessionID, r.RequestID, digest, state, topic, title, body, sources, time.Now().UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return out, err
 	}

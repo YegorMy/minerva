@@ -126,6 +126,55 @@ func TestProjectNotesFromDraftToCatalog(t *testing.T) {
 	}
 }
 
+func TestProjectNoteEditChangesOnlyMatchedText(t *testing.T) {
+	f := newTaskFixture(t)
+	a := f.project("Fasterus")
+	f.client = namedNoteClient(t, f.env, "aluna")
+	var receipt model.ProjectNoteReceipt
+	var page model.ProjectNotePage
+	q := model.ProjectNoteLookup{SpaceID: "personal", ContextID: a}
+	f.call("project_note_write", model.ProjectNoteWrite{SpaceID: "personal", ContextID: a, SessionID: "one", RequestID: "draft", Action: "draft", Topic: "Research", Title: "Source note", Body: "alpha beta gamma"}, &receipt)
+	id := receipt.ID
+	// The second edit matches text inserted by the first.
+	edit := model.ProjectNoteWrite{SpaceID: "personal", ContextID: a, SessionID: "one", RequestID: "edit", Action: "edit", ID: id, ExpectedRevision: 1,
+		Edits: []model.ProjectNoteEdit{{Old: "beta", New: "beta delta"}, {Old: "delta", New: "omega"}}}
+	f.call("project_note_write", edit, &receipt)
+	if receipt.Revision != 2 {
+		t.Fatal(receipt)
+	}
+	f.call("project_note_write", edit, &receipt)
+	if !receipt.Replayed || receipt.Revision != 2 {
+		t.Fatal(receipt)
+	}
+	q.ID = id
+	f.call("project_note_read", q, &page)
+	if page.Note.Body != "alpha beta omega gamma" || page.Note.Title != "Source note" || page.Note.Revision != 2 {
+		t.Fatal(page.Note)
+	}
+	// A missing old and a repeated old each fail, and the earlier valid edit is not saved.
+	missing := edit
+	missing.RequestID, missing.ExpectedRevision = "missing", 2
+	missing.Edits = []model.ProjectNoteEdit{{Old: "alpha", New: "ALPHA"}, {Old: "missing", New: "x"}}
+	f.call("project_note_write", missing, nil)
+	repeated := missing
+	repeated.RequestID, repeated.Edits = "repeated", []model.ProjectNoteEdit{{Old: "alpha", New: "ALPHA"}, {Old: "a", New: "A"}}
+	f.call("project_note_write", repeated, nil)
+	f.call("project_note_read", q, &page)
+	if page.Note.Body != "alpha beta omega gamma" || page.Note.Revision != 2 {
+		t.Fatal(page.Note)
+	}
+	// Editing a published card keeps its state and quotation.
+	pub := model.ProjectNoteWrite{SpaceID: "personal", ContextID: a, SessionID: "one", RequestID: "publish", Action: "publish", Topic: "Research", Title: "Cited", Body: "claim one", Citations: []model.NoteCitation{f.citation}}
+	f.call("project_note_write", pub, &receipt)
+	f.call("project_note_write", model.ProjectNoteWrite{SpaceID: "personal", ContextID: a, SessionID: "one", RequestID: "edit-published", Action: "edit", ID: receipt.ID, ExpectedRevision: 1,
+		Edits: []model.ProjectNoteEdit{{Old: "claim one", New: "claim two"}}}, &receipt)
+	q.ID = receipt.ID
+	f.call("project_note_read", q, &page)
+	if page.Note.State != "published" || page.Note.Body != "claim two" || len(page.Note.Sources) != 1 || page.Note.Sources[0].Quote != f.citation.Quote {
+		t.Fatal(page.Note)
+	}
+}
+
 func TestProjectNoteWriterRaceAndQuoteAccess(t *testing.T) {
 	gate := policy.GateFunc(func(_ context.Context, r policy.Request) error {
 		if r.Auth.Principal == "agent:codex" && r.Operation == policy.SourceRead {
