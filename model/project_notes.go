@@ -7,7 +7,7 @@ import (
 )
 
 // Draft and publish write complete snapshots. Edit changes exact text in the current
-// snapshot. Retire only needs the revision coordinates.
+// snapshot. Retire and restore only need the revision coordinates.
 type ProjectNoteWrite struct {
 	PlacementSource  *TaskSourceChoice `json:"placement_source,omitempty"`
 	SpaceID          string            `json:"space_id"`
@@ -110,15 +110,15 @@ func (r ProjectNoteWrite) Validate() error {
 	if len(r.Edits) > 0 {
 		return &taskRule{ErrInvalid, "edits apply only to action=edit"}
 	}
-	if r.Action == "retire" {
+	if r.Action == "retire" || r.Action == "restore" {
 		if r.ID == "" || r.Topic != "" || r.Title != "" || r.Body != "" || len(r.Citations) > 0 {
-			return &taskRule{ErrInvalid, "retire requires id and expected_revision; omit topic, title, body and citations"}
+			return &taskRule{ErrInvalid, r.Action + " requires id and expected_revision; omit topic, title, body and citations"}
 		}
 		return nil
 	}
 	switch {
 	case r.Action != "draft" && r.Action != "publish":
-		return &taskRule{ErrInvalid, "action must be draft, publish, edit or retire"}
+		return &taskRule{ErrInvalid, "action must be draft, publish, edit, retire or restore"}
 	case !requiredNoteField(r.Title, 256):
 		return &taskRule{ErrInvalid, "title requires visible text within 256 UTF-8 bytes without control characters"}
 	case !requiredNoteField(r.Topic, 256):
@@ -147,6 +147,7 @@ type ProjectNoteLookup struct {
 	ID        string `json:"id,omitempty"`
 	Revision  int64  `json:"revision,omitempty"`
 	Drafts    bool   `json:"drafts,omitempty"`
+	Retired   bool   `json:"retired,omitempty"`
 	Author    string `json:"author,omitempty"` // stable name (without agent: prefix)
 	Topic     string `json:"topic,omitempty"`
 	AfterID   string `json:"after_id,omitempty"`
@@ -205,8 +206,10 @@ func (r ProjectNoteLookup) Validate() error {
 		return &taskRule{ErrInvalid, "author is a bare agent name: start with a lowercase letter, then use lowercase letters, digits, underscores or hyphens; maximum 64 characters"}
 	case !validContextText(r.Topic, 256):
 		return &taskRule{ErrInvalid, "topic must be at most 256 UTF-8 bytes without control characters"}
-	case r.ID != "" && (r.Drafts || r.Topic != "" || r.Author != "" || r.AfterID != "" || r.Limit != 0):
-		return &taskRule{ErrInvalid, "to open a note (including your own draft), pass id and optional revision or context_id; omit drafts, topic, author, after_id and limit"}
+	case r.Drafts && r.Retired:
+		return &taskRule{ErrInvalid, "pass drafts or retired, not both"}
+	case r.ID != "" && (r.Drafts || r.Retired || r.Topic != "" || r.Author != "" || r.AfterID != "" || r.Limit != 0):
+		return &taskRule{ErrInvalid, "to open a note (including your own draft or archived note), pass id and optional revision or context_id; omit drafts, retired, topic, author, after_id and limit"}
 	case r.ID == "" && r.Revision != 0:
 		return &taskRule{ErrInvalid, "revision requires a note id; omit revision when listing a context"}
 	}

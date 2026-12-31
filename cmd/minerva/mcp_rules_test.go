@@ -21,6 +21,7 @@ func TestMCPInvalidArgumentRules(t *testing.T) {
 	}{
 		{"project_note_read", model.ProjectNoteLookup{SpaceID: space, ID: "example", Drafts: true}, "omit drafts"},
 		{"project_note_read", model.ProjectNoteLookup{SpaceID: space, Limit: 20}, "context_find"},
+		{"project_note_read", model.ProjectNoteLookup{SpaceID: space, ContextID: "example", Drafts: true, Retired: true}, "drafts"},
 		{"project_note_read", model.ProjectNoteLookup{SpaceID: space, ContextID: "example", Revision: 1}, "revision requires"},
 		{"project_note_read", model.ProjectNoteLookup{SpaceID: space, ContextID: "example", Limit: 201}, "200"},
 		{"project_note_write", model.ProjectNoteWrite{SpaceID: space, ContextID: "example", SessionID: "s", RequestID: "r", Action: "publish", Topic: "topic", Title: "title", Body: "body"}, "64 citations"},

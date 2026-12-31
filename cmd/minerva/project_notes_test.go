@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -249,5 +250,85 @@ func TestProjectNoteWriterRaceAndQuoteAccess(t *testing.T) {
 	}
 	if success != 1 || conflict != 1 {
 		t.Fatal(success, conflict)
+	}
+}
+
+func TestProjectNoteArchiveRestoreAndNewestFirst(t *testing.T) {
+	f := newTaskFixture(t)
+	a := f.project("Fasterus")
+	f.client = namedNoteClient(t, f.env, "aluna")
+	var receipt model.ProjectNoteReceipt
+	var page model.ProjectNotePage
+	q := model.ProjectNoteLookup{SpaceID: "personal", ContextID: a, Retired: true}
+	draft := model.ProjectNoteWrite{SpaceID: "personal", ContextID: a, SessionID: "one", RequestID: "draft", Action: "draft", Topic: "Research", Title: "Parked", Body: "kept text"}
+	f.call("project_note_write", draft, &receipt)
+	id := receipt.ID
+	retire := model.ProjectNoteWrite{SpaceID: "personal", ContextID: a, SessionID: "one", RequestID: "retire", Action: "retire", ID: id, ExpectedRevision: 1}
+	f.call("project_note_write", retire, &receipt)
+	f.call("project_note_read", q, &page)
+	if len(page.Entries) != 1 || page.Entries[0].ID != id || page.Entries[0].Title != "Parked" || page.Entries[0].Topic != "Research" {
+		t.Fatal(page)
+	}
+	q = model.ProjectNoteLookup{SpaceID: "personal", ID: id}
+	f.call("project_note_read", q, &page)
+	if page.Note.State != "retired" || page.Note.Body != "kept text" || page.Note.Revision != 2 {
+		t.Fatal(page.Note)
+	}
+	edit := model.ProjectNoteWrite{SpaceID: "personal", ContextID: a, SessionID: "one", RequestID: "edit-archived", Action: "edit", ID: id, ExpectedRevision: 2,
+		Edits: []model.ProjectNoteEdit{{Old: "kept", New: "lost"}}}
+	f.call("project_note_write", edit, nil)
+	restore := model.ProjectNoteWrite{SpaceID: "personal", ContextID: a, SessionID: "one", RequestID: "restore", Action: "restore", ID: id, ExpectedRevision: 2}
+	f.call("project_note_write", restore, &receipt)
+	if receipt.Revision != 3 {
+		t.Fatal(receipt)
+	}
+	restore.RequestID, restore.ExpectedRevision = "restore-again", 3
+	f.call("project_note_write", restore, nil)
+	q = model.ProjectNoteLookup{SpaceID: "personal", ContextID: a, Retired: true}
+	f.call("project_note_read", q, &page)
+	if len(page.Entries) != 0 {
+		t.Fatal(page)
+	}
+	q = model.ProjectNoteLookup{SpaceID: "personal", ID: id}
+	f.call("project_note_read", q, &page)
+	if page.Note.State != "draft" || page.Note.Body != "kept text" || page.Note.Title != "Parked" || page.Note.Topic != "Research" || page.Note.Revision != 3 {
+		t.Fatal(page.Note)
+	}
+
+	// A published card comes back published, with its quotation.
+	pub := model.ProjectNoteWrite{SpaceID: "personal", ContextID: a, SessionID: "one", RequestID: "publish", Action: "publish", Topic: "Research", Title: "Cited", Body: "claim", Citations: []model.NoteCitation{f.citation}}
+	f.call("project_note_write", pub, &receipt)
+	pid := receipt.ID
+	f.call("project_note_write", model.ProjectNoteWrite{SpaceID: "personal", ContextID: a, SessionID: "one", RequestID: "retire-cited", Action: "retire", ID: pid, ExpectedRevision: 1}, &receipt)
+	f.call("project_note_write", model.ProjectNoteWrite{SpaceID: "personal", ContextID: a, SessionID: "one", RequestID: "restore-cited", Action: "restore", ID: pid, ExpectedRevision: 2}, &receipt)
+	f.call("project_note_read", model.ProjectNoteLookup{SpaceID: "personal", ID: pid}, &page)
+	if page.Note.State != "published" || page.Note.Body != "claim" || len(page.Note.Sources) != 1 || page.Note.Sources[0].Quote != f.citation.Quote {
+		t.Fatal(page.Note)
+	}
+
+	// Drafts list newest first; editing the first moves it to the top. One entry per page.
+	var ids []string
+	for _, name := range []string{"first", "second", "third"} {
+		f.call("project_note_write", model.ProjectNoteWrite{SpaceID: "personal", ContextID: a, SessionID: "one", RequestID: "order-" + name, Action: "draft", Topic: "Order", Title: name, Body: name}, &receipt)
+		ids = append(ids, receipt.ID)
+	}
+	f.call("project_note_write", model.ProjectNoteWrite{SpaceID: "personal", ContextID: a, SessionID: "one", RequestID: "order-edit", Action: "edit", ID: ids[0], ExpectedRevision: 1,
+		Edits: []model.ProjectNoteEdit{{Old: "first", New: "1st"}}}, &receipt)
+	var got []string
+	list := model.ProjectNoteLookup{SpaceID: "personal", ContextID: a, Drafts: true, Limit: 1}
+	for {
+		f.call("project_note_read", list, &page)
+		for _, e := range page.Entries {
+			got = append(got, e.ID)
+		}
+		if page.Next == "" {
+			break
+		}
+		list.AfterID = page.Next
+	}
+	// id is the restored draft from above.
+	want := []string{ids[0], ids[2], ids[1], id}
+	if !slices.Equal(got, want) {
+		t.Fatal(got, want)
 	}
 }

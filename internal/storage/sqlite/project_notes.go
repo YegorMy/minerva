@@ -115,8 +115,17 @@ func (s *Store) WriteProjectNote(ctx context.Context, auth model.Auth, r model.P
 		if err != nil {
 			return out, err
 		}
-		if head != r.ExpectedRevision || oldState == "retired" || (oldState == "published" && r.Action == "draft") {
+		// Only restore may write over an archived note, and restore may not write over a live one.
+		retired := oldState == "retired"
+		if head != r.ExpectedRevision || retired != (r.Action == "restore") || (oldState == "published" && r.Action == "draft") {
 			return out, model.ErrConflict
+		}
+		if r.Action == "restore" {
+			// The version before the archive holds the text to bring back.
+			err = tx.QueryRowContext(ctx, "SELECT state,topic,title,body,sources FROM project_note_revisions WHERE note_id=? AND revision=?", r.ID, head-1).Scan(&oldState, &oldTopic, &oldTitle, &oldBody, &oldSources)
+			if err != nil {
+				return out, err
+			}
 		}
 	}
 	state := "draft"
@@ -136,6 +145,9 @@ func (s *Store) WriteProjectNote(ctx context.Context, auth model.Auth, r model.P
 		}
 	} else if r.Action == "retire" {
 		state = "retired"
+		topic, title, body = oldTopic, oldTitle, oldBody
+	} else if r.Action == "restore" {
+		state, topic, title, body = oldState, oldTopic, oldTitle, oldBody
 	} else if r.Action == "edit" {
 		state = oldState
 		if topic == "" {
@@ -152,7 +164,7 @@ func (s *Store) WriteProjectNote(ctx context.Context, auth model.Auth, r model.P
 		}
 	}
 	sources := oldSources
-	if r.Action != "edit" {
+	if r.Action == "draft" || r.Action == "publish" {
 		raw, err := json.Marshal(refs)
 		if err != nil {
 			return out, err
@@ -192,7 +204,7 @@ func (s *Store) ReadProjectNotes(ctx context.Context, auth model.Auth, r model.P
 	if err := r.Validate(); err != nil {
 		return out, err
 	}
-	if r.Drafts && !isNamedWriter(auth) {
+	if (r.Drafts || r.Retired) && !isNamedWriter(auth) {
 		return out, model.ErrNamedAgent
 	}
 	s.mu.Lock()
@@ -267,10 +279,14 @@ func listProjectNotes(ctx context.Context, tx *sql.Tx, auth model.Auth, r model.
 	var out model.ProjectNotePage
 	from := projectHeads + " WHERE n.space_id=? AND n.context_id=?"
 	args := []any{r.SpaceID, project}
-	if r.Drafts {
+	switch {
+	case r.Drafts:
 		from += " AND v.state='draft' AND n.author=?"
 		args = append(args, auth.Principal)
-	} else {
+	case r.Retired:
+		from += " AND v.state='retired' AND n.author=?"
+		args = append(args, auth.Principal)
+	default:
 		from += " AND v.state='published'"
 	}
 	if r.Author != "" {
@@ -299,7 +315,13 @@ func listProjectNotes(ctx context.Context, tx *sql.Tx, auth model.Auth, r model.
 	if r.Limit == 0 {
 		r.Limit = 50
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT "+projectEntryFields+from+" AND n.id>? ORDER BY n.id LIMIT ?", append(args, r.AfterID, r.Limit+1)...)
+	// Newest first. after_id is the last entry of the previous page, compared by its current version.
+	rowsSQL, rowArgs := "SELECT "+projectEntryFields+from, args
+	if r.AfterID != "" {
+		rowsSQL += " AND (v.recorded_at,n.id)<(SELECT a.recorded_at,b.id FROM project_notes b JOIN project_note_revisions a ON a.note_id=b.id AND a.revision=b.head WHERE b.id=?)"
+		rowArgs = append(rowArgs, r.AfterID)
+	}
+	rows, err := tx.QueryContext(ctx, rowsSQL+" ORDER BY v.recorded_at DESC, n.id DESC LIMIT ?", append(rowArgs, r.Limit+1)...)
 	if err != nil {
 		return out, err
 	}
