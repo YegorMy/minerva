@@ -32,7 +32,7 @@ Code, Codex, ChatGPT и OpenCode в одном месте на твоём Mac. �
 ```sh
 brew install jq python@3.12
 mkdir minerva && cd minerva
-base=https://github.com/YegorMy/minerva/releases/download/v0.1.0-beta.4
+base=https://github.com/YegorMy/minerva/releases/download/v0.1.0-beta.5
 curl -fLO "$base/minerva-darwin-arm64.tar.gz" -fLO "$base/SHA256SUMS"
 shasum -a 256 -c SHA256SUMS
 tar -xzf minerva-darwin-arm64.tar.gz
