@@ -49,12 +49,15 @@ func CheckProjectNoteBody(body string) error {
 // ApplyProjectNoteEdits applies the edits in order; each old must occur exactly once in the text it meets.
 func ApplyProjectNoteEdits(body string, edits []ProjectNoteEdit) (string, error) {
 	for i, e := range edits {
-		if n := strings.Count(body, e.Old); n == 0 {
+		first := strings.Index(body, e.Old)
+		if first < 0 {
 			return "", InvalidField(fieldRuleText(fmt.Sprintf("edits[%d].old is not in the note; copy it exactly from project_note_read", i)))
-		} else if n > 1 {
+		}
+		// Search from the next byte so overlapping occurrences count too.
+		if strings.Contains(body[first+1:], e.Old) {
 			return "", InvalidField(fieldRuleText(fmt.Sprintf("edits[%d].old occurs more than once; include more surrounding text", i)))
 		}
-		body = strings.Replace(body, e.Old, e.New, 1)
+		body = body[:first] + e.New + body[first+len(e.Old):]
 	}
 	return body, nil
 }

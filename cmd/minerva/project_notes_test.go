@@ -163,6 +163,16 @@ func TestProjectNoteEditChangesOnlyMatchedText(t *testing.T) {
 	if page.Note.Body != "alpha beta omega gamma" || page.Note.Revision != 2 {
 		t.Fatal(page.Note)
 	}
+	// Adjacent items share a newline, so the old text occurs twice in overlapping positions.
+	f.call("project_note_write", model.ProjectNoteWrite{SpaceID: "personal", ContextID: a, SessionID: "one", RequestID: "plan", Action: "draft", Topic: "Research", Title: "Plan", Body: "Plan:\n- TODO\n- TODO\n"}, &receipt)
+	overlap := model.ProjectNoteWrite{SpaceID: "personal", ContextID: a, SessionID: "one", RequestID: "overlap", Action: "edit", ID: receipt.ID, ExpectedRevision: 1,
+		Edits: []model.ProjectNoteEdit{{Old: "\n- TODO\n", New: "\n- DONE\n"}}}
+	f.call("project_note_write", overlap, nil)
+	q.ID = receipt.ID
+	f.call("project_note_read", q, &page)
+	if page.Note.Body != "Plan:\n- TODO\n- TODO\n" || page.Note.Revision != 1 {
+		t.Fatal(page.Note)
+	}
 	// Editing a published card keeps its state and quotation.
 	pub := model.ProjectNoteWrite{SpaceID: "personal", ContextID: a, SessionID: "one", RequestID: "publish", Action: "publish", Topic: "Research", Title: "Cited", Body: "claim one", Citations: []model.NoteCitation{f.citation}}
 	f.call("project_note_write", pub, &receipt)
