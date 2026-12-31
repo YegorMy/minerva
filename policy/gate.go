@@ -1,5 +1,5 @@
-// Package policy defines an optional host safety/authorization gate. A future
-// Primus integration can implement Gate without Minerva importing that runtime.
+// Package policy defines an optional host safety/authorization gate. A host
+// can implement Gate without Minerva importing its runtime.
 package policy
 
 import (
